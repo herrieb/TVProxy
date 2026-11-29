@@ -92,6 +92,14 @@ FORWARD_HEADERS = (
 
 logger = logging.getLogger("tvproxy")
 
+# Movies folder (setting "movie_dir"), listed in playlists as group "Movies".
+MOVIE_EXTENSIONS = (
+    ".avi", ".mp4", ".mkv", ".ts", ".mov", ".m4v", ".flv",
+    ".webm", ".mpg", ".mpeg", ".wmv", ".divx", ".vob",
+)
+_MOVIE_CACHE: dict = {"stamp": 0.0, "files": []}
+MOVIE_CACHE_SECONDS = 60
+
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -121,6 +129,12 @@ def _configure_logging() -> None:
 
 
 async def handle_root(request: web.Request) -> web.Response:
+    from .admin import _authenticate, _is_browser
+    user = await _authenticate(request, request.app["admin_users"])
+    if user:
+        raise web.HTTPFound("/admin/dashboard")
+    if _is_browser(request):
+        raise web.HTTPFound("/admin/login")
     return web.Response(
         text="TVProxy IPTV Proxy\nStatus: running\n",
         content_type="text/plain",
@@ -364,7 +378,7 @@ document.getElementById('search').oninput=render;document.getElementById('fullsc
     return web.Response(text=page_html, content_type="text/html")
 
 
-async def handle_record_page(request: web.Request) -> web.Response:
+async def _record_page_classic(request: web.Request) -> web.Response:
     token = request.query.get("token", "") or request.match_info.get("token", "")
     viewer = await request.app["viewers"].get_by_token(token)
     if not viewer or viewer.get("disabled"):
@@ -386,6 +400,160 @@ async def handle_record_page(request: web.Request) -> web.Response:
     return web.Response(text=page_html, content_type="text/html")
 
 
+async def _record_page_soft(request: web.Request) -> web.Response:
+    token = request.query.get("token", "") or request.match_info.get("token", "")
+    viewer = await request.app["viewers"].get_by_token(token)
+    if not viewer or viewer.get("disabled"):
+        return web.Response(status=403, text="A valid viewer token is required.")
+    message = request.query.get("message", "")
+    initial_tab = request.query.get("tab") or "plan"
+    if initial_tab not in ("plan", "library", "schedule"):
+        initial_tab = "plan"
+    page_html = f"""<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My Recordings · {html.escape(str(viewer.get("name", "Viewer")))}</title>
+<style>
+*{{box-sizing:border-box}}
+:root{{color-scheme:light;--rose:#d99bb0;--rose-soft:#f7dbe4;--rose-deep:#b25e7c;--cream:#fff7f3;--cream-soft:#fbeee7;--sage:#9bbf9b;--sage-soft:#dceadc;--ink:#4a3340;--ink-soft:#7a5e6e;--line:#f1d4dd;--line-strong:#e9b8c8}}
+html,body{{margin:0;padding:0;background:linear-gradient(180deg,#fff7f3 0%,#fbeee7 60%,#f7dbe4 100%);color:var(--ink);font:16px/1.45 'Quicksand','Segoe UI',system-ui,sans-serif;min-height:100vh}}
+body::before{{content:"";position:fixed;inset:0;pointer-events:none;opacity:.35;background:radial-gradient(circle at 20% 10%,#f9d6e0 0,transparent 45%),radial-gradient(circle at 80% 90%,#e6d8ee 0,transparent 55%)}}
+main{{max-width:560px;margin:0 auto;padding:1.25rem 1rem 4rem;position:relative}}
+header.hero{{padding:.6rem .2rem 1.2rem}}
+header.hero .greet{{font-size:.8rem;letter-spacing:.18em;text-transform:uppercase;color:var(--rose-deep);opacity:.8}}
+header.hero h1{{margin:.2rem 0 .2rem;font-weight:400;font-size:1.9rem;letter-spacing:.01em;color:var(--ink)}}
+header.hero .sub{{color:var(--ink-soft);font-size:.95rem}}
+.nav-tabs{{display:flex;gap:.4rem;padding:.4rem;border-radius:999px;background:#fff;border:1px solid var(--line);box-shadow:0 6px 18px #d99bb033;margin:1rem 0 1.2rem}}
+.nav-tabs button{{flex:1;padding:.7rem 1rem;border:0;border-radius:999px;background:transparent;color:var(--ink-soft);font:600 .95rem 'Quicksand',sans-serif;cursor:pointer;transition:all .25s ease}}
+.nav-tabs button.active{{background:linear-gradient(135deg,#f3bccf,#d99bb0);color:#fff;box-shadow:0 6px 14px #d99bb066}}
+.nav-tabs button:not(.active):hover{{color:var(--ink)}}
+.panel{{display:none;animation:fade .35s ease}}
+.panel.active{{display:block}}
+@keyframes fade{{from{{opacity:0;transform:translateY(6px)}}to{{opacity:1;transform:none}}}}
+.card{{background:#ffffffd9;backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:24px;padding:1.4rem 1.2rem;box-shadow:0 10px 30px #d99bb022,0 2px 6px #c98a9d22;margin-bottom:1rem}}
+.card h2{{margin:0 0 1rem;font-weight:500;font-size:1.1rem;color:var(--rose-deep);display:flex;align-items:center;gap:.5rem}}
+.card h2::before{{content:"✿";color:var(--rose);font-size:1.1rem}}
+label{{display:block;margin:.9rem 0 .35rem;font-size:.85rem;font-weight:600;color:var(--ink-soft);letter-spacing:.04em;text-transform:uppercase}}
+input,select{{width:100%;max-width:100%;padding:.85rem 1rem;border-radius:14px;border:1.5px solid var(--line);background:#fffafc;color:var(--ink);font:500 .95rem inherit;min-width:0;transition:border-color .2s,box-shadow .2s}}
+input:focus,select:focus{{outline:0;border-color:var(--rose);box-shadow:0 0 0 4px #f3bccf55}}
+input[readonly]{{background:#faf0f3;color:var(--ink-soft)}}
+button.primary{{display:block;width:100%;padding:.95rem;margin-top:1.4rem;border:0;border-radius:999px;background:linear-gradient(135deg,#f3bccf,#d99bb0);color:#fff;font:600 1rem 'Quicksand',sans-serif;letter-spacing:.04em;cursor:pointer;box-shadow:0 8px 18px #d99bb066;transition:transform .15s,box-shadow .2s}}
+button.primary:hover{{transform:translateY(-1px);box-shadow:0 12px 24px #d99bb088}}
+button.primary:active{{transform:translateY(0)}}
+button.ghost{{padding:.6rem 1rem;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--rose-deep);font:600 .85rem 'Quicksand',sans-serif;cursor:pointer}}
+.tz-hint{{font-size:.8rem;color:var(--ink-soft);margin:.4rem 0 0}}
+.msg{{padding:.8rem 1rem;border-radius:14px;background:var(--sage-soft);border:1px solid var(--sage);color:#4f6a4f;margin-bottom:1rem}}
+.record-toolbar{{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:1rem;flex-wrap:wrap}}
+.record-toolbar label{{display:inline-flex;align-items:center;gap:.4rem;margin:0;text-transform:none;letter-spacing:0;font-size:.85rem;color:var(--ink-soft);font-weight:500}}
+.recording-card{{background:#fff;border:1px solid var(--line);border-radius:18px;padding:1rem;margin-bottom:1rem;box-shadow:0 4px 12px #d99bb018}}
+.recording-card h3{{margin:0 0 .5rem;font-weight:500;font-size:1rem;color:var(--ink)}}
+.recording-card video{{width:100%;border-radius:12px;margin-top:.4rem;background:#000}}
+.recording-card a{{display:inline-block;margin-top:.6rem;padding:.45rem .9rem;border-radius:999px;background:var(--rose-soft);color:var(--rose-deep);text-decoration:none;font-weight:600;font-size:.85rem}}
+.empty{{text-align:center;padding:2rem 1rem;color:var(--ink-soft);font-style:italic}}
+footer.link{{position:fixed;bottom:0;left:0;right:0;padding:.7rem;text-align:center;background:linear-gradient(0deg,#fff7f3d9,#fff7f300);backdrop-filter:blur(8px);font-size:.85rem;color:var(--ink-soft)}}
+footer.link a{{color:var(--rose-deep);text-decoration:none;font-weight:600}}
+@media (prefers-reduced-motion:reduce){{*{{animation:none!important;transition:none!important}}}}
+</style>
+</head><body>
+<main>
+<header class="hero">
+  <div class="greet">Hello</div>
+  <h1>{html.escape(str(viewer.get("name", "Viewer")))}</h1>
+  <div class="sub">Plan a recording, or browse what you've already captured.</div>
+</header>
+<nav class="nav-tabs" role="tablist">
+  <button id="tab-plan" role="tab" aria-controls="panel-plan" aria-selected="{str(initial_tab == 'plan').lower()}">✿ Plan</button>
+  <button id="tab-schedule" role="tab" aria-controls="panel-schedule" aria-selected="{str(initial_tab == 'schedule').lower()}">⏰ Schedule</button>
+  <button id="tab-library" role="tab" aria-controls="panel-library" aria-selected="{str(initial_tab == 'library').lower()}">♥ Library</button>
+</nav>
+<section id="panel-plan" class="panel{' active' if initial_tab == 'plan' else ''}" role="tabpanel" aria-labelledby="tab-plan">
+  <div class="card">
+    <h2>Schedule a new recording</h2>
+    {f'<p class="msg">{html.escape(message)}</p>' if message else ''}
+    <form method="post" action="/record">
+      <input type="hidden" name="token" value="{html.escape(token, quote=True)}">
+      <label>Category</label>
+      <select id="category" name="category"><option>Loading categories…</option></select>
+      <label>Channel</label>
+      <select id="channel" name="channel_id" required><option>Loading channels…</option></select>
+      <label>Title <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--ink-soft)">(optional)</span></label>
+      <input name="title" placeholder="e.g. Morning news">
+      <label>Start</label>
+      <input name="start_at" id="start_at" type="datetime-local" required>
+      <label>End</label>
+      <input name="end_at" id="end_at" type="datetime-local" required>
+      <label>Timezone</label>
+      <input name="timezone" id="timezone" placeholder="Detecting…" readonly>
+      <p class="tz-hint" id="tz-hint">Detected from your device.</p>
+      <button class="primary" type="submit">♥  Save recording</button>
+    </form>
+  </div>
+</section>
+<section id="panel-schedule" class="panel{' active' if initial_tab == 'schedule' else ''}" role="tabpanel" aria-labelledby="tab-schedule">
+  <div class="card">
+    <h2>Upcoming recordings</h2>
+    <div id="schedule">Loading…</div>
+  </div>
+</section>
+<section id="panel-library" class="panel{' active' if initial_tab == 'library' else ''}" role="tabpanel" aria-labelledby="tab-library">
+  <div class="card">
+    <h2>Your library</h2>
+    <p class="record-toolbar"><label><input type='checkbox' id='select-all-recordings'> Select all</label> <button class='ghost' type='button' id='delete-selected-recordings'>Delete selected / all</button></p>
+    <div id="recordings">Loading recordings…</div>
+  </div>
+</section>
+</main>
+<footer class="link">Made with ✿ for {html.escape(str(viewer.get("name", "Viewer")))}</footer>
+<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.8.0/dist/mpegts.min.js"></script>
+<script>
+(function(){{
+  const tabs=document.querySelectorAll('.nav-tabs button');
+  const panels={{plan:document.getElementById('panel-plan'),schedule:document.getElementById('panel-schedule'),library:document.getElementById('panel-library')}};
+  function show(name){{
+    if(!panels[name])name='plan';
+    tabs.forEach(t=>{{const on=t.id==='tab-'+name;t.classList.toggle('active',on);t.setAttribute('aria-selected',on);}});
+    Object.entries(panels).forEach(([k,el])=>el.classList.toggle('active',k===name));
+    try{{history.replaceState(null,'','?tab='+name+(window.location.search.replace(/[?&]tab=[^&]*/,'')));}}catch(e){{}}
+    if(name==='schedule')loadSchedule();
+  }}
+  tabs.forEach(t=>t.addEventListener('click',()=>show(t.id.replace('tab-',''))));
+  show({initial_tab!r});
+  if({initial_tab!r}==='schedule')loadSchedule();
+  function loadSchedule(){{
+    const box=document.getElementById('schedule');
+    if(!box)return;
+    box.innerHTML='Loading your upcoming recordings…';
+    fetch('/schedule/upcoming?token='+encodeURIComponent(token)).then(r=>r.json()).then(data=>{{
+      const items=data.items||[];
+      if(!items.length){{box.innerHTML='<p class="empty">Nothing scheduled yet. Tap “Plan” to set one up.</p>';return;}}
+      const now=Math.floor(Date.now()/1000);
+      box.innerHTML=items.map(it=>{{
+        const startsIn=it.start_at-now;
+        const human=startsIn>0?(startsIn>3600?'in '+Math.ceil(startsIn/3600)+' h':'in '+Math.ceil(startsIn/60)+' min'):'imminent';
+        const status='<span class="pill '+(it.status==="recording"?"err":(it.editable?"ok":"warn"))+'">'+(it.status==="recording"?"recording now":(human))+'</span>';
+        const edit=it.editable?'<a class="action" href="/schedule/'+it.id+'/edit?token='+encodeURIComponent(token)+'">✎ Edit</a>':'';
+        return '<article class="recording-card" data-id="'+it.id+'"><h3>'+(it.title.replace(/</g,'&lt;'))+'</h3><div class="meta"><span>📺 '+(it.channel.replace(/</g,'&lt;'))+'</span><span>⏱ '+it.length_minutes+' min</span>'+status+'</div><div class="times"><span>✦ '+it.start_local+'</span><span class="muted">→ '+it.end_local+'</span></div><div class="actions">'+edit+'</div></article>';
+      }}).join('');
+    }}).catch(()=>{{box.innerHTML='<p class="empty">Couldn\\u2019t load your schedule.</p>';}});
+  }}
+}})();
+const token={token!r},channel=document.getElementById('channel'),category=document.getElementById('category'),tzInput=document.getElementById('timezone'),tzHint=document.getElementById('tz-hint'),startInput=document.getElementById('start_at'),endInput=document.getElementById('end_at');let allChannels=[];const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');let userZone='UTC';try{{userZone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'}}catch(e){{}}tzInput.value=userZone;tzHint.textContent='Detected from your device: '+userZone;const now=new Date();now.setMinutes(0,0,0);now.setHours(now.getHours()+1);const pad=n=>String(n).padStart(2,'0'),fmt=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());startInput.value=fmt(now);now.setHours(now.getHours()+1);endInput.value=fmt(now);Promise.all([fetch('/favorites?token='+encodeURIComponent(token)).then(r=>r.json()),fetch('/record/channels?token='+encodeURIComponent(token)).then(r=>r.json())]).then(([account,rows])=>{{const fav=new Set(account.slugs||[]);allChannels=rows;const groups=[...new Set(rows.map(c=>c.group))].sort((a,b)=>a.localeCompare(b));category.innerHTML=['<option value="__favorites">★ Favorites ('+fav.size+')</option>'].concat(groups.map(g=>'<option value="'+esc(g)+'">'+esc(g)+' ('+rows.filter(c=>c.group===g).length+')</option>')).join('');const renderChannels=list=>channel.innerHTML=list.map(c=>'<option value="'+c.id+'">'+esc(c.name)+'</option>').join('')||'<option value="">No channels in this category</option>';category.onchange=()=>{{const v=category.value;renderChannels(v==='__favorites'?rows.filter(c=>fav.has(c.slug)):rows.filter(c=>c.group===v));}};category.onchange();}});fetch('/recordings?token='+encodeURIComponent(token)).then(r=>r.json()).then(rows=>{{const box=document.getElementById('recordings');box.innerHTML=rows.map(r=>'<article class="recording-card"><h3>'+r.title.replace(/</g,'&lt;')+'</h3><video id="recording-'+r.id+'" controls preload="metadata"></video><br><a href="/recording/'+r.id+'.ts?token='+encodeURIComponent(token)+'" download>↓ Download</a></article>').join('')||'<p class="empty">No completed recordings yet — schedule one in the Plan tab.</p>';}}).catch(()=>{{document.getElementById('recordings').innerHTML='<p class="empty">Couldn\\u2019t load your library.</p>';}});
+</script>
+<script>
+const recordingBox=document.getElementById('recordings'),selectAll=document.getElementById('select-all-recordings'),deleteSelected=document.getElementById('delete-selected-recordings');const addRecordingSelectors=()=>recordingBox.querySelectorAll(':scope > article').forEach(card=>{{if(card.querySelector('.recording-select'))return;const video=card.querySelector('video');if(!video)return;const id=video.id.replace('recording-','');const label=document.createElement('label');label.innerHTML='<input type=checkbox class=recording-select value='+id+'> Select';card.prepend(label)}});new MutationObserver(addRecordingSelectors).observe(recordingBox,{{childList:true}});selectAll.onchange=()=>recordingBox.querySelectorAll('.recording-select').forEach(x=>x.checked=selectAll.checked);deleteSelected.onclick=()=>{{const ids=[...recordingBox.querySelectorAll('.recording-select:checked')].map(x=>Number(x.value));if(!confirm(ids.length?'Delete selected recordings?':'Delete all recordings?'))return;const payload=Object.create(null);payload.ids=ids;fetch('/recordings/delete-all?token='+encodeURIComponent(token),{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(payload)}}).then(r=>r.json()).then(()=>location.reload())}};addRecordingSelectors();
+</script>
+"""
+
+
+    return web.Response(text=page_html, content_type="text/html")
+
+
+async def handle_record_page(request: web.Request) -> web.Response:
+    """Viewer record page; setting "record_page_style": classic (default) or soft
+    (the "My Recordings" page with plan / library / schedule tabs)."""
+    style = (await request.app["settings_store"].get("record_page_style")) or "classic"
+    if style == "soft":
+        return await _record_page_soft(request)
+    return await _record_page_classic(request)
+
+
 async def handle_record_channels(request: web.Request) -> web.Response:
     viewer = await request.app["viewers"].get_by_token(request.query.get("token", ""))
     if not viewer or viewer.get("disabled"):
@@ -394,7 +562,7 @@ async def handle_record_channels(request: web.Request) -> web.Response:
     channels = await request.app["channels"].list_all()
     if allowed:
         channels = [c for c in channels if c["id"] in allowed]
-    return web.json_response([{"id": c["id"], "slug": c["slug"], "name": c.get("display_name") or c.get("slug")} for c in channels])
+    return web.json_response([{"id": c["id"], "slug": c["slug"], "name": c.get("display_name") or c.get("slug"), "group": c.get("description") or "Other"} for c in channels])
 
 
 async def handle_favorites(request: web.Request) -> web.Response:
@@ -476,6 +644,287 @@ async def handle_record_create(request: web.Request) -> web.Response:
         return web.HTTPFound("/record?token=" + quote(token, safe="") + "&message=" + quote("Could not schedule: " + str(exc), safe=""))
 
 
+# ---- movies and the viewer's own schedule (from srv01) ----
+
+
+async def _scan_movies(movie_root: str) -> list[dict]:
+    """Return sorted video files under movie_root (cached briefly)."""
+    if not movie_root or not os.path.isdir(movie_root):
+        return []
+    now = time.time()
+    if now - _MOVIE_CACHE["stamp"] < MOVIE_CACHE_SECONDS:
+        return _MOVIE_CACHE["files"]
+    real_root = os.path.realpath(movie_root)
+
+    def walk():
+        found = []
+        for dirpath, dirnames, filenames in os.walk(movie_root):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for fn in filenames:
+                if fn.startswith("."):
+                    continue
+                if fn.lower().endswith(MOVIE_EXTENSIONS):
+                    full = os.path.join(dirpath, fn)
+                    if os.path.commonpath((real_root, os.path.realpath(full))) != real_root:
+                        continue
+                    found.append({
+                        "path": full,
+                        "name": os.path.splitext(fn)[0],
+                        "filename": fn,
+                        "size": os.path.getsize(full),
+                        "mtime": os.path.getmtime(full),
+                    })
+        found.sort(key=lambda f: f["name"].lower())
+        return found
+
+    try:
+        files = await asyncio.to_thread(walk)
+    except OSError:
+        return []
+    _MOVIE_CACHE["stamp"] = now
+    _MOVIE_CACHE["files"] = files
+    return files
+
+
+def _guess_mime(path: str) -> str:
+    ext = os.path.splitext(path)[1].lower()
+    return {
+        ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
+        ".mkv": "video/x-matroska", ".avi": "video/x-msvideo", ".ts": "video/mp2t",
+        ".webm": "video/webm", ".flv": "video/x-flv", ".wmv": "video/x-ms-wmv",
+        ".mpg": "video/mpeg", ".mpeg": "video/mpeg", ".divx": "video/x-divx",
+        ".vob": "video/mpeg",
+    }.get(ext, "application/octet-stream")
+
+
+async def handle_movie_list(request: web.Request) -> web.Response:
+    token = request.query.get("token") or ""
+    viewer = await request.app["viewers"].get_by_token(token)
+    if not viewer or viewer.get("disabled"):
+        return web.json_response({"error": "forbidden"}, status=403)
+    movie_root = (await request.app["settings_store"].get("movie_dir")) or ""
+    files = await _scan_movies(movie_root)
+    return web.json_response([
+        {"id": i, "name": f["name"], "filename": f["filename"], "size": f["size"]}
+        for i, f in enumerate(files)
+    ])
+
+
+async def handle_movie_file(request: web.Request) -> web.StreamResponse:
+    token = request.query.get("token") or ""
+    viewer = await request.app["viewers"].get_by_token(token)
+    if not viewer or viewer.get("disabled"):
+        return web.Response(status=403, text="Forbidden")
+    try:
+        movie_id = int(request.match_info["id"])
+    except ValueError:
+        return web.Response(status=404, text="Not found")
+    movie_root = (await request.app["settings_store"].get("movie_dir")) or ""
+    files = await _scan_movies(movie_root)
+    if movie_id < 0 or movie_id >= len(files):
+        return web.Response(status=404, text="Not found")
+    path = files[movie_id]["path"]
+    real_root = os.path.realpath(movie_root)
+    if os.path.commonpath((real_root, os.path.realpath(path))) != real_root or not os.path.isfile(path):
+        return web.Response(status=404, text="Not found")
+    size = os.path.getsize(path)
+    start, end = 0, size - 1
+    range_header = request.headers.get("Range", "")
+    if range_header.startswith("bytes="):
+        first, _, last = range_header[6:].split(",", 1)[0].partition("-")
+        try:
+            start = int(first) if first else max(0, size - int(last))
+            end = int(last) if first and last else size - 1
+            if start < 0 or start > end or end >= size:
+                raise ValueError
+        except ValueError:
+            return web.Response(status=416, headers={"Content-Range": f"bytes */{size}"})
+    response = web.StreamResponse(status=206 if range_header else 200, headers={
+        "Content-Type": _guess_mime(path), "Accept-Ranges": "bytes",
+        "Content-Length": str(end - start + 1),
+        **({"Content-Range": f"bytes {start}-{end}/{size}"} if range_header else {}),
+    })
+    await response.prepare(request)
+    try:
+        with open(path, "rb") as movie_file:
+            movie_file.seek(start)
+            remaining = end - start + 1
+            while remaining:
+                chunk = movie_file.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    break
+                await response.write(chunk)
+                remaining -= len(chunk)
+    except ConnectionResetError:
+        return response
+    await response.write_eof()
+    return response
+
+
+def _format_ts(ts: float, timezone_name: str) -> str:
+    try:
+        return datetime.fromtimestamp(ts, ZoneInfo(timezone_name)).strftime("%a %d %b %Y, %H:%M")
+    except Exception:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+
+
+def _format_ts_for_input(ts: float, timezone_name: str) -> str:
+    try:
+        return datetime.fromtimestamp(ts, ZoneInfo(timezone_name)).strftime("%Y-%m-%dT%H:%M")
+    except Exception:
+        return time.strftime("%Y-%m-%dT%H:%M", time.localtime(ts))
+
+
+async def _schedule_resolve(request: web.Request) -> Optional[dict]:
+    token = request.query.get("token") or request.match_info.get("token", "")
+    viewer = await request.app["viewers"].get_by_token(token)
+    if not viewer or viewer.get("disabled"):
+        return None
+    return viewer
+
+
+async def _schedule_owner_check(request: web.Request, recording_id: int) -> Optional[dict]:
+    viewer = await _schedule_resolve(request)
+    if not viewer:
+        return None
+    recording = await request.app["recordings"].get(recording_id)
+    if not recording or recording["viewer_id"] != viewer["id"]:
+        return None
+    return recording
+
+
+async def handle_schedule_upcoming(request: web.Request) -> web.Response:
+    viewer = await _schedule_resolve(request)
+    if not viewer:
+        return web.json_response({"error": "forbidden"}, status=403)
+    rows = await request.app["recordings"].list_all(viewer["id"])
+    now = time.time()
+    upcoming = [r for r in rows if r.get("status") in ("scheduled", "recording")]
+    upcoming.sort(key=lambda r: r["start_at"])
+    items = []
+    for r in upcoming:
+        channel = await request.app["channels"].get(r["channel_id"])
+        items.append({
+            "id": r["id"],
+            "title": r.get("title") or f"Recording #{r['id']}",
+            "channel": (channel or {}).get("display_name") or (channel or {}).get("slug") or f"Channel {r['channel_id']}",
+            "start_at": r["start_at"],
+            "end_at": r["end_at"],
+            "start_local": _format_ts(r["start_at"], r.get("timezone", "UTC")),
+            "end_local": _format_ts(r["end_at"], r.get("timezone", "UTC")),
+            "length_minutes": int((r["end_at"] - r["start_at"]) / 60),
+            "status": r["status"],
+            "editable": r["status"] == "scheduled" and r["start_at"] > now,
+        })
+    return web.json_response({"items": items})
+
+
+def _schedule_edit_form(recording: dict, token: str) -> str:
+    start_local = _format_ts_for_input(recording["start_at"], recording.get("timezone", "UTC"))
+    end_local = _format_ts_for_input(recording["end_at"], recording.get("timezone", "UTC"))
+    return (
+        f"""<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Edit recording</title>"""
+        f"""<style>*{{box-sizing:border-box}}body{{margin:0;padding:1.25rem;background:linear-gradient(180deg,#fff7f3 0%,#fbeee7 60%,#f7dbe4 100%);color:#4a3340;font:16px/1.45 'Quicksand','Segoe UI',system-ui;min-height:100vh}}main{{max-width:520px;margin:0 auto;background:#ffffffe6;border:1px solid #f1d4dd;border-radius:24px;padding:1.5rem 1.2rem;box-shadow:0 10px 30px #d99bb022}}a.back{{display:inline-block;color:#b25e7c;text-decoration:none;font-weight:600;margin-bottom:.8rem}}h1{{margin:.2rem 0 1rem;font-weight:400;color:#b25e7c;font-size:1.5rem}}label{{display:block;margin:1rem 0 .35rem;font-size:.85rem;font-weight:600;color:#7a5e6e;letter-spacing:.04em;text-transform:uppercase}}input{{width:100%;padding:.85rem 1rem;border-radius:14px;border:1.5px solid #f1d4dd;background:#fffafc;color:#4a3340;font:.95rem inherit}}input:focus{{outline:0;border-color:#d99bb0;box-shadow:0 0 0 4px #f3bccf55}}.row{{display:flex;gap:.5rem;margin-top:1.4rem}}button{{flex:1;padding:.95rem;border:0;border-radius:999px;font:600 1rem 'Quicksand',sans-serif;cursor:pointer}}.save{{background:linear-gradient(135deg,#f3bccf,#d99bb0);color:#fff;box-shadow:0 8px 18px #d99bb066}}.del{{background:transparent;color:#b25e7c;border:1.5px solid #f1d4dd}}.msg{{padding:.8rem 1rem;border-radius:14px;margin-bottom:1rem}}.msg.ok{{background:#dceadc;border:1px solid #9bbf9b;color:#4f6a4f}}.msg.err{{background:#fde2e6;border:1px solid #d99bb0;color:#7a3e4e}}</style>"""
+        f"""<main><a class="back" href="/rec/{token!s}?tab=schedule">&laquo; Back to your schedule</a>"""
+        f"""<h1>Edit recording</h1>"""
+        f'<div id="msg"></div>'
+        f'<form id="edit-form">'
+        f'<input type="hidden" id="token" value="{html.escape(token, quote=True)}">'
+        f'<input type="hidden" id="recording_id" value="{recording["id"]}">'
+        f'<label>Title</label>'
+        f'<input id="title" value="{html.escape(recording.get("title", ""), quote=True)}">'
+        f'<label>Start</label>'
+        f'<input id="start_at" type="datetime-local" required value="{start_local}">'
+        f'<label>End</label>'
+        f'<input id="end_at" type="datetime-local" required value="{end_local}">'
+        f'<label>Timezone</label>'
+        f'<input id="timezone" readonly value="{html.escape(recording.get("timezone", "UTC"), quote=True)}">'
+        f'<div class="row"><button type="button" class="save" id="save">♥  Save changes</button>'
+        f'<button type="button" class="del" id="cancel">Remove</button></div>'
+        f'</form></main>'
+        f'<script>'
+        f'(function(){{'
+        f'const token=document.getElementById("token").value;'
+        f'const id=parseInt(document.getElementById("recording_id").value,10);'
+        f'const msg=document.getElementById("msg");'
+        f'function show(kind,text){{msg.innerHTML=\'<div class="msg \'+(kind==="ok"?"ok":"err")+\'">\'+text+\'</div>\'}}'
+        f'document.getElementById("save").onclick=async()=>{{'
+        f'document.getElementById("timezone").value=Intl.DateTimeFormat().resolvedOptions().timeZone||document.getElementById("timezone").value;'
+        f'const r=await fetch("/schedule/"+id+"/edit?token="+encodeURIComponent(token),{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify({{title:document.getElementById("title").value,start_at:document.getElementById("start_at").value,end_at:document.getElementById("end_at").value,timezone:document.getElementById("timezone").value}})}});'
+        f'const j=await r.json();if(r.ok){{show("ok","Saved. Returning to your schedule…");setTimeout(()=>location.href="/rec/"+token+"?tab=schedule",900)}}else show("err",j.error||"Could not save.")'
+        f'}};'
+        f'document.getElementById("cancel").onclick=async()=>{{if(!confirm("Remove this scheduled recording?"))return;const r=await fetch("/schedule/"+id+"/delete?token="+encodeURIComponent(token),{{method:"POST"}});const j=await r.json();if(r.ok){{show("ok","Removed.");setTimeout(()=>location.href="/rec/"+token+"?tab=schedule",700)}}else show("err",j.error||"Could not remove.")}}'
+        f'}})();'
+        f'</script>'
+    )
+
+
+async def handle_schedule_edit_get(request: web.Request) -> web.Response:
+    recording = await _schedule_owner_check(request, int(request.match_info["id"]))
+    if not recording:
+        return web.Response(status=403, text="A valid viewer token is required.")
+    if recording["status"] != "scheduled":
+        return web.Response(status=409, text="Only scheduled recordings can be edited.")
+    token = request.query.get("token") or request.match_info.get("token", "")
+    return web.Response(
+        text=_schedule_edit_form(recording, token),
+        content_type="text/html",
+    )
+
+
+async def handle_schedule_edit_post(request: web.Request) -> web.Response:
+    recording = await _schedule_owner_check(request, int(request.match_info["id"]))
+    if not recording:
+        return web.json_response({"error": "forbidden"}, status=403)
+    if recording["status"] != "scheduled":
+        return web.json_response({"error": "recording-locked"}, status=409)
+    try:
+        data = await request.json()
+        zone_name = str(data.get("timezone") or recording.get("timezone", "UTC"))[:64]
+        zone = ZoneInfo(zone_name)
+        start = datetime.fromisoformat(str(data["start_at"])).replace(tzinfo=zone).timestamp()
+        end = datetime.fromisoformat(str(data["end_at"])).replace(tzinfo=zone).timestamp()
+        now = time.time()
+        if end <= start:
+            raise ValueError("end must be after start")
+        if end - start > 4 * 3600:
+            raise ValueError("recording too long (max 4 hours)")
+        if start < now - 60:
+            raise ValueError("start time cannot be in the past")
+        from .conflicts import check as check_conflict
+        clash = await asyncio.to_thread(check_conflict, request.app["recordings"].path,
+                                        recording["channel_id"], start, end, recording["id"])
+        if clash and clash.blocking:
+            raise ValueError(clash.message)
+        await request.app["recordings"].update(
+            recording["id"],
+            title=str(data.get("title") or recording.get("title") or "")[:200],
+            start_at=start, end_at=end, timezone=zone_name,
+        )
+        return web.json_response({"ok": True})
+    except (KeyError, TypeError, ValueError) as exc:
+        return web.json_response({"error": str(exc) or "invalid-input"}, status=422)
+
+
+async def handle_schedule_delete(request: web.Request) -> web.Response:
+    recording = await _schedule_owner_check(request, int(request.match_info["id"]))
+    if not recording:
+        return web.json_response({"error": "forbidden"}, status=403)
+    if recording["status"] != "scheduled":
+        return web.json_response({"error": "recording-locked"}, status=409)
+    from . import autorecord as ar
+
+    def skip() -> None:              # auto-record must not plan it again
+        db = ar.connect(request.app["recordings"].path)
+        try:
+            ar.skip_recording(db, recording["id"], "removed by viewer")
+        finally:
+            db.close()
+    await asyncio.to_thread(skip)
+    await request.app["recordings"].delete(recording["id"])
+    return web.json_response({"deleted": recording["id"]})
+
+
 def _extract_token(request: web.Request) -> Optional[str]:
     token = request.query.get("token")
     if token:
@@ -503,7 +952,7 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
     if viewer.get("disabled"):
         return web.json_response({"error": "disabled"}, status=403)
     expires_at = viewer.get("expires_at")
-    if expires_at and expires_at < asyncio.get_event_loop().time():
+    if expires_at and expires_at < time.time():
         return web.json_response({"error": "expired"}, status=403)
 
     slug = request.match_info.get("name", "").rsplit(".", 1)[0]
@@ -548,7 +997,7 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
         return web.json_response({"error": "upstream-fetch-fail"}, status=502)
 
     try:
-        if resp.status != 200:
+        if resp.status not in (200, 206):
             logger.warning("upstream-fetch-fail slug=%s code=%s", slug, resp.status)
             return web.json_response({"error": "upstream-non-200"}, status=502)
         final_url = str(resp.url)
@@ -688,7 +1137,7 @@ async def handle_playlist_m3u(request: web.Request):
     viewer = await viewers.get_by_token(token) if token else await viewers.get_by_short_code(short_code)
     if not viewer or viewer.get("disabled"):
         return web.Response(text="#EXTM3U\n", content_type="audio/x-mpegurl")
-    if viewer.get("expires_at") and viewer["expires_at"] < asyncio.get_event_loop().time():
+    if viewer.get("expires_at") and viewer["expires_at"] < time.time():
         return web.Response(text="#EXTM3U\n", content_type="audio/x-mpegurl")
 
     allowed = viewer.get("allowed_channel_ids") or []
@@ -703,12 +1152,21 @@ async def handle_playlist_m3u(request: web.Request):
         recording["external_filename"] = os.path.basename(recording["local_path"])
 
     public_url = (await settings_store.get("public_url")) or "https://tv.berrie.uk"
+    original_urls = ((await settings_store.get("m3u_original_urls")) or "0") == "1"
+    movie_root = (await settings_store.get("movie_dir")) or ""
+    movie_files = await _scan_movies(movie_root)
+    movies = [{
+        "slug": f"movie-{i}",
+        "display_name": f["name"],
+        "url": f"{public_url.rstrip('/')}/movie/{i}?token={quote(viewer['token'], safe='')}",
+    } for i, f in enumerate(movie_files)]
     from .streaming import generate_user_m3u
     m3u = generate_user_m3u(
         public_url, channels, viewer["token"], viewer.get("short_code") if short_code else None, recordings,
         os.environ.get("TVPROXY_LOCAL_RECORDING_URL", "http://192.168.178.217:8081"),
         os.environ.get("TVPROXY_EXTERNAL_RECORDING_URL", "https://filesharez.berrie.uk/iptv"),
         os.environ.get("TVPROXY_EXTERNAL_RECORDING_TOKEN", ""),
+        movies=movies, original_urls=original_urls,
     )
     return web.Response(text=m3u, content_type="audio/x-mpegurl")
 
@@ -820,11 +1278,17 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app.router.add_post("/favorites", handle_favorites)
     app.router.add_get("/recordings", handle_viewer_recordings)
     app.router.add_post("/recordings/delete-all", handle_viewer_recordings_delete_all)
+    app.router.add_get("/schedule/upcoming", handle_schedule_upcoming)
+    app.router.add_post("/schedule/{id}/delete", handle_schedule_delete)
+    app.router.add_get("/schedule/{id}/edit", handle_schedule_edit_get)
+    app.router.add_post("/schedule/{id}/edit", handle_schedule_edit_post)
     app.router.add_get("/rec/{token}", handle_record_page)
     app.router.add_post("/rec/{token}", handle_record_create)
     app.router.add_get("/playlist.m3u", handle_playlist_m3u)
     app.router.add_get("/tv/{code}", handle_playlist_m3u)
     app.router.add_get("/recording/{id}.ts", handle_recording_file)
+    app.router.add_get("/movies/list", handle_movie_list)
+    app.router.add_get("/movie/{id}", handle_movie_file)
     app.router.add_get(
         "/live/{name:.+\\.m3u8}",
         lambda r: handle_playlist(r, session),
