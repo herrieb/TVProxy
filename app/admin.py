@@ -41,6 +41,60 @@ from .security import constant_time_eq, token_is_valid
 
 
 SESSION_COOKIE = "tv_session"
+LOGIN_FAILURES: dict[str, list[float]] = {}   # ip -> recent failed login times
+LOGIN_MAX_FAILURES = 10                       # per LOGIN_WINDOW seconds
+LOGIN_WINDOW = 15 * 60
+_SECRETS: dict[str, bytes] = {}
+
+
+def server_secret(db_path: str) -> bytes:
+    """This server's secret for signing sessions and CSRF tokens.
+
+    TVPROXY_SESSION_SECRET when set; otherwise a random key created once in
+    session.key next to the database (0600), so every server has its own and
+    nothing has to be configured. Changing it logs everybody out."""
+    env = os.environ.get("TVPROXY_SESSION_SECRET", "")
+    if env:
+        return env.encode()
+    if db_path not in _SECRETS:
+        key_file = os.path.join(os.path.dirname(os.path.abspath(db_path)), "session.key")
+        try:
+            with open(key_file, "rb") as fh:
+                key = fh.read().strip()
+        except FileNotFoundError:
+            key = secrets.token_hex(32).encode()
+            try:
+                fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(key)
+            except FileExistsError:           # another process was first
+                with open(key_file, "rb") as fh:
+                    key = fh.read().strip()
+        _SECRETS[db_path] = key
+    return _SECRETS[db_path]
+
+
+def _sign(secret: bytes, purpose: str, value: str) -> str:
+    return hmac.new(secret, f"{purpose}|{value}".encode(), "sha256").hexdigest()
+
+
+def make_session_cookie(secret: bytes, user: dict, now: float | None = None) -> str:
+    """id|email|issued, signed; the signature also covers the password hash, so
+    changing the password ends all sessions of that admin."""
+    payload = f"{user['id']}|{user['email']}|{int(time.time() if now is None else now)}"
+    sig = _sign(secret, "session", payload + "|" + user["password_hash"])
+    return base64.urlsafe_b64encode(payload.encode()).decode() + "." + sig
+
+
+def _login_blocked(ip: str, now: float | None = None) -> bool:
+    now = time.time() if now is None else now
+    recent = [t for t in LOGIN_FAILURES.get(ip, []) if now - t < LOGIN_WINDOW]
+    LOGIN_FAILURES[ip] = recent
+    return len(recent) >= LOGIN_MAX_FAILURES
+
+
+def _login_failed(ip: str) -> None:
+    LOGIN_FAILURES.setdefault(ip, []).append(time.time())
 SESSION_MAX_AGE = 86400 * 7
 
 logger = logging.getLogger("tvproxy")
@@ -202,8 +256,7 @@ def _nav(request: web.Request, current: str) -> str:
 
 def _csrf_value(request: web.Request) -> str:
     cookie = request.cookies.get(SESSION_COOKIE) or ""
-    secret = os.environ.get("TVPROXY_CSRF_SECRET", "change-me-csrf-secret")
-    return hmac.new(secret.encode(), cookie.encode(), "sha256").hexdigest()[:16]
+    return _sign(server_secret(request.app["admin_users"].path), "csrf", cookie)[:32]
 
 
 def _render(
@@ -234,26 +287,26 @@ def _flash_consume(app: web.Application) -> str:
 async def _resolve_session(
     request: web.Request, admin_users
 ) -> Optional[dict]:
+    """The admin of a valid, signed, unexpired session cookie, else None."""
     cookie = request.cookies.get(SESSION_COOKIE)
-    if not cookie:
+    if not cookie or "." not in cookie:
         return None
+    encoded, _, sig = cookie.rpartition(".")
     try:
-        raw = base64.urlsafe_b64decode(cookie.encode("ascii")).decode("utf-8")
-    except Exception:
+        payload = base64.urlsafe_b64decode(encoded.encode("ascii")).decode("utf-8")
+        aid, email, issued = payload.split("|", 2)
+        aid, issued = int(aid), int(issued)
+    except (ValueError, UnicodeDecodeError):
         return None
-    parts = raw.split("|", 2)
-    if len(parts) != 3:
+    if not 0 <= time.time() - issued <= SESSION_MAX_AGE:
         return None
-    try:
-        aid = int(parts[0])
-    except ValueError:
+    user = await admin_users.get_by_email(email)
+    if not user or user["id"] != aid:
         return None
-    user = await admin_users.get(aid)
-    if not user:
+    expected = _sign(server_secret(admin_users.path), "session", payload + "|" + user["password_hash"])
+    if not hmac.compare_digest(expected, sig):
         return None
-    if user["email"] != parts[1]:
-        return None
-    return user
+    return await admin_users.get(aid)       # without the password hash
 
 
 async def _authenticate(request: web.Request, admin_users) -> Optional[dict]:
@@ -267,8 +320,14 @@ async def _authenticate(request: web.Request, admin_users) -> Optional[dict]:
         try:
             raw = base64.b64decode(auth.split(" ", 1)[1]).decode("utf-8", errors="replace")
             if ":" in raw:
+                ip = request.remote or ""
+                if _login_blocked(ip):
+                    return None
                 email, _, pw = raw.partition(":")
-                return await admin_users.verify(email, pw)
+                user = await admin_users.verify(email, pw)
+                if not user:
+                    _login_failed(ip)
+                return user
         except Exception:
             return None
     return None
@@ -381,10 +440,7 @@ async def csrf_token(request: web.Request) -> str:
     """Stateless CSRF token: derived from session cookie.  Both must be
     present and matched to validate a form post.
     """
-    cookie = request.cookies.get(SESSION_COOKIE) or ""
-    secret = os.environ.get("TVPROXY_CSRF_SECRET", "change-me-csrf-secret")
-    digest = hmac.new(secret.encode(), cookie.encode(), "sha256").hexdigest()[:16]
-    return digest
+    return _csrf_value(request)
 
 
 async def check_csrf(request: web.Request) -> bool:
@@ -597,8 +653,16 @@ async def admin_login_post(request: web.Request) -> web.Response:
     nxt = (data.get("next") or "/admin/").strip()
     if not nxt.startswith("/admin") or nxt.startswith("//"):
         nxt = "/admin/"
+    ip = request.remote or ""
+    if _login_blocked(ip):
+        return web.Response(
+            text=_login_html(error="Too many failed logins. Try again in 15 minutes.", next_path=nxt),
+            content_type="text/html",
+            status=429,
+        )
     user = await request.app["admin_users"].verify(email, password)
     if not user:
+        _login_failed(ip)
         return web.Response(
             text=_login_html(error="Invalid email or password.", next_path=nxt),
             content_type="text/html",
@@ -608,9 +672,7 @@ async def admin_login_post(request: web.Request) -> web.Response:
     await request.app["admin_users"].record_login(user["id"], request.remote or "")
     await _audit(request, "admin.login", "admin_user", user["id"],
                  {"email": user["email"]})
-    cookie_value = base64.urlsafe_b64encode(
-        f"{user['id']}|{user['email']}|{int(time.time())}".encode()
-    ).decode()
+    cookie_value = make_session_cookie(server_secret(request.app["admin_users"].path), user)
     raise web.HTTPFound(
         nxt,
         headers={
