@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
 import shutil
@@ -469,6 +470,10 @@ async def api_recordings(request):
     allowed = viewer.get("allowed_channel_ids", [])
     if allowed and channel_id not in allowed:
         return _error("CHANNEL_NOT_ALLOWED", "Viewer is not assigned to this channel", 403)
+    from .conflicts import check as check_conflict
+    clash = await asyncio.to_thread(check_conflict, store.path, channel_id, start_at, end_at)
+    if clash and clash.blocking:
+        return _error("RECORDING_CONFLICT", clash.message, 409)
     row = await store.create(viewer_id, channel_id, str(data.get("title", "")), start_at, end_at, tz_name)
     return web.json_response(row, status=201)
 
@@ -508,6 +513,12 @@ async def api_recording(request):
                 raise ValueError
         if row["status"] not in ("scheduled", "failed", "disk_rejected"):
             return _error("INVALID_STATE", "Only scheduled recordings can be updated", 409)
+        if "start_at" in fields:
+            from .conflicts import check as check_conflict
+            clash = await asyncio.to_thread(check_conflict, store.path, row["channel_id"],
+                                            fields["start_at"], fields["end_at"], recording_id)
+            if clash and clash.blocking:
+                return _error("RECORDING_CONFLICT", clash.message, 409)
         await store.update(recording_id, **fields)
         return web.json_response(await store.get(recording_id))
     except (ValueError, TypeError):

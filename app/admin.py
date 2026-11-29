@@ -1104,11 +1104,17 @@ async def admin_recording_edit_post(request: web.Request) -> web.Response:
             raise ValueError("length must be between 1 second and 24 hours")
         if start < time.time():
             raise ValueError("start time cannot be in the past")
+        from .conflicts import check as check_conflict
+        clash = await asyncio.to_thread(check_conflict, request.app["recordings"].path,
+                                        recording["channel_id"], start, end, recording_id)
+        if clash and clash.blocking:
+            _flash_set(request.app, "err", clash.message)
+            raise web.HTTPFound("/admin/recordings")
         await request.app["recordings"].update(
             recording_id, title=str(data.get("title") or "")[:200],
             start_at=start, end_at=end, timezone=timezone_name[:64],
         )
-        _flash_set(request.app, "ok", "Recording updated.")
+        _flash_set(request.app, "ok", "Recording updated." + (f" {clash.message}" if clash else ""))
     except (KeyError, TypeError, ValueError):
         _flash_set(request.app, "err", "Invalid recording details.")
     raise web.HTTPFound("/admin/recordings")
@@ -1316,8 +1322,12 @@ async def admin_recordings_post(request: web.Request) -> web.Response:
         if allowed and channel_id not in allowed:
             _flash_set(request.app, "err", "Viewer is not assigned to that channel.")
             raise web.HTTPFound("/admin/recordings")
+        from .conflicts import check as check_conflict
+        clash = await asyncio.to_thread(check_conflict, request.app["recordings"].path, channel_id, start, end)
+        if clash and clash.blocking:
+            raise ValueError(clash.message)
         await request.app["recordings"].create(viewer_id, channel_id, str(data.get("title") or ""), start, end, tz_name)
-        _flash_set(request.app, "ok", "Recording scheduled.")
+        _flash_set(request.app, "ok", "Recording scheduled." + (f" {clash.message}" if clash else ""))
     except (TypeError, ValueError, KeyError) as exc:
         logger.warning("invalid recording schedule: %s", exc)
         request.app["recording_form"] = {key: str(data.get(key) or "") for key in ("viewer_id", "channel_id", "title", "start_at", "end_at", "timezone")}

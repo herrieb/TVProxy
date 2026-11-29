@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,6 +38,7 @@ def storage_status() -> dict:
 STALL_TIMEOUT = 20      # seconds without data before ffmpeg gives up on the stream
 SHORT_ATTEMPT = 60      # an ffmpeg run shorter than this (with time left) is a failure
 FAILOVER_AFTER = 3      # this many failures in a row -> next quality of the channel
+INDEX_INTERVAL = 10     # seconds between (time, bytes written) samples, see app/markers.py
 _QUALITY = re.compile(r"\b(fhd|uhd|hd|sd|4k)\b", re.I)
 
 
@@ -84,6 +86,8 @@ class RecorderWorker:
     def __init__(self, stores: dict):
         self.stores = stores
         self.tasks: dict[int, asyncio.Task] = {}
+        self.streaming: set[int] = set()    # recordings that hold the provider stream now
+        self.waiting: set[int] = set()
         self.stopped = False
 
     async def run(self) -> None:
@@ -100,11 +104,57 @@ class RecorderWorker:
                 await self.stores["recordings"].update(row["id"], status="failed", error="recorder restarted before upload completion")
         while not self.stopped:
             await self._cancel_requested()
-            for row in await self.stores["recordings"].due(time.time()):
-                if row["id"] not in self.tasks:
-                    self.tasks[row["id"]] = asyncio.create_task(self._record(row))
+            await self._start_due()
             self.tasks = {rid: task for rid, task in self.tasks.items() if not task.done()}
             await asyncio.sleep(5)
+
+    async def _start_due(self) -> None:
+        """Start due recordings, one at a time.
+
+        The provider allows one stream: a second ffmpeg would knock the running
+        one off and the two would keep fighting. A recording that is due while
+        another one runs waits and records whatever is left once the stream is
+        free; if nothing is left it is marked failed."""
+        store = self.stores["recordings"]
+        now = time.time()
+        for row in await store.due(now):
+            rid = row["id"]
+            if rid in self.tasks:
+                continue
+            if row["end_at"] <= now:
+                self.waiting.discard(rid)
+                await store.update(rid, status="failed",
+                                   error="not recorded: the stream was in use by another recording")
+                continue
+            if self.streaming:
+                if rid not in self.waiting:
+                    self.waiting.add(rid)
+                    logger.warning("recording-waiting id=%s: stream in use by recording %s",
+                                   rid, ",".join(map(str, sorted(self.streaming))))
+                    await store.update(rid, error="waiting: the stream is in use by another recording")
+                continue
+            self.waiting.discard(rid)
+            self.streaming.add(rid)             # claimed before the task even runs
+            self.tasks[rid] = asyncio.create_task(self._record(row))
+
+    def _write_markers(self, recording_id: int, path: Path, index: list) -> None:
+        """Kick-off / 2nd half / start jump points for the TV (best effort)."""
+        try:
+            from . import markers
+            db_path = getattr(self.stores["recordings"], "path", None)
+            if not db_path or not index:
+                return
+            db = sqlite3.connect(db_path, timeout=10)
+            try:
+                moments = markers.moments_for(db, recording_id)
+            finally:
+                db.close()
+            marks = markers.write(path, moments, index)
+            if marks:
+                logger.warning("recording-markers id=%s %s", recording_id,
+                               ", ".join(f"{m['label']} @ byte {m['byte']}" for m in marks))
+        except Exception:
+            logger.exception("recording-markers id=%s failed", recording_id)
 
     async def _cancel_requested(self) -> None:
         """Stop recordings the admin page cancelled; delete their files and rows."""
@@ -131,6 +181,12 @@ class RecorderWorker:
             await asyncio.gather(*self.tasks.values(), return_exceptions=True)
 
     async def _record(self, row: dict) -> None:
+        try:
+            await self._record_inner(row)
+        finally:
+            self.streaming.discard(row["id"])
+
+    async def _record_inner(self, row: dict) -> None:
         store = self.stores["recordings"]
         recording_id = row["id"]
         viewer = await self.stores["viewers"].get(row["viewer_id"])
@@ -145,7 +201,7 @@ class RecorderWorker:
         stamp = datetime.fromtimestamp(row["start_at"], timezone.utc).strftime("%Y%m%d-%H%M%S")
         filename = f"{stamp}-{_safe_name(row['title'] or channel['display_name'])}-{recording_id}.ts"
         local_path = RECORDING_DIR / filename
-        await store.update(recording_id, status="recording", local_path=str(local_path))
+        await store.update(recording_id, status="recording", local_path=str(local_path), error="")
         # Same channel in other qualities (FHD/HD/plain/SD...): used when the
         # current one keeps dropping. The requested channel is always first.
         variants = channel_variants(channel, await self.stores["channels"].list_all(),
@@ -155,6 +211,8 @@ class RecorderWorker:
         switch_notes: list[str] = []
         url = _live_url(variants[current], viewer)
         chunks = []
+        index: list[list[float]] = []       # [unix time, bytes written so far]
+        written = 0                          # bytes in the chunks before the current one
         last_error = ""
         attempt = 0
         while time.time() < deadline:
@@ -176,10 +234,16 @@ class RecorderWorker:
             )
             stderr_task = asyncio.create_task(process.stderr.read())
             try:
-                await process.wait()
+                wait_task = asyncio.ensure_future(process.wait())
+                while not wait_task.done():
+                    await asyncio.wait({wait_task}, timeout=INDEX_INTERVAL)
+                    size = chunk.stat().st_size if chunk.exists() else 0
+                    if size:
+                        index.append([round(time.time(), 1), written + size])
                 stderr = (await stderr_task).decode("utf-8", "replace")[-500:]
                 if chunk.exists() and chunk.stat().st_size:
                     chunks.append(chunk)
+                    written += chunk.stat().st_size
                 last_error = stderr or f"ffmpeg exited with code {process.returncode}"
                 if time.time() < deadline:
                     logger.warning("recording-retry id=%s attempt=%s returncode=%s remaining=%ss stderr=%s", recording_id, attempt, process.returncode, remaining, last_error)
@@ -204,6 +268,7 @@ class RecorderWorker:
                 if not stderr_task.done():
                     stderr_task.cancel()
                     await asyncio.gather(stderr_task, return_exceptions=True)
+        self.streaming.discard(recording_id)     # the stream is free; joining/upload follow
         if not chunks:
             await store.update(recording_id, status="failed", error=last_error or "ffmpeg produced no recording")
             return
@@ -212,6 +277,7 @@ class RecorderWorker:
                 with open(chunk, "rb") as part:
                     shutil.copyfileobj(part, output)
                 chunk.unlink(missing_ok=True)
+        await asyncio.to_thread(self._write_markers, recording_id, local_path, index)
         if LIBRARY_UPLOAD_URL and LIBRARY_UPLOAD_TOKEN:
             await store.update(recording_id, status="uploading")
             await self._upload_with_retries(row | {"local_path": str(local_path), "remote_path": row.get("remote_path", "")}, local_path)

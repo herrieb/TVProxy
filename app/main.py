@@ -295,6 +295,10 @@ async def handle_guide_record(request: web.Request) -> web.Response:
         if not any(abs(p["start_at"] - float(data["start"])) < 2 and
                    p["title"] == str(data.get("title") or "") for p in matches):
             return web.json_response({"error": "programme-no-longer-available"}, status=409)
+        from .conflicts import check as check_conflict
+        clash = await asyncio.to_thread(check_conflict, request.app["recordings"].path, channel_id, start, end)
+        if clash and clash.blocking:
+            return web.json_response({"error": "recording-overlaps-existing", "message": clash.message}, status=409)
         if end - start > 4 * 3600:
             if not data.get("split"):
                 return web.json_response({"error": "recording-too-long", "message": "This recording exceeds the 4-hour limit.", "can_split": True}, status=422)
@@ -309,12 +313,11 @@ async def handle_guide_record(request: web.Request) -> web.Response:
                 parts.append(row["id"])
                 cursor = part_end
             return web.json_response({"parts": parts, "message": f"Scheduled {len(parts)} recording parts."}, status=201)
-        for existing in await request.app["recordings"].list_all(viewer["id"]):
-            if existing["channel_id"] == channel_id and existing["status"] in ("scheduled", "recording") and start < existing["end_at"] and end > existing["start_at"]:
-                return web.json_response({"error": "recording-overlaps-existing"}, status=409)
         row = await request.app["recordings"].create(viewer["id"], channel_id,
             str(data.get("title") or "")[:200], start, end, "Europe/Amsterdam")
-        return web.json_response({"id": row["id"], "start": start, "end": end}, status=201)
+        return web.json_response({"id": row["id"], "start": start, "end": end,
+                                  "message": "Recording scheduled." + (f" {clash.message}" if clash else "")},
+                                 status=201)
     except (KeyError, TypeError, ValueError):
         return web.json_response({"error": "invalid-program"}, status=422)
 
@@ -455,15 +458,20 @@ async def handle_record_create(request: web.Request) -> web.Response:
         start = datetime.fromisoformat(str(data.get("start_at"))).replace(tzinfo=zone).timestamp()
         end = datetime.fromisoformat(str(data.get("end_at"))).replace(tzinfo=zone).timestamp()
         channel = await request.app["channels"].get(channel_id)
-        allowed = viewer.get("allowed_channel_ids") or []
+        allowed = (viewer or {}).get("allowed_channel_ids") or []
         if not viewer or viewer.get("disabled") or not channel or (allowed and channel_id not in allowed):
             raise ValueError("channel is not available to this viewer")
         if start < time.time():
             raise ValueError("start time cannot be in the past")
         if end <= start or end - start > 4 * 3600:
             raise ValueError("end time must be after start and within 4 hours")
+        from .conflicts import check as check_conflict
+        clash = await asyncio.to_thread(check_conflict, request.app["recordings"].path, channel_id, start, end)
+        if clash and clash.blocking:
+            raise ValueError(clash.message)
         await request.app["recordings"].create(viewer["id"], channel_id, str(data.get("title") or ""), start, end, zone_name)
-        return web.HTTPFound("/record?token=" + quote(token, safe="") + "&message=" + quote("Recording scheduled.", safe=""))
+        message = "Recording scheduled." + (f" {clash.message}" if clash else "")
+        return web.HTTPFound("/record?token=" + quote(token, safe="") + "&message=" + quote(message, safe=""))
     except (TypeError, ValueError, KeyError) as exc:
         return web.HTTPFound("/record?token=" + quote(token, safe="") + "&message=" + quote("Could not schedule: " + str(exc), safe=""))
 
