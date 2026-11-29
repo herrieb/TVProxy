@@ -15,7 +15,7 @@ OWNER=twan
 
 if [ "${1:-}" != "--no-pull" ]; then
   sudo -u $OWNER git -C $SRC -c safe.directory=$SRC pull -q --ff-only \
-    --upload-pack "git -c safe.directory=* upload-pack" origin master
+    --upload-pack "git -c safe.directory=* upload-pack"
 fi
 COMMIT=$(git -C $SRC -c safe.directory=$SRC log -1 --format="%h %s")
 echo "== $COMMIT"
