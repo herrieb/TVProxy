@@ -113,12 +113,19 @@ def render_body(db, csrf_field: str, flash: str = "", now: float | None = None) 
 
 async def autorecord_get(request: web.Request) -> web.Response:
     from .admin import _emit_csrf_field, _flash_consume, _render
-    db = await asyncio.to_thread(ar.connect, ar.DB_PATH)
-    try:
-        body = await asyncio.to_thread(render_body, db, await _emit_csrf_field(request),
-                                       _flash_consume(request.app))
-    finally:
-        db.close()
+    csrf_field = await _emit_csrf_field(request)
+    flash = _flash_consume(request.app)
+
+    def work() -> str:
+        # sqlite3 connections are bound to the thread that created them, so
+        # connect, render and close all inside one worker thread.
+        db = ar.connect(ar.DB_PATH)
+        try:
+            return render_body(db, csrf_field, flash)
+        finally:
+            db.close()
+
+    body = await asyncio.to_thread(work)
     return _render(request, "Auto-record", "/admin/autorecord", body)
 
 
