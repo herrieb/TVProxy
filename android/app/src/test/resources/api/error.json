@@ -1,0 +1,6 @@
+{
+ "error": {
+  "code": "VALIDATION_ERROR",
+  "message": "program_id, or channel_id + start + end, is required"
+ }
+}

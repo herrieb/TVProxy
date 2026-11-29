@@ -1,0 +1,28 @@
+{
+ "cpu_temp_c": 27.8,
+ "disk": {
+  "free": 3177848832,
+  "total": 3830390784,
+  "used": 652541952
+ },
+ "home": [
+  {
+   "reachable": true,
+   "url": "192.168.1.35:8090"
+  }
+ ],
+ "load": [
+  4.37,
+  6.04,
+  12.02
+ ],
+ "memory": {
+  "available": 3439685632,
+  "total": 7660781568
+ },
+ "provider": [],
+ "services": {
+  "tv-proxy": "active"
+ },
+ "uptime_s": 360332.1
+}

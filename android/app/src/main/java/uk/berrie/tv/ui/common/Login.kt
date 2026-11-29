@@ -1,0 +1,114 @@
+package uk.berrie.tv.ui.common
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import uk.berrie.tv.data.AppState
+import uk.berrie.tv.data.KNOWN_SERVERS
+import uk.berrie.tv.data.SessionState
+import uk.berrie.tv.data.Viewer
+
+/** Sign in with the normal account (same email and password as /admin). */
+@Composable
+fun LoginScreen(state: AppState, signedOut: SessionState.SignedOut) {
+    var server by remember { mutableStateOf(signedOut.server.ifBlank { KNOWN_SERVERS.first().first }) }
+    var email by remember { mutableStateOf(signedOut.email) }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var choose by remember { mutableStateOf<List<Viewer>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+
+    fun submit(viewerId: Long? = null) {
+        if (busy) return
+        busy = true; error = null
+        scope.launch {
+            val e = state.login(server, email, password, viewerId)
+            busy = false
+            when {
+                e == null -> Unit
+                e.code == "CHOOSE_VIEWER" -> choose = e.viewers
+                else -> error = e.message
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
+            Text("TVProxy", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Palette.cyan)
+            Text("Sign in with your TVProxy account", color = Palette.muted)
+            Spacer(Modifier.height(24.dp))
+            if (choose.isNotEmpty()) {
+                Text("Which viewer does this device watch as?", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                choose.forEach { v ->
+                    Button(onClick = { submit(v.id) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), enabled = !busy) { Text(v.name) }
+                }
+                TextButton(onClick = { choose = emptyList() }) { Text("Back") }
+            } else {
+                Text("Server", color = Palette.muted, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KNOWN_SERVERS.forEach { (url, label) ->
+                        FilterChip(selected = server == url, onClick = { server = url }, label = { Text(label) })
+                    }
+                }
+                OutlinedTextField(server, { server = it }, label = { Text("Server address") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next))
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { submit() }))
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = { submit() }, enabled = !busy && email.isNotBlank() && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                    if (busy) CircularProgressIndicator(Modifier.height(18.dp)) else Text("Sign in")
+                }
+                Text(
+                    "The Pi and srv01 each have their own accounts and recordings.",
+                    color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+            error?.let { Text(it, color = Palette.red, modifier = Modifier.padding(top = 12.dp)) }
+        }
+    }
+}

@@ -1,0 +1,20 @@
+{
+ "account": {
+  "email": "twan@x.nl",
+  "id": 1,
+  "name": "Twan",
+  "role": "owner"
+ },
+ "device": {
+  "id": 2,
+  "name": "TV",
+  "platform": "tv"
+ },
+ "token": "sQvfw-NQqHoqtTkNM5WKZfV84n6Lcb1ghx9IvAOhMRM",
+ "viewer": {
+  "id": 1,
+  "name": "twan",
+  "short_code": "8WsQ",
+  "short_enabled": true
+ }
+}

@@ -1,0 +1,45 @@
+{
+ "items": [
+  {
+   "badges": [
+    "channel_switched"
+   ],
+   "channel": "NL: ESPN 1 FHD",
+   "duration_s": 8400.0,
+   "end": 1795992223.3286815,
+   "id": 1,
+   "markers": [
+    {
+     "at": 1795984823.3286815,
+     "byte": 1880,
+     "label": "Aftrap"
+    }
+   ],
+   "note": "switched from A to B",
+   "progress": {
+    "duration_s": 8400.0,
+    "position_byte": 0,
+    "position_s": 600.0,
+    "updated_at": 1795992823.3392498,
+    "watched": 0
+   },
+   "sources": [
+    {
+     "auth": true,
+     "size": 1880,
+     "url": "https://tv.berrie.uk/api/app/v1/recordings/1/file",
+     "where": "server"
+    },
+    {
+     "auth": false,
+     "url": "http://192.168.1.35:8090/T/files/thuis/20261128-173500-PSV-AZ-1.ts",
+     "verified": false,
+     "where": "home"
+    }
+   ],
+   "start": 1795983823.3286815,
+   "time_zone": "UTC",
+   "title": "PSV - AZ"
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "account": {
+  "email": "twan@x.nl",
+  "id": 1,
+  "name": "Twan",
+  "role": "owner"
+ },
+ "device": {
+  "id": 1,
+  "name": "Galaxy S21",
+  "platform": "phone"
+ },
+ "server": {
+  "api_version": "1",
+  "home_copies": true,
+  "live_ts_relay": true,
+  "max_recording_hours": 24,
+  "name": "tv.berrie.uk",
+  "public_url": "https://tv.berrie.uk",
+  "recording_time_zone": "Europe/Amsterdam",
+  "time_zone": "Europe/Amsterdam"
+ },
+ "viewer": {
+  "id": 1,
+  "name": "twan",
+  "short_code": "8WsQ",
+  "short_enabled": true
+ }
+}

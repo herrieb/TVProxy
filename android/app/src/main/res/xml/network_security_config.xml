@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HTTPS everywhere; plain HTTP only for srv01's media service at home / over
+     Tailscale (it has no TLS). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.1.35</domain>
+        <domain includeSubdomains="false">100.92.103.112</domain>
+    </domain-config>
+</network-security-config>

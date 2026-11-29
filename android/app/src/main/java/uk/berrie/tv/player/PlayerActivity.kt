@@ -1,0 +1,714 @@
+package uk.berrie.tv.player
+
+import android.app.PictureInPictureParams
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.Bundle
+import android.util.Rational
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import uk.berrie.tv.appState
+import uk.berrie.tv.data.AppState
+import uk.berrie.tv.data.Channel
+import uk.berrie.tv.data.ChannelGroup
+import uk.berrie.tv.data.ProgressBody
+import uk.berrie.tv.data.Recording
+import uk.berrie.tv.data.RecordingRef
+import uk.berrie.tv.data.Source
+import uk.berrie.tv.data.StreamStatus
+import uk.berrie.tv.ui.common.AppTheme
+import uk.berrie.tv.ui.common.Fmt
+import uk.berrie.tv.ui.common.Palette
+
+/**
+ * One player for everything: live channels (zapping, busy screen), finished
+ * recordings (jump points, resume) and running recordings (watch while it records).
+ */
+@OptIn(UnstableApi::class)
+class PlayerActivity : ComponentActivity() {
+
+    companion object {
+        private const val MODE = "mode"
+        private const val KEY = "channel_key"
+        private const val REC = "recording_id"
+        private const val BYTE = "start_byte"
+        private const val OFFSET = "start_offset"
+        private const val RESUME = "resume"
+        private const val FROM_START = "from_start"
+        private const val TITLE = "title"
+
+        private const val VARIANT = "variant_id"
+
+        /** [variantId]: play this quality instead of the default choice. */
+        fun live(ctx: Context, key: String, variantId: Long = -1) = ctx.startActivity(
+            Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "live").putExtra(KEY, key).putExtra(VARIANT, variantId))
+
+        /** [byte]/[offset]: start at a jump point; [resume]: continue where the user stopped. */
+        fun recording(ctx: Context, id: Long, byte: Long = 0, offset: Double = 0.0, resume: Boolean = false) =
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "recording")
+                .putExtra(REC, id).putExtra(BYTE, byte).putExtra(OFFSET, offset).putExtra(RESUME, resume))
+
+        /** A running recording, a few seconds behind live (no provider stream needed). */
+        fun recordingLive(ctx: Context, id: Long, title: String, fromStart: Boolean = false) =
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "reclive")
+                .putExtra(REC, id).putExtra(TITLE, title).putExtra(FROM_START, fromStart))
+    }
+
+    private val app: AppState by lazy { appState }
+    private var player: ExoPlayer? = null
+    private var session: MediaSession? = null
+    private var playerView: PlayerView? = null
+    private val isTv by lazy { AppState.isTv(this) }
+
+    private var mode by mutableStateOf("live")
+    private var group by mutableStateOf<ChannelGroup?>(null)
+    private var variant by mutableStateOf<Channel?>(null)
+    private var previousKey: String? = null
+    private var recording by mutableStateOf<Recording?>(null)
+    private var liveRec by mutableStateOf<RecordingRef?>(null)
+    private var title by mutableStateOf("")
+    private var error by mutableStateOf<String?>(null)
+    private var busyRec by mutableStateOf<RecordingRef?>(null)
+    private var showList by mutableStateOf(false)
+    private var showOptions by mutableStateOf(false)
+    private var digits by mutableStateOf("")
+    private var controllerVisible by mutableStateOf(false)
+    private var inPip by mutableStateOf(false)
+    private var sleepAt by mutableStateOf<Long?>(null)
+    private var buffering by mutableStateOf(false)
+
+    private var triedDirect = false
+    private var sources: List<Source> = emptyList()
+    private var sourceIndex = 0
+    private var baseOffset = 0.0
+    private var startByte = 0L
+    private var digitJob: Job? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { AppTheme { Screen() } }
+        handle(intent)
+        lifecycleScope.launch { app.status.collect { onStatus(it) } }
+        lifecycleScope.launch { progressLoop() }
+        lifecycleScope.launch { sleepLoop() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        saveProgress()
+        handle(intent)
+    }
+
+    private fun handle(i: Intent) {
+        error = null
+        when (i.getStringExtra(MODE)) {
+            "recording" -> {
+                val r = app.library.value?.firstOrNull { it.id == i.getLongExtra(REC, -1) } ?: return finish()
+                startByte = i.getLongExtra(BYTE, 0)
+                baseOffset = if (startByte > 0) i.getDoubleExtra(OFFSET, 0.0) else 0.0
+                playRecording(r, resume = i.getBooleanExtra(RESUME, false))
+            }
+            "reclive" -> playRecordingLive(
+                RecordingRef(i.getLongExtra(REC, -1), i.getStringExtra(TITLE) ?: ""), i.getBooleanExtra(FROM_START, false))
+            else -> app.groupByKey(i.getStringExtra(KEY) ?: "")?.let { g ->
+                playLive(g, g.variants.firstOrNull { it.id == i.getLongExtra(VARIANT, -1) })
+            } ?: finish()
+        }
+    }
+
+    private fun ensurePlayer(live: Boolean): ExoPlayer {
+        player?.let { p ->
+            if ((p.getTag() == "live") == live) return p
+            p.release(); session?.release()
+        }
+        return Players.create(this, live).also { p ->
+            p.setTag(if (live) "live" else "vod")
+            p.addListener(listener)
+            player = p
+            session = MediaSession.Builder(this, p).setId("tvproxy-${System.nanoTime()}").build()
+            playerView?.player = p
+        }
+    }
+
+    private val tags = HashMap<ExoPlayer, String>()
+    private fun ExoPlayer.getTag() = tags[this]
+    private fun ExoPlayer.setTag(t: String) { tags[this] = t }
+
+    // --- live ------------------------------------------------------------------
+
+    private fun playLive(g: ChannelGroup, v: Channel? = null) {
+        if (group?.key != g.key) previousKey = group?.key
+        mode = "live"; group = g; recording = null; liveRec = null; error = null; triedDirect = false
+        val chosen = v ?: g.pick(app.settings.value.preferQuality, app.isMetered())
+        variant = chosen
+        title = g.name
+        app.launch { app.sessions.update { it.copy(lastChannelKey = g.key) } }
+        val busy = app.status.value.takeIf { it.state == "recording" }?.recording
+        if (busy != null) { showBusy(busy); return }
+        busyRec = null
+        val url = chosen.streams.ts.ifBlank { chosen.streams.direct }
+        val p = ensurePlayer(live = true)
+        p.setMediaSource(Players.source(app.api, url, live = true))
+        p.prepare(); p.play()
+    }
+
+    private fun showBusy(r: RecordingRef) {
+        busyRec = r
+        player?.stop()
+    }
+
+    private fun zap(step: Int) {
+        val list = visibleGroups()
+        if (list.isEmpty()) return
+        val i = list.indexOfFirst { it.key == group?.key }.coerceAtLeast(0)
+        playLive(list[(i + step + list.size) % list.size])
+    }
+
+    private fun visibleGroups(): List<ChannelGroup> {
+        val hidden = app.settings.value.hiddenGroups
+        return app.groups.value.filter { it.group !in hidden || it.key == group?.key }
+    }
+
+    private fun lastChannel() {
+        previousKey?.let { k -> app.groupByKey(k)?.let { playLive(it) } }
+    }
+
+    private fun digit(d: Int) {
+        digits = (digits + d).takeLast(4)
+        digitJob?.cancel()
+        digitJob = lifecycleScope.launch {
+            delay(1500)
+            val n = digits.toIntOrNull()
+            digits = ""
+            val target = n?.let { num -> app.groups.value.firstOrNull { it.number == num } ?: app.groups.value.firstOrNull { it.number >= num } }
+            target?.let { playLive(it) }
+        }
+    }
+
+    private fun onStatus(s: StreamStatus) {
+        if (mode != "live" || group == null) return
+        val rec = s.recording.takeIf { s.state == "recording" }
+        if (rec != null && busyRec == null) showBusy(rec)
+        else if (rec == null && busyRec != null) group?.let { playLive(it, variant) }   // stream free again
+    }
+
+    // --- recordings ---------------------------------------------------------------
+
+    private fun playRecording(r: Recording, resume: Boolean) {
+        mode = "recording"; recording = r; liveRec = null; group = null; busyRec = null; error = null
+        title = r.title
+        sources = app.orderedSources(r)
+        sourceIndex = 0
+        if (sources.isEmpty()) { error = "This recording is not available from here"; return }
+        val at = if (resume && startByte == 0L) ((r.resumeAt ?: 0.0) * 1000).toLong() else 0L
+        startSource(at)
+    }
+
+    private fun startSource(positionMs: Long) {
+        val src = sources.getOrNull(sourceIndex) ?: return
+        val p = ensurePlayer(live = false)
+        p.setMediaSource(Players.source(app.api, Players.skipUrl(src, startByte), live = false), positionMs)
+        p.prepare(); p.play()
+    }
+
+    private fun jump(byte: Long, offset: Double) {
+        val r = recording ?: return
+        saveProgress()
+        startByte = byte; baseOffset = if (byte > 0) offset else 0.0
+        sourceIndex = 0
+        sources = app.orderedSources(r)
+        startSource(0)
+    }
+
+    private fun playRecordingLive(r: RecordingRef, fromStart: Boolean) {
+        mode = "reclive"; liveRec = r; recording = null; group = null; busyRec = null; error = null
+        title = r.title.ifBlank { "Recording" } + " · live"
+        val api = app.api ?: return
+        val p = ensurePlayer(live = true)
+        p.setMediaSource(Players.source(api, api.liveUrl(r.id, fromStart), live = true))
+        p.prepare(); p.play()
+    }
+
+    private fun positionS(): Double = baseOffset + (player?.currentPosition ?: 0L) / 1000.0
+
+    private fun saveProgress(ended: Boolean = false) {
+        val r = recording ?: return
+        if (mode != "recording") return
+        val pos = positionS()
+        val dur = r.durationS.takeIf { it > 0 } ?: ((player?.duration ?: 0L) / 1000.0)
+        val watched = ended || (dur > 0 && pos >= dur * 0.95)
+        if (pos < 5 && !watched) return
+        app.launch { app.guard { it.saveProgress(r.id, ProgressBody(pos, startByte, dur, watched)) } }
+    }
+
+    private suspend fun progressLoop() {
+        while (true) {
+            delay(15_000)
+            if (player?.isPlaying == true) saveProgress()
+        }
+    }
+
+    private suspend fun sleepLoop() {
+        while (true) {
+            delay(10_000)
+            val at = sleepAt ?: continue
+            if (System.currentTimeMillis() >= at) { saveProgress(); finish() }
+        }
+    }
+
+    private val listener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            // keep the screen on while playing; normal screensaver when paused
+            if (isPlaying) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); saveProgress() }
+        }
+
+        override fun onPlaybackStateChanged(state: Int) {
+            buffering = state == Player.STATE_BUFFERING
+            if (state == Player.STATE_ENDED) {
+                when (mode) {
+                    "recording" -> saveProgress(ended = true)
+                    "reclive" -> error = "The recording has ended"
+                    "live" -> group?.let { playLive(it, variant) }      // stream closed: reconnect
+                }
+            }
+            if (state == Player.STATE_READY) error = null
+        }
+
+        override fun onPlayerError(e: PlaybackException) {
+            val code = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+            when (mode) {
+                "live" -> {
+                    val v = variant
+                    if (!triedDirect && v != null && v.streams.direct.isNotBlank() && v.streams.ts.isNotBlank()) {
+                        triedDirect = true
+                        player?.setMediaSource(Players.source(app.api, v.streams.direct, live = true))
+                        player?.prepare(); player?.play()
+                        return
+                    }
+                    val other = app.status.value.streams.firstOrNull { it.kind == "viewer" && !it.mine }
+                    error = when {
+                        code == 503 || other != null -> "The stream is in use" + (other?.let { " (${it.channel} on ${it.client.ifBlank { "another device" }})" } ?: "")
+                        code == 403 -> "This channel is not available"
+                        else -> "Cannot play this channel (${e.errorCodeName})"
+                    }
+                    lifecycleScope.launch { app.refreshStatus() }
+                }
+                "recording" -> {
+                    if (sourceIndex + 1 < sources.size) {
+                        val pos = player?.currentPosition ?: 0L
+                        sourceIndex++
+                        startSource(pos)
+                    } else error = "Cannot play this recording (${code ?: e.errorCodeName})"
+                }
+                else -> error = if (code == 409) "This recording is not running any more" else "Cannot play (${code ?: e.errorCodeName})"
+            }
+        }
+    }
+
+    // --- keys (D-pad, remote, number keys) ------------------------------------------
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.action == KeyEvent.ACTION_DOWN && !showList && !showOptions) {
+            val live = mode == "live"
+            when (e.keyCode) {
+                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> if (live) { zap(1); return true }
+                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> if (live) { zap(-1); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> if (live && !controllerVisible) { zap(1); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (live && !controllerVisible) { zap(-1); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (live && !controllerVisible) { showList = true; return true }
+                    if (mode == "recording" && !controllerVisible) { player?.seekBack(); return true }
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> if (mode == "recording" && !controllerVisible) { player?.seekForward(); return true }
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_INFO -> { showOptions = true; return true }
+                KeyEvent.KEYCODE_LAST_CHANNEL -> if (live) { lastChannel(); return true }
+                KeyEvent.KEYCODE_GUIDE -> if (live) { showList = true; return true }
+                in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> if (live) { digit(e.keyCode - KeyEvent.KEYCODE_0); return true }
+            }
+        }
+        return super.dispatchKeyEvent(e)
+    }
+
+    // --- picture-in-picture (phone) ------------------------------------------------
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!isTv && player?.isPlaying == true) {
+            runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        playerView?.useController = !isInPictureInPictureMode
+    }
+
+    override fun onStop() {
+        super.onStop()
+        saveProgress()
+        if (!inPip) player?.pause()
+        if (isFinishing || !inPip) {
+            // live streams hold the provider connection: let it go when not visible
+            if (mode != "recording" && !inPip) player?.stop()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val p = player ?: return
+        if (p.playbackState == Player.STATE_IDLE && busyRec == null) {
+            when (mode) {
+                "live" -> group?.let { playLive(it, variant) }
+                "reclive" -> liveRec?.let { playRecordingLive(it, false) }
+                else -> { p.prepare(); p.play() }
+            }
+        } else if (mode == "recording") p.play()
+    }
+
+    override fun onDestroy() {
+        session?.release(); session = null
+        player?.release(); player = null
+        super.onDestroy()
+    }
+
+    // --- UI ----------------------------------------------------------------------
+
+    @Composable
+    private fun Screen() {
+        val status by app.status.collectAsState()
+        val nowNext by app.nowNext.collectAsState()
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        playerView = this
+                        player = this@PlayerActivity.player
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShowNextButton(false); setShowPreviousButton(false)
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
+                            controllerVisible = v == View.VISIBLE
+                        })
+                        keepScreenOn = false
+                    }
+                },
+                update = { v ->
+                    v.setShowRewindButton(mode == "recording"); v.setShowFastForwardButton(mode == "recording")
+                },
+                modifier = Modifier.fillMaxSize().pointerInput(mode) {
+                    if (mode != "live") return@pointerInput
+                    var total = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { total = 0f },
+                        onDragEnd = { if (total < -120) zap(1) else if (total > 120) zap(-1) },
+                    ) { _, dy -> total += dy }
+                },
+            )
+            if (inPip) return@Box
+
+            val g = group
+            val nn = g?.let { app.nowFor(it) }
+            if (controllerVisible || error != null || busyRec != null) {
+                TopBar(g, nn?.now?.title, nn?.next)
+            }
+            if (mode == "recording" && controllerVisible && !isTv) recording?.let { r -> JumpRow(r, Modifier.align(Alignment.BottomCenter)) }
+            if (mode == "live" && status.startingSoon && busyRec == null) status.nextRecording?.let { n ->
+                Banner("Recording “${n.title}” starts at ${Fmt.time(n.start)} and will take the stream", Modifier.align(Alignment.BottomCenter))
+            }
+            if (digits.isNotEmpty()) Text(digits, color = Palette.cyan, fontSize = 48.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.TopEnd).padding(32.dp))
+            busyRec?.let { BusyScreen(it) }
+            error?.let { ErrorScreen(it) }
+            if (showList) ChannelListOverlay(nowNext.keys)
+            if (showOptions) OptionsDialog()
+        }
+    }
+
+    @Composable
+    private fun TopBar(g: ChannelGroup?, now: String?, next: uk.berrie.tv.data.Programme?) {
+        Row(
+            Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).safeDrawingPadding().padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!isTv) IconButton(onClick = { finish() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Text(
+                    (g?.let { "${it.number}  " } ?: "") + title + (variant?.takeIf { mode == "live" }?.quality?.takeIf { it.isNotBlank() }?.let { "  ·  $it" } ?: ""),
+                    color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                val sub = when (mode) {
+                    "live" -> listOfNotNull(now, next?.let { "Next ${Fmt.time(it.start)} ${it.title}" }).joinToString("   ·   ")
+                    "recording" -> recording?.let { "${it.channel} · ${Fmt.dayTime(it.start)} · ${Fmt.duration(it.durationS)}" } ?: ""
+                    else -> "A few seconds behind live · no extra provider stream"
+                }
+                if (sub.isNotBlank()) Text(sub, color = Palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (!isTv) {
+                if (mode == "live") IconButton(onClick = { showList = true }) { Icon(Icons.Filled.List, "Channels", tint = Color.White) }
+                IconButton(onClick = {
+                    runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+                }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture-in-picture", tint = Color.White) }
+                IconButton(onClick = { showOptions = true }) { Icon(Icons.Filled.Settings, "Options", tint = Color.White) }
+            }
+        }
+    }
+
+    @Composable
+    private fun JumpRow(r: Recording, modifier: Modifier) {
+        if (r.markers.isEmpty()) return
+        Row(modifier.padding(bottom = 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { jump(0, 0.0) }) { Text("▶ Start", color = Color.White) }
+            r.markers.forEach { m ->
+                Button(onClick = { jump(m.byte, Players.offsetOf(r, m)) }) { Text("▶ ${m.label}") }
+            }
+        }
+    }
+
+    @Composable
+    private fun Banner(text: String, modifier: Modifier) {
+        Surface(modifier.padding(24.dp), color = Palette.amber.copy(alpha = 0.92f), shape = RoundedCornerShape(10.dp)) {
+            Text(text, color = Color.Black, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), fontWeight = FontWeight.SemiBold)
+        }
+    }
+
+    @Composable
+    private fun BusyScreen(r: RecordingRef) {
+        val focus = remember { FocusRequester() }
+        Column(
+            Modifier.fillMaxSize().background(Palette.bg.copy(alpha = 0.96f)).padding(32.dp),
+            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("● Recording", color = Palette.red, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Spacer(Modifier.height(12.dp))
+            Text(r.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+            Text("${r.channel ?: ""} · until ${Fmt.time(r.end)}", color = Palette.muted)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "The provider allows one stream at a time and this recording has it. " +
+                    "This channel starts again by itself when the recording ends.",
+                color = Palette.text, modifier = Modifier.width(520.dp),
+            )
+            Spacer(Modifier.height(24.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = { busyRec = null; playRecordingLive(r, false) }, modifier = Modifier.focusRequester(focus)) {
+                    Text("Watch “${r.channel ?: "the recording"}” live from the recording")
+                }
+                OutlinedButton(onClick = { finish() }) { Text("Back", color = Color.White) }
+            }
+        }
+        LaunchedEffect(r.id) { runCatching { focus.requestFocus() } }
+    }
+
+    @Composable
+    private fun ErrorScreen(msg: String) {
+        val focus = remember { FocusRequester() }
+        Column(
+            Modifier.fillMaxSize().background(Palette.bg.copy(alpha = 0.92f)).padding(32.dp),
+            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(msg, color = Color.White, fontSize = 18.sp)
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = {
+                    error = null
+                    when (mode) {
+                        "live" -> group?.let { playLive(it, variant) }
+                        "reclive" -> liveRec?.let { playRecordingLive(it, false) }
+                        else -> { sourceIndex = 0; startSource(player?.currentPosition ?: 0) }
+                    }
+                }, modifier = Modifier.focusRequester(focus)) { Text("Try again") }
+                OutlinedButton(onClick = { finish() }) { Text("Back", color = Color.White) }
+            }
+        }
+        LaunchedEffect(msg) { runCatching { focus.requestFocus() } }
+    }
+
+    @Composable
+    private fun ChannelListOverlay(@Suppress("UNUSED_PARAMETER") guideIds: Set<Long>) {
+        val list = remember { visibleGroups() }
+        val start = list.indexOfFirst { it.key == group?.key }.coerceAtLeast(0)
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = (start - 3).coerceAtLeast(0))
+        val focus = remember { FocusRequester() }
+        Row(Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxHeight().width(if (isTv) 460.dp else 340.dp).background(Palette.bg.copy(alpha = 0.95f))
+                    .safeDrawingPadding().padding(vertical = 12.dp),
+            ) {
+                items(list, key = { it.key }) { g ->
+                    val nn = app.nowFor(g)
+                    val selected = g.key == group?.key
+                    var mod = Modifier.fillMaxWidth().clickable { showList = false; playLive(g) }
+                        .background(if (selected) Palette.surface2 else Color.Transparent)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                    if (selected) mod = Modifier.focusRequester(focus).then(mod)
+                    Column(mod) {
+                        Text("${g.number}  ${g.name}", color = if (selected) Palette.cyan else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        nn?.now?.let { Text("${Fmt.time(it.start)} ${it.title}", color = Palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxHeight().clickable { showList = false })
+        }
+        LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+        androidx.activity.compose.BackHandler { showList = false }
+    }
+
+    @Composable
+    private fun OptionsDialog() {
+        val p = player
+        Dialog(onDismissRequest = { showOptions = false }) {
+            Surface(shape = RoundedCornerShape(16.dp), color = Palette.surface) {
+                Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()).width(if (isTv) 520.dp else 320.dp)) {
+                    recording?.let { r ->
+                        Section("Jump to")
+                        Opt("▶ From the start") { showOptions = false; jump(0, 0.0) }
+                        r.markers.forEach { m -> Opt("▶ ${m.label}  (${Fmt.time(m.at)})") { showOptions = false; jump(m.byte, Players.offsetOf(r, m)) } }
+                    }
+                    if (mode == "live") group?.let { g ->
+                        if (g.variants.size > 1) {
+                            Section("Quality")
+                            g.variants.forEach { v ->
+                                Opt((if (v.id == variant?.id) "● " else "   ") + v.name) { showOptions = false; playLive(g, v) }
+                            }
+                        }
+                        if (previousKey != null) Opt("↩ Last channel") { showOptions = false; lastChannel() }
+                    }
+                    if (p != null) {
+                        val audio = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                        if (audio.size + audio.sumOf { it.length } > 2) {
+                            Section("Audio")
+                            audio.forEach { tg ->
+                                for (j in 0 until tg.length) {
+                                    if (!tg.isTrackSupported(j)) continue
+                                    val f = tg.getTrackFormat(j)
+                                    val label = listOfNotNull(f.label, f.language?.uppercase(), f.sampleMimeType?.substringAfter('/'))
+                                        .joinToString(" · ").ifBlank { "Track ${j + 1}" }
+                                    Opt((if (tg.isTrackSelected(j)) "● " else "   ") + label) {
+                                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                                            .setOverrideForType(TrackSelectionOverride(tg.mediaTrackGroup, j)).build()
+                                        showOptions = false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Section("Sleep timer" + (sleepAt?.let { " (until ${Fmt.time(it / 1000.0)})" } ?: ""))
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(0, 30, 60, 90).forEach { m ->
+                            TextButton(onClick = { sleepAt = if (m == 0) null else System.currentTimeMillis() + m * 60_000L; showOptions = false }) {
+                                Text(if (m == 0) "Off" else "$m min")
+                            }
+                        }
+                    }
+                    if (p != null) {
+                        Section("Stream")
+                        val vf = p.videoFormat
+                        val af = p.audioFormat
+                        Text(
+                            listOfNotNull(
+                                vf?.let { "${it.width}×${it.height} ${it.sampleMimeType?.substringAfter('/') ?: ""} ${if (it.frameRate > 0) "${it.frameRate.toInt()} fps" else ""}" },
+                                af?.let { "audio ${it.sampleMimeType?.substringAfter('/')} ${it.channelCount} ch" },
+                                "buffer ${(p.totalBufferedDuration / 1000)} s",
+                                variant?.takeIf { mode == "live" }?.let { if (triedDirect || it.streams.ts.isBlank()) "via tv-proxy (direct)" else "via media relay" },
+                                recording?.let { sources.getOrNull(sourceIndex)?.where?.let { w -> if (w == "home") "from srv01 (home)" else "from the server" } },
+                            ).joinToString("\n"),
+                            color = Palette.muted, fontSize = 13.sp,
+                        )
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    TextButton(onClick = { showOptions = false }) { Text("Close") }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Section(t: String) {
+        Text(t, color = Palette.cyan, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+    }
+
+    @Composable
+    private fun Opt(t: String, onClick: () -> Unit) {
+        TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+            Text(t, modifier = Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}

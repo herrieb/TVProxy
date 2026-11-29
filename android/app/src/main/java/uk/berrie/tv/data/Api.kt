@@ -1,0 +1,188 @@
+package uk.berrie.tv.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.serializer
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true; encodeDefaults = false }
+
+/** An error answer from the server: show [message] to the user as is. */
+class ApiException(
+    val status: Int,
+    val code: String,
+    override val message: String,
+    val viewers: List<Viewer> = emptyList(),
+) : IOException(message)
+
+private val JSON_TYPE = "application/json".toMediaType()
+
+suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+    enqueue(object : Callback {
+        override fun onResponse(call: Call, response: Response) = cont.resume(response)
+        override fun onFailure(call: Call, e: IOException) {
+            if (!cont.isCancelled) cont.resumeWithException(e)
+        }
+    })
+    cont.invokeOnCancellation { runCatching { cancel() } }
+}
+
+/**
+ * Client for /api/app/v1. [baseUrl] is the server's public URL
+ * (e.g. https://tv.berrie.uk); [token] is the device token (never logged).
+ */
+class Api(
+    val baseUrl: String,
+    @Volatile var token: String?,
+    private val cacheDir: File,
+    val http: OkHttpClient = defaultHttp,
+) {
+    val apiRoot = baseUrl.trimEnd('/') + "/api/app/v1"
+
+    companion object {
+        val defaultHttp: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+
+        /** Long-lived connections (/events). */
+        val streamingHttp: OkHttpClient = defaultHttp.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
+
+        fun normalise(url: String): String {
+            var u = url.trim().trimEnd('/')
+            if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
+            return u.toHttpUrl().toString().trimEnd('/')
+        }
+    }
+
+    /** True for URLs on this server's App API: only those get the token. */
+    fun ownsUrl(url: String) = url.startsWith("$apiRoot/")
+
+    fun request(path: String): Request.Builder {
+        val b = Request.Builder().url(apiRoot + path).header("Accept", "application/json")
+        token?.let { b.header("Authorization", "Bearer $it") }
+        return b
+    }
+
+    private suspend fun execute(req: Request): Response = withContext(Dispatchers.IO) { http.newCall(req).await() }
+
+    private fun fail(resp: Response, body: String): Nothing {
+        val err = runCatching { json.decodeFromString<ApiErrorBody>(body).error }.getOrNull()
+        throw ApiException(resp.code, err?.code ?: "HTTP_${resp.code}",
+            err?.message ?: "The server answered ${resp.code}", err?.viewers ?: emptyList())
+    }
+
+    suspend fun <T> call(req: Request, ser: KSerializer<T>): T {
+        execute(req).use { resp ->
+            val body = withContext(Dispatchers.IO) { resp.body?.string() ?: "" }
+            if (!resp.isSuccessful) fail(resp, body)
+            return json.decodeFromString(ser, body)
+        }
+    }
+
+    suspend fun callNoBody(req: Request) {
+        execute(req).use { resp ->
+            if (!resp.isSuccessful) fail(resp, withContext(Dispatchers.IO) { resp.body?.string() ?: "" })
+        }
+    }
+
+    suspend inline fun <reified T> get(path: String): T = call(request(path).get().build(), serializer())
+
+    suspend inline fun <reified B, reified T> send(method: String, path: String, body: B): T =
+        call(request(path).method(method, bodyOf(body)).build(), serializer())
+
+    inline fun <reified B> bodyOf(body: B) = json.encodeToString(serializer<B>(), body).toRequestBody(JSON_TYPE_PUBLIC)
+
+    /**
+     * GET with an ETag cache on disk: the last copy is returned at once when the
+     * server answers 304, and also when the network fails (offline start).
+     */
+    suspend fun <T> getCached(path: String, name: String, ser: KSerializer<T>, offlineOk: Boolean = true): T {
+        val dir = File(cacheDir, "api").apply { mkdirs() }
+        val bodyFile = File(dir, "$name.json")
+        val tagFile = File(dir, "$name.etag")
+        val b = request(path).get()
+        if (bodyFile.exists() && tagFile.exists()) b.header("If-None-Match", tagFile.readText())
+        val resp = try {
+            execute(b.build())
+        } catch (e: IOException) {
+            if (offlineOk && bodyFile.exists()) return json.decodeFromString(ser, bodyFile.readText())
+            throw e
+        }
+        resp.use {
+            if (it.code == 304 && bodyFile.exists()) return json.decodeFromString(ser, bodyFile.readText())
+            val text = withContext(Dispatchers.IO) { it.body?.string() ?: "" }
+            if (!it.isSuccessful) fail(it, text)
+            withContext(Dispatchers.IO) {
+                bodyFile.writeText(text)
+                it.header("ETag")?.let { tag -> tagFile.writeText(tag) } ?: tagFile.delete()
+            }
+            return json.decodeFromString(ser, text)
+        }
+    }
+
+    fun clearCache() = File(cacheDir, "api").deleteRecursively()
+
+    // --- endpoints -----------------------------------------------------------
+
+    suspend fun login(body: LoginRequest): LoginResponse = send("POST", "/login", body)
+    suspend fun logout() = callNoBody(request("/logout").post(ByteArray(0).toRequestBody()).build())
+    suspend fun me(): Me = get("/me")
+    suspend fun viewers(): ViewerList = get("/viewers")
+    suspend fun switchViewer(id: Long): Map<String, Viewer> = send("PUT", "/me/viewer", ViewerChoice(id))
+    suspend fun devices(): DeviceList = get("/devices")
+    suspend fun deleteDevice(id: Long) = callNoBody(request("/devices/$id").delete().build())
+
+    suspend fun channels(): ChannelPage = getCached("/channels?limit=5000", "channels", serializer())
+    suspend fun setFavorites(ids: List<Long>): Favorites = send("PUT", "/favorites", Favorites(ids))
+    suspend fun guide(from: Double, to: Double, channelIds: List<Long>? = null): GuidePage {
+        val ids = channelIds?.joinToString(",")?.let { "&channel_ids=$it" } ?: ""
+        val name = "guide_" + (channelIds?.joinToString("_")?.take(60) ?: "all") + "_${from.toLong() / 3600}"
+        return getCached("/guide?from=${from.toLong()}&to=${to.toLong()}$ids", name, serializer())
+    }
+    suspend fun guideNow(): NowNextPage = get("/guide/now")
+    suspend fun search(q: String): ProgrammeList =
+        get("/guide/search?q=" + java.net.URLEncoder.encode(q, "UTF-8"))
+
+    suspend fun status(): StreamStatus = get("/status")
+    suspend fun library(): Library = getCached("/library", "library", serializer())
+    suspend fun upcoming(all: Boolean = false): UpcomingList = get("/upcoming" + if (all) "?all=1" else "")
+    suspend fun record(body: CreateRecording): CreatedRecording = send("POST", "/recordings", body)
+    suspend fun editRecording(id: Long, body: PatchRecording): NoteResult = send("PATCH", "/recordings/$id", body)
+    suspend fun cancel(id: Long) = callNoBody(request("/recordings/$id/cancel").post(ByteArray(0).toRequestBody()).build())
+    suspend fun deleteRecording(id: Long) = callNoBody(request("/recordings/$id").delete().build())
+    suspend fun saveProgress(id: Long, body: ProgressBody) {
+        callNoBody(request("/progress/$id").put(bodyOf(body)).build())
+    }
+
+    suspend fun rules(): RuleList = get("/autorecord/rules")
+    suspend fun patchRule(id: Long, body: RulePatch) {
+        callNoBody(request("/autorecord/rules/$id").patch(bodyOf(body)).build())
+    }
+    suspend fun skip(ruleId: Long, key: String, undo: Boolean = false) {
+        callNoBody(request(if (undo) "/autorecord/unskip" else "/autorecord/skip").post(bodyOf(SkipBody(ruleId, key))).build())
+    }
+    suspend fun runPlanner() = callNoBody(request("/autorecord/run").post(ByteArray(0).toRequestBody()).build())
+    suspend fun system(): SystemInfo = get("/system")
+    suspend fun latestApp(): AppRelease = get("/app/latest")
+
+    fun liveUrl(recordingId: Long, fromStart: Boolean = false) =
+        "$apiRoot/recordings/$recordingId/live" + if (fromStart) "?from=start" else ""
+}
+
+val JSON_TYPE_PUBLIC = JSON_TYPE

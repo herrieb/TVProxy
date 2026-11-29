@@ -1,0 +1,20 @@
+{
+ "items": [
+  {
+   "badges": [],
+   "can_cancel": true,
+   "can_edit": true,
+   "channel": "NL: ESPN 1 FHD",
+   "channel_id": 1,
+   "end": 1796028823.3286815,
+   "id": 2,
+   "kind": "recording",
+   "note": "",
+   "rule": null,
+   "start": 1796022823.3286815,
+   "state": "scheduled",
+   "title": "Late film",
+   "viewer": "twan"
+  }
+ ]
+}

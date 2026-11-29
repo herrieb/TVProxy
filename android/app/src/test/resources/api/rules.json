@@ -1,0 +1,15 @@
+{
+ "items": [
+  {
+   "after_min": 20,
+   "before_min": 10,
+   "description": "All team matches (ESPN fixtures, every competition), channel taken from the TV guide",
+   "enabled": 1,
+   "id": 1,
+   "kind": "team",
+   "name": "PSV",
+   "priority": 20,
+   "viewer_id": 1
+  }
+ ]
+}

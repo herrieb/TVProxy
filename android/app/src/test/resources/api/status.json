@@ -1,0 +1,19 @@
+{
+ "at": 1795992823.371027,
+ "disk": {
+  "free_bytes": 23767404544,
+  "recording_space_available": 13029986304,
+  "reserve_bytes": 10737418240
+ },
+ "next_recording": {
+  "channel": "NL: ESPN 1 FHD",
+  "end": 1796028823.3286815,
+  "id": 2,
+  "start": 1796022823.3286815,
+  "title": "Late film"
+ },
+ "recording": null,
+ "starting_soon": false,
+ "state": "free",
+ "streams": []
+}

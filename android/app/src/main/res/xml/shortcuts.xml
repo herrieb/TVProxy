@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="live" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_live">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="uk.berrie.tv" android:targetClass="uk.berrie.tv.ui.phone.PhoneActivity" android:data="tvproxy://live" />
+    </shortcut>
+    <shortcut android:shortcutId="guide" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_guide">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="uk.berrie.tv" android:targetClass="uk.berrie.tv.ui.phone.PhoneActivity" android:data="tvproxy://guide" />
+    </shortcut>
+    <shortcut android:shortcutId="recordings" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_recordings">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="uk.berrie.tv" android:targetClass="uk.berrie.tv.ui.phone.PhoneActivity" android:data="tvproxy://recordings" />
+    </shortcut>
+    <shortcut android:shortcutId="upcoming" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_upcoming">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="uk.berrie.tv" android:targetClass="uk.berrie.tv.ui.phone.PhoneActivity" android:data="tvproxy://upcoming" />
+    </shortcut>
+</shortcuts>

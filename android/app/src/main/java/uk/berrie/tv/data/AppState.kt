@@ -1,0 +1,331 @@
+package uk.berrie.tv.data
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.os.Build
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.sse.EventSource
+import okhttp3.sse.EventSourceListener
+import okhttp3.sse.EventSources
+import uk.berrie.tv.BuildConfig
+import java.util.concurrent.TimeUnit
+
+sealed interface SessionState {
+    data object Loading : SessionState
+    data class SignedOut(val server: String = "", val email: String = "") : SessionState
+    data class SignedIn(val me: Me) : SessionState
+}
+
+/** Known servers: the Pi and srv01 run the same product with their own accounts. */
+val KNOWN_SERVERS = listOf("https://tv.berrie.uk" to "Pi (tv.berrie.uk)", "https://tv2.berrie.uk" to "srv01 (tv2.berrie.uk)")
+
+/**
+ * The app's shared state: session, channels, guide, stream status, library and
+ * upcoming, kept live with /events while the app is in the foreground.
+ */
+class AppState(private val context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val sessions = SessionStore(context)
+
+    @Volatile var api: Api? = null
+        private set
+
+    private val _session = MutableStateFlow<SessionState>(SessionState.Loading)
+    val session = _session.asStateFlow()
+
+    private val _channels = MutableStateFlow<List<Channel>>(emptyList())
+    private val _groups = MutableStateFlow<List<ChannelGroup>>(emptyList())
+    val groups = _groups.asStateFlow()
+    private val _nowNext = MutableStateFlow<Map<Long, NowNext>>(emptyMap())
+    val nowNext = _nowNext.asStateFlow()
+    private val _status = MutableStateFlow(StreamStatus())
+    val status = _status.asStateFlow()
+    private val _library = MutableStateFlow<List<Recording>?>(null)
+    val library = _library.asStateFlow()
+    private val _upcoming = MutableStateFlow<List<Upcoming>?>(null)
+    val upcoming = _upcoming.asStateFlow()
+    private val _homeOk = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val homeOk = _homeOk.asStateFlow()
+    private val _online = MutableStateFlow(true)
+    val online = _online.asStateFlow()
+    private val _message = MutableStateFlow<String?>(null)
+    /** One-line messages for a snackbar/toast. */
+    val message = _message.asStateFlow()
+
+    val settings: StateFlow<Settings> = sessions.settings.stateIn(scope, SharingStarted.Eagerly, Settings())
+
+    val me get() = (session.value as? SessionState.SignedIn)?.me
+
+    init {
+        scope.launch { restore() }
+    }
+
+    fun say(msg: String?) { _message.value = msg }
+
+    private suspend fun restore() {
+        val saved = runCatching { sessions.load() }.getOrNull()
+        if (saved == null) {
+            _session.value = SessionState.SignedOut(sessions.lastServer() ?: "", sessions.lastEmail() ?: "")
+            return
+        }
+        val a = Api(saved.server, saved.token, context.cacheDir)
+        api = a
+        try {
+            _session.value = SessionState.SignedIn(a.me())
+            _online.value = true
+        } catch (e: ApiException) {
+            if (e.status == 401) {
+                signedOut(saved.server, saved.email, "Signed out: ${e.message}")
+                return
+            }
+            _session.value = SessionState.SignedOut(saved.server, saved.email)
+            say(e.message)
+            return
+        } catch (e: Exception) {
+            // offline: keep the session, show cached data, retry later
+            _online.value = false
+            val cached = Me(Account(0, saved.email, "", "viewer"), Viewer(0), Device(0), ServerInfo(publicUrl = saved.server))
+            _session.value = SessionState.SignedIn(cached)
+            scope.launch { while (isActive && !_online.value) { delay(10_000); retryMe() } }
+        }
+        refreshAll()
+    }
+
+    private suspend fun retryMe() {
+        val a = api ?: return
+        runCatching { a.me() }.onSuccess { _session.value = SessionState.SignedIn(it); _online.value = true; refreshAll() }
+    }
+
+    private suspend fun signedOut(server: String, email: String, why: String? = null) {
+        stopEvents()
+        sessions.clearToken()
+        api?.clearCache()
+        api = null
+        _library.value = null; _upcoming.value = null; _channels.value = emptyList(); _groups.value = emptyList()
+        _session.value = SessionState.SignedOut(server, email)
+        why?.let { say(it) }
+    }
+
+    /** Returns null on success, or the server's error (with viewers for CHOOSE_VIEWER). */
+    suspend fun login(server: String, email: String, password: String, viewerId: Long? = null): ApiException? {
+        val base = try { Api.normalise(server) } catch (e: Exception) {
+            return ApiException(0, "BAD_URL", "That is not a valid server address")
+        }
+        val a = Api(base, null, context.cacheDir)
+        val tv = isTv(context)
+        val device = (Build.MANUFACTURER.replaceFirstChar { it.uppercase() } + " " + Build.MODEL).trim()
+        return try {
+            val r = a.login(LoginRequest(email.trim(), password, device, if (tv) "tv" else "phone", BuildConfig.VERSION_NAME, viewerId))
+            a.token = r.token
+            a.clearCache()
+            sessions.save(SavedSession(base, r.token, email.trim()))
+            api = a
+            _session.value = SessionState.SignedIn(a.me())
+            _online.value = true
+            refreshAll()
+            null
+        } catch (e: ApiException) {
+            e
+        } catch (e: Exception) {
+            ApiException(0, "NETWORK", "Cannot reach $base (${e.javaClass.simpleName})")
+        }
+    }
+
+    fun logout() = scope.launch {
+        val s = (session.value as? SessionState.SignedIn)?.me
+        runCatching { api?.logout() }
+        signedOut(api?.baseUrl ?: "", s?.account?.email ?: "")
+    }
+
+    /** Runs [block]; a 401 signs the device out, other errors become a message. */
+    suspend fun <T> guard(block: suspend (Api) -> T): T? {
+        val a = api ?: return null
+        return try {
+            block(a).also { _online.value = true }
+        } catch (e: ApiException) {
+            if (e.status == 401) signedOut(a.baseUrl, me?.account?.email ?: "", "Signed out: ${e.message}")
+            else say(e.message)
+            null
+        } catch (e: java.io.IOException) {
+            _online.value = false
+            null
+        } catch (e: kotlinx.serialization.SerializationException) {
+            // a server newer or older than this app: report, never crash
+            say("Unexpected answer from the server; is the app up to date?")
+            null
+        }
+    }
+
+    /** Like [guard] but hands the error back (for dialogs that show it in place). */
+    suspend fun <T> attempt(block: suspend (Api) -> T): Result<T> {
+        val a = api ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            Result.success(block(a))
+        } catch (e: ApiException) {
+            if (e.status == 401) signedOut(a.baseUrl, me?.account?.email ?: "", "Signed out: ${e.message}")
+            Result.failure(e)
+        } catch (e: java.io.IOException) {
+            Result.failure(ApiException(0, "NETWORK", "No connection to the server"))
+        } catch (e: kotlinx.serialization.SerializationException) {
+            Result.failure(ApiException(0, "BAD_RESPONSE", "Unexpected answer from the server; is the app up to date?"))
+        }
+    }
+
+    fun refreshAll() = scope.launch {
+        listOf(
+            async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },
+            async { refreshLibrary() }, async { refreshUpcoming() },
+        ).awaitAll()
+        probeHome()
+    }
+
+    suspend fun refreshChannels() {
+        guard { it.channels() }?.let { page ->
+            _channels.value = page.items
+            _groups.value = groupChannels(page.items)
+        }
+    }
+
+    suspend fun refreshNowNext() {
+        guard { it.guideNow() }?.let { p -> _nowNext.value = p.items.associateBy { it.channelId } }
+    }
+
+    suspend fun refreshStatus() { guard { it.status() }?.let { _status.value = it } }
+    suspend fun refreshLibrary() { guard { it.library() }?.let { _library.value = it.items } }
+    suspend fun refreshUpcoming() { guard { it.upcoming(all = me?.account?.isManager == true) }?.let { _upcoming.value = it.items } }
+
+    fun nowFor(group: ChannelGroup): NowNext? = group.variants.firstNotNullOfOrNull { _nowNext.value[it.id] }
+
+    fun groupOf(channelId: Long): ChannelGroup? = _groups.value.firstOrNull { it.contains(channelId) }
+    fun groupByKey(key: String): ChannelGroup? = _groups.value.firstOrNull { it.key == key }
+
+    fun toggleFavorite(g: ChannelGroup) = scope.launch {
+        val current = _channels.value.filter { it.favorite }.map { it.id }.toMutableSet()
+        val on = !g.favorite
+        if (on) current.add(g.pick().id) else current.removeAll(g.ids.toSet())
+        guard { it.setFavorites(current.toList()) }?.let { fav ->
+            val ids = fav.channelIds.toSet()
+            _channels.value = _channels.value.map { it.copy(favorite = it.id in ids) }
+            _groups.value = groupChannels(_channels.value)
+        }
+    }
+
+    fun isMetered(): Boolean =
+        (context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered
+
+    // --- home (srv01) reachability ------------------------------------------
+
+    /** Probes srv01's media service (LAN, then Tailscale) with a 1 s timeout. */
+    suspend fun probeHome() {
+        val origins = (_library.value ?: emptyList()).flatMap { r -> r.sources.filter { it.where == "home" }.map { origin(it.url) } }
+            .filterNotNull().distinct()
+        if (origins.isEmpty()) return
+        val quick = Api.defaultHttp.newBuilder().connectTimeout(1, TimeUnit.SECONDS).readTimeout(1, TimeUnit.SECONDS).build()
+        val result = withContext(Dispatchers.IO) {
+            origins.associateWith { o ->
+                runCatching { quick.newCall(Request.Builder().url("$o/health").build()).execute().use { it.isSuccessful } }.getOrDefault(false)
+            }
+        }
+        _homeOk.value = result
+    }
+
+    private fun origin(url: String): String? = url.toHttpUrlOrNull()?.let { "${it.scheme}://${it.host}:${it.port}" }
+
+    /** Sources in the order to try: home first when reachable (or forced), then this server. */
+    fun orderedSources(r: Recording): List<Source> {
+        val mode = settings.value.homeMode
+        val home = r.sources.filter { it.where == "home" && (mode == "home" || _homeOk.value[origin(it.url)] == true) }
+        val server = r.sources.filter { it.where == "server" }
+        return when (mode) {
+            "server" -> server.ifEmpty { home }
+            else -> home + server
+        }
+    }
+
+    // --- live updates (/events) ---------------------------------------------
+
+    private var events: EventSource? = null
+    private var eventsJob: Job? = null
+    private var foreground = false
+
+    fun onForeground() {
+        foreground = true
+        if (api != null && session.value is SessionState.SignedIn) {
+            startEvents()
+            scope.launch { refreshStatus(); refreshNowNext() }
+        }
+    }
+
+    fun onBackground() {
+        foreground = false
+        stopEvents()
+    }
+
+    private fun startEvents() {
+        if (eventsJob?.isActive == true) return
+        eventsJob = scope.launch {
+            var lastNowNext = System.currentTimeMillis()
+            while (isActive && foreground) {
+                val a = api ?: break
+                val connected = MutableStateFlow(true)
+                val req = a.request("/events").header("Accept", "text/event-stream").build()
+                events = EventSources.createFactory(Api.streamingHttp).newEventSource(req, object : EventSourceListener() {
+                    override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
+                        scope.launch {
+                            when (type) {
+                                "status" -> runCatching { json.decodeFromString<StreamStatus>(data) }.onSuccess { _status.value = it }
+                                "library" -> refreshLibrary()
+                                "upcoming" -> refreshUpcoming()
+                            }
+                        }
+                    }
+                    override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                        if (response?.code == 401) scope.launch { guard { it.me() } }
+                        connected.value = false
+                    }
+                    override fun onClosed(eventSource: EventSource) { connected.value = false }
+                })
+                // while connected: refresh now/next every 5 minutes; otherwise poll status (60 s) and reconnect
+                while (isActive && connected.value) {
+                    delay(5_000)
+                    if (System.currentTimeMillis() - lastNowNext > 300_000) { lastNowNext = System.currentTimeMillis(); refreshNowNext() }
+                }
+                events?.cancel()
+                refreshStatus()
+                delay(5_000)
+            }
+        }
+    }
+
+    private fun stopEvents() {
+        eventsJob?.cancel(); eventsJob = null
+        events?.cancel(); events = null
+    }
+
+    fun launch(block: suspend CoroutineScope.() -> Unit) = scope.launch(block = block)
+
+    companion object {
+        fun isTv(context: Context): Boolean =
+            context.packageManager.hasSystemFeature("android.software.leanback")
+        const val TAG = "TVProxy"
+        fun log(msg: String) = Log.d(TAG, msg)
+    }
+}

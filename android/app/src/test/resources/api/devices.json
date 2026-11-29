@@ -1,0 +1,17 @@
+{
+ "items": [
+  {
+   "account_id": 1,
+   "app_version": "",
+   "created_at": 1795992823.3257596,
+   "current": true,
+   "email": "twan@x.nl",
+   "id": 1,
+   "last_ip": "127.0.0.1",
+   "last_seen_at": 1795992823.3871324,
+   "name": "Galaxy S21",
+   "platform": "phone",
+   "viewer": "twan"
+  }
+ ]
+}

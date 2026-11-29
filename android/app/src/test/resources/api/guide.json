@@ -1,0 +1,30 @@
+{
+ "from": 1795989223.0,
+ "items": [
+  {
+   "channel_id": 1,
+   "description": "Voetbal",
+   "end": 1795994623.3286815,
+   "id": 1,
+   "start": 1795991023.3286815,
+   "title": "Studio Sport"
+  },
+  {
+   "channel_id": 1,
+   "description": "Live",
+   "end": 1796001823.3286815,
+   "id": 2,
+   "start": 1795994623.3286815,
+   "title": "Eredivisie: PSV - AZ"
+  },
+  {
+   "channel_id": 1,
+   "description": "",
+   "end": 1796005423.3286815,
+   "id": 3,
+   "start": 1796001823.3286815,
+   "title": "Journaal"
+  }
+ ],
+ "to": 1796079223.0
+}

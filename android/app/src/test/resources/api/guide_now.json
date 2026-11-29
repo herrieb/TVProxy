@@ -1,0 +1,24 @@
+{
+ "at": 1795992823.3621771,
+ "items": [
+  {
+   "channel_id": 1,
+   "next": {
+    "channel_id": 1,
+    "description": "Live",
+    "end": 1796001823.3286815,
+    "id": 2,
+    "start": 1795994623.3286815,
+    "title": "Eredivisie: PSV - AZ"
+   },
+   "now": {
+    "channel_id": 1,
+    "description": "Voetbal",
+    "end": 1795994623.3286815,
+    "id": 1,
+    "start": 1795991023.3286815,
+    "title": "Studio Sport"
+   }
+  }
+ ]
+}

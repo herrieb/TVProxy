@@ -1,0 +1,316 @@
+package uk.berrie.tv.data
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+// JSON shapes of the App API (docs/APP_API.md). Times are Unix seconds (UTC).
+
+@Serializable
+data class Account(val id: Long, val email: String, val name: String = "", val role: String) {
+    val isManager get() = role == "owner" || role == "admin"
+}
+
+@Serializable
+data class Viewer(
+    val id: Long,
+    val name: String = "",
+    @SerialName("short_code") val shortCode: String = "",
+    @SerialName("short_enabled") val shortEnabled: Boolean = true,
+    val disabled: Boolean = false,
+)
+
+@Serializable
+data class Device(
+    val id: Long,
+    val name: String = "",
+    val platform: String = "",
+    @SerialName("last_seen_at") val lastSeenAt: Double? = null,
+    @SerialName("last_ip") val lastIp: String? = null,
+    @SerialName("app_version") val appVersion: String? = null,
+    val email: String? = null,
+    val viewer: String? = null,
+    val current: Boolean = false,
+)
+
+@Serializable
+data class LoginRequest(
+    val email: String,
+    val password: String,
+    @SerialName("device_name") val deviceName: String,
+    val platform: String,
+    @SerialName("app_version") val appVersion: String,
+    @SerialName("viewer_id") val viewerId: Long? = null,
+)
+
+@Serializable
+data class LoginResponse(val token: String, val device: Device, val account: Account, val viewer: Viewer)
+
+@Serializable
+data class ServerInfo(
+    val name: String = "",
+    @SerialName("public_url") val publicUrl: String = "",
+    @SerialName("api_version") val apiVersion: String = "1",
+    @SerialName("time_zone") val timeZone: String = "Europe/Amsterdam",
+    @SerialName("recording_time_zone") val recordingTimeZone: String = "Europe/Amsterdam",
+    @SerialName("live_ts_relay") val liveTsRelay: Boolean = false,
+    @SerialName("home_copies") val homeCopies: Boolean = false,
+    @SerialName("max_recording_hours") val maxRecordingHours: Int = 4,
+)
+
+@Serializable
+data class Me(val account: Account, val viewer: Viewer, val device: Device, val server: ServerInfo)
+
+@Serializable
+data class Streams(val ts: String = "", val direct: String = "")
+
+@Serializable
+data class Channel(
+    val id: Long,
+    val number: Int,
+    val slug: String,
+    val name: String,
+    val group: String = "Other",
+    val logo: String = "",
+    @SerialName("base_name") val baseName: String = "",
+    val quality: String = "",
+    @SerialName("quality_rank") val qualityRank: Int = 9,
+    val favorite: Boolean = false,
+    val streams: Streams = Streams(),
+)
+
+@Serializable
+data class ChannelPage(val items: List<Channel>, val total: Int, val offset: Int = 0)
+
+@Serializable
+data class Favorites(@SerialName("channel_ids") val channelIds: List<Long>)
+
+@Serializable
+data class Programme(
+    val id: Long,
+    @SerialName("channel_id") val channelId: Long,
+    val start: Double,
+    val end: Double,
+    val title: String,
+    val description: String = "",
+)
+
+@Serializable
+data class GuidePage(val items: List<Programme>, val from: Double = 0.0, val to: Double = 0.0)
+
+@Serializable
+data class NowNext(@SerialName("channel_id") val channelId: Long, val now: Programme? = null, val next: Programme? = null)
+
+@Serializable
+data class NowNextPage(val items: List<NowNext>, val at: Double = 0.0)
+
+@Serializable
+data class ProgrammeList(val items: List<Programme>)
+
+@Serializable
+data class ActiveStream(
+    val kind: String,
+    @SerialName("channel_id") val channelId: Long? = null,
+    val channel: String = "",
+    val since: Double = 0.0,
+    val client: String = "",
+    val mine: Boolean = false,
+)
+
+@Serializable
+data class RecordingRef(
+    val id: Long,
+    val title: String = "",
+    val channel: String? = null,
+    val start: Double = 0.0,
+    val end: Double = 0.0,
+)
+
+@Serializable
+data class Disk(
+    @SerialName("free_bytes") val freeBytes: Long? = null,
+    @SerialName("reserve_bytes") val reserveBytes: Long? = null,
+    @SerialName("recording_space_available") val recordingSpaceAvailable: Long? = null,   // bytes above the reserve
+)
+
+@Serializable
+data class StreamStatus(
+    val state: String = "free",
+    val streams: List<ActiveStream> = emptyList(),
+    val recording: RecordingRef? = null,
+    @SerialName("next_recording") val nextRecording: RecordingRef? = null,
+    @SerialName("starting_soon") val startingSoon: Boolean = false,
+    val disk: Disk? = null,
+    val at: Double = 0.0,
+)
+
+@Serializable
+data class Source(
+    val where: String,
+    val url: String,
+    val auth: Boolean = false,
+    val size: Long? = null,
+    val verified: Boolean = false,
+)
+
+@Serializable
+data class Marker(val label: String, val at: Double, val byte: Long)
+
+@Serializable
+data class Progress(
+    @SerialName("position_s") val positionS: Double = 0.0,
+    @SerialName("position_byte") val positionByte: Long = 0,
+    @SerialName("duration_s") val durationS: Double = 0.0,
+    val watched: Int = 0,
+    @SerialName("updated_at") val updatedAt: Double = 0.0,
+)
+
+@Serializable
+data class Recording(
+    val id: Long,
+    val title: String,
+    val channel: String = "",
+    val start: Double,
+    val end: Double,
+    @SerialName("duration_s") val durationS: Double = 0.0,
+    @SerialName("time_zone") val timeZone: String = "UTC",
+    val badges: List<String> = emptyList(),
+    val note: String = "",
+    val sources: List<Source> = emptyList(),
+    val markers: List<Marker> = emptyList(),
+    val progress: Progress? = null,
+) {
+    val watched get() = (progress?.watched ?: 0) != 0
+    val resumeAt get() = progress?.takeIf { it.watched == 0 && it.positionS > 30 }?.positionS
+}
+
+@Serializable
+data class Library(val items: List<Recording>)
+
+@Serializable
+data class RuleRef(val id: Long, val name: String = "", val key: String = "")
+
+@Serializable
+data class Upcoming(
+    val kind: String,
+    val id: Long? = null,
+    val title: String,
+    val channel: String = "",
+    @SerialName("channel_id") val channelId: Long? = null,
+    val start: Double? = null,
+    val end: Double? = null,
+    val state: String = "scheduled",
+    val note: String = "",
+    val viewer: String = "",
+    val badges: List<String> = emptyList(),
+    val rule: RuleRef? = null,
+    @SerialName("can_cancel") val canCancel: Boolean = false,
+    @SerialName("can_edit") val canEdit: Boolean = false,
+)
+
+@Serializable
+data class UpcomingList(val items: List<Upcoming>)
+
+@Serializable
+data class CreateRecording(
+    @SerialName("program_id") val programId: Long? = null,
+    @SerialName("channel_id") val channelId: Long? = null,
+    val start: Double? = null,
+    val end: Double? = null,
+    val title: String? = null,
+    @SerialName("time_zone") val timeZone: String? = null,
+)
+
+@Serializable
+data class CreatedRecording(val recording: RecordingRef, val note: String = "")
+
+@Serializable
+data class PatchRecording(val start: Double? = null, val end: Double? = null, val title: String? = null)
+
+@Serializable
+data class NoteResult(val ok: Boolean = true, val note: String = "")
+
+@Serializable
+data class ProgressBody(
+    @SerialName("position_s") val positionS: Double,
+    @SerialName("position_byte") val positionByte: Long = 0,
+    @SerialName("duration_s") val durationS: Double,
+    val watched: Boolean,
+)
+
+@Serializable
+data class Rule(
+    val id: Long,
+    val name: String,
+    val kind: String = "",
+    val priority: Int = 0,
+    val enabled: Int = 1,
+    @SerialName("before_min") val beforeMin: Int? = null,
+    @SerialName("after_min") val afterMin: Int? = null,
+    @SerialName("viewer_id") val viewerId: Long? = null,
+    val description: String = "",
+)
+
+@Serializable
+data class RuleList(val items: List<Rule>)
+
+@Serializable
+data class RulePatch(val enabled: Boolean? = null, val priority: Int? = null)
+
+@Serializable
+data class SkipBody(@SerialName("rule_id") val ruleId: Long, val key: String)
+
+@Serializable
+data class DeviceList(val items: List<Device>)
+
+@Serializable
+data class ViewerList(val items: List<Viewer>)
+
+@Serializable
+data class ViewerChoice(@SerialName("viewer_id") val viewerId: Long)
+
+@Serializable
+data class HomeCheck(val url: String, val reachable: Boolean)
+
+@Serializable
+data class ProviderInfo(
+    val connection: String = "",
+    val status: String? = null,
+    val expires: Double? = null,
+    @SerialName("max_connections") val maxConnections: Int? = null,
+    @SerialName("active_connections") val activeConnections: Int? = null,
+)
+
+@Serializable
+data class SystemInfo(
+    val load: List<Double> = emptyList(),
+    @SerialName("cpu_temp_c") val cpuTempC: Double? = null,
+    val memory: MemInfo? = null,
+    val disk: DiskInfo? = null,
+    val services: Map<String, String> = emptyMap(),
+    val home: List<HomeCheck> = emptyList(),
+    val provider: List<ProviderInfo> = emptyList(),
+    @SerialName("uptime_s") val uptimeS: Double? = null,
+)
+
+@Serializable
+data class MemInfo(val total: Long? = null, val available: Long? = null)
+
+@Serializable
+data class DiskInfo(val total: Long? = null, val free: Long? = null, val used: Long? = null)
+
+@Serializable
+data class AppRelease(
+    val version: String,
+    val code: Int,
+    val file: String,
+    val sha256: String,
+    @SerialName("min_code") val minCode: Int = 0,
+    val notes: String = "",
+    val url: String,
+)
+
+@Serializable
+data class ApiErrorBody(val error: ApiErrorDetail)
+
+@Serializable
+data class ApiErrorDetail(val code: String, val message: String, val viewers: List<Viewer> = emptyList())
