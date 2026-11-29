@@ -1,0 +1,1187 @@
+"""App API (/api/app/v1): everything the Android app (phone and TV) talks to.
+
+See docs/ANDROID_APP.md and docs/APP_API.md. Summary:
+
+* Login with the normal account (admin_users: email + password). Every phone
+  or TV gets its own device token (stored hashed, revocable), sent as
+  ``Authorization: Bearer <token>``.
+* A device always acts as one *viewer* (channels, favourites, recordings).
+  Accounts with role "viewer" are linked to one viewer and never reach /admin;
+  owners and admins may pick any viewer.
+* Owner/admin only: auto-record rules on/off and priority, plan now, system.
+* Nothing here loads all channels: queries are limited to the viewer's
+  allowed channels in SQL, lists carry ETags, and the event stream is one
+  connection per device that only sends what changed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import time
+from pathlib import Path
+from urllib.parse import quote, urlsplit, parse_qs
+
+from aiohttp import web
+
+from . import autorecord as ar
+from . import markers as markers_mod
+
+logger = logging.getLogger("tvproxy.app_api")
+
+API_VERSION = "1"
+TS_PACKET = 188
+STARTING_SOON = 120          # seconds: a recording this close counts as "starting soon"
+EVENT_INTERVAL = 3           # seconds between checks in /events
+HEARTBEAT = 20               # seconds between keep-alive comments in /events
+MAX_GUIDE_SPAN = 7 * 86400
+LIVE_TAIL_BYTES = 8 * 1024 * 1024   # /live starts about this far behind the edge
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS app_devices (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id    INTEGER NOT NULL,
+    viewer_id     INTEGER NOT NULL,
+    name          TEXT NOT NULL DEFAULT '',
+    platform      TEXT NOT NULL DEFAULT '',          -- phone | tv | other
+    token_hash    TEXT NOT NULL UNIQUE,
+    created_at    REAL NOT NULL,
+    last_seen_at  REAL,
+    last_ip       TEXT NOT NULL DEFAULT '',
+    app_version   TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS app_progress (
+    account_id    INTEGER NOT NULL,
+    recording_id  INTEGER NOT NULL,
+    position_s    REAL NOT NULL DEFAULT 0,
+    position_byte INTEGER NOT NULL DEFAULT 0,
+    duration_s    REAL NOT NULL DEFAULT 0,
+    watched       INTEGER NOT NULL DEFAULT 0,
+    updated_at    REAL NOT NULL,
+    PRIMARY KEY (account_id, recording_id)
+);
+"""
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+
+def _error(code: str, message: str, status: int, **extra) -> web.Response:
+    return web.json_response({"error": {"code": code, "message": message, **extra}}, status=status)
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _connect(path: str) -> sqlite3.Connection:
+    db = sqlite3.connect(path, timeout=10)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+async def _run(path: str, fn, *args):
+    """fn(db, *args) in a worker thread with its own connection."""
+    def work():
+        db = _connect(path)
+        try:
+            return fn(db, *args)
+        finally:
+            db.close()
+    return await asyncio.to_thread(work)
+
+
+def _etag_response(request: web.Request, payload, etag: str) -> web.Response:
+    tag = f'"{etag}"'
+    if request.headers.get("If-None-Match") == tag:
+        return web.Response(status=304, headers={"ETag": tag})
+    return web.json_response(payload, headers={"ETag": tag, "Cache-Control": "private, no-cache"})
+
+
+def _int(value, default=None):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _float(value, default=None):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _is_manager(request: web.Request) -> bool:
+    return request["account"]["role"] in ("owner", "admin")
+
+
+def _allowed_ids(viewer: dict) -> list[int]:
+    return list(viewer.get("allowed_channel_ids") or [])
+
+
+def _db_path(request: web.Request) -> str:
+    return request.config_dict["recordings"].path
+
+
+def _quality(name: str) -> str:
+    n = name.upper()
+    for q in ("FHD", "UHD", "4K", "HD", "SD"):
+        if re.search(rf"\b{q}\b", n):
+            return "4K" if q == "UHD" else q
+    return ""
+
+
+def _recording_dir() -> Path:
+    return Path(os.environ.get("TVPROXY_RECORDING_DIR", "/var/lib/tv-proxy/recordings"))
+
+
+def _home_bases() -> list[str]:
+    """srv01's media service file URLs (LAN first, then Tailscale)."""
+    raw = os.environ.get("TVPROXY_HOME_FILES_URLS", "")
+    return [u.strip().rstrip("/") for u in raw.split(",") if u.strip()]
+
+
+async def _public_url(request: web.Request) -> str:
+    return ((await request.config_dict["settings_store"].get("public_url")) or "").rstrip("/")
+
+
+# ---------------------------------------------------------------------------
+# authentication
+# ---------------------------------------------------------------------------
+
+PUBLIC_PATHS = {"/login", ""}
+
+
+@web.middleware
+async def app_auth_middleware(request: web.Request, handler):
+    sub = request.path[len("/api/app/v1"):] if request.path.startswith("/api/app/v1") else request.path
+    if sub.rstrip("/") in PUBLIC_PATHS:
+        return await handler(request)
+    auth = request.headers.get("Authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if not token:
+        return _error("AUTH_REQUIRED", "Authorization: Bearer <device token> is required", 401)
+    path = _db_path(request)
+
+    def lookup(db):
+        row = db.execute("SELECT * FROM app_devices WHERE token_hash=?", (_hash(token),)).fetchone()
+        if not row:
+            return None
+        db.execute("UPDATE app_devices SET last_seen_at=?, last_ip=? WHERE id=?",
+                   (time.time(), (request.headers.get("X-Real-IP") or request.remote or "")[:64], row["id"]))
+        db.commit()
+        return dict(row)
+    device = await _run(path, lookup)
+    if not device:
+        return _error("INVALID_TOKEN", "This device is not signed in (or was signed out)", 401)
+    account = await request.config_dict["admin_users"].get(device["account_id"])
+    viewer = await request.config_dict["viewers"].get(device["viewer_id"])
+    if not account or not viewer:
+        return _error("INVALID_TOKEN", "The account or viewer of this device no longer exists", 401)
+    if account["role"] == "viewer" and account.get("viewer_id") != viewer["id"]:
+        return _error("INVALID_TOKEN", "This account is no longer linked to this viewer", 401)
+    if viewer.get("disabled"):
+        return _error("VIEWER_DISABLED", "This viewer is disabled", 403)
+    request["device"], request["account"], request["viewer"] = device, account, viewer
+    return await handler(request)
+
+
+def _require_manager(request: web.Request):
+    if not _is_manager(request):
+        raise web.HTTPForbidden(text=json.dumps({"error": {"code": "FORBIDDEN",
+                                                           "message": "Owner or admin only"}}),
+                                content_type="application/json")
+
+
+async def app_login(request: web.Request) -> web.Response:
+    """Normal account login -> a device token for this phone or TV."""
+    from .admin import _login_blocked, _login_failed
+    try:
+        data = await request.json()
+        email, password = str(data["email"]), str(data["password"])
+    except (ValueError, KeyError, TypeError):
+        return _error("VALIDATION_ERROR", "email and password are required", 422)
+    ip = request.headers.get("X-Real-IP") or request.remote or ""
+    if _login_blocked(ip):
+        return _error("RATE_LIMITED", "Too many failed logins. Try again in 15 minutes.", 429)
+    account = await request.config_dict["admin_users"].verify(email, password)
+    if not account:
+        _login_failed(ip)
+        return _error("INVALID_LOGIN", "Invalid email or password", 401)
+    account = await request.config_dict["admin_users"].get(account["id"])
+    viewers = [v for v in await request.config_dict["viewers"].list_all() if not v.get("disabled")]
+    wanted = _int(data.get("viewer_id"))
+    if account["role"] == "viewer":
+        viewer = next((v for v in viewers if v["id"] == account.get("viewer_id")), None)
+        if not viewer:
+            return _error("NO_VIEWER", "This account is not linked to a viewer; ask the owner", 403)
+    else:
+        viewer = (next((v for v in viewers if v["id"] == wanted), None)
+                  or next((v for v in viewers if v["id"] == account.get("viewer_id")), None)
+                  or next((v for v in viewers if (v.get("name") or "").casefold()
+                           in {(account.get("display_name") or "").casefold(),
+                               account["email"].split("@")[0].casefold()}), None)
+                  or (viewers[0] if len(viewers) == 1 else None))
+        if not viewer:
+            return _error("CHOOSE_VIEWER", "Choose which viewer this device watches as", 409,
+                          viewers=[{"id": v["id"], "name": v["name"]} for v in viewers])
+    token = secrets.token_urlsafe(32)
+    platform = str(data.get("platform") or "other")[:16]
+    name = str(data.get("device_name") or platform)[:80]
+
+    def insert(db):
+        db.execute("INSERT INTO app_devices (account_id, viewer_id, name, platform, token_hash, created_at, "
+                   "last_seen_at, last_ip, app_version) VALUES (?,?,?,?,?,?,?,?,?)",
+                   (account["id"], viewer["id"], name, platform, _hash(token), time.time(), time.time(),
+                    ip[:64], str(data.get("app_version") or "")[:32]))
+        db.commit()
+        return db.execute("SELECT last_insert_rowid()").fetchone()[0]
+    device_id = await _run(_db_path(request), insert)
+    await request.config_dict["audit"].add("app.login", account["id"], account["email"], "app_device",
+                                           device_id, json.dumps({"device": name, "viewer": viewer["name"]}), ip)
+    return web.json_response({"token": token, "device": {"id": device_id, "name": name, "platform": platform},
+                              "account": _account_json(account), "viewer": _viewer_json(viewer)}, status=201)
+
+
+def _account_json(a: dict) -> dict:
+    return {"id": a["id"], "email": a["email"], "name": a.get("display_name") or "", "role": a["role"]}
+
+
+def _viewer_json(v: dict) -> dict:
+    return {"id": v["id"], "name": v.get("name") or "", "short_code": v.get("short_code") or "",
+            "short_enabled": bool(v.get("short_enabled", 1))}
+
+
+async def app_logout(request: web.Request) -> web.Response:
+    await _run(_db_path(request), lambda db: (db.execute("DELETE FROM app_devices WHERE id=?",
+                                                         (request["device"]["id"],)), db.commit()))
+    return web.Response(status=204)
+
+
+async def app_devices(request: web.Request) -> web.Response:
+    def q(db):
+        sql = ("SELECT d.id, d.name, d.platform, d.created_at, d.last_seen_at, d.last_ip, d.app_version, "
+               "d.account_id, a.email, v.name AS viewer FROM app_devices d "
+               "LEFT JOIN admin_users a ON a.id=d.account_id LEFT JOIN viewers v ON v.id=d.viewer_id")
+        if request["account"]["role"] == "owner":
+            rows = db.execute(sql + " ORDER BY d.last_seen_at DESC").fetchall()
+        else:
+            rows = db.execute(sql + " WHERE d.account_id=? ORDER BY d.last_seen_at DESC",
+                              (request["account"]["id"],)).fetchall()
+        return [dict(r) | {"current": r["id"] == request["device"]["id"]} for r in rows]
+    return web.json_response({"items": await _run(_db_path(request), q)})
+
+
+async def app_device_delete(request: web.Request) -> web.Response:
+    did = _int(request.match_info["id"])
+
+    def rm(db):
+        row = db.execute("SELECT account_id FROM app_devices WHERE id=?", (did,)).fetchone()
+        if not row:
+            return False
+        if row["account_id"] != request["account"]["id"] and request["account"]["role"] != "owner":
+            return None
+        db.execute("DELETE FROM app_devices WHERE id=?", (did,))
+        db.commit()
+        return True
+    result = await _run(_db_path(request), rm)
+    if result is None:
+        return _error("FORBIDDEN", "Not your device", 403)
+    if not result:
+        return _error("NOT_FOUND", "Device not found", 404)
+    return web.Response(status=204)
+
+
+# ---------------------------------------------------------------------------
+# me / viewers
+# ---------------------------------------------------------------------------
+
+async def app_me(request: web.Request) -> web.Response:
+    return web.json_response({
+        "account": _account_json(request["account"]),
+        "viewer": _viewer_json(request["viewer"]),
+        "device": {k: request["device"][k] for k in ("id", "name", "platform")},
+        "server": {
+            "name": os.environ.get("TVPROXY_SERVER_NAME", "") or urlsplit(await _public_url(request)).hostname or "",
+            "public_url": await _public_url(request),
+            "api_version": API_VERSION,
+            "time_zone": os.environ.get("TVPROXY_DISPLAY_TZ", "Europe/Amsterdam"),
+            "recording_time_zone": "Europe/Amsterdam",
+            "live_ts_relay": os.environ.get("TVPROXY_MEDIA_RELAY", "") in ("1", "true", "yes"),
+            "home_copies": bool(_home_bases()),
+            "max_recording_hours": 24 if _is_manager(request) else 4,
+        },
+    })
+
+
+async def app_viewers(request: web.Request) -> web.Response:
+    _require_manager(request)
+    rows = await request.config_dict["viewers"].list_all()
+    return web.json_response({"items": [_viewer_json(v) | {"disabled": bool(v.get("disabled"))} for v in rows]})
+
+
+async def app_me_viewer(request: web.Request) -> web.Response:
+    _require_manager(request)
+    try:
+        vid = int((await request.json())["viewer_id"])
+    except (ValueError, KeyError, TypeError):
+        return _error("VALIDATION_ERROR", "viewer_id is required", 422)
+    viewer = await request.config_dict["viewers"].get(vid)
+    if not viewer:
+        return _error("NOT_FOUND", "Viewer not found", 404)
+    await _run(_db_path(request), lambda db: (db.execute("UPDATE app_devices SET viewer_id=? WHERE id=?",
+                                                         (vid, request["device"]["id"])), db.commit()))
+    return web.json_response({"viewer": _viewer_json(viewer)})
+
+
+# ---------------------------------------------------------------------------
+# channels, favourites, guide
+# ---------------------------------------------------------------------------
+
+def _channel_rows(db, allowed: list[int], limit: int, offset: int):
+    if allowed:
+        rows = db.execute("SELECT * FROM channels WHERE enabled=1 AND id IN (SELECT value FROM json_each(?)) "
+                          "ORDER BY id LIMIT ? OFFSET ?", (json.dumps(allowed), limit, offset)).fetchall()
+        total = db.execute("SELECT COUNT(*) FROM channels WHERE enabled=1 AND id IN "
+                           "(SELECT value FROM json_each(?))", (json.dumps(allowed),)).fetchone()[0]
+        stamp = db.execute("SELECT COALESCE(MAX(updated_at),0) FROM channels WHERE id IN "
+                           "(SELECT value FROM json_each(?))", (json.dumps(allowed),)).fetchone()[0]
+    else:
+        rows = db.execute("SELECT * FROM channels WHERE enabled=1 ORDER BY id LIMIT ? OFFSET ?",
+                          (limit, offset)).fetchall()
+        total = db.execute("SELECT COUNT(*) FROM channels WHERE enabled=1").fetchone()[0]
+        stamp = db.execute("SELECT COALESCE(MAX(updated_at),0) FROM channels").fetchone()[0]
+    return [dict(r) for r in rows], total, stamp
+
+
+async def app_channels(request: web.Request) -> web.Response:
+    from .recorder import _base_name, _quality_rank
+    viewer = request["viewer"]
+    limit = min(5000, max(1, _int(request.query.get("limit"), 2000)))
+    offset = max(0, _int(request.query.get("offset"), 0))
+    rows, total, stamp = await _run(_db_path(request), _channel_rows, _allowed_ids(viewer), limit, offset)
+    favourites = set(viewer.get("favorite_channel_ids") or [])
+    public = await _public_url(request)
+    relay = os.environ.get("TVPROXY_MEDIA_RELAY", "") in ("1", "true", "yes")
+    code = viewer.get("short_code") if viewer.get("short_enabled", 1) else ""
+    token = quote(viewer["token"], safe="")
+    items = []
+    for n, c in enumerate(rows, offset + 1):
+        slug = quote(c["slug"], safe="")
+        items.append({
+            "id": c["id"], "number": n, "slug": c["slug"], "name": c["display_name"],
+            "group": c.get("description") or "Other", "logo": c.get("logo_url") or "",
+            "base_name": _base_name(c["display_name"]), "quality": _quality(c["display_name"]),
+            "quality_rank": _quality_rank(c["display_name"]), "favorite": c["id"] in favourites,
+            "streams": {
+                # continuous MPEG-TS; play with a progressive TS source, not HLS
+                "ts": f"{public}/tv/{quote(code, safe='')}/{slug}.ts" if relay and code else "",
+                "direct": f"{public}/live/{slug}.m3u8?token={token}",
+            },
+        })
+    etag = hashlib.sha256(f"{stamp}|{total}|{offset}|{limit}|{sorted(favourites)}|{code}|{relay}".encode()).hexdigest()[:20]
+    return _etag_response(request, {"items": items, "total": total, "offset": offset}, etag)
+
+
+async def app_favorites(request: web.Request) -> web.Response:
+    viewer = request["viewer"]
+    if request.method == "GET":
+        return web.json_response({"channel_ids": list(viewer.get("favorite_channel_ids") or [])})
+    try:
+        ids = [int(x) for x in (await request.json())["channel_ids"]]
+    except (ValueError, KeyError, TypeError):
+        return _error("VALIDATION_ERROR", "channel_ids (list of ids) is required", 422)
+    allowed = set(_allowed_ids(viewer))
+    ids = [i for i in ids if not allowed or i in allowed]
+    await request.config_dict["viewers"].set_favorites(viewer["id"], ids)
+    return web.json_response({"channel_ids": sorted(set(ids))})
+
+
+def _guide_rows(db, allowed: list[int], channel_ids: list[int] | None, start: float, end: float,
+                query: str = "", limit: int = 20000):
+    ids = channel_ids or allowed
+    where, params = ["p.end_at > ?", "p.start_at < ?"], [start, end]
+    if ids:
+        where.append("p.channel_id IN (SELECT value FROM json_each(?))")
+        params.append(json.dumps(ids))
+    if query:
+        where.append("(p.title LIKE ? OR p.description LIKE ?)")
+        params += [f"%{query}%", f"%{query}%"]
+    rows = db.execute(
+        "SELECT p.id, p.channel_id, p.start_at, p.end_at, p.title, p.description, p.updated_at "
+        "FROM epg_programs p WHERE " + " AND ".join(where) + " ORDER BY p.start_at LIMIT ?",
+        (*params, limit)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _programme_json(r: dict) -> dict:
+    return {"id": r["id"], "channel_id": r["channel_id"], "start": r["start_at"], "end": r["end_at"],
+            "title": r["title"], "description": r.get("description") or ""}
+
+
+async def app_guide(request: web.Request) -> web.Response:
+    now = time.time()
+    start = _float(request.query.get("from"), now - 3600)
+    end = min(_float(request.query.get("to"), now + 86400), start + MAX_GUIDE_SPAN)
+    allowed = _allowed_ids(request["viewer"])
+    wanted = [int(x) for x in request.query.get("channel_ids", "").split(",") if x.strip().isdigit()]
+    if allowed and wanted:
+        wanted = [i for i in wanted if i in allowed] or [-1]
+    try:
+        rows = await _run(_db_path(request), _guide_rows, allowed, wanted or None, start, end)
+    except sqlite3.OperationalError:          # no guide imported yet on this server
+        rows = []
+    stamp = max((r["updated_at"] for r in rows), default=0)
+    etag = hashlib.sha256(f"{stamp}|{len(rows)}|{int(start) // 300}|{int(end) // 300}|{wanted}".encode()).hexdigest()[:20]
+    return _etag_response(request, {"items": [_programme_json(r) for r in rows],
+                                    "from": start, "to": end}, etag)
+
+
+async def app_guide_now(request: web.Request) -> web.Response:
+    now = time.time()
+    try:
+        rows = await _run(_db_path(request), _guide_rows, _allowed_ids(request["viewer"]), None, now, now + 6 * 3600)
+    except sqlite3.OperationalError:
+        rows = []
+    out: dict[int, dict] = {}
+    for r in rows:
+        slot = out.setdefault(r["channel_id"], {"channel_id": r["channel_id"], "now": None, "next": None})
+        if r["start_at"] <= now < r["end_at"] and slot["now"] is None:
+            slot["now"] = _programme_json(r)
+        elif r["start_at"] > now and slot["next"] is None:
+            slot["next"] = _programme_json(r)
+    return web.json_response({"items": list(out.values()), "at": now})
+
+
+async def app_guide_search(request: web.Request) -> web.Response:
+    q = request.query.get("q", "").strip()
+    if len(q) < 2:
+        return _error("VALIDATION_ERROR", "q must have at least 2 characters", 422)
+    now = time.time()
+    try:
+        rows = await _run(_db_path(request), _guide_rows, _allowed_ids(request["viewer"]), None,
+                          now - 3600, now + MAX_GUIDE_SPAN, q, 200)
+    except sqlite3.OperationalError:
+        rows = []
+    return web.json_response({"items": [_programme_json(r) for r in rows]})
+
+
+# ---------------------------------------------------------------------------
+# stream status and events
+# ---------------------------------------------------------------------------
+
+def _status_db(db, now: float) -> dict:
+    running = db.execute("SELECT r.id, r.title, r.start_at, r.end_at, r.viewer_id, c.display_name AS channel "
+                         "FROM recordings r LEFT JOIN channels c ON c.id=r.channel_id "
+                         "WHERE r.status='recording' ORDER BY r.start_at LIMIT 1").fetchone()
+    upcoming = db.execute("SELECT r.id, r.title, r.start_at, r.end_at, r.viewer_id, c.display_name AS channel "
+                          "FROM recordings r LEFT JOIN channels c ON c.id=r.channel_id "
+                          "WHERE r.status='scheduled' AND r.end_at > ? ORDER BY r.start_at LIMIT 1",
+                          (now,)).fetchone()
+    names = {r[0]: r[1] for r in db.execute("SELECT id, display_name FROM channels WHERE id IN "
+                                            "(SELECT channel_id FROM recordings WHERE status IN "
+                                            "('recording','scheduled'))")}
+    return {"running": dict(running) if running else None, "next": dict(upcoming) if upcoming else None,
+            "names": names}
+
+
+async def _status(request: web.Request) -> dict:
+    now = time.time()
+    info = await _run(_db_path(request), _status_db, now)
+    streams = request.config_dict["active_streams"].list() if "active_streams" in request.config_dict else []
+    channel_names = {}
+    if streams:
+        rows = await _run(_db_path(request), lambda db: db.execute(
+            "SELECT id, display_name FROM channels WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps([s["channel_id"] for s in streams]),)).fetchall())
+        channel_names = {r[0]: r[1] for r in rows}
+    stream_list = [{"kind": s["kind"], "channel_id": s["channel_id"],
+                    "channel": channel_names.get(s["channel_id"], s["slug"]),
+                    "since": s["since"], "client": s["user_agent"][:60],
+                    "mine": s["viewer_id"] == request["viewer"]["id"]} for s in streams]
+    running = info["running"]
+    nxt = info["next"]
+    if running or any(s["kind"] == "recorder" for s in stream_list):
+        state = "recording"
+    elif stream_list:
+        state = "watching"
+    else:
+        state = "free"
+    soon = bool(nxt and not running and nxt["start_at"] - now <= STARTING_SOON)
+
+    def rec(r):
+        return None if not r else {"id": r["id"], "title": r["title"], "channel": r["channel"],
+                                   "start": r["start_at"], "end": r["end_at"]}
+    from .recorder import storage_status
+    try:
+        disk = storage_status()
+    except OSError:
+        disk = {}
+    return {"state": state, "streams": stream_list, "recording": rec(running),
+            "next_recording": rec(nxt), "starting_soon": soon,
+            "disk": {k: disk.get(k) for k in ("free_bytes", "reserve_bytes", "recording_space_available")},
+            "at": now}
+
+
+async def app_status(request: web.Request) -> web.Response:
+    return web.json_response(await _status(request))
+
+
+def _versions_db(db, viewer_id: int) -> dict:
+    lib = db.execute("SELECT COALESCE(MAX(updated_at),0), COUNT(*) FROM recordings WHERE viewer_id=?",
+                     (viewer_id,)).fetchone()
+    try:
+        auto = db.execute("SELECT COUNT(*), COALESCE(SUM(id * (CASE state WHEN 'skipped' THEN 3 "
+                          "WHEN 'conflict' THEN 2 ELSE 1 END)),0) FROM autorecord_log").fetchone()
+    except sqlite3.OperationalError:
+        auto = (0, 0)
+    return {"library": f"{lib[0]}:{lib[1]}", "upcoming": f"{lib[0]}:{lib[1]}:{auto[0]}:{auto[1]}"}
+
+
+async def app_events(request: web.Request) -> web.StreamResponse:
+    """Server-Sent Events: status, library and upcoming whenever they change."""
+    resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache",
+                                       "X-Accel-Buffering": "no"})
+    await resp.prepare(request)
+    last: dict[str, str] = {}
+    last_beat = time.monotonic()
+    try:
+        while True:
+            status = await _status(request)
+            versions = await _run(_db_path(request), _versions_db, request["viewer"]["id"])
+            payloads = {
+                "status": json.dumps({k: v for k, v in status.items() if k not in ("at", "disk")}, sort_keys=True),
+                "library": versions["library"], "upcoming": versions["upcoming"],
+            }
+            for event, value in payloads.items():
+                if last.get(event) != value:
+                    data = json.dumps(status) if event == "status" else json.dumps({"version": value})
+                    await resp.write(f"event: {event}\ndata: {data}\n\n".encode())
+                    last[event] = value
+                    last_beat = time.monotonic()
+            if time.monotonic() - last_beat >= HEARTBEAT:
+                await resp.write(b": ping\n\n")
+                last_beat = time.monotonic()
+            await asyncio.sleep(EVENT_INTERVAL)
+    except (ConnectionResetError, ConnectionError, asyncio.CancelledError):
+        pass
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# recordings: library, upcoming, schedule, cancel, files
+# ---------------------------------------------------------------------------
+
+def _badges(title: str, note: str) -> list[str]:
+    out = []
+    if "[gedeeltelijk" in title or "[deel " in title:
+        out.append("partial")
+    if "[herhaling" in title:
+        out.append("rerun")
+    if "switched from" in (note or ""):
+        out.append("channel_switched")
+    return out
+
+
+def _library_db(db, viewer_id: int, account_id: int):
+    rows = [dict(r) for r in db.execute(
+        "SELECT r.*, c.display_name AS channel FROM recordings r LEFT JOIN channels c ON c.id=r.channel_id "
+        "WHERE r.viewer_id=? AND r.status='completed' ORDER BY r.start_at DESC", (viewer_id,))]
+    ids = [r["id"] for r in rows]
+    marks = markers_mod.load_db(db, ids)
+    try:
+        progress = {r["recording_id"]: dict(r) for r in db.execute(
+            "SELECT * FROM app_progress WHERE account_id=?", (account_id,))}
+    except sqlite3.OperationalError:
+        progress = {}
+    return rows, marks, progress
+
+
+async def app_library(request: web.Request) -> web.Response:
+    viewer, account = request["viewer"], request["account"]
+    rows, marks, progress = await _run(_db_path(request), _library_db, viewer["id"], account["id"])
+    public = await _public_url(request)
+    homes = _home_bases()
+    root = _recording_dir().resolve()
+    items = []
+    for r in rows:
+        local = Path(r["local_path"]) if r.get("local_path") else None
+        on_server = bool(local and local.is_file() and local.resolve().is_relative_to(root))
+        home_name = (local.name if local else
+                     r["remote_path"][5:] if str(r.get("remote_path") or "").startswith("home:") else "")
+        sources = []
+        if on_server:
+            sources.append({"where": "server", "url": f"{public}/api/app/v1/recordings/{r['id']}/file",
+                            "auth": True, "size": local.stat().st_size})
+        if home_name and homes:
+            # "verified": the cleanup checked srv01 has an identical copy; otherwise the
+            # nightly sync has probably copied it, but the app should probe first
+            verified = str(r.get("remote_path") or "").startswith("home:")
+            for base in homes:
+                sources.append({"where": "home", "url": f"{base}/{quote(home_name)}", "auth": False,
+                                "verified": verified})
+        if not sources:
+            continue
+        m = marks.get(r["id"])
+        if m is None and on_server:
+            m = markers_mod.read(local)
+        p = progress.get(r["id"])
+        items.append({
+            "id": r["id"], "title": r["title"], "channel": r.get("channel") or "",
+            "start": r["start_at"], "end": r["end_at"], "duration_s": r["end_at"] - r["start_at"],
+            "time_zone": r.get("timezone") or "UTC", "badges": _badges(r["title"] or "", r.get("error") or ""),
+            "note": r.get("error") or "", "sources": sources,
+            "markers": [{"label": x["label"], "at": x["at"], "byte": x["byte"]} for x in (m or [])],
+            "progress": None if not p else {k: p[k] for k in ("position_s", "position_byte", "duration_s",
+                                                              "watched", "updated_at")},
+        })
+    etag = hashlib.sha256(json.dumps(items, sort_keys=True, default=str).encode()).hexdigest()[:20]
+    return _etag_response(request, {"items": items}, etag)
+
+
+def _upcoming_db(db, viewer_id: int, all_viewers: bool, now: float):
+    sql = ("SELECT r.id, r.title, r.channel_id, r.start_at, r.end_at, r.status, r.error, r.viewer_id, "
+           "c.display_name AS channel, v.name AS viewer FROM recordings r "
+           "LEFT JOIN channels c ON c.id=r.channel_id LEFT JOIN viewers v ON v.id=r.viewer_id "
+           "WHERE r.status IN ('scheduled','recording','cancelling') AND r.end_at > ?")
+    params: list = [now]
+    if not all_viewers:
+        sql += " AND r.viewer_id=?"
+        params.append(viewer_id)
+    recs = [dict(r) for r in db.execute(sql + " ORDER BY r.start_at", params)]
+    try:
+        logs = {r["recording_id"]: dict(r) for r in db.execute(
+            "SELECT l.recording_id, l.rule_id, l.match_key, r.name AS rule FROM autorecord_log l "
+            "JOIN autorecord_rules r ON r.id=l.rule_id WHERE l.recording_id IS NOT NULL")}
+        rules_for_viewer = {r[0] for r in db.execute(
+            "SELECT id FROM autorecord_rules WHERE viewer_id=? OR ?", (viewer_id, 1 if all_viewers else 0))}
+        auto = [a for a in ar.upcoming(db, now=now)
+                if not a["rec_id"] and a["rule_id"] in rules_for_viewer]
+    except sqlite3.OperationalError:          # auto-record never set up on this server
+        logs, auto = {}, []
+    return recs, logs, auto
+
+
+async def app_upcoming(request: web.Request) -> web.Response:
+    now = time.time()
+    all_viewers = _is_manager(request) and request.query.get("all") == "1"
+    recs, logs, auto = await _run(_db_path(request), _upcoming_db, request["viewer"]["id"], all_viewers, now)
+    items = []
+    for r in recs:
+        lg = logs.get(r["id"])
+        state = r["status"]
+        if state == "scheduled" and (r.get("error") or "").startswith("waiting"):
+            state = "waiting"
+        items.append({
+            "kind": "recording", "id": r["id"], "title": r["title"], "channel": r.get("channel") or "",
+            "channel_id": r["channel_id"], "start": r["start_at"], "end": r["end_at"], "state": state,
+            "note": r.get("error") or "", "viewer": r.get("viewer") or "",
+            "badges": _badges(r["title"] or "", r.get("error") or ""),
+            "rule": {"id": lg["rule_id"], "name": lg["rule"], "key": lg["match_key"]} if lg else None,
+            "can_cancel": state in ("scheduled", "waiting", "recording"),
+            "can_edit": state == "scheduled",
+        })
+    for a in auto:
+        items.append({
+            "kind": "autorecord", "id": None, "title": a["title"], "channel": a.get("channel") or "",
+            "channel_id": None, "start": a["when"], "end": a.get("end_at"), "state": a["display_status"],
+            "note": a.get("note") or "", "viewer": "", "badges": [],
+            "rule": {"id": a["rule_id"], "name": a["rule"], "key": a["match_key"]},
+            "can_cancel": False, "can_edit": False,
+        })
+    items.sort(key=lambda x: x["start"] or 0)
+    return web.json_response({"items": items})
+
+
+async def _own_recording(request: web.Request) -> dict:
+    rid = _int(request.match_info["id"])
+    rec = await request.config_dict["recordings"].get(rid) if rid is not None else None
+    if not rec or (rec["viewer_id"] != request["viewer"]["id"] and not _is_manager(request)):
+        raise web.HTTPNotFound(text=json.dumps({"error": {"code": "NOT_FOUND", "message": "Recording not found"}}),
+                               content_type="application/json")
+    return rec
+
+
+async def app_recording_create(request: web.Request) -> web.Response:
+    """Schedule: {"program_id": n} (guide entry, 5 min padding) or
+    {"channel_id", "start", "end", "title"} (unix times)."""
+    from .conflicts import check as check_conflict
+    viewer = request["viewer"]
+    try:
+        data = await request.json()
+    except ValueError:
+        return _error("INVALID_JSON", "Request body must be JSON", 400)
+    padding = 300
+    if data.get("program_id") is not None:
+        prog = await _run(_db_path(request), lambda db: db.execute(
+            "SELECT * FROM epg_programs WHERE id=?", (_int(data["program_id"]),)).fetchone())
+        if not prog:
+            return _error("NOT_FOUND", "Programme not found (the guide may have changed)", 404)
+        channel_id, title = prog["channel_id"], prog["title"]
+        start, end = prog["start_at"] - padding, prog["end_at"] + padding
+    else:
+        channel_id = _int(data.get("channel_id"))
+        start, end = _float(data.get("start")), _float(data.get("end"))
+        title = str(data.get("title") or "")
+        if channel_id is None or start is None or end is None:
+            return _error("VALIDATION_ERROR", "program_id, or channel_id + start + end, is required", 422)
+    allowed = _allowed_ids(viewer)
+    channel = await request.config_dict["channels"].get(channel_id)
+    if not channel or not channel.get("enabled") or (allowed and channel_id not in allowed):
+        return _error("CHANNEL_NOT_ALLOWED", "This channel is not available to this viewer", 403)
+    now = time.time()
+    if end <= start or end <= now:
+        return _error("VALIDATION_ERROR", "The programme has already ended", 422)
+    start = max(start, now)
+    limit = (24 if _is_manager(request) else 4) * 3600
+    if end - start > limit:
+        return _error("TOO_LONG", f"Recordings can be at most {limit // 3600} hours", 422)
+    clash = await asyncio.to_thread(check_conflict, _db_path(request), channel_id, start, end)
+    if clash and clash.blocking:
+        return _error("RECORDING_CONFLICT", clash.message, 409)
+    row = await request.config_dict["recordings"].create(viewer["id"], channel_id, title[:200], start, end,
+                                                         str(data.get("time_zone") or "Europe/Amsterdam"))
+    return web.json_response({"recording": {"id": row["id"], "title": row["title"], "start": row["start_at"],
+                                            "end": row["end_at"], "channel_id": channel_id},
+                              "note": clash.message if clash else ""}, status=201)
+
+
+async def app_recording_patch(request: web.Request) -> web.Response:
+    from .conflicts import check as check_conflict
+    rec = await _own_recording(request)
+    if rec["status"] != "scheduled":
+        return _error("INVALID_STATE", "Only scheduled recordings can be changed", 409)
+    try:
+        data = await request.json()
+    except ValueError:
+        return _error("INVALID_JSON", "Request body must be JSON", 400)
+    start = _float(data.get("start"), rec["start_at"])
+    end = _float(data.get("end"), rec["end_at"])
+    limit = (24 if _is_manager(request) else 4) * 3600
+    if end <= start or end - start > limit or end <= time.time():
+        return _error("VALIDATION_ERROR", f"End must be after start, in the future, at most {limit // 3600} h", 422)
+    clash = await asyncio.to_thread(check_conflict, _db_path(request), rec["channel_id"], start, end, rec["id"])
+    if clash and clash.blocking:
+        return _error("RECORDING_CONFLICT", clash.message, 409)
+    await request.config_dict["recordings"].update(rec["id"], start_at=start, end_at=end,
+                                                   title=str(data.get("title", rec["title"]))[:200])
+    return web.json_response({"ok": True, "note": clash.message if clash else ""})
+
+
+async def app_recording_cancel(request: web.Request) -> web.Response:
+    """Same as the admin Cancel button: a scheduled one is removed, a running one
+    is stopped by the recorder (partial file deleted); auto-record skips it."""
+    rec = await _own_recording(request)
+    if rec["status"] not in ("scheduled", "recording"):
+        return _error("INVALID_STATE", "Only scheduled or running recordings can be cancelled", 409)
+    skipped = await _run(_db_path(request), lambda db: ar.skip_recording(db, rec["id"], "cancelled in the app"))
+    store = request.config_dict["recordings"]
+    if rec["status"] == "scheduled":
+        await store.delete(rec["id"])
+    else:
+        await store.update(rec["id"], status="cancelling", error="cancelled in the app")
+    await request.config_dict["audit"].add("recording.cancel", request["account"]["id"], request["account"]["email"],
+                                           "recording", rec["id"], json.dumps({"via": "app", "skipped": skipped}),
+                                           request.remote or "")
+    return web.json_response({"cancelled": rec["id"], "was": rec["status"], "autorecord_skipped": bool(skipped)})
+
+
+async def app_recording_delete(request: web.Request) -> web.Response:
+    rec = await _own_recording(request)
+    if rec["status"] in ("scheduled", "recording", "cancelling", "uploading"):
+        return _error("INVALID_STATE", "Cancel scheduled or running recordings instead", 409)
+    path = Path(rec["local_path"]) if rec.get("local_path") else None
+    root = _recording_dir().resolve()
+    if path and path.is_file() and path.resolve().is_relative_to(root):
+        path.unlink(missing_ok=True)
+        markers_mod.sidecar(path).unlink(missing_ok=True)
+    await request.config_dict["recordings"].delete(rec["id"])
+    return web.Response(status=204)
+
+
+async def app_recording_file(request: web.Request) -> web.StreamResponse:
+    """The recording file, with Range; ?skip=<byte> starts it at a jump point."""
+    from .media import serve_from
+    rec = await _own_recording(request)
+    path = Path(rec["local_path"]) if rec.get("local_path") else None
+    root = _recording_dir().resolve()
+    if rec["status"] != "completed" or not path or not path.is_file() or not path.resolve().is_relative_to(root):
+        return _error("NOT_ON_SERVER", "This recording is not on this server (any more)", 404)
+    skip = max(0, _int(request.query.get("skip"), 0))
+    return await serve_from(request, path, "video/mp2t", skip)
+
+
+def _current_part(local_path: str) -> Path | None:
+    base = Path(local_path)
+    parts = sorted(base.parent.glob(f"{base.stem}.part*.ts"),
+                   key=lambda p: int(re.search(r"\.part(\d+)\.ts$", p.name).group(1)))
+    return parts[-1] if parts else None
+
+
+async def app_recording_live(request: web.Request) -> web.StreamResponse:
+    """A running recording as a live stream ("tail -f"), a few seconds behind:
+    watch the channel that is being recorded without a second provider stream.
+    ?from=start begins at the start of the current part (rewind)."""
+    rec = await _own_recording(request)
+    if rec["status"] != "recording" or not rec.get("local_path"):
+        return _error("NOT_RECORDING", "This recording is not running", 409)
+    store = request.config_dict["recordings"]
+    part = _current_part(rec["local_path"])
+    for _ in range(20):                         # ffmpeg may need a moment to create the file
+        if part and part.exists():
+            break
+        await asyncio.sleep(0.5)
+        part = _current_part(rec["local_path"])
+    if not part or not part.exists():
+        return _error("NOT_YET", "The recording has not written anything yet", 409)
+    resp = web.StreamResponse(headers={"Content-Type": "video/mp2t", "Cache-Control": "no-store"})
+    await resp.prepare(request)
+    size = part.stat().st_size
+    pos = 0 if request.query.get("from") == "start" else max(0, size - LIVE_TAIL_BYTES) // TS_PACKET * TS_PACKET
+    idle = 0.0
+    try:
+        f = open(part, "rb")
+        try:
+            f.seek(pos)
+            while True:
+                chunk = await asyncio.to_thread(f.read, 256 * 1024)
+                if chunk:
+                    await resp.write(chunk)
+                    idle = 0.0
+                    continue
+                newer = _current_part(rec["local_path"])
+                if newer and newer != part:          # recorder restarted ffmpeg: follow it
+                    f.close()
+                    part = newer
+                    f = open(part, "rb")
+                    continue
+                await asyncio.sleep(0.5)
+                idle += 0.5
+                if idle >= 10:
+                    now = await store.get(rec["id"])
+                    if not now or now["status"] != "recording":
+                        break
+                    idle = 0.0
+        finally:
+            f.close()
+    except (ConnectionResetError, ConnectionError, asyncio.CancelledError, FileNotFoundError):
+        pass
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# watch progress
+# ---------------------------------------------------------------------------
+
+async def app_progress_put(request: web.Request) -> web.Response:
+    rec = await _own_recording(request)
+    try:
+        data = await request.json()
+    except ValueError:
+        return _error("INVALID_JSON", "Request body must be JSON", 400)
+    values = (request["account"]["id"], rec["id"], max(0.0, _float(data.get("position_s"), 0.0)),
+              max(0, _int(data.get("position_byte"), 0)), max(0.0, _float(data.get("duration_s"), 0.0)),
+              1 if data.get("watched") else 0, time.time())
+    await _run(_db_path(request), lambda db: (db.execute(
+        "INSERT OR REPLACE INTO app_progress (account_id, recording_id, position_s, position_byte, duration_s, "
+        "watched, updated_at) VALUES (?,?,?,?,?,?,?)", values), db.commit()))
+    return web.json_response({"ok": True})
+
+
+async def app_progress_get(request: web.Request) -> web.Response:
+    rows = await _run(_db_path(request), lambda db: [dict(r) for r in db.execute(
+        "SELECT recording_id, position_s, position_byte, duration_s, watched, updated_at FROM app_progress "
+        "WHERE account_id=?", (request["account"]["id"],))])
+    return web.json_response({"items": rows})
+
+
+# ---------------------------------------------------------------------------
+# auto-record
+# ---------------------------------------------------------------------------
+
+async def app_rules(request: web.Request) -> web.Response:
+    def q(db):
+        db_rules = [dict(r) for r in db.execute("SELECT * FROM autorecord_rules ORDER BY priority, id")]
+        return [r | {"description": ar.describe_rule(db, r)} for r in db_rules
+                if _is_manager(request) or r["viewer_id"] == request["viewer"]["id"]]
+    rules = await _run(_db_path(request), q)
+    return web.json_response({"items": [{k: r[k] for k in ("id", "name", "kind", "priority", "enabled",
+                                                           "before_min", "after_min", "viewer_id",
+                                                           "description")} for r in rules]})
+
+
+async def app_rule_patch(request: web.Request) -> web.Response:
+    _require_manager(request)
+    rid = _int(request.match_info["id"])
+    try:
+        data = await request.json()
+    except ValueError:
+        return _error("INVALID_JSON", "Request body must be JSON", 400)
+
+    def work():
+        db = ar.connect(_db_path(request))
+        try:
+            if not db.execute("SELECT 1 FROM autorecord_rules WHERE id=?", (rid,)).fetchone():
+                return None
+            report = []
+            if "priority" in data:
+                db.execute("UPDATE autorecord_rules SET priority=? WHERE id=?", (int(data["priority"]), rid))
+                db.commit()
+            if "enabled" in data:
+                report = ar.set_rule_enabled(db, rid, bool(data["enabled"]))
+            return report
+        finally:
+            db.close()
+    try:
+        report = await asyncio.to_thread(work)
+    except (TypeError, ValueError):
+        return _error("VALIDATION_ERROR", "enabled (bool) and/or priority (int)", 422)
+    if report is None:
+        return _error("NOT_FOUND", "Rule not found", 404)
+    return web.json_response({"ok": True, "report": report})
+
+
+async def app_skip(request: web.Request) -> web.Response:
+    """{"rule_id", "key"}: never record this programme (like `autorecord skip`)."""
+    try:
+        data = await request.json()
+        rule_id, key = int(data["rule_id"]), str(data["key"])
+    except (ValueError, KeyError, TypeError):
+        return _error("VALIDATION_ERROR", "rule_id and key are required", 422)
+    skip = request.path.endswith("/skip")
+
+    def work():
+        db = ar.connect(_db_path(request))
+        try:
+            rule = db.execute("SELECT viewer_id FROM autorecord_rules WHERE id=?", (rule_id,)).fetchone()
+            if not rule:
+                return "missing"
+            if rule["viewer_id"] != request["viewer"]["id"] and not _is_manager(request):
+                return "forbidden"
+            log = db.execute("SELECT id, recording_id FROM autorecord_log WHERE rule_id=? AND match_key=?",
+                             (rule_id, key)).fetchone()
+            if skip:
+                if log:
+                    if log["recording_id"]:
+                        db.execute("DELETE FROM recordings WHERE id=? AND status='scheduled'", (log["recording_id"],))
+                    db.execute("UPDATE autorecord_log SET state='skipped', recording_id=NULL, note=? WHERE id=?",
+                               ("skipped in the app", log["id"]))
+                else:
+                    db.execute("INSERT INTO autorecord_log (rule_id, match_key, first_air_at, state, note, created_at) "
+                               "VALUES (?,?,?,?,?,?)", (rule_id, key, time.time(), "skipped", "skipped in the app",
+                                                        time.time()))
+            elif log:
+                # back to "not planned": the next planner run schedules it again
+                db.execute("UPDATE autorecord_log SET state='conflict', note='un-skipped' WHERE id=?", (log["id"],))
+            db.commit()
+            return "ok"
+        finally:
+            db.close()
+    result = await asyncio.to_thread(work)
+    if result == "missing":
+        return _error("NOT_FOUND", "Rule not found", 404)
+    if result == "forbidden":
+        return _error("FORBIDDEN", "Not your rule", 403)
+    return web.json_response({"ok": True, "skipped": skip})
+
+
+async def app_autorecord_run(request: web.Request) -> web.Response:
+    _require_manager(request)
+    try:
+        report = await asyncio.wait_for(asyncio.to_thread(ar.run, _db_path(request)), timeout=90)
+    except Exception as exc:
+        return _error("PLANNER_FAILED", f"{type(exc).__name__}: {exc}", 502)
+    return web.json_response({"report": report})
+
+
+# ---------------------------------------------------------------------------
+# system (owner/admin)
+# ---------------------------------------------------------------------------
+
+_PROVIDER_CACHE: dict = {"at": 0.0, "data": None}
+
+
+def _read(path: str) -> str:
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+async def _service_state(name: str) -> str:
+    try:
+        proc = await asyncio.create_subprocess_exec("systemctl", "is-active", name,
+                                                    stdout=asyncio.subprocess.PIPE,
+                                                    stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), 5)
+        return out.decode().strip() or "unknown"
+    except (OSError, asyncio.TimeoutError):
+        return "unknown"
+
+
+def _provider_account(db_path: str) -> list[dict]:
+    """Xtream account info per connection (status, expiry, connections), cached 1 h."""
+    import urllib.request
+    if time.time() - _PROVIDER_CACHE["at"] < 3600 and _PROVIDER_CACHE["data"] is not None:
+        return _PROVIDER_CACHE["data"]
+    out = []
+    db = _connect(db_path)
+    try:
+        conns = [dict(r) for r in db.execute("SELECT name, base_url FROM connections WHERE enabled=1")]
+    finally:
+        db.close()
+    for c in conns:
+        u = urlsplit(c["base_url"])
+        q = parse_qs(u.query)
+        if "username" not in q or "password" not in q:
+            continue
+        api = (f"{u.scheme}://{u.netloc}/player_api.php?username={quote(q['username'][0])}"
+               f"&password={quote(q['password'][0])}")
+        try:
+            req = urllib.request.Request(api, headers={"User-Agent": "VLC/3.0"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                ui = json.load(resp).get("user_info", {})
+            out.append({"connection": c["name"], "status": ui.get("status"),
+                        "expires": _float(ui.get("exp_date")), "max_connections": _int(ui.get("max_connections")),
+                        "active_connections": _int(ui.get("active_cons"))})
+        except Exception as exc:
+            out.append({"connection": c["name"], "status": f"unreachable ({type(exc).__name__})"})
+    _PROVIDER_CACHE.update(at=time.time(), data=out)
+    return out
+
+
+async def app_system(request: web.Request) -> web.Response:
+    _require_manager(request)
+    load = _read("/proc/loadavg").split()[:3]
+    temp = _int(_read("/sys/class/thermal/thermal_zone0/temp").strip())
+    mem = {k: int(v.split()[0]) * 1024 for k, v in
+           (line.split(":", 1) for line in _read("/proc/meminfo").splitlines() if ":" in line)
+           if k in ("MemTotal", "MemAvailable")}
+    disk = shutil.disk_usage(_recording_dir() if _recording_dir().exists() else "/")
+    names = [n.strip() for n in os.environ.get(
+        "TVPROXY_SERVICES", "tv-proxy,tv-proxy-recorder,tv-proxy-media,nginx,cloudflared").split(",") if n.strip()]
+    services = dict(zip(names, await asyncio.gather(*(_service_state(n) for n in names))))
+    homes = []
+    for base in _home_bases():
+        homes.append({"url": urlsplit(base).netloc, "reachable": await _reachable(base)})
+    provider = await asyncio.to_thread(_provider_account, _db_path(request))
+    return web.json_response({
+        "load": [float(x) for x in load] if load else [], "cpu_temp_c": temp / 1000 if temp else None,
+        "memory": {"total": mem.get("MemTotal"), "available": mem.get("MemAvailable")},
+        "disk": {"total": disk.total, "free": disk.free, "used": disk.used},
+        "services": services, "home": homes, "provider": provider,
+        "uptime_s": _float(_read("/proc/uptime").split(" ")[0] if _read("/proc/uptime") else None),
+    })
+
+
+async def _reachable(base: str) -> bool:
+    import aiohttp
+    try:
+        timeout = aiohttp.ClientTimeout(total=3)
+        async with aiohttp.ClientSession(timeout=timeout) as s:
+            async with s.get(f"{urlsplit(base).scheme}://{urlsplit(base).netloc}/health") as r:
+                return r.status == 200
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# app updates (APK served by this server)
+# ---------------------------------------------------------------------------
+
+def _app_dir() -> Path:
+    return Path(os.environ.get("TVPROXY_APP_DIR", "/var/lib/tv-proxy/app"))
+
+
+async def app_latest(request: web.Request) -> web.Response:
+    """latest.json in TVPROXY_APP_DIR: {"version": "2026.12.1", "code": 1, "file": "tvproxy-2026.12.1.apk",
+    "sha256": "...", "min_code": 1, "notes": "..."}"""
+    try:
+        info = json.loads((_app_dir() / "latest.json").read_text())
+    except (OSError, ValueError):
+        return _error("NO_RELEASE", "No app release published on this server", 404)
+    info["url"] = f"{await _public_url(request)}/api/app/v1/app/download/{quote(str(info.get('file', '')))}"
+    return web.json_response(info)
+
+
+async def app_download(request: web.Request) -> web.StreamResponse:
+    name = request.match_info["file"]
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.apk", name):
+        raise web.HTTPNotFound()
+    path = _app_dir() / name
+    if not path.is_file():
+        raise web.HTTPNotFound()
+    return web.FileResponse(path, headers={"Content-Type": "application/vnd.android.package-archive",
+                                           "Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ---------------------------------------------------------------------------
+# sub-application
+# ---------------------------------------------------------------------------
+
+async def app_info(request: web.Request) -> web.Response:
+    return web.json_response({"name": "TVProxy App API", "version": API_VERSION,
+                              "login": "/api/app/v1/login", "docs": "docs/APP_API.md"})
+
+
+def init_schema(db_path: str) -> None:
+    ar.connect(db_path).close()                 # auto-record tables (also on servers without rules)
+    db = sqlite3.connect(db_path, timeout=10)
+    try:
+        db.executescript(SCHEMA)
+        db.execute(markers_mod.DB_SCHEMA)
+        db.commit()
+    finally:
+        db.close()
+
+
+def make_app_api(stores: dict) -> web.Application:
+    init_schema(stores["recordings"].path)
+    app = web.Application(middlewares=[app_auth_middleware])
+    r = app.router
+    r.add_get("", app_info)
+    r.add_get("/", app_info)
+    r.add_post("/login", app_login)
+    r.add_post("/logout", app_logout)
+    r.add_get("/devices", app_devices)
+    r.add_delete("/devices/{id}", app_device_delete)
+    r.add_get("/me", app_me)
+    r.add_put("/me/viewer", app_me_viewer)
+    r.add_get("/viewers", app_viewers)
+    r.add_get("/channels", app_channels)
+    r.add_get("/favorites", app_favorites)
+    r.add_put("/favorites", app_favorites)
+    r.add_get("/guide", app_guide)
+    r.add_get("/guide/now", app_guide_now)
+    r.add_get("/guide/search", app_guide_search)
+    r.add_get("/status", app_status)
+    r.add_get("/events", app_events)
+    r.add_get("/library", app_library)
+    r.add_get("/upcoming", app_upcoming)
+    r.add_post("/recordings", app_recording_create)
+    r.add_patch("/recordings/{id}", app_recording_patch)
+    r.add_delete("/recordings/{id}", app_recording_delete)
+    r.add_post("/recordings/{id}/cancel", app_recording_cancel)
+    r.add_get("/recordings/{id}/file", app_recording_file)
+    r.add_get("/recordings/{id}/live", app_recording_live)
+    r.add_put("/progress/{id}", app_progress_put)
+    r.add_get("/progress", app_progress_get)
+    r.add_get("/autorecord/rules", app_rules)
+    r.add_patch("/autorecord/rules/{id}", app_rule_patch)
+    r.add_post("/autorecord/skip", app_skip)
+    r.add_post("/autorecord/unskip", app_skip)
+    r.add_post("/autorecord/run", app_autorecord_run)
+    r.add_get("/system", app_system)
+    r.add_get("/app/latest", app_latest)
+    r.add_get("/app/download/{file}", app_download)
+    return app

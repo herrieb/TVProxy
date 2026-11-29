@@ -13,7 +13,7 @@ DAY = 86400
 def make_db(rows):
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
-    db.execute("CREATE TABLE recordings (id INTEGER PRIMARY KEY, status TEXT, local_path TEXT, "
+    db.execute("CREATE TABLE recordings (id INTEGER PRIMARY KEY, status TEXT, local_path TEXT, remote_path TEXT DEFAULT '', "
                "end_at REAL, error TEXT DEFAULT '', updated_at REAL)")
     db.executemany("INSERT INTO recordings (id, status, local_path, end_at) VALUES (?,?,?,?)", rows)
     return db
@@ -97,3 +97,12 @@ def test_jump_points_are_removed_with_their_recording(tmp_path):
     assert set(actions) == {"a-1.ts", "gone-2.markers.json"}
     cleanup.apply(db, list(actions.values()))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["kept-3.markers.json", "kept-3.ts"]
+
+
+def test_copied_recording_remembers_its_file_name(tmp_path):
+    a = touch(tmp_path, "a-1.ts", 100, 5)
+    db = make_db([(1, "completed", str(a), 0)])
+    actions, _ = run(db, tmp_path, {"a-1.ts": 100})
+    cleanup.apply(db, list(actions.values()))
+    row = db.execute("SELECT local_path, remote_path FROM recordings WHERE id=1").fetchone()
+    assert row["local_path"] == "" and row["remote_path"] == "home:a-1.ts"

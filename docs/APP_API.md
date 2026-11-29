@@ -1,0 +1,180 @@
+# App API reference (`/api/app/v1`)
+
+The API the Android app (phone and Android TV) uses. Code: `app/app_api.py`,
+tests: `tests/test_app_api.py`. Design background: `docs/ANDROID_APP.md`.
+
+Base URL: the server's public URL, e.g. `https://tv.berrie.uk/api/app/v1`
+(Pi) or srv01's address. The same code runs on both servers; each has its own
+accounts, channels and recordings.
+
+## Conventions
+
+- JSON in and out. Times are **Unix seconds (UTC)**; show them in the phone's
+  time zone. Recording titles are Dutch.
+- Errors: `{"error": {"code": "RECORDING_CONFLICT", "message": "…"}}` with a
+  matching HTTP status. Show `message` to the user as is.
+- Auth: `Authorization: Bearer <device token>` on every call except `/login`.
+  401 means the device was signed out: go back to the login screen.
+- Lists with an `ETag` header (`/channels`, `/guide`, `/library`): send it back
+  as `If-None-Match`; `304` means use the cached copy.
+- Roles: `owner` and `admin` can do everything below; `viewer` accounts are
+  app-only (no `/admin`), always act as their linked viewer, and cannot use the
+  owner/admin endpoints (marked **M**).
+
+## Sign in
+
+### `POST /login`
+```json
+{"email": "twan@…", "password": "…", "device_name": "Galaxy S21",
+ "platform": "phone", "app_version": "2026.12.1", "viewer_id": null}
+```
+- `201` → `{"token": "…", "device": {...}, "account": {"id","email","name","role"},
+  "viewer": {"id","name","short_code","short_enabled"}}`. Store the token
+  encrypted (DataStore + Tink); never log it.
+- `409 CHOOSE_VIEWER` (owner/admin with several viewers and no obvious match):
+  `error.viewers = [{"id","name"}]`; ask the user and repeat with `viewer_id`.
+- `401 INVALID_LOGIN`, `403 NO_VIEWER` (viewer account not linked),
+  `429 RATE_LIMITED` (10 failures per 15 min per address).
+
+### `POST /logout` → 204 (this device's token stops working)
+### `GET /devices` → `{"items": [{id, name, platform, last_seen_at, last_ip, app_version, email, viewer, current}]}`
+### `DELETE /devices/{id}` → 204 (own devices; owner: any)
+
+## Me
+
+### `GET /me`
+```json
+{"account": {...}, "viewer": {...}, "device": {"id", "name", "platform"},
+ "server": {"name": "tv.berrie.uk", "public_url": "https://tv.berrie.uk", "api_version": "1",
+            "time_zone": "Europe/Amsterdam", "recording_time_zone": "Europe/Amsterdam",
+            "live_ts_relay": true, "home_copies": true, "max_recording_hours": 24}}
+```
+### `GET /viewers` **M** · `PUT /me/viewer {"viewer_id"}` **M** (switch this device)
+
+## Channels and favourites
+
+### `GET /channels?limit=2000&offset=0` (ETag)
+```json
+{"items": [{"id": 3573, "number": 1, "slug": "nl-espn-1-fhd", "name": "NL: ESPN 1 FHD",
+            "group": "Netherland - Sport", "logo": "https://…",
+            "base_name": "nl: espn 1", "quality": "FHD", "quality_rank": 0, "favorite": true,
+            "streams": {"ts": "https://tv.berrie.uk/tv/abcd/nl-espn-1-fhd.ts",
+                        "direct": "https://tv.berrie.uk/live/nl-espn-1-fhd.m3u8?token=…"}}],
+ "total": 774, "offset": 0}
+```
+- Group channels with the same `base_name` into one entry; default to the
+  lowest `quality_rank` (FHD > HD > plain > 4K > SD).
+- Play `streams.ts` when present (Pi: buffered relay that respects recording
+  priority). It is **continuous MPEG-TS**: use a progressive TS source with
+  `FLAG_DETECT_ACCESS_UNITS`, not HLS. `direct` is the fallback (also MPEG-TS
+  behind an `.m3u8` name on this provider).
+
+### `GET /favorites` → `{"channel_ids": [...]}` · `PUT /favorites {"channel_ids": [...]}`
+
+## Guide
+
+### `GET /guide?from=&to=&channel_ids=1,2` (ETag; at most 7 days per call)
+`{"items": [{"id", "channel_id", "start", "end", "title", "description"}], "from", "to"}`
+### `GET /guide/now` → `{"items": [{"channel_id", "now": {…}|null, "next": {…}|null}], "at"}`
+### `GET /guide/search?q=PSV` → up to 200 programmes in the coming 7 days
+
+## Stream status (the one-stream rule)
+
+### `GET /status`
+```json
+{"state": "free|watching|recording",
+ "streams": [{"kind": "recorder|viewer", "channel_id", "channel", "since", "client", "mine"}],
+ "recording": {"id", "title", "channel", "start", "end"} ,
+ "next_recording": {...}, "starting_soon": false,
+ "disk": {"free_bytes", "reserve_bytes", "recording_space_available"}, "at": 0}
+```
+- `recording`: a recording holds the provider stream until `recording.end`;
+  live TV will show the server's busy clip. Offer "watch the recording live"
+  (`/recordings/{id}/live`) instead.
+- `starting_soon`: a recording starts within 2 minutes and will take the stream.
+
+### `GET /events` (Server-Sent Events, one per device while the app is open)
+Events: `status` (data = the `/status` JSON), `library` and `upcoming`
+(data = `{"version": "…"}`: reload that list). Comment lines (`: ping`) every
+20 s keep the connection alive; reconnect after 5 s when it drops.
+
+## Recordings
+
+### `GET /library` (ETag)
+```json
+{"items": [{"id": 148, "title": "Eredivisie: PSV - AZ", "channel": "NL: ESPN 1 FHD",
+            "start", "end", "duration_s", "time_zone", "badges": ["partial", "rerun", "channel_switched"],
+            "note": "…",
+            "sources": [{"where": "server", "url": "…/recordings/148/file", "auth": true, "size": 7035534716},
+                        {"where": "home", "url": "http://192.168.1.35:8090/…/files/thuis/…ts", "auth": false,
+                         "verified": true}],
+            "markers": [{"label": "Aftrap", "at": 1795888006, "byte": 3760000000},
+                        {"label": "2e helft", "at": 1795891657, "byte": 7520000000}],
+            "progress": {"position_s", "position_byte", "duration_s", "watched", "updated_at"} }]}
+```
+- Source order: `home` first when reachable (probe `GET <origin>/health` with a
+  1 s timeout; only at home or on Tailscale), otherwise `server`. `auth: true`
+  means: send the device token header.
+- Jump points: play `…/file?skip=<byte>` (server) — the file then starts at
+  that point and is seekable on its own. Labels never contain scores.
+
+### `GET /recordings/{id}/file[?skip=<byte>]` — the recording (Range supported)
+### `GET /recordings/{id}/live[?from=start]` — a **running** recording as a live
+MPEG-TS stream, ~8 MB behind the edge (or from the start of the current part).
+Costs no provider connection: use it to watch the channel that is being recorded.
+
+### `GET /upcoming[?all=1]` (`all` **M**)
+`{"items": [{"kind": "recording|autorecord", "id", "title", "channel", "channel_id", "start", "end",
+"state": "scheduled|waiting|recording|cancelling|conflict|skipped", "note", "viewer", "badges",
+"rule": {"id", "name", "key"}|null, "can_cancel", "can_edit"}]}`
+
+### `POST /recordings`
+`{"program_id": 123}` (guide entry; 5 min before and after) or
+`{"channel_id", "start", "end", "title"}`. `201` → `{"recording": {...}, "note": "…"}`
+(`note`: e.g. an automatic recording will be trimmed). `409 RECORDING_CONFLICT`
+(one stream at a time; show the message), `422 TOO_LONG` (viewer accounts 4 h,
+owner/admin 24 h), `403 CHANNEL_NOT_ALLOWED`.
+
+### `PATCH /recordings/{id} {"start", "end", "title"}` — scheduled only, same checks
+### `POST /recordings/{id}/cancel` — scheduled: removed; running: stopped and the
+partial file deleted; auto-record will not schedule it again
+### `DELETE /recordings/{id}` — a finished recording (file on this server too)
+
+### `PUT /progress/{id} {"position_s", "position_byte", "duration_s", "watched"}` · `GET /progress`
+Save every ~15 s while playing and on pause/stop. Progress is per account, so it
+follows the user from phone to TV.
+
+## Auto-record
+
+### `GET /autorecord/rules` → `{"items": [{id, name, kind, priority, enabled, before_min, after_min, viewer_id, description}]}`
+### `PATCH /autorecord/rules/{id} {"enabled", "priority"}` **M**
+### `POST /autorecord/skip {"rule_id", "key"}` · `POST /autorecord/unskip {...}`
+`key` comes from `/upcoming` (`rule.key`).
+### `POST /autorecord/run` **M** — run the planner now → `{"report": [...]}`
+
+## System **M**
+
+### `GET /system`
+`{"load": [1.2, 0.9, 0.8], "cpu_temp_c": 51.5, "memory": {...}, "disk": {...},
+"services": {"tv-proxy": "active", …}, "home": [{"url", "reachable"}],
+"provider": [{"connection", "status", "expires", "max_connections", "active_connections"}], "uptime_s"}`
+
+## App updates
+
+### `GET /app/latest` → `latest.json` from `TVPROXY_APP_DIR` plus a download `url`
+```json
+{"version": "2026.12.1", "code": 3, "file": "tvproxy-2026.12.1.apk", "sha256": "…",
+ "min_code": 1, "notes": "…", "url": "https://…/api/app/v1/app/download/tvproxy-2026.12.1.apk"}
+```
+404 `NO_RELEASE` until an APK is published. Check the `sha256` before installing.
+
+## Server configuration (environment, `/etc/tv-proxy.env`)
+
+| Variable | Meaning |
+|---|---|
+| `TVPROXY_MEDIA_RELAY=1` | the media service serves `/tv/<code>/<slug>.ts` here (Pi) |
+| `TVPROXY_HOME_FILES_URLS` | srv01 media file URLs for copies, comma-separated (LAN first, then Tailscale) |
+| `TVPROXY_DISPLAY_TZ` | the household's time zone shown by default |
+| `TVPROXY_SERVICES` | services listed in `/system` |
+| `TVPROXY_APP_DIR` | folder with `latest.json` and the APK files (default `/var/lib/tv-proxy/app`) |
+| `TVPROXY_SESSION_SECRET` | optional; otherwise `session.key` next to the database |

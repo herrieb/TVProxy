@@ -1014,11 +1014,18 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
                 if key in resp.headers:
                     out.headers[key] = resp.headers[key]
             await out.prepare(request)
+            streams = request.app.get("active_streams")
+            sid = streams.add(viewer["id"], channel["id"], slug,
+                              request.headers.get("User-Agent", ""),
+                              request.headers.get("X-Real-IP") or request.remote or "") if streams else None
             try:
                 async for chunk in resp.content.iter_chunked(CHUNK_SIZE):
                     await out.write(chunk)
             except (ConnectionResetError, aiohttp.ClientConnectionResetError, ConnectionError, asyncio.CancelledError):
                 logger.info("viewer-disconnected slug=%s", slug)
+            finally:
+                if streams:
+                    streams.remove(sid)
             return out
         body = await resp.text()
     finally:
@@ -1263,6 +1270,8 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app["recordings"] = stores["recordings"]
     app["epg"] = stores["epg"]
     app["session"] = session
+    from .streams import ActiveStreams
+    app["active_streams"] = ActiveStreams()
 
     app.router.add_get("/", handle_root)
     app.router.add_get("/health", handle_health)
@@ -1311,6 +1320,10 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     api_app["sessions"] = app["sessions"]
     app.add_subapp("/api/v1", api_app)
     app.router.add_get("/api/openapi.json", api_mod.api_openapi)
+
+    # App API for the Android app (phone + TV), see docs/APP_API.md
+    from . import app_api as app_api_mod
+    app.add_subapp("/api/app/v1", app_api_mod.make_app_api(stores))
     app.router.add_get("/api/docs", api_mod.api_docs)
 
     return app

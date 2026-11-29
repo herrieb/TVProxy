@@ -99,6 +99,36 @@ def write(path: Path, moments: list[tuple[str, float]], index: list) -> list[dic
     return marks
 
 
+DB_SCHEMA = """CREATE TABLE IF NOT EXISTS recording_markers (
+    recording_id INTEGER PRIMARY KEY,
+    data         TEXT NOT NULL            -- {"markers": [...], "index": [...]}
+)"""
+
+
+def save_db(db: sqlite3.Connection, recording_id: int, marks: list[dict], index: list) -> None:
+    """Keep the jump points in the database too: the file can move to srv01."""
+    db.execute(DB_SCHEMA)
+    db.execute("INSERT OR REPLACE INTO recording_markers (recording_id, data) VALUES (?, ?)",
+               (recording_id, json.dumps({"markers": marks, "index": index})))
+    db.commit()
+
+
+def load_db(db: sqlite3.Connection, recording_ids: list[int]) -> dict[int, list[dict]]:
+    """{recording id: markers} for those that have any."""
+    try:
+        rows = db.execute("SELECT recording_id, data FROM recording_markers WHERE recording_id IN "
+                          "(SELECT value FROM json_each(?))", (json.dumps(recording_ids),)).fetchall()
+    except sqlite3.OperationalError:          # table not created yet
+        return {}
+    out = {}
+    for rid, data in rows:
+        try:
+            out[rid] = json.loads(data).get("markers", [])
+        except ValueError:
+            continue
+    return out
+
+
 def read(path: Path) -> list[dict]:
     """Jump points saved for a recording file ([] when there are none)."""
     try:

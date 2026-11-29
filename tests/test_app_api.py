@@ -1,0 +1,346 @@
+"""App API (/api/app/v1) for the Android app."""
+
+import asyncio
+import json
+import sqlite3
+import time
+
+import pytest
+
+from app import admin as admin_mod
+from app import app_api
+from app import markers
+
+API = "/api/app/v1"
+
+
+async def login(client, email="twan@x.nl", password="geheim1", **extra):
+    r = await client.post(f"{API}/login", json={"email": email, "password": password,
+                                                "device_name": "Galaxy S21", "platform": "phone", **extra})
+    return r.status, await r.json()
+
+
+def H(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+async def app(full_app):
+    client, stores, seed = full_app
+    data = await seed()
+    await stores["admin_users"].create("twan@x.nl", "Twan", "geheim1", "owner")
+    admin_mod.LOGIN_FAILURES.clear()
+    status, body = await login(client)
+    assert status == 201, body
+    return client, stores, data, body["token"]
+
+
+def db(stores):
+    c = sqlite3.connect(stores["recordings"].path)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+# ---- login, devices, roles ------------------------------------------------
+
+async def test_login_picks_the_viewer_with_the_account_name(app):
+    client, stores, data, token = app
+    me = await (await client.get(f"{API}/me", headers=H(token))).json()
+    assert me["viewer"]["name"] == "twan" and me["account"]["role"] == "owner"
+    assert me["device"]["name"] == "Galaxy S21"
+
+
+async def test_wrong_password_and_missing_token(app):
+    client, *_ = app
+    status, body = await login(client, password="nope")
+    assert status == 401 and body["error"]["code"] == "INVALID_LOGIN"
+    assert (await client.get(f"{API}/me")).status == 401
+    assert (await client.get(f"{API}/me", headers=H("bogus"))).status == 401
+
+
+async def test_owner_with_several_viewers_chooses(app):
+    client, stores, data, _ = app
+    await stores["viewers"].create("tugce", "", [], 1, None)
+    await stores["admin_users"].create("boss@x.nl", "Boss", "geheim1", "owner")
+    status, body = await login(client, email="boss@x.nl")
+    assert status == 409 and body["error"]["code"] == "CHOOSE_VIEWER"
+    tugce = next(v for v in body["error"]["viewers"] if v["name"] == "tugce")
+    status, body = await login(client, email="boss@x.nl", viewer_id=tugce["id"])
+    assert status == 201 and body["viewer"]["name"] == "tugce"
+
+
+async def test_viewer_account_is_app_only_and_bound_to_its_viewer(app):
+    client, stores, data, _ = app
+    _, _, tugce = await stores["viewers"].create("tugce", "", [], 1, None)
+    await stores["admin_users"].create("t@x.nl", "Tugce", "geheim1", "viewer", tugce["id"])
+    await stores["admin_users"].create("nolink@x.nl", "X", "geheim1", "viewer")
+    status, body = await login(client, email="t@x.nl", viewer_id=data["viewer"]["id"])
+    assert status == 201 and body["viewer"]["name"] == "tugce"        # cannot choose another viewer
+    token = body["token"]
+    assert (await client.put(f"{API}/me/viewer", headers=H(token), json={"viewer_id": data["viewer"]["id"]})).status == 403
+    assert (await client.get(f"{API}/system", headers=H(token))).status == 403
+    status, body = await login(client, email="nolink@x.nl")
+    assert status == 403 and body["error"]["code"] == "NO_VIEWER"
+    # the same account in the admin: refused
+    r = await client.post("/admin/login", data={"email": "t@x.nl", "password": "geheim1"}, allow_redirects=False)
+    assert r.status == 302
+    assert (await client.get("/admin/dashboard")).status == 403
+
+
+async def test_devices_list_logout_and_revoke(app):
+    client, stores, data, token = app
+    _, second = await login(client)
+    items = (await (await client.get(f"{API}/devices", headers=H(token))).json())["items"]
+    assert len(items) == 2 and sum(d["current"] for d in items) == 1
+    other = next(d for d in items if not d["current"])
+    assert (await client.delete(f"{API}/devices/{other['id']}", headers=H(token))).status == 204
+    assert (await client.get(f"{API}/me", headers=H(second["token"]))).status == 401
+    assert (await client.post(f"{API}/logout", headers=H(token))).status == 204
+    assert (await client.get(f"{API}/me", headers=H(token))).status == 401
+
+
+# ---- channels, favourites, guide -----------------------------------------
+
+async def test_channels_with_quality_streams_and_etag(app, monkeypatch):
+    client, stores, data, token = app
+    monkeypatch.setenv("TVPROXY_MEDIA_RELAY", "1")
+    r = await client.get(f"{API}/channels", headers=H(token))
+    body = await r.json()
+    espn = [c for c in body["items"] if c["base_name"] == "nl: espn 1"]
+    assert [c["quality"] for c in espn] == ["FHD", "HD"]
+    code = data["viewer"]["short_code"]
+    assert espn[0]["streams"]["ts"].endswith(f"/tv/{code}/nl-espn-1-fhd.ts")
+    assert "/live/nl-espn-1-fhd.m3u8?token=" in espn[0]["streams"]["direct"]
+    r2 = await client.get(f"{API}/channels", headers={**H(token), "If-None-Match": r.headers["ETag"]})
+    assert r2.status == 304
+
+
+async def test_favorites_only_allowed_channels(app):
+    client, stores, data, token = app
+    ids = [c["id"] for c in data["channels"]]
+    r = await client.put(f"{API}/favorites", headers=H(token), json={"channel_ids": [ids[0], 99999]})
+    assert (await r.json())["channel_ids"] == [ids[0]]
+    assert (await (await client.get(f"{API}/favorites", headers=H(token))).json())["channel_ids"] == [ids[0]]
+
+
+def add_programmes(stores, channel_id, now):
+    c = db(stores)
+    rows = [(channel_id, "x", now - 1800, now + 1800, "Studio Sport", "Voetbal", now),
+            (channel_id, "x", now + 1800, now + 9000, "Eredivisie: PSV - AZ", "Live", now),
+            (channel_id, "x", now + 9000, now + 12600, "Journaal", "", now)]
+    c.executemany("INSERT INTO epg_programs (channel_id, guide_channel_id, start_at, end_at, title, description, "
+                  "updated_at) VALUES (?,?,?,?,?,?,?)", rows)
+    c.commit()
+    ids = {r["title"]: r["id"] for r in c.execute("SELECT id, title FROM epg_programs")}
+    c.close()
+    return ids
+
+
+async def test_guide_now_next_and_search(app):
+    client, stores, data, token = app
+    now = time.time()
+    add_programmes(stores, data["channels"][0]["id"], now)
+    guide = await (await client.get(f"{API}/guide?from={now - 3600}&to={now + 86400}", headers=H(token))).json()
+    assert [p["title"] for p in guide["items"]] == ["Studio Sport", "Eredivisie: PSV - AZ", "Journaal"]
+    nn = (await (await client.get(f"{API}/guide/now", headers=H(token))).json())["items"][0]
+    assert nn["now"]["title"] == "Studio Sport" and nn["next"]["title"] == "Eredivisie: PSV - AZ"
+    found = (await (await client.get(f"{API}/guide/search?q=PSV", headers=H(token))).json())["items"]
+    assert [p["title"] for p in found] == ["Eredivisie: PSV - AZ"]
+
+
+# ---- recordings ------------------------------------------------------------
+
+async def test_schedule_from_guide_conflict_edit_cancel(app):
+    client, stores, data, token = app
+    now = time.time()
+    progs = add_programmes(stores, data["channels"][0]["id"], now)
+    r = await client.post(f"{API}/recordings", headers=H(token), json={"program_id": progs["Eredivisie: PSV - AZ"]})
+    assert r.status == 201
+    rec = (await r.json())["recording"]
+    assert abs(rec["start"] - (now + 1800 - 300)) < 2 and abs(rec["end"] - (now + 9000 + 300)) < 2
+    # the same match again: already being recorded
+    r = await client.post(f"{API}/recordings", headers=H(token), json={"program_id": progs["Eredivisie: PSV - AZ"]})
+    assert r.status == 409 and "Already being recorded" in (await r.json())["error"]["message"]
+    r = await client.patch(f"{API}/recordings/{rec['id']}", headers=H(token),
+                           json={"start": rec["start"] + 600, "end": rec["end"], "title": "PSV - AZ"})
+    assert r.status == 200
+    upcoming = (await (await client.get(f"{API}/upcoming", headers=H(token))).json())["items"]
+    assert upcoming[0]["title"] == "PSV - AZ" and upcoming[0]["can_cancel"]
+    r = await client.post(f"{API}/recordings/{rec['id']}/cancel", headers=H(token))
+    assert r.status == 200 and (await r.json())["was"] == "scheduled"
+    assert await stores["recordings"].get(rec["id"]) is None
+
+
+async def test_running_recording_cancel_marks_cancelling(app):
+    client, stores, data, token = app
+    now = time.time()
+    rec = await stores["recordings"].create(data["viewer"]["id"], data["channels"][0]["id"], "Live", now - 60, now + 600, "UTC")
+    await stores["recordings"].update(rec["id"], status="recording")
+    r = await client.post(f"{API}/recordings/{rec['id']}/cancel", headers=H(token))
+    assert (await r.json())["was"] == "recording"
+    assert (await stores["recordings"].get(rec["id"]))["status"] == "cancelling"
+
+
+async def test_library_sources_markers_file_and_progress(app, tmp_path, monkeypatch):
+    client, stores, data, token = app
+    rec_dir = tmp_path / "recordings"
+    rec_dir.mkdir()
+    monkeypatch.setenv("TVPROXY_RECORDING_DIR", str(rec_dir))
+    monkeypatch.setenv("TVPROXY_HOME_FILES_URLS", "http://192.168.1.35:8090/T/files/thuis,http://100.92.103.112:8090/T/files/thuis")
+    now = time.time()
+    v, ch = data["viewer"]["id"], data["channels"][0]["id"]
+    payload = bytes(range(256)) * 400
+    f = rec_dir / "20261128-173500-PSV-AZ-1.ts"
+    f.write_bytes(payload)
+    a = await stores["recordings"].create(v, ch, "PSV - AZ", now - 9000, now - 600, "UTC")
+    await stores["recordings"].update(a["id"], status="completed", local_path=str(f),
+                                      error="Stored locally; 19:02 switched from NL: ESPN 1 FHD to NL: ESPN 1 HD")
+    b = await stores["recordings"].create(v, ch, "F1 Race [herhaling Sun 29-11 00:00]", now - 99000, now - 90000, "UTC")
+    await stores["recordings"].update(b["id"], status="completed", local_path="", remote_path="home:old-2.ts")
+    c = db(stores)
+    markers.save_db(c, a["id"], [{"label": "Aftrap", "at": now - 8000, "byte": 188 * 100}], [])
+    c.close()
+    lib = (await (await client.get(f"{API}/library", headers=H(token))).json())["items"]
+    first, second = lib
+    assert first["title"] == "PSV - AZ" and first["badges"] == ["channel_switched"]
+    assert [s["where"] for s in first["sources"]] == ["server", "home", "home"]
+    assert first["markers"][0]["label"] == "Aftrap"
+    assert second["badges"] == ["rerun"] and [s["where"] for s in second["sources"]] == ["home", "home"]
+    assert second["sources"][0]["url"] == "http://192.168.1.35:8090/T/files/thuis/old-2.ts" and second["sources"][0]["verified"]
+    # the file itself, from the jump point, with a range
+    r = await client.get(f"{API}/recordings/{a['id']}/file?skip={188 * 100}", headers={**H(token), "Range": "bytes=0-9"})
+    assert r.status == 206 and await r.read() == payload[188 * 100: 188 * 100 + 10]
+    assert (await client.get(f"{API}/recordings/{b['id']}/file", headers=H(token))).status == 404
+    # progress
+    assert (await client.put(f"{API}/progress/{a['id']}", headers=H(token),
+                             json={"position_s": 1234.5, "position_byte": 999, "duration_s": 8400})).status == 200
+    lib = (await (await client.get(f"{API}/library", headers=H(token))).json())["items"]
+    assert lib[0]["progress"]["position_s"] == 1234.5
+    # delete a finished one: file and markers go too
+    assert (await client.delete(f"{API}/recordings/{a['id']}", headers=H(token))).status == 204
+    assert not f.exists()
+
+
+async def test_other_viewers_recordings_are_hidden(app):
+    client, stores, data, _ = app
+    _, _, tugce = await stores["viewers"].create("tugce", "", [], 1, None)
+    await stores["admin_users"].create("t@x.nl", "Tugce", "geheim1", "viewer", tugce["id"])
+    _, body = await login(client, email="t@x.nl")
+    now = time.time()
+    rec = await stores["recordings"].create(data["viewer"]["id"], data["channels"][0]["id"], "Twan's", now + 600, now + 1200, "UTC")
+    t = body["token"]
+    assert (await client.post(f"{API}/recordings/{rec['id']}/cancel", headers=H(t))).status == 404
+    assert (await (await client.get(f"{API}/upcoming", headers=H(t))).json())["items"] == []
+
+
+# ---- status, events, live --------------------------------------------------
+
+async def test_status_free_watching_recording(app):
+    client, stores, data, token = app
+    status = await (await client.get(f"{API}/status", headers=H(token))).json()
+    assert status["state"] == "free" and status["streams"] == []
+    streams = client.server.app["active_streams"]
+    sid = streams.add(data["viewer"]["id"], data["channels"][0]["id"], "nl-espn-1-fhd", "SS IPTV", "1.2.3.4")
+    status = await (await client.get(f"{API}/status", headers=H(token))).json()
+    assert status["state"] == "watching" and status["streams"][0]["channel"] == "NL: ESPN 1 FHD"
+    streams.remove(sid)
+    now = time.time()
+    rec = await stores["recordings"].create(data["viewer"]["id"], data["channels"][0]["id"], "F1", now + 60, now + 3600, "UTC")
+    status = await (await client.get(f"{API}/status", headers=H(token))).json()
+    assert status["starting_soon"] and status["next_recording"]["title"] == "F1"
+    await stores["recordings"].update(rec["id"], status="recording")
+    status = await (await client.get(f"{API}/status", headers=H(token))).json()
+    assert status["state"] == "recording" and status["recording"]["id"] == rec["id"]
+
+
+async def test_events_stream_sends_status_library_upcoming(app, monkeypatch):
+    client, stores, data, token = app
+    monkeypatch.setattr(app_api, "EVENT_INTERVAL", 0.05)
+    r = await client.get(f"{API}/events", headers=H(token))
+    assert r.headers["Content-Type"].startswith("text/event-stream")
+    seen, buf = set(), b""
+    while len(seen) < 3:
+        buf += await asyncio.wait_for(r.content.readany(), 5)
+        seen |= {line[7:] for line in buf.decode().splitlines() if line.startswith("event: ")}
+    assert seen == {"status", "library", "upcoming"}
+    now = time.time()
+    await stores["recordings"].create(data["viewer"]["id"], data["channels"][0]["id"], "New", now + 600, now + 900, "UTC")
+    buf = b""
+    while b"event: upcoming" not in buf:
+        buf += await asyncio.wait_for(r.content.readany(), 5)
+    r.close()
+
+
+async def test_live_tail_of_a_running_recording(app, tmp_path, monkeypatch):
+    client, stores, data, token = app
+    monkeypatch.setattr(app_api, "LIVE_TAIL_BYTES", 188 * 10)
+    now = time.time()
+    rec = await stores["recordings"].create(data["viewer"]["id"], data["channels"][0]["id"], "Live", now - 60, now + 600, "UTC")
+    final = tmp_path / "x-1.ts"
+    part = tmp_path / "x-1.part0.ts"
+    part.write_bytes(b"A" * 188 * 50)
+    await stores["recordings"].update(rec["id"], status="recording", local_path=str(final))
+    r = await client.get(f"{API}/recordings/{rec['id']}/live", headers=H(token))
+    first = await asyncio.wait_for(r.content.readexactly(188 * 10), 5)
+    assert first == b"A" * 188 * 10                      # 10 packets behind the edge
+    with open(part, "ab") as fh:                         # the recorder writes more
+        fh.write(b"B" * 188)
+    assert await asyncio.wait_for(r.content.readexactly(188), 5) == b"B" * 188
+    (tmp_path / "x-1.part1.ts").write_bytes(b"C" * 188)  # ffmpeg restarted: next part
+    assert await asyncio.wait_for(r.content.readexactly(188), 5) == b"C" * 188
+    r.close()
+
+
+# ---- auto-record, system, app updates ---------------------------------------
+
+async def test_autorecord_rules_skip_unskip(app):
+    client, stores, data, token = app
+    c = db(stores)
+    c.execute("INSERT INTO autorecord_rules (name, include_re, exclude_re, before_min, after_min, priority, viewer_id, "
+              "created_at, kind, params) VALUES ('PSV', '', '', 10, 20, 20, ?, 0, 'team', '{}')", (data["viewer"]["id"],))
+    c.commit()
+    rules = (await (await client.get(f"{API}/autorecord/rules", headers=H(token))).json())["items"]
+    assert rules[0]["name"] == "PSV" and rules[0]["description"].startswith("All ")
+    r = await client.post(f"{API}/autorecord/skip", headers=H(token), json={"rule_id": rules[0]["id"], "key": "team:148:1"})
+    assert r.status == 200
+    assert c.execute("SELECT state FROM autorecord_log WHERE match_key='team:148:1'").fetchone()[0] == "skipped"
+    await client.post(f"{API}/autorecord/unskip", headers=H(token), json={"rule_id": rules[0]["id"], "key": "team:148:1"})
+    assert c.execute("SELECT state FROM autorecord_log WHERE match_key='team:148:1'").fetchone()[0] == "conflict"
+    r = await client.patch(f"{API}/autorecord/rules/{rules[0]['id']}", headers=H(token), json={"enabled": False, "priority": 5})
+    assert r.status == 200
+    assert tuple(c.execute("SELECT enabled, priority FROM autorecord_rules").fetchone()) == (0, 5)
+    c.close()
+
+
+async def test_system_for_owner(app, monkeypatch):
+    client, stores, data, token = app
+    monkeypatch.setenv("TVPROXY_SERVICES", "tv-proxy")
+    monkeypatch.setattr(app_api, "_provider_account", lambda path: [{"connection": "prov", "status": "Active"}])
+    body = await (await client.get(f"{API}/system", headers=H(token))).json()
+    assert set(body) >= {"load", "memory", "disk", "services", "provider"} and "tv-proxy" in body["services"]
+
+
+async def test_app_release_and_download(app, tmp_path, monkeypatch):
+    client, stores, data, token = app
+    monkeypatch.setenv("TVPROXY_APP_DIR", str(tmp_path))
+    assert (await client.get(f"{API}/app/latest", headers=H(token))).status == 404
+    (tmp_path / "tvproxy-2026.12.1.apk").write_bytes(b"PK apk")
+    (tmp_path / "latest.json").write_text(json.dumps({"version": "2026.12.1", "code": 1, "file": "tvproxy-2026.12.1.apk"}))
+    info = await (await client.get(f"{API}/app/latest", headers=H(token))).json()
+    assert info["url"].endswith("/api/app/v1/app/download/tvproxy-2026.12.1.apk")
+    r = await client.get(f"{API}/app/download/tvproxy-2026.12.1.apk", headers=H(token))
+    assert await r.read() == b"PK apk"
+    assert (await client.get(f"{API}/app/download/..%2Flatest.json", headers=H(token))).status == 404
+
+
+async def test_admin_page_lists_and_signs_out_devices(app):
+    import re
+    client, stores, data, token = app
+    r = await client.post("/admin/login", data={"email": "twan@x.nl", "password": "geheim1"}, allow_redirects=False)
+    assert r.status == 302
+    page = await (await client.get("/admin/admins")).text()
+    assert "Galaxy S21" in page
+    csrf = re.search(r'_csrf" value="([a-f0-9]+)"', page).group(1)
+    did = re.search(r'/admin/devices/(\d+)/revoke', page).group(1)
+    await client.post(f"/admin/devices/{did}/revoke", data={"_csrf": csrf}, allow_redirects=False)
+    assert (await client.get(f"{API}/me", headers=H(token))).status == 401

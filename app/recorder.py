@@ -147,9 +147,11 @@ class RecorderWorker:
             db = sqlite3.connect(db_path, timeout=10)
             try:
                 moments = markers.moments_for(db, recording_id)
+                marks = markers.write(path, moments, index)
+                if marks:
+                    markers.save_db(db, recording_id, marks, index)
             finally:
                 db.close()
-            marks = markers.write(path, moments, index)
             if marks:
                 logger.warning("recording-markers id=%s %s", recording_id,
                                ", ".join(f"{m['label']} @ byte {m['byte']}" for m in marks))

@@ -138,9 +138,10 @@ def apply(db: sqlite3.Connection, actions: list[Action]) -> None:
         if a.path.suffix == ".ts":      # its jump points (app/markers.py) go with it
             a.path.with_name(a.path.stem + ".markers.json").unlink(missing_ok=True)
         if a.recording_id is not None:
-            db.execute("UPDATE recordings SET local_path='', error=?, updated_at=? WHERE id=?",
-                       ("Copied to the home server (srv01); removed from the Pi", time.time(),
-                        a.recording_id))
+            # remote_path keeps the file name of the copy (the app library links to it)
+            db.execute("UPDATE recordings SET local_path='', remote_path=?, error=?, updated_at=? WHERE id=?",
+                       (f"home:{a.path.name}", "Copied to the home server (srv01); removed from the Pi",
+                        time.time(), a.recording_id))
     db.commit()
 
 

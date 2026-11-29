@@ -179,6 +179,9 @@ class _BaseStore:
                 if "favorite_channels" not in columns:
                     conn.execute("ALTER TABLE viewers ADD COLUMN favorite_channels TEXT NOT NULL DEFAULT ''")
                 conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS viewers_short_code_idx ON viewers(short_code)")
+                admin_cols = {r[1] for r in conn.execute("PRAGMA table_info(admin_users)")}
+                if "viewer_id" not in admin_cols:     # account -> the viewer it watches as (app login)
+                    conn.execute("ALTER TABLE admin_users ADD COLUMN viewer_id INTEGER")
                 conn.execute("UPDATE viewers SET short_code=lower(substr(hex(randomblob(3)),1,4)) WHERE short_code IS NULL")
                 self._initialized = True
             finally:
@@ -709,6 +712,10 @@ class ViewerStore(_BaseStore):
 
 # ---- Admin users ----
 
+# owner: everything; admin: everything except accounts/settings/restarts;
+# viewer: only the app (and the viewer pages), never /admin
+ACCOUNT_ROLES = ("owner", "admin", "viewer")
+
 
 class AdminUserStore(_BaseStore):
     async def count(self) -> int:
@@ -726,7 +733,7 @@ class AdminUserStore(_BaseStore):
             conn = self._conn()
             try:
                 rows = [dict(r) for r in conn.execute(
-                    "SELECT id, email, display_name, role, "
+                    "SELECT id, email, display_name, role, viewer_id, "
                     "last_login_at, last_login_ip, created_at, updated_at "
                     "FROM admin_users ORDER BY id ASC"
                 ).fetchall()]
@@ -753,7 +760,7 @@ class AdminUserStore(_BaseStore):
             conn = self._conn()
             try:
                 row = conn.execute(
-                    "SELECT id, email, display_name, role, "
+                    "SELECT id, email, display_name, role, viewer_id, "
                     "last_login_at, last_login_ip, created_at, updated_at "
                     "FROM admin_users WHERE id = ?",
                     (aid,),
@@ -777,13 +784,14 @@ class AdminUserStore(_BaseStore):
         display_name: str,
         password: str,
         role: str,
+        viewer_id: Optional[int] = None,
     ) -> Tuple[bool, str]:
         email = email.strip().lower()
         if "@" not in email:
             return False, "invalid-email"
         if not password or len(password) < 4:
             return False, "password-too-short"
-        if role not in ("owner", "admin"):
+        if role not in ACCOUNT_ROLES:
             role = "admin"
         salt_hex = secrets.token_hex(16)
         pw_hash = hash_password(password, salt_hex)
@@ -796,10 +804,10 @@ class AdminUserStore(_BaseStore):
                     conn.execute(
                         """INSERT INTO admin_users
                            (email, display_name, password_hash, salt, role,
-                            created_at, updated_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                            viewer_id, created_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                         (email, display_name, pw_hash, salt_hex, role,
-                         now, now),
+                         viewer_id, now, now),
                     )
                     return True, "ok"
                 except sqlite3.IntegrityError:
@@ -815,17 +823,18 @@ class AdminUserStore(_BaseStore):
         display_name: str,
         role: str,
         password: Optional[str],
+        viewer_id: Optional[int] = None,
     ) -> Tuple[bool, str]:
         email = email.strip().lower()
         if "@" not in email:
             return False, "invalid-email"
-        if role not in ("owner", "admin"):
+        if role not in ACCOUNT_ROLES:
             role = "admin"
         if password is not None and len(password) < 4:
             return False, "password-too-short"
         now = time.time()
         pw_clause = ""
-        params: list = [email, display_name, role, now]
+        params: list = [email, display_name, role, viewer_id, now]
         if password:
             salt_hex = secrets.token_hex(16)
             pw_hash = hash_password(password, salt_hex)
@@ -838,7 +847,7 @@ class AdminUserStore(_BaseStore):
             try:
                 try:
                     cur = conn.execute(
-                        f"UPDATE admin_users SET email=?, display_name=?, role=?, "
+                        f"UPDATE admin_users SET email=?, display_name=?, role=?, viewer_id=?, "
                         f"updated_at=?{pw_clause} WHERE id=?",
                         params,
                     )

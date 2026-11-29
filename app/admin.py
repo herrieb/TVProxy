@@ -366,6 +366,9 @@ async def admin_auth_middleware(request: web.Request, handler):
             text="Authentication required",
             content_type="text/plain",
         )
+    if user.get("role") == "viewer" and request.path != "/admin/logout":
+        return web.Response(status=403, text="This account is for the app only.",
+                            content_type="text/plain")
     request["admin_user"] = user
     return await handler(request)
 
@@ -548,6 +551,7 @@ def make_admin_subapp(stores: dict) -> web.Application:
     sub.router.add_post("/admins/{id}/delete", admin_admins_delete)
     sub.router.add_post("/admins/{id}/password", admin_admins_change_password)
     sub.router.add_post("/admins/bootstrap", admin_admins_bootstrap)
+    sub.router.add_post("/devices/{id}/revoke", admin_device_revoke)
 
     sub.router.add_get("/settings", admin_settings_get)
     sub.router.add_post("/settings", admin_settings_post)
@@ -2018,6 +2022,67 @@ async def admin_sessions_terminate(request: web.Request) -> web.Response:
 # ---- Admins ----
 
 
+async def _devices_table(request: web.Request) -> str:
+    """Phones and TVs signed in to the app (owner sees all, others their own)."""
+    import sqlite3
+
+    def q():
+        db = sqlite3.connect(request.app["admin_users"].path, timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            sql = ("SELECT d.id, d.name, d.platform, d.last_seen_at, d.last_ip, d.app_version, a.email, "
+                   "v.name AS viewer FROM app_devices d LEFT JOIN admin_users a ON a.id=d.account_id "
+                   "LEFT JOIN viewers v ON v.id=d.viewer_id")
+            if _is_owner(request):
+                return [dict(r) for r in db.execute(sql + " ORDER BY d.last_seen_at DESC")]
+            return [dict(r) for r in db.execute(sql + " WHERE d.account_id=? ORDER BY d.last_seen_at DESC",
+                                                (request["admin_user"]["id"],))]
+        except sqlite3.OperationalError:          # app API not initialised yet
+            return []
+        finally:
+            db.close()
+    rows = await asyncio.to_thread(q)
+    if not rows:
+        return '<h2 style="margin-top:2rem">App devices</h2><p class="muted">No phone or TV signed in to the app.</p>'
+    csrf = await _emit_csrf_field(request)
+    body = "".join(
+        "<tr>"
+        f"<td>{_html_escape(r['name'])} <span class=\"muted\">({_html_escape(r['platform'])})</span></td>"
+        f"<td>{_html_escape(r['email'])}</td><td>{_html_escape(r['viewer'] or '-')}</td>"
+        f"<td>{time.strftime('%Y-%m-%d %H:%M', time.localtime(r['last_seen_at'])) if r['last_seen_at'] else '-'}"
+        f" <span class=\"muted\">{_html_escape(r['last_ip'])}</span></td>"
+        f"<td>{_html_escape(r['app_version'] or '-')}</td>"
+        f'<td><form class="inline" method="post" action="/admin/devices/{r["id"]}/revoke" '
+        'onsubmit="return confirm(\'Sign this device out?\')">'
+        f'{csrf}<button class="danger" type="submit">Sign out</button></form></td></tr>'
+        for r in rows)
+    return ('<h2 style="margin-top:2rem">App devices</h2><table><thead><tr><th>Device</th><th>Account</th>'
+            '<th>Viewer</th><th>Last seen</th><th>App</th><th></th></tr></thead><tbody>' + body + "</tbody></table>")
+
+
+async def admin_device_revoke(request: web.Request) -> web.Response:
+    import sqlite3
+    did = int(request.match_info["id"])
+
+    def rm():
+        db = sqlite3.connect(request.app["admin_users"].path, timeout=10)
+        try:
+            row = db.execute("SELECT account_id FROM app_devices WHERE id=?", (did,)).fetchone()
+            if not row or (row[0] != request["admin_user"]["id"] and not _is_owner(request)):
+                return False
+            db.execute("DELETE FROM app_devices WHERE id=?", (did,))
+            db.commit()
+            return True
+        finally:
+            db.close()
+    if await asyncio.to_thread(rm):
+        await _audit(request, "app.device_revoke", "app_device", did, {})
+        _flash_set(request.app, "ok", "Device signed out.")
+    else:
+        _flash_set(request.app, "err", "Device not found.")
+    raise web.HTTPFound("/admin/admins")
+
+
 async def admin_admins_get(request: web.Request) -> web.Response:
     rows = await request.app["admin_users"].list_all()
     flash = _flash_consume(request.app)
@@ -2051,7 +2116,7 @@ async def admin_admins_get(request: web.Request) -> web.Response:
         "<th>Last login</th><th></th>"
         "</tr></thead><tbody>" + table + "</tbody></table>"
         if table else "<p class=\"muted\">No admins.</p>"
-    ) + await _admin_form(request)
+    ) + await _devices_table(request) + await _admin_form(request)
     return _render(request, "Admins", "/admin/admins", body)
 
 
@@ -2060,6 +2125,10 @@ async def _admin_form(request: web.Request, admin: Optional[dict] = None,
                       submit: str = "Add admin") -> str:
     csrf = await _emit_csrf_field(request)
     a = admin or {}
+    viewers = await request.app["viewers"].list_all()
+    viewer_options = '<option value="">(none)</option>' + "".join(
+        f'<option value="{v["id"]}" {"selected" if a.get("viewer_id") == v["id"] else ""}>'
+        f'{_html_escape(v.get("name") or "Viewer")}</option>' for v in viewers)
     return (
         f'<h2 style="margin-top:2rem">{submit}</h2>'
         f"<form method=\"post\" action=\"{action}\">{csrf}"
@@ -2069,8 +2138,11 @@ async def _admin_form(request: web.Request, admin: Optional[dict] = None,
         "</div>"
         '<div class="grid">'
         f'<div><label>Password</label><input name="password" type="password" minlength="4"></div>'
-        f'<div><label>Role</label><select name="role"><option value="admin" {"selected" if a.get("role") != "owner" else ""}>admin</option><option value="owner" {"selected" if a.get("role") == "owner" else ""}>owner</option></select></div>'
+        f'<div><label>Role</label><select name="role"><option value="admin" {"selected" if a.get("role") not in ("owner", "viewer") else ""}>admin</option><option value="owner" {"selected" if a.get("role") == "owner" else ""}>owner</option><option value="viewer" {"selected" if a.get("role") == "viewer" else ""}>viewer (app only, no admin)</option></select></div>'
         "</div>"
+        f'<label>Watches as viewer (app login)</label><select name="viewer_id">{viewer_options}</select>'
+        '<p class="muted">The app shows this viewer\'s channels, favourites and recordings. '
+        'A viewer account must be linked; owners and admins may also pick one in the app.</p>'
         f'<p><button class="primary" type="submit">{submit}</button></p>'
         "</form>"
     )
@@ -2085,8 +2157,12 @@ async def admin_admins_post(request: web.Request) -> web.Response:
     name = (data.get("display_name") or "").strip()
     password = data.get("password") or ""
     role = data.get("role") or "admin"
+    viewer_id = int(data["viewer_id"]) if (data.get("viewer_id") or "").isdigit() else None
+    if role == "viewer" and viewer_id is None:
+        _flash_set(request.app, "err", "A viewer account must be linked to a viewer.")
+        raise web.HTTPFound("/admin/admins")
     ok, reason = await request.app["admin_users"].create(
-        email, name, password, role,
+        email, name, password, role, viewer_id,
     )
     if not ok:
         _flash_set(request.app, "err", f"Create failed: {reason}")
@@ -2126,8 +2202,15 @@ async def admin_admins_update(request: web.Request) -> web.Response:
     password_raw = data.get("password") or ""
     role = data.get("role") or "admin"
     password = password_raw if password_raw else None
+    viewer_id = int(data["viewer_id"]) if (data.get("viewer_id") or "").isdigit() else None
+    if aid == request["admin_user"]["id"] and role != "owner":
+        _flash_set(request.app, "err", "You cannot take away your own owner role.")
+        raise web.HTTPFound(f"/admin/admins/{aid}/edit")
+    if role == "viewer" and viewer_id is None:
+        _flash_set(request.app, "err", "A viewer account must be linked to a viewer.")
+        raise web.HTTPFound(f"/admin/admins/{aid}/edit")
     ok, reason = await request.app["admin_users"].update(
-        aid, email, name, role, password,
+        aid, email, name, role, password, viewer_id,
     )
     if not ok:
         _flash_set(request.app, "err", f"Update failed: {reason}")
