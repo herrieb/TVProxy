@@ -23,7 +23,7 @@ echo "== $COMMIT"
 echo "== tests"
 T=$(mktemp -d); cp -r $SRC/app $SRC/tests $SRC/pytest.ini $T/
 if [ -x $SRC/.venv-test/bin/python ]; then
-  (cd $T && $SRC/.venv-test/bin/python -m pytest -p no:cacheprovider -p no:warnings -q 2>&1 | tail -1)
+  (cd $T && $SRC/.venv-test/bin/python -m pytest -p no:cacheprovider -p no:warnings 2>&1 | grep -E "passed|failed|error" | tail -1)
 else
   echo "   (no test venv in $SRC/.venv-test; skipped)"
 fi
