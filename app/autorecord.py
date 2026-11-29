@@ -656,6 +656,18 @@ def set_rule_enabled(db: sqlite3.Connection, rule_id: int, enabled: bool,
     return report
 
 
+def skip_recording(db: sqlite3.Connection, recording_id: int,
+                   note: str = "cancelled by user") -> int:
+    """Never schedule again whatever automatic rule created this recording.
+
+    Used when the user cancels a scheduled or running recording; returns how
+    many autorecord entries were marked skipped (0 for a manual recording)."""
+    cur = db.execute("UPDATE autorecord_log SET state='skipped', recording_id=NULL, note=? "
+                     "WHERE recording_id=?", (note, recording_id))
+    db.commit()
+    return cur.rowcount
+
+
 def describe_rule(db: sqlite3.Connection, rule: dict) -> str:
     """One line in plain English about what a rule records."""
     params = json.loads(rule.get("params") or "{}")

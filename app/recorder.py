@@ -34,6 +34,47 @@ def storage_status() -> dict:
             "recording_space_available": max(0, usage.free - DISK_RESERVE)}
 
 
+STALL_TIMEOUT = 20      # seconds without data before ffmpeg gives up on the stream
+SHORT_ATTEMPT = 60      # an ffmpeg run shorter than this (with time left) is a failure
+FAILOVER_AFTER = 3      # this many failures in a row -> next quality of the channel
+_QUALITY = re.compile(r"\b(fhd|uhd|hd|sd|4k)\b", re.I)
+
+
+def _base_name(name: str) -> str:
+    """'NL: ESPN 1 FHD' -> 'nl: espn 1' (the channel without its quality)."""
+    return re.sub(r"\s+", " ", _QUALITY.sub(" ", name)).strip().casefold()
+
+
+def _quality_rank(name: str) -> int:
+    """Lower is better: FHD > HD > plain > 4K/UHD (heavy for the Pi) > SD."""
+    n = name.upper()
+    if "FHD" in n:
+        return 0
+    if re.search(r"\b(4K|UHD)\b", n):
+        return 3
+    if re.search(r"\bSD\b", n):
+        return 4
+    if re.search(r"\bHD\b", n):
+        return 1
+    return 2
+
+
+def channel_variants(channel: dict, channels: list[dict], allowed_ids: list[int]) -> list[dict]:
+    """The channel itself first, then the same channel in other qualities that
+    the viewer may watch, best quality first."""
+    base = _base_name(channel["display_name"])
+    allowed = set(allowed_ids)
+    others = [c for c in channels
+              if c["id"] != channel["id"] and c.get("enabled", 1)
+              and (not allowed or c["id"] in allowed)
+              and _base_name(c["display_name"]) == base]
+    return [channel] + sorted(others, key=lambda c: (_quality_rank(c["display_name"]), c["id"]))
+
+
+def _live_url(channel: dict, viewer: dict) -> str:
+    return f"{INTERNAL_URL.rstrip('/')}/live/{channel['slug']}.m3u8?token={viewer['token']}"
+
+
 def _safe_name(value: str) -> str:
     value = re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-")
     return value[:100] or "recording"
@@ -58,11 +99,29 @@ class RecorderWorker:
             elif row["status"] == "uploading":
                 await self.stores["recordings"].update(row["id"], status="failed", error="recorder restarted before upload completion")
         while not self.stopped:
+            await self._cancel_requested()
             for row in await self.stores["recordings"].due(time.time()):
                 if row["id"] not in self.tasks:
                     self.tasks[row["id"]] = asyncio.create_task(self._record(row))
             self.tasks = {rid: task for rid, task in self.tasks.items() if not task.done()}
             await asyncio.sleep(5)
+
+    async def _cancel_requested(self) -> None:
+        """Stop recordings the admin page cancelled; delete their files and rows."""
+        store = self.stores["recordings"]
+        for row in await store.list_all():
+            if row["status"] != "cancelling":
+                continue
+            task = self.tasks.pop(row["id"], None)
+            if task and not task.done():
+                task.cancel()            # _record's finally kills ffmpeg
+                await asyncio.gather(task, return_exceptions=True)
+            path = Path(row["local_path"]) if row.get("local_path") else None
+            if path and path.parent.resolve() == RECORDING_DIR.resolve():
+                for leftover in [path, *path.parent.glob(f"{path.stem}.part*.ts")]:
+                    leftover.unlink(missing_ok=True)
+            await store.delete(row["id"])
+            logger.info("recording-cancelled id=%s title=%s", row["id"], row.get("title", ""))
 
     async def stop(self) -> None:
         self.stopped = True
@@ -87,7 +146,14 @@ class RecorderWorker:
         filename = f"{stamp}-{_safe_name(row['title'] or channel['display_name'])}-{recording_id}.ts"
         local_path = RECORDING_DIR / filename
         await store.update(recording_id, status="recording", local_path=str(local_path))
-        url = f"{INTERNAL_URL.rstrip('/')}/live/{channel['slug']}.m3u8?token={viewer['token']}"
+        # Same channel in other qualities (FHD/HD/plain/SD...): used when the
+        # current one keeps dropping. The requested channel is always first.
+        variants = channel_variants(channel, await self.stores["channels"].list_all(),
+                                    viewer.get("allowed_channel_ids") or [])
+        current = 0
+        short_failures = 0
+        switch_notes: list[str] = []
+        url = _live_url(variants[current], viewer)
         chunks = []
         last_error = ""
         attempt = 0
@@ -98,9 +164,12 @@ class RecorderWorker:
             remaining = max(1, int(deadline - time.time()))
             chunk = local_path.with_suffix(f".part{attempt}.ts")
             attempt += 1
+            started = time.monotonic()
             process = await asyncio.create_subprocess_exec(
                 "ffmpeg", "-hide_banner", "-loglevel", "warning", "-y",
                 "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+                # a stream that stalls without closing counts as a failure after 20 s
+                "-rw_timeout", str(STALL_TIMEOUT * 1_000_000),
                 "-i", url, "-map", "0", "-c", "copy", "-t", str(remaining),
                 "-f", "mpegts", str(chunk),
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
@@ -114,6 +183,19 @@ class RecorderWorker:
                 last_error = stderr or f"ffmpeg exited with code {process.returncode}"
                 if time.time() < deadline:
                     logger.warning("recording-retry id=%s attempt=%s returncode=%s remaining=%ss stderr=%s", recording_id, attempt, process.returncode, remaining, last_error)
+                    # Failover: the channel keeps dropping within a minute ->
+                    # try the same channel in another quality.
+                    short_failures = short_failures + 1 if time.monotonic() - started < SHORT_ATTEMPT else 0
+                    if short_failures >= FAILOVER_AFTER and len(variants) > 1:
+                        old = variants[current]
+                        current = (current + 1) % len(variants)
+                        short_failures = 0
+                        url = _live_url(variants[current], viewer)
+                        note = (f"{time.strftime('%H:%M')} switched from {old['display_name']} "
+                                f"to {variants[current]['display_name']}")
+                        switch_notes.append(note)
+                        logger.warning("recording-failover id=%s %s", recording_id, note)
+                        await store.update(recording_id, error="; ".join(switch_notes))
                     await asyncio.sleep(5)
             finally:
                 if process.returncode is None:
@@ -133,11 +215,13 @@ class RecorderWorker:
         if LIBRARY_UPLOAD_URL and LIBRARY_UPLOAD_TOKEN:
             await store.update(recording_id, status="uploading")
             await self._upload_with_retries(row | {"local_path": str(local_path), "remote_path": row.get("remote_path", "")}, local_path)
-            await store.update(recording_id, status="completed", error="Uploaded to IPTV library")
+            await store.update(recording_id, status="completed",
+                               error="; ".join(["Uploaded to IPTV library", *switch_notes]))
             return
         if not RCLONE_REMOTE:
             # Local-only mode: keep the verified file available for web playback/download.
-            await store.update(recording_id, status="completed", error="Stored locally; OneDrive is not configured")
+            await store.update(recording_id, status="completed",
+                               error="; ".join(["Stored locally; OneDrive is not configured", *switch_notes]))
             return
         await store.update(recording_id, status="uploading")
         remote = f"{RCLONE_REMOTE.rstrip('/')}/{datetime.now().year}/{datetime.now().month:02d}/{filename}"

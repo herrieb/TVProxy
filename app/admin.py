@@ -442,6 +442,7 @@ def make_admin_subapp(stores: dict) -> web.Application:
     sub.router.add_get("/recordings/{id}/file", admin_recording_file)
     sub.router.add_get("/recordings/{id}/download", admin_recording_download)
     sub.router.add_post("/recordings/{id}/delete", admin_recording_delete)
+    sub.router.add_post("/recordings/{id}/cancel", admin_recording_cancel)
 
     sub.router.add_get("/channels", admin_channels_get)
     sub.router.add_post("/channels", admin_channels_post)
@@ -1010,6 +1011,8 @@ async def admin_recordings_get(request: web.Request) -> web.Response:
         actions = f'<a href="/admin/recordings/{r["id"]}/play">Watch</a> &middot; <a href="/admin/recordings/{r["id"]}/download">Download</a>' if watch != "-" else "-"
         if r.get("status") == "scheduled":
             actions = f'<a href="/admin/recordings/{r["id"]}/edit">Edit</a> &middot; ' + actions
+        if r.get("status") in ("scheduled", "recording"):
+            actions += f' &middot; <form class="inline" method="post" action="/admin/recordings/{r["id"]}/cancel" onsubmit="return confirm(\'Cancel this recording? It is stopped, what was recorded so far is deleted, and it will not be scheduled again automatically.\')">{await _emit_csrf_field(request)}<button class="danger" type="submit">Cancel</button></form>'
         actions += f' &middot; <form class="inline" method="post" action="/admin/recordings/{r["id"]}/delete" onsubmit="return confirm(\'Delete this recording?\')">{await _emit_csrf_field(request)}<button class="danger" type="submit">Delete</button></form>'
         expected = _duration_label(r["end_at"] - r["start_at"])
         actual = _duration_label(r.get("actual_duration")) if r.get("actual_duration") is not None else "-"
@@ -1220,6 +1223,41 @@ async def admin_recording_delete(request: web.Request) -> web.Response:
     await request.app["recordings"].delete(recording_id)
     await _audit(request, "recording.delete", "recording", recording_id, {})
     _flash_set(request.app, "ok", "Recording deleted.")
+    raise web.HTTPFound("/admin/recordings")
+
+
+async def admin_recording_cancel(request: web.Request) -> web.Response:
+    """Cancel a scheduled or running recording and keep auto-record from re-adding it.
+
+    A scheduled one is removed right away. A running one is marked 'cancelling';
+    the recorder process (a separate service) then stops ffmpeg, deletes the
+    partial file and removes the recording."""
+    from . import autorecord as ar
+    recording_id = int(request.match_info["id"])
+    store = request.app["recordings"]
+    recording = await store.get(recording_id)
+    if not recording or recording.get("status") not in ("scheduled", "recording"):
+        _flash_set(request.app, "err", "Only scheduled or running recordings can be cancelled.")
+        raise web.HTTPFound("/admin/recordings")
+
+    def skip() -> int:
+        db = ar.connect(store.path)
+        try:
+            return ar.skip_recording(db, recording_id)
+        finally:
+            db.close()
+    skipped = await asyncio.to_thread(skip)
+    if recording["status"] == "scheduled":
+        await store.delete(recording_id)
+        message = "Recording cancelled."
+    else:
+        await store.update(recording_id, status="cancelling", error="cancelled by user")
+        message = "Recording is being stopped; the partial file will be deleted."
+    if skipped:
+        message += " Auto-record will not schedule it again."
+    await _audit(request, "recording.cancel", "recording", recording_id,
+                 {"status": recording["status"], "autorecord_skipped": skipped})
+    _flash_set(request.app, "ok", message)
     raise web.HTTPFound("/admin/recordings")
 
 
