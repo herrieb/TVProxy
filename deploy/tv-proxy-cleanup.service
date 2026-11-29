@@ -1,0 +1,19 @@
+[Unit]
+Description=TVProxy storage cleanup (recordings safely copied to srv01, leftover parts)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=tvproxy
+Group=tvproxy
+WorkingDirectory=/opt/tv-proxy
+Environment=TVPROXY_DB_PATH=/var/lib/tv-proxy/mappings.db
+EnvironmentFile=/etc/tv-proxy-cleanup.env
+ExecStart=/opt/tv-proxy/venv/bin/python -m app.cleanup --apply
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tv-proxy
