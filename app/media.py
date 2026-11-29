@@ -103,6 +103,7 @@ from urllib.parse import quote, urlsplit
 import aiohttp
 from aiohttp import web
 
+from app import markers
 from app.security import constant_time_eq, redact_token
 
 logger = logging.getLogger("tvproxy.media")
@@ -153,6 +154,7 @@ class Entry:
     rel: str  # POSIX path relative to source.root
     title: str
     group: str
+    skip: int = 0  # start playing at this byte (a jump point like "Aftrap")
 
 
 @dataclass(frozen=True)
@@ -268,6 +270,15 @@ def _video_files(root: Path, min_bytes: int):
                 yield full.relative_to(root).as_posix(), st
 
 
+def with_jump_points(entry: Entry) -> list[Entry]:
+    """The entry plus one entry per saved jump point ("▶ Aftrap", "▶ 2e helft")."""
+    out = [entry]
+    for m in markers.read(entry.source.root / entry.rel):
+        out.append(Entry(entry.source, entry.rel, f"{entry.title} ▶ {m['label']}",
+                         entry.group, skip=m["byte"]))
+    return out
+
+
 def scan(config: Config, viewer_id: int | None = None) -> list[Entry]:
     """Playable entries. Recordings come from tv-proxy's database (only rows that
     still exist, are completed and whose file is on disk; only viewer_id's own
@@ -282,7 +293,8 @@ def scan(config: Config, viewer_id: int | None = None) -> list[Entry]:
         others = [f for f in files if f not in rec_style]
         # copies of recordings (e.g. on the home server): dated title, newest first
         for rel, _st in sorted(rec_style, key=lambda f: Path(f[0]).name, reverse=True):
-            entries.append(Entry(source, rel, recording_title(Path(rel).stem)[0], source.label))
+            entries.extend(with_jump_points(
+                Entry(source, rel, recording_title(Path(rel).stem)[0], source.label)))
         for rel, _st in sorted(others, key=lambda f: _natural_key(f[0])):
             folder = str(Path(rel).parent)
             group = source.label if folder == "." else f"{source.label} / {folder}"
@@ -326,7 +338,8 @@ def _recording_entries(source: Source, config: Config, viewer_id: int | None) ->
         stamp_title, _part = recording_title(real.stem)
         stamp = stamp_title[:16] if re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d", stamp_title) else ""
         title = " ".join(filter(None, (stamp, (row["title"] or "").strip()))) or stamp_title
-        entries.append(Entry(source, real.relative_to(root).as_posix(), title, source.label))
+        entries.extend(with_jump_points(
+            Entry(source, real.relative_to(root).as_posix(), title, source.label)))
     return entries
 
 
@@ -337,7 +350,10 @@ def _attr(value: str) -> str:
 def build_playlist(entries: list[Entry], base_url: str, token: str) -> str:
     lines = ["#EXTM3U"]
     for e in entries:
-        url = f"{base_url}/{quote(token, safe='')}/files/{e.source.key}/{quote(e.rel)}"
+        if e.skip:
+            url = f"{base_url}/{quote(token, safe='')}/skip/{e.skip}/{e.source.key}/{quote(e.rel)}"
+        else:
+            url = f"{base_url}/{quote(token, safe='')}/files/{e.source.key}/{quote(e.rel)}"
         title = e.title.replace("\n", " ").replace(",", " ")
         lines.append(f'#EXTINF:-1 tvg-name="{_attr(e.title)}" group-title="{_attr(e.group)}",{title}')
         lines.append(url)
@@ -489,6 +505,57 @@ class ChunkedFileResponse(web.FileResponse):
     async def _sendfile(self, request, fobj, offset, count):
         writer = await web.StreamResponse.prepare(self, request)
         return await self._sendfile_fallback(writer, fobj, offset, count)
+
+
+def parse_range(header: str, size: int) -> tuple[int, int] | None:
+    """(first, last) byte of a single "bytes=" range, or None when absent.
+    Raises ValueError for a range that cannot be satisfied."""
+    if not header.startswith("bytes="):
+        return None
+    first, _, last = header[6:].split(",", 1)[0].strip().partition("-")
+    if first:
+        start = int(first)
+        end = min(int(last), size - 1) if last else size - 1
+    else:
+        start, end = max(0, size - int(last)), size - 1
+    if start > end or start >= size:
+        raise ValueError("unsatisfiable range")
+    return start, end
+
+
+async def serve_from(request: web.Request, path: Path, ctype: str, offset: int) -> web.StreamResponse:
+    """Serve path[offset:] as its own file, with Range support for seeking."""
+    size_all = path.stat().st_size
+    if offset % markers.TS_PACKET or not 0 <= offset < size_all:
+        raise web.HTTPNotFound()
+    size = size_all - offset
+    try:
+        rng = parse_range(request.headers.get("Range", ""), size)
+    except ValueError:
+        return web.Response(status=416, headers={"Content-Range": f"bytes */{size}"})
+    start, end = rng or (0, size - 1)
+    headers = {"Content-Type": ctype, "Accept-Ranges": "bytes",
+               "Cache-Control": "private, no-transform"}
+    if rng:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    out = web.StreamResponse(status=206 if rng else 200, headers=headers)
+    out.content_length = end - start + 1
+    await out.prepare(request)
+    if request.method == "HEAD":
+        return out
+    remaining = end - start + 1
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset + start)
+            while remaining > 0:
+                chunk = await asyncio.to_thread(f.read, min(256 * 1024, remaining))
+                if not chunk:
+                    break
+                await out.write(chunk)
+                remaining -= len(chunk)
+    except (ConnectionError, asyncio.CancelledError):
+        pass
+    return out
 
 
 class ChunkBuffer:
@@ -788,7 +855,7 @@ def create_app(config: Config) -> web.Application:
         return web.Response(text=body, status=status, charset="utf-8",
                             content_type=ctype or "audio/x-mpegurl", headers=NO_CACHE_HEADERS)
 
-    async def media_file(request: web.Request):
+    def resolve_file(request: web.Request) -> tuple[Path, str]:
         source = sources.get(request.match_info["source"])
         if source is None:
             raise web.HTTPNotFound()
@@ -801,6 +868,19 @@ def create_app(config: Config) -> web.Application:
         ctype = VIDEO_TYPES.get(path.suffix.lower())
         if ctype is None or not path.is_relative_to(root) or not path.is_file():
             raise web.HTTPNotFound()
+        return path, ctype
+
+    async def skip_file(request: web.Request):
+        """The file from a jump point on, as if it started there (seekable)."""
+        path, ctype = resolve_file(request)
+        try:
+            offset = int(request.match_info["offset"])
+        except ValueError:
+            raise web.HTTPNotFound()
+        return await serve_from(request, path, ctype, offset)
+
+    async def media_file(request: web.Request):
+        path, ctype = resolve_file(request)
         # "private": the URL carries the token, so Cloudflare (or any shared
         # cache) must not keep a copy; the player itself may still buffer.
         return ChunkedFileResponse(path, headers={"Content-Type": ctype,
@@ -825,6 +905,7 @@ def create_app(config: Config) -> web.Application:
     for name in ("playlist.m3u", "playlist.m3u8"):
         app.router.add_get("/{token}/" + name, playlist)
     app.router.add_get("/{token}/files/{source}/{path:.+}", media_file)
+    app.router.add_get("/{token}/skip/{offset:\\d+}/{source}/{path:.+}", skip_file)
     return app
 
 

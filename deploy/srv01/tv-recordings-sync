@@ -34,12 +34,13 @@ else
 fi
 SSH="ssh -i $KEY -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=30"
 # Finished recordings only: *.ts without "part" (part files are chunks of a
-# recording in progress, or leftovers of deleted recordings).
+# recording in progress, or leftovers of deleted recordings), plus their jump
+# points for the TV (*.markers.json, see app/markers.py).
 LIST=$(mktemp); trap 'rm -f "$LIST"' EXIT
 if ! rsync --list-only -e "$SSH" "twan@$PI:./" > "$LIST.raw" 2>&1; then
     echo "ABORT: cannot list recordings on the Pi:"; cat "$LIST.raw"; rm -f "$LIST.raw"; exit 2
 fi
-awk '$1 ~ /^-/ {print $5}' "$LIST.raw" | grep -E '\.ts$' | grep -vE '[.-]part[0-9]+\.ts$' > "$LIST" || true
+awk '$1 ~ /^-/ {print $5}' "$LIST.raw" | grep -E '\.ts$|\.markers\.json$' | grep -vE '[.-]part[0-9]+\.ts$' > "$LIST" || true
 rm -f "$LIST.raw"
 echo "start $(TZ=$ZONE date '+%F %H:%M') Turkish time, may run $(( left / 60 )) min, $(wc -l < "$LIST") finished recordings on the Pi ${DRY:+(dry run)}"
 timeout --signal=TERM "$left" nice -n 10 ionice -c3 \

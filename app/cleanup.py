@@ -116,6 +116,11 @@ def plan(db: sqlite3.Connection, now: float | None = None, free_bytes: int | Non
         else:
             copied_young.append(action)
 
+    # jump points (app/markers.py) whose recording is gone
+    for side in sorted(root.glob("*.markers.json")):
+        if not side.with_name(side.name[:-len(".markers.json")] + ".ts").exists():
+            actions.append(Action(side, side.stat().st_size, "jump points of a removed recording"))
+
     # low on space: also remove recent recordings that are safely on srv01, oldest first
     free = free_bytes + sum(a.size for a in actions)
     for action in sorted(copied_young, key=lambda a: a.path.stat().st_mtime):
@@ -130,6 +135,8 @@ def plan(db: sqlite3.Connection, now: float | None = None, free_bytes: int | Non
 def apply(db: sqlite3.Connection, actions: list[Action]) -> None:
     for a in actions:
         a.path.unlink(missing_ok=True)
+        if a.path.suffix == ".ts":      # its jump points (app/markers.py) go with it
+            a.path.with_name(a.path.stem + ".markers.json").unlink(missing_ok=True)
         if a.recording_id is not None:
             db.execute("UPDATE recordings SET local_path='', error=?, updated_at=? WHERE id=?",
                        ("Copied to the home server (srv01); removed from the Pi", time.time(),

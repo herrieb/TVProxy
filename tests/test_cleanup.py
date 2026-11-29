@@ -84,3 +84,16 @@ def test_low_disk_space_removes_recent_copies_oldest_first(tmp_path):
     assert "low disk space" in actions["a-1.ts"].reason
     actions, _ = run(db, tmp_path, home, free=int(need))
     assert actions == {}
+
+
+def test_jump_points_are_removed_with_their_recording(tmp_path):
+    a = touch(tmp_path, "a-1.ts", 100, 5)
+    (tmp_path / "a-1.markers.json").write_text("{}")
+    (tmp_path / "gone-2.markers.json").write_text("{}")         # recording already removed
+    (tmp_path / "kept-3.markers.json").write_text("{}")
+    touch(tmp_path, "kept-3.ts", 100, 0)
+    db = make_db([(1, "completed", str(a), 0)])
+    actions, _ = run(db, tmp_path, {"a-1.ts": 100})
+    assert set(actions) == {"a-1.ts", "gone-2.markers.json"}
+    cleanup.apply(db, list(actions.values()))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["kept-3.markers.json", "kept-3.ts"]
