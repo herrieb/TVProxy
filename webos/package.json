@@ -5,11 +5,13 @@
   "description": "TVProxy for LG webOS TVs (packaging only; the app is in app/)",
   "scripts": {
     "check": "node scripts/check-compat.js",
-    "package": "npm run check && ares-package app -o dist --no-minify",
+    "package": "npm run check && npm test && ares-package app -o dist --no-minify",
     "install-tv": "ares-install -d tv dist/uk.berrie.tvproxy_$(node -p \"require('./app/appinfo.json').version\")_all.ipk",
-    "launch-tv": "ares-launch -d tv uk.berrie.tvproxy"
+    "launch-tv": "ares-launch -d tv uk.berrie.tvproxy",
+    "test": "node --test test/*.test.js"
   },
   "devDependencies": {
-    "@webos-tools/cli": "3.2.6"
+    "@webos-tools/cli": "3.2.6",
+    "jsdom": "^25.0.1"
   }
 }

@@ -7,13 +7,31 @@ desktop apps (`/api/app/v1`). The video is the TV's own player (`<video>`),
 which plays the MPEG-TS streams and AC-3 sound in hardware.
 
 - `app/`: the app itself (`appinfo.json`, `index.html`, `css/`, `js/`)
+  - `js/logic.js`: the logic without a screen (channel grouping, search, sources)
   - `js/nav.js`: remote control navigation (arrows move the focus, OK presses)
-  - `js/app.js`: sign-in, live TV, guide, recordings, player, error reports
+  - `js/app.js`: the screens, the player, reminders, error reports
 - `scripts/check-compat.js`: fails the build when the code uses anything newer
   than Chrome 79 (`?.`, `??`, flexbox `gap`, …)
+- `test/`: `logic.test.js` (the logic) and `app.smoke.test.js`: the whole app in
+  jsdom (a simulated browser in node, nothing is drawn) against the real API
+  answers of the server's contract test, through every screen.
 
-Remote: CH+/CH− or ▲▼ zap · OK channel list · number keys jump · ◀▶ 10 s back /
-30 s forward in recordings (⏪⏩ 30/60 s) · Back stops / goes back.
+What it does: sign in; live TV with favourites, groups and now/next; the
+**red button** on a channel: favourite, record now, guide, another quality,
+hide the group; the guide per channel and day, as a **grid** of the favourites
+or a group (now − 30 min to + 8 h), and **search** (7 days); record and
+**remind me** (a notice when it starts, while the app is open); recordings with
+jump points and resume; upcoming with cancel / skip / watch live; the warning
+5 minutes before a recording (watch & record / cancel); settings: quality,
+start on the last channel, channel groups, reminders, error reports.
+
+Remote: CH+/CH− or ▲▼ zap · OK channel list · number keys jump · red: options
+(quality, record now, favourite, sound) · ◀▶ 10 s back / 30 s forward in
+recordings (⏪⏩ 30/60 s) · Back stops / goes back.
+
+Not possible for a sideloaded app: downloads to a USB stick (needs system
+permissions LG only gives to store apps) and notifications while the app is
+closed.
 
 ## Server requirements
 

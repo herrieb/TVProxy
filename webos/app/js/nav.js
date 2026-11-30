@@ -37,7 +37,8 @@
     var box = el.parentElement;
     while (box && box !== document.body) {
       var style = window.getComputedStyle(box);
-      if (box.classList.contains('scroll') || style.overflowY === 'auto' || style.overflowY === 'hidden' && box.scrollHeight > box.clientHeight + 2) {
+      if (box.classList.contains('scroll') || box.hasAttribute('data-scroll') || style.overflowY === 'auto' ||
+          (style.overflowY === 'hidden' && box.scrollHeight > box.clientHeight + 2)) {
         var r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
         if (r.top < b.top + 20) box.scrollTop -= (b.top + 20 - r.top);
         else if (r.bottom > b.bottom - 20) box.scrollTop += (r.bottom - (b.bottom - 20));

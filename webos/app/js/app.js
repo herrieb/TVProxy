@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.0.0';
+  var VERSION = '1.1.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -18,6 +18,8 @@
     me: null, view: 'live', recTab: 'library', groups: [], channels: [], nowNext: {}, status: {}, library: null,
     upcoming: null, homeOk: {}, playing: null, guideKey: null, guideDay: 0, guideItems: null, lastKey: null,
     quality: store.get('quality', 'auto'), followId: null, warned: store.get('warned', []),
+    hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: store.get('reminders', []),
+    guideTab: 'channel', searchQ: '', searchItems: null, gridFilter: 'fav', gridItems: {}, gridLoaded: null,
   };
 
   // --- helpers --------------------------------------------------------------------------
@@ -135,26 +137,9 @@
 
   // --- channels ------------------------------------------------------------------------------
 
-  var QUALITY = /\s*(\b(FHD|UHD|4K|HD|SD|HEVC|H\.?265|50FPS|RAW)\b|\(.*?\))+\s*$/i;
-  function cleanName(n) { var c = String(n).replace(QUALITY, '').trim(); return c || n; }
-  function groupChannels(list) {
-    var map = {}, order = [];
-    list.forEach(function (c) {
-      var key = (c.base_name || cleanName(c.name)).toLowerCase() + '|' + (c.group || 'Other');
-      if (!map[key]) { map[key] = []; order.push(key); }
-      map[key].push(c);
-    });
-    return order.map(function (key) {
-      var v = map[key].slice().sort(function (a, b) { return (a.quality_rank - b.quality_rank) || (a.number - b.number); });
-      return { key: key, name: cleanName(v[0].name), number: Math.min.apply(null, v.map(function (c) { return c.number; })),
-        group: v[0].group || 'Other', logo: (v.filter(function (c) { return c.logo; })[0] || {}).logo || '',
-        favorite: v.some(function (c) { return c.favorite; }), variants: v, ids: v.map(function (c) { return c.id; }) };
-    }).sort(function (a, b) { return a.number - b.number; });
-  }
-  function pick(g) {
-    if (S.quality !== 'auto') { var q = g.variants.filter(function (c) { return (c.quality || '').toUpperCase() === S.quality; })[0]; if (q) return q; }
-    return g.variants[0];
-  }
+  // the logic without a screen is in logic.js (tested with node)
+  var groupChannels = Logic.groupChannels;
+  function pick(g) { return Logic.pick(g, S.quality); }
   function nowFor(g) { for (var i = 0; i < g.ids.length; i++) if (S.nowNext[g.ids[i]]) return S.nowNext[g.ids[i]]; return null; }
   function groupOf(id) { return S.groups.filter(function (g) { return g.ids.indexOf(id) >= 0; })[0] || null; }
   function progressOf(nn) { return nn && nn.now ? Math.max(0, Math.min(1, (now() - nn.now.start) / (nn.now.end - nn.now.start))) : 0; }
@@ -172,7 +157,8 @@
     var manager = S.me && (S.me.account.role === 'owner' || S.me.account.role === 'admin');
     return guard('GET', '/upcoming' + (manager ? '?all=1' : '')).then(function (r) { if (r) { S.upcoming = r.items; render(); checkSoon(); } });
   }
-  function origin(u) { var m = /^(https?:\/\/[^/]+)/.exec(u); return m ? m[1] : null; }
+  function origin(u) { return Logic.origin(u); }
+  /** Is srv01 (home) reachable from here? Then recordings come from there: faster, and no load on the Pi. */
   function probeHome() {
     var seen = {};
     (S.library || []).forEach(function (r) { (r.sources || []).forEach(function (s) { if (s.where === 'home') seen[origin(s.url)] = true; }); });
@@ -181,11 +167,8 @@
       fetch(o + '/health', { mode: 'no-cors', signal: ctrl.signal }).then(function () { S.homeOk[o] = true; }, function () { S.homeOk[o] = false; });
     });
   }
-  function orderedSources(r) {
-    var home = (r.sources || []).filter(function (s) { return s.where === 'home' && S.homeOk[origin(s.url)] === true; });
-    return home.concat((r.sources || []).filter(function (s) { return s.where === 'server'; }));
-  }
-  function resumeAt(r) { var p = r.progress; return p && !p.watched && p.position_s > 30 ? p.position_s : null; }
+  function orderedSources(r) { return Logic.orderedSources(r, S.homeOk); }
+  function resumeAt(r) { return Logic.resumeAt(r); }
 
   // --- session ---------------------------------------------------------------------------------
 
@@ -195,7 +178,11 @@
   function start() {
     if (!S.token) { S.view = 'login'; render(); return; }
     api('GET', '/me').then(function (me) {
-      S.me = me; S.view = 'live'; render(); loadAll(); askErrorReports(); sendReports();
+      S.me = me; S.view = 'live'; render();
+      loadAll().then(function () {
+        if (S.startLast && !S.playing) { var g = S.groups.filter(function (x) { return x.key === store.get('lastChannel', ''); })[0]; if (g) playLive(g); }
+      });
+      askErrorReports(); sendReports();
     }, function (e) {
       if (e.status === 401) signedOut(); else { S.view = 'live'; render(); toast(e.message); loadAll(); }
     });
@@ -246,31 +233,82 @@
       g.variants.length > 1 ? h('div', { class: 'sub', text: g.variants.map(function (v) { return v.quality || 'SD'; }).join(' ') }) : null);
   }
 
+  function visibleGroups() { return S.groups.filter(function (g) { return S.hidden.indexOf(g.group) < 0; }); }
+
   function liveView() {
     var favs = S.groups.filter(function (g) { return g.favorite; });
     var byGroup = {}, order = [];
-    S.groups.forEach(function (g) { if (!byGroup[g.group]) { byGroup[g.group] = []; order.push(g.group); } byGroup[g.group].push(g); });
-    var list = h('div', { class: 'scroll', style: { top: '220px' } });
+    visibleGroups().forEach(function (g) { if (!byGroup[g.group]) { byGroup[g.group] = []; order.push(g.group); } byGroup[g.group].push(g); });
+    var list = h('div', { class: 'scroll', style: { top: '250px' } });
     if (!S.groups.length) list.appendChild(h('div', { class: 'sub', text: 'Loading channels…' }));
     if (favs.length) { list.appendChild(h('div', { class: 'section', text: 'Favourites' })); favs.forEach(function (g) { list.appendChild(channelRow(g)); }); }
     order.forEach(function (name) { list.appendChild(h('div', { class: 'section', text: name })); byGroup[name].forEach(function (g) { list.appendChild(channelRow(g)); }); });
-    return [h('div', { class: 'title', text: 'Live TV' }), statusBar(), list];
+    return [h('div', { class: 'title', text: 'Live TV' }), statusBar(),
+      h('div', { class: 'sub', style: { margin: '-8px 0 0 8px' } }, h('span', { style: { color: '#ff5252' }, text: '● ' }), 'Red button: options for a channel (favourite, record now, guide, quality)'),
+      list];
   }
 
-  // guide: one channel, one day
+  /** The channel the focus is on (a row in the live list or the channel list). */
+  function focusedGroup() {
+    var id = Nav.currentId() || '';
+    var key = id.indexOf('ch-') === 0 ? id.slice(3) : id.indexOf('cl-') === 0 ? id.slice(3) : null;
+    return key ? S.groups.filter(function (g) { return g.key === key; })[0] || null : null;
+  }
+
+  function recordNow(g) {
+    var nn = nowFor(g), t = now();
+    var end = (nn && nn.now ? nn.now.end : t + 7200) + 300;
+    guard('POST', '/recordings', { channel_id: pick(g).id, start: t, end: end, title: nn && nn.now ? nn.now.title : g.name,
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }).then(function (r) {
+      if (r) { toast('Recording ' + g.name + ' until ' + fmtTime(end) + (r.note ? ' · ' + r.note : '')); loadUpcoming(); }
+    });
+  }
+
+  function toggleFavourite(g) {
+    var ids = S.channels.filter(function (c) { return c.favorite; }).map(function (c) { return c.id; });
+    if (g.favorite) ids = ids.filter(function (id) { return g.ids.indexOf(id) < 0; }); else ids.push(g.variants[0].id);
+    guard('PUT', '/favorites', { channel_ids: ids }).then(function (r) {
+      if (!r) return;
+      S.channels.forEach(function (c) { c.favorite = r.channel_ids.indexOf(c.id) >= 0; });
+      S.groups = groupChannels(S.channels); render();
+      toast(g.favorite ? 'Removed from favourites' : 'Added to favourites');
+    });
+  }
+
+  function channelOptions(g) {
+    var nn = nowFor(g), actions = [btn('Watch', function () { closeDialog(); playLive(g); }, 'primary', null, true)];
+    g.variants.length > 1 && g.variants.forEach(function (v) { actions.push(btn('▶ ' + (v.quality || 'SD'), function () { closeDialog(); playLive(g, v); })); });
+    actions.push(btn(g.favorite ? '★ Remove favourite' : '☆ Favourite', function () { closeDialog(); toggleFavourite(g); }));
+    actions.push(btn('● Record now', function () { closeDialog(); recordNow(g); }, 'danger'));
+    actions.push(btn('Guide', function () { closeDialog(); stopVideoQuiet(); S.view = 'guide'; S.guideTab = 'channel'; S.guideKey = g.key; render(); }));
+    actions.push(btn('Hide group “' + g.group + '”', function () {
+      closeDialog(); S.hidden = S.hidden.concat([g.group]); store.set('hiddenGroups', S.hidden); render(); toast('Hidden; show it again in Settings');
+    }));
+    dialog(g.number + '  ' + g.name, [nn && nn.now ? h('div', { class: 'sub', text: 'Now: ' + nn.now.title + ' · until ' + fmtTime(nn.now.end) }) : null,
+      nn && nn.next ? h('div', { class: 'sub', text: 'Next: ' + fmtTime(nn.next.start) + ' ' + nn.next.title }) : null], actions);
+  }
+
+  // guide: one channel per day, a grid of the favourites, or search
   function guideView() {
+    var tabs = h('div', { class: 'tabs' },
+      btn('Channel', function () { S.guideTab = 'channel'; render(); }, S.guideTab === 'channel' ? 'on' : '', 'gt-channel'),
+      btn('Grid', function () { S.guideTab = 'grid'; render(); }, S.guideTab === 'grid' ? 'on' : '', 'gt-grid'),
+      btn('Search', function () { S.guideTab = 'search'; render(); }, S.guideTab === 'search' ? 'on' : '', 'gt-search'));
+    var body = S.guideTab === 'grid' ? guideGrid() : S.guideTab === 'search' ? guideSearch() : guideChannel();
+    return [h('div', { class: 'title', text: 'Guide' }), tabs].concat(body);
+  }
+
+  function guideChannel() {
     var g = S.groups.filter(function (x) { return x.key === S.guideKey; })[0] || S.groups.filter(function (x) { return x.favorite; })[0] || S.groups[0];
-    if (!g) return [h('div', { class: 'title', text: 'Guide' }), h('div', { class: 'sub', text: 'Loading…' })];
+    if (!g) return [h('div', { class: 'sub', text: 'Loading…' })];
     var day = new Date(); day.setHours(0, 0, 0, 0);
     var from = day.getTime() / 1000 + S.guideDay * 86400, to = from + 86400;
     var key = g.key + '|' + from;
     if (S.guideLoaded !== key) {
       S.guideLoaded = key; S.guideItems = null;
       guard('GET', '/guide?from=' + Math.floor(from) + '&to=' + Math.floor(to) + '&channel_ids=' + g.ids.join(',')).then(function (r) {
-        var seen = {};
-        S.guideItems = r ? r.items.filter(function (p) { var k = Math.round(p.start) + '|' + p.title; if (seen[k]) return false; seen[k] = true; return true; })
-          .sort(function (a, b) { return a.start - b.start; }) : [];
-        render();
+        if (S.guideLoaded !== key) return;
+        S.guideItems = r ? Logic.dedupe(r.items) : []; render();
       });
     }
     var head = h('div', { class: 'row', style: { marginBottom: '16px' } },
@@ -278,37 +316,135 @@
       btn('▶', function () { stepChannel(g, 1); }, null, 'g-next'), btn('Watch', function () { playLive(g); }, 'primary', 'g-watch'));
     var days = h('div', { class: 'tabs' });
     for (var i = 0; i < 7; i++) (function (i) {
-      var label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : new Date((from - S.guideDay * 86400 + i * 86400) * 1000).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' });
+      var label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : new Date((day.getTime() / 1000 + i * 86400) * 1000).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' });
       days.appendChild(btn(label, function () { S.guideDay = i; render(); }, S.guideDay === i ? 'on' : '', 'day-' + i));
     })(i);
-    var list = h('div', { class: 'scroll', style: { top: '330px' } });
+    var list = h('div', { class: 'scroll', style: { top: '420px' } });
     var t = now();
     if (S.guideItems === null) list.appendChild(h('div', { class: 'sub', text: 'Loading…' }));
     else if (!S.guideItems.length) list.appendChild(h('div', { class: 'sub', text: 'No guide for this day' }));
-    else S.guideItems.forEach(function (p) {
-      var on = p.start <= t && p.end > t;
-      list.appendChild(h('div', { class: 'prog f' + (on ? ' onair' : ''), 'data-id': 'p-' + p.id, 'data-autofocus': on || null, onclick: function () { programmeDialog(p, g); } },
-        h('div', { class: 'time', text: fmtTime(p.start) }), h('div', { class: 'grow ellipsis', text: p.title })));
-    });
-    return [h('div', { class: 'title', text: 'Guide' }), head, days, list];
+    else S.guideItems.forEach(function (p) { list.appendChild(programmeRow(p, g, false, t)); });
+    return [head, days, list];
   }
+
+  function programmeRow(p, g, showChannel, t) {
+    var on = p.start <= t && p.end > t;
+    var planned = Logic.plannedFor(S.upcoming, g ? g.ids : [p.channel_id], p);
+    var reminded = S.reminders.some(function (r) { return r.id === p.id; });
+    return h('div', { class: 'prog f' + (on ? ' onair' : ''), 'data-id': 'p-' + p.id, 'data-autofocus': on || null, onclick: function () { programmeDialog(p, g); } },
+      h('div', { class: 'time', style: showChannel ? { width: '300px' } : null, text: showChannel ? fmtDay(p.start) + ' ' + fmtTime(p.start) : fmtTime(p.start) }),
+      h('div', { class: 'grow ellipsis', text: p.title + (showChannel && g ? '  ·  ' + g.name : '') }),
+      reminded ? badge('reminder', 'var(--warn)') : null,
+      planned ? badge(planned.state === 'recording' ? '● recording' : planned.state === 'skipped' ? 'skipped' : '● planned', planned.state === 'skipped' ? 'var(--muted)' : 'var(--live)') : null);
+  }
+
+  var GRID_PX_PER_MIN = 7;
+  function guideGrid() {
+    var favs = S.groups.filter(function (g) { return g.favorite; });
+    var names = []; visibleGroups().forEach(function (g) { if (names.indexOf(g.group) < 0) names.push(g.group); });
+    if (S.gridFilter !== 'fav' && names.indexOf(S.gridFilter) < 0) S.gridFilter = 'fav';
+    var rows = S.gridFilter === 'fav' ? (favs.length ? favs : visibleGroups().slice(0, 25)) : S.groups.filter(function (g) { return g.group === S.gridFilter; }).slice(0, 60);
+    var t = now(), from = Math.floor((t - 1800) / 1800) * 1800, to = from + 8 * 3600;
+    var key = S.gridFilter + '|' + from;
+    if (S.gridLoaded !== key) {
+      S.gridLoaded = key; S.gridItems = {};
+      var ids = []; rows.forEach(function (g) { ids = ids.concat(g.ids); });
+      guard('GET', '/guide?from=' + from + '&to=' + to + '&channel_ids=' + ids.join(',')).then(function (r) {
+        if (S.gridLoaded !== key || !r) return;
+        rows.forEach(function (g) { S.gridItems[g.key] = Logic.dedupe(r.items.filter(function (p) { return g.ids.indexOf(p.channel_id) >= 0; })); });
+        render();
+      });
+    }
+    var filters = h('div', { class: 'tabs', style: { overflow: 'hidden', whiteSpace: 'nowrap' } },
+      btn('★ Favourites', function () { S.gridFilter = 'fav'; render(); }, S.gridFilter === 'fav' ? 'on' : '', 'gf-fav'),
+      names.slice(0, 6).map(function (n) { return btn(n, function () { S.gridFilter = n; render(); }, S.gridFilter === n ? 'on' : '', 'gf-' + n); }));
+    var width = (to - from) / 60 * GRID_PX_PER_MIN;
+    var box = h('div', { 'data-scroll': true, style: { position: 'absolute', left: '56px', right: '64px', top: '420px', bottom: '0', overflow: 'hidden' } });
+    var inner = h('div', { style: { position: 'relative', width: (260 + width) + 'px' } });
+    var head = h('div', { style: { position: 'relative', height: '44px', marginLeft: '260px' } });
+    for (var m = 0; m < 8 * 60; m += 30) head.appendChild(h('div', { class: 'sub', style: { position: 'absolute', left: (m * GRID_PX_PER_MIN) + 'px' }, text: fmtTime(from + m * 60) }));
+    inner.appendChild(head);
+    rows.forEach(function (g) {
+      var row = h('div', { style: { position: 'relative', height: '96px', borderTop: '1px solid #252b2c' } },
+        h('div', { class: 'row', style: { position: 'absolute', left: '0', width: '250px', top: '12px' } }, logo(g.logo), h('div', { class: 'ellipsis', style: { fontSize: '22px' }, text: g.name })));
+      (S.gridItems[g.key] || []).forEach(function (p) {
+        var s0 = Math.max(p.start, from), e0 = Math.min(p.end, to);
+        if (e0 <= s0) return;
+        var on = p.start <= t && p.end > t;
+        var planned = Logic.plannedFor(S.upcoming, g.ids, p);
+        row.appendChild(h('div', { class: 'f', 'data-id': 'gp-' + p.id, 'data-autofocus': on && g === rows[0] || null, onclick: function () { programmeDialog(p, g); },
+          style: { position: 'absolute', top: '8px', height: '78px', left: (260 + (s0 - from) / 60 * GRID_PX_PER_MIN) + 'px', width: Math.max(8, (e0 - s0) / 60 * GRID_PX_PER_MIN - 6) + 'px',
+                   background: on ? 'var(--primary-container)' : 'var(--c-high)', borderRadius: '14px', padding: '6px 12px', overflow: 'hidden', boxSizing: 'border-box' } },
+          h('div', { class: 'ellipsis', style: { fontSize: '22px', fontWeight: 600 }, text: (planned ? '● ' : '') + p.title }),
+          h('div', { class: 'sub', style: { fontSize: '18px' }, text: fmtTime(p.start) + '–' + fmtTime(p.end) })));
+      });
+      if (t > from && t < to) row.appendChild(h('div', { style: { position: 'absolute', top: '0', bottom: '0', width: '3px', background: 'var(--live)', left: (260 + (t - from) / 60 * GRID_PX_PER_MIN) + 'px' } }));
+      inner.appendChild(row);
+    });
+    box.appendChild(inner);
+    return [filters, box];
+  }
+
+  function guideSearch() {
+    var input = h('input', { class: 'f', type: 'text', value: S.searchQ, placeholder: 'PSV, Formule 1, Galatasaray…', 'data-id': 'search-in', 'data-autofocus': true });
+    input.addEventListener('change', function () { runSearch(input.value); });
+    input.addEventListener('keydown', function (e) { if (e.keyCode === 13) { runSearch(input.value); input.blur(); } });
+    var list = h('div', { class: 'scroll', style: { top: '420px' } });
+    var t = now();
+    if (S.searchQ.length < 2) list.appendChild(h('div', { class: 'sub', text: 'Type at least 2 letters and press OK: the coming 7 days are searched' }));
+    else if (S.searchItems === null) list.appendChild(h('div', { class: 'sub', text: 'Searching…' }));
+    else if (!S.searchItems.length) list.appendChild(h('div', { class: 'sub', text: 'Nothing found in the coming 7 days' }));
+    else S.searchItems.forEach(function (p) { list.appendChild(programmeRow(p, groupOf(p.channel_id), true, t)); });
+    return [h('div', { class: 'field', style: { width: '900px' } }, input, h('div', { style: { marginTop: '16px' } }, btn('Search', function () { runSearch(input.value); }, 'primary', 'search-go'))), list];
+  }
+  function runSearch(q) {
+    S.searchQ = String(q || '').trim(); S.searchItems = null; render();
+    if (S.searchQ.length < 2) return;
+    guard('GET', '/guide/search?q=' + encodeURIComponent(S.searchQ)).then(function (r) { S.searchItems = r ? r.items : []; render(); Nav.refresh('search-go'); });
+  }
+
   function stepChannel(g, step) {
     var i = S.groups.indexOf(g); var n = S.groups[(i + step + S.groups.length) % S.groups.length];
     S.guideKey = n.key; render(); Nav.refresh(step < 0 ? 'g-prev' : 'g-next');
   }
   function programmeDialog(p, g) {
     var t = now(), actions = [];
-    if (p.start <= t && p.end > t) actions.push(btn('Watch', function () { closeDialog(); playLive(g); }, 'primary', null, true));
-    if (p.end > t) actions.push(btn('Record', function () {
+    g = g || groupOf(p.channel_id);
+    if (p.start <= t && p.end > t && g) actions.push(btn('Watch', function () { closeDialog(); playLive(g); }, 'primary', null, true));
+    if (p.end > t) actions.push(btn('● Record', function () {
       closeDialog();
       guard('POST', '/recordings', { program_id: p.id, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }).then(function (r) {
         if (r) { toast(['Scheduled: ' + p.title, r.note].filter(Boolean).join(' · ')); loadUpcoming(); }
       });
     }, null, null, !(p.start <= t && p.end > t)));
+    if (p.start > t + 60 && g) {
+      var on = S.reminders.some(function (r) { return r.id === p.id; });
+      actions.push(btn(on ? 'Remove reminder' : 'Remind me', function () {
+        closeDialog();
+        S.reminders = on ? S.reminders.filter(function (r) { return r.id !== p.id; })
+          : S.reminders.concat([{ id: p.id, title: p.title, start: p.start, key: g.key, channel: g.name }]);
+        store.set('reminders', S.reminders); render();
+        toast(on ? 'Reminder removed' : 'TVProxy shows a reminder when it starts (while the app is open)');
+      }));
+    }
     actions.push(btn('Close', closeDialog));
-    dialog(p.title, [h('div', { class: 'sub', text: g.name + ' · ' + fmtDay(p.start) + ' ' + fmtTime(p.start) + '–' + fmtTime(p.end) + ' · ' + fmtDur(p.end - p.start) }),
+    dialog(p.title, [h('div', { class: 'sub', text: (g ? g.name + ' · ' : '') + fmtDay(p.start) + ' ' + fmtTime(p.start) + '–' + fmtTime(p.end) + ' · ' + fmtDur(p.end - p.start) }),
       p.description ? h('p', { text: p.description.slice(0, 600) }) : null], actions);
   }
+
+  /** Reminders: when a programme starts (the app is open), offer to watch it. */
+  function checkReminders() {
+    var t = now(), due = S.reminders.filter(function (r) { return r.start - t <= 60; });
+    if (!due.length) return;
+    S.reminders = S.reminders.filter(function (r) { return r.start - t > 60; }); store.set('reminders', S.reminders);
+    due.forEach(function (r) {
+      if (r.start < t - 1800) return;      // long gone (the app was closed)
+      var g = S.groups.filter(function (x) { return x.key === r.key; })[0];
+      dialog('Starting now: ' + r.title, h('div', { class: 'sub', text: r.channel + ' · ' + fmtTime(r.start) }),
+        [g ? btn('Watch', function () { closeDialog(); playLive(g); }, 'primary', null, true) : null, btn('Close', closeDialog, null, null, !g)]);
+    });
+  }
+  setInterval(checkReminders, 20000);
 
   // recordings
   function recordingsView() {
@@ -372,6 +508,19 @@
     p.then(function () { toast('“' + u.title + '” will not be recorded'); loadUpcoming(); loadStatus(); }, function (e) { toast(e.message); });
   }
 
+  function groupsDialog() {
+    var names = []; S.groups.forEach(function (g) { if (names.indexOf(g.group) < 0) names.push(g.group); });
+    var body = h('div', { class: 'scroll', style: { position: 'relative', left: '0', right: '0', maxHeight: '560px', height: '560px' } });
+    names.forEach(function (n) {
+      var shown = S.hidden.indexOf(n) < 0;
+      body.appendChild(btn((shown ? '✔ ' : '✕ ') + n, function () {
+        S.hidden = shown ? S.hidden.concat([n]) : S.hidden.filter(function (x) { return x !== n; });
+        store.set('hiddenGroups', S.hidden); closeDialog(); groupsDialog(); Nav.refresh('grp-' + n);
+      }, shown ? 'primary' : '', 'grp-' + n));
+    });
+    dialog('Show these groups', body, [btn('Done', function () { closeDialog(); render(); }, null, 'grp-done')]);
+  }
+
   function settingsView() {
     var me = S.me || { account: {}, viewer: {} };
     function row(title, sub, controls) {
@@ -383,6 +532,16 @@
       h('div', { class: 'scroll', style: { top: '140px' } },
         row(me.account.name || me.account.email || '', (me.account.role || '') + ' · watching as ' + (me.viewer.name || '') + ' · ' + S.server, null),
         row('Quality', 'Which version of a channel to play', q),
+        row('Start on the last channel', 'Open TVProxy straight into the channel you watched last, like a TV box',
+          [btn('On', function () { S.startLast = true; store.set('startLast', true); render(); }, S.startLast ? 'on primary' : '', 'sl-on'),
+           btn('Off', function () { S.startLast = false; store.set('startLast', false); render(); }, !S.startLast ? 'on primary' : '', 'sl-off')]),
+        row('Channel groups', S.hidden.length ? S.hidden.length + ' hidden: ' + S.hidden.join(', ') : 'All groups are shown',
+          [btn('Choose groups', groupsDialog, null, 'groups')]),
+        S.reminders.length ? row('Reminders', S.reminders.length + ' programme(s)', S.reminders.map(function (r) {
+          return btn('✕ ' + fmtDay(r.start) + ' ' + fmtTime(r.start) + ' ' + r.title, function () {
+            S.reminders = S.reminders.filter(function (x) { return x.id !== r.id; }); store.set('reminders', S.reminders); render();
+          }, null, 'rem-' + r.id);
+        })) : null,
         row('Error reports', 'Send crashes and playback errors to the server, so problems can be found and fixed. No passwords or viewing history.',
           [btn('Send', function () { store.set('errorReports', 'yes'); render(); sendReports(); }, rep === 'yes' ? 'on primary' : '', 'er-yes'),
            btn('Don\'t send', function () { store.set('errorReports', 'no'); store.set('pendingReports', []); render(); }, rep === 'no' ? 'on primary' : '', 'er-no')]),
@@ -474,6 +633,7 @@
     if (!url) { toast('This channel has no stream'); return; }
     saveProgress(false);
     S.playing = { mode: 'live', group: g, variant: v, title: g.number + '  ' + g.name };
+    store.set('lastChannel', g.key);
     playUrl(url, 0);
   }
   function zap(step) {
@@ -490,8 +650,8 @@
     var src = sources[0];
     saveProgress(false);
     S.playing = { mode: 'recording', rec: r, byte: byte, offset: byte ? offset : 0, title: r.title };
-    if (src.where === 'home') { playUrl(byte ? src.url.replace('/files/', '/skip/' + byte + '/') : src.url, startS); return; }
-    var path = '/recordings/' + r.id + '/file' + (byte ? '?skip=' + byte : '');
+    if (src.where === 'home') { playUrl(Logic.homeSkipUrl(src.url, byte), startS); return; }
+    var path = Logic.filePath(r.id, byte);
     mediaLink(path).then(function (url) { playUrl(url, startS); }, function (e) { stopVideo(); toast(e.message); });
   }
   function playRecLive(id, title, fromStart) {
@@ -499,6 +659,37 @@
     S.playing = { mode: 'reclive', recId: id, title: title + ' · recording' };
     mediaLink('/recordings/' + id + '/live' + (fromStart ? '?from=start' : '')).then(function (url) { playUrl(url, 0); }, function (e) { stopVideo(); toast(e.message); });
   }
+  /** Leave the player without the redraw (the caller draws the next screen). */
+  function stopVideoQuiet() {
+    if (!S.playing) return;
+    saveProgress(false); S.playing = null;
+    video.pause(); video.removeAttribute('src'); video.load();
+    document.body.classList.remove('playing');
+  }
+
+  function playerOptions() {
+    var p = S.playing; if (!p) return;
+    var actions = [];
+    if (p.mode === 'live') {
+      var g = p.group;
+      g.variants.length > 1 && g.variants.forEach(function (v) { actions.push(btn((v.id === p.variant.id ? '● ' : '') + (v.quality || 'SD'), function () { closeDialog(); playLive(g, v); }, v.id === p.variant.id ? 'primary' : '')); });
+      actions.push(btn('● Record now', function () { closeDialog(); recordNow(g); }, 'danger', null, true));
+      actions.push(btn(g.favorite ? '★ Remove favourite' : '☆ Favourite', function () { closeDialog(); toggleFavourite(g); }));
+    }
+    var tracks = video.audioTracks;
+    if (tracks && tracks.length > 1) {
+      for (var i = 0; i < tracks.length; i++) (function (i) {
+        var tr = tracks[i];
+        actions.push(btn('Sound: ' + (tr.label || tr.language || 'Track ' + (i + 1)) + (tr.enabled ? ' ●' : ''), function () {
+          for (var j = 0; j < tracks.length; j++) tracks[j].enabled = j === i;
+          closeDialog();
+        }));
+      })(i);
+    }
+    actions.push(btn('Close', closeDialog, null, null, !actions.length));
+    dialog(p.title, h('div', { class: 'sub', text: p.mode === 'live' ? 'Quality, recording and sound' : 'Sound' }), actions);
+  }
+
   function stopVideo() {
     saveProgress(false);
     S.playing = null;
@@ -642,6 +833,7 @@
       if (k === K.CH_UP || (p.mode === 'live' && k === K.UP && !ov.querySelector('.osd .f'))) { zap(1); e.preventDefault(); return; }
       if (k === K.CH_DOWN || (p.mode === 'live' && k === K.DOWN && !ov.querySelector('.osd .f'))) { zap(-1); e.preventDefault(); return; }
       if (k >= 48 && k <= 57 && p.mode === 'live') { numberKey(k - 48); return; }
+      if (k === K.RED || k === K.GREEN) { playerOptions(); return; }
       if (k === K.OK && p.mode === 'live') { channelList(); return; }
       if (k === K.OK && !ov.querySelector('.osd .f')) { renderOsd(true); return; }
       if (k === K.LEFT && p.mode === 'recording' && !ov.querySelector('.osd .f')) { try { video.currentTime = Math.max(0, video.currentTime - 10); } catch (x) { /* */ } renderOsd(true); return; }
@@ -654,6 +846,11 @@
       if (k === K.INFO || k === K.UP || k === K.DOWN) { renderOsd(true); }
       if (k === 46 || k === K.BACKSPACE) return;
     }
+    if (!S.playing && !hasDialog && (k === K.RED || k === K.INFO)) {
+      var fg = focusedGroup();
+      if (fg) { channelOptions(fg); e.preventDefault(); return; }
+    }
+    if (ov.querySelector('.chlist') && k === K.RED) { var cg = focusedGroup(); if (cg) { ov.innerHTML = ''; channelOptions(cg); return; } }
     if (!S.playing && S.view === 'live' && k === K.CH_UP && S.groups.length) { var g = S.groups.filter(function (x) { return x.key === store.get('lastChannel', ''); })[0] || S.groups[0]; playLive(g); return; }
     if (Nav.handle(e)) e.preventDefault();
   });
