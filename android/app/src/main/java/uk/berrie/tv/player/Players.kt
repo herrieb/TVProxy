@@ -82,6 +82,20 @@ object Players {
             .createMediaSource(MediaItem.Builder().setUri(url).setMimeType("video/mp2t").build())
     }
 
+    /** A (partly) downloaded recording: the device first, the network for the rest; [startByte] = jump point. */
+    fun cached(uri: String, key: String, startByte: Long): MediaSource {
+        val extractors = DefaultExtractorsFactory()
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
+                    DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
+            )
+            .setConstantBitrateSeekingEnabled(true)
+        val base = uk.berrie.tv.download.Downloads.dataSourceFactory()
+        val ds = if (startByte > 0) uk.berrie.tv.download.OffsetDataSource.Factory(base, startByte) else base
+        return ProgressiveMediaSource.Factory(ds, extractors)
+            .createMediaSource(MediaItem.Builder().setUri(uri).setCustomCacheKey(key).setMimeType("video/mp2t").build())
+    }
+
     /** URL of [src] starting at [byte]: server `…/file?skip=N`, home `/<token>/skip/N/<source>/<path>`. */
     fun skipUrl(src: Source, byte: Long): String {
         if (byte <= 0) return src.url

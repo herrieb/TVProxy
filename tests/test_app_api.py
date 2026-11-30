@@ -293,6 +293,31 @@ async def test_live_tail_of_a_running_recording(app, tmp_path, monkeypatch):
     r.close()
 
 
+async def test_running_recording_download_resumes_with_range(app, tmp_path):
+    """The app downloads a running recording (from=start) and resumes it with Range."""
+    client, stores, data, token = app
+    now = time.time()
+    rec = await stores["recordings"].create(data["viewer"]["id"], data["channels"][0]["id"], "Live", now - 60, now + 600, "UTC")
+    final = tmp_path / "y-1.ts"
+    part = tmp_path / "y-1.part0.ts"
+    part.write_bytes(bytes(range(188)) * 20)
+    await stores["recordings"].update(rec["id"], status="recording", local_path=str(final))
+    url = f"{API}/recordings/{rec['id']}/live?from=start"
+    r = await client.get(url, headers=H(token))
+    assert r.status == 200 and r.headers["Accept-Ranges"] == "bytes"
+    assert await asyncio.wait_for(r.content.readexactly(188 * 20), 5) == bytes(range(188)) * 20
+    r.close()
+    r = await client.get(url, headers={**H(token), "Range": "bytes=376-"})
+    assert r.status == 206 and r.headers["Content-Range"] == "bytes 376-*/*"
+    assert await asyncio.wait_for(r.content.readexactly(188), 5) == bytes(range(188))
+    with open(part, "ab") as fh:                          # it follows the recording
+        fh.write(b"N" * 188)
+    await asyncio.wait_for(r.content.readexactly(188 * 17), 5)
+    assert await asyncio.wait_for(r.content.readexactly(188), 5) == b"N" * 188
+    r.close()
+    # just past the end: waits for the recorder; far past: 416 after a while is fine but slow, so not tested here
+
+
 # ---- auto-record, system, app updates ---------------------------------------
 
 async def test_autorecord_rules_skip_unskip(app):

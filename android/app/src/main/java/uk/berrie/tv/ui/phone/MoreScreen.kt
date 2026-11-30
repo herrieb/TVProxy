@@ -26,6 +26,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Downloading
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AddBox
@@ -102,6 +106,7 @@ fun MoreScreen(state: AppState) {
     val settings by state.settings.collectAsState()
     val status by state.status.collectAsState()
     val reminders by state.reminders.collectAsState()
+    val downloads by uk.berrie.tv.download.Downloads.items.collectAsState()
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var rules by remember { mutableStateOf<List<Rule>?>(null) }
@@ -207,6 +212,35 @@ fun MoreScreen(state: AppState) {
                 }
                 Text("The app checks the server every 15 minutes in the background.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+
+            SectionTitle("Downloads", trailing = "${Fmt.bytes(uk.berrie.tv.download.Downloads.freeBytes())} free")
+            GroupCard {
+                SwitchRow(Icons.Filled.Wifi, "Only on Wi-Fi", "Downloads wait for Wi-Fi instead of using mobile data", settings.downloadWifiOnly) { on ->
+                    set { it.copy(downloadWifiOnly = on) }
+                }
+                downloads.values.sortedByDescending { it.meta.start }.forEach { d ->
+                    Divider()
+                    ListItem(
+                        leadingContent = { Icon(if (d.done) Icons.Filled.DownloadDone else Icons.Filled.Downloading, null,
+                            tint = if (d.done) Tone.ok else if (d.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) },
+                        headlineContent = { Text(d.meta.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = {
+                            Text(when {
+                                d.done -> "On this device · ${Fmt.bytes(d.bytes)}"
+                                d.failed -> "Failed"
+                                else -> "Downloading ${d.progress}" + if (d.meta.where == "live") " · while it records" else ""
+                            })
+                        },
+                        trailingContent = {
+                            IconButton(onClick = { uk.berrie.tv.download.Downloads.remove(ctx, d.id) }) { Icon(Icons.Filled.Delete, "Delete from this device") }
+                        },
+                        colors = transparent(),
+                    )
+                }
+                if (downloads.isEmpty()) Text("Download a recording from its page to watch it without a connection, or with a big buffer.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
 
             if (reminders.isNotEmpty()) {

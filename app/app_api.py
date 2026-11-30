@@ -820,6 +820,12 @@ async def app_recording_file(request: web.Request) -> web.StreamResponse:
     return await serve_from(request, path, "video/mp2t", skip)
 
 
+def _range_start(header: str) -> int | None:
+    """N from "bytes=N-" (open-ended ranges only; that is what players and downloaders send)."""
+    m = re.fullmatch(r"\s*bytes=(\d+)-\s*", header or "")
+    return int(m.group(1)) if m else None
+
+
 def _current_part(local_path: str) -> Path | None:
     base = Path(local_path)
     parts = sorted(base.parent.glob(f"{base.stem}.part*.ts"),
@@ -830,7 +836,13 @@ def _current_part(local_path: str) -> Path | None:
 async def app_recording_live(request: web.Request) -> web.StreamResponse:
     """A running recording as a live stream ("tail -f"), a few seconds behind:
     watch the channel that is being recorded without a second provider stream.
-    ?from=start begins at the start of the current part (rewind)."""
+    ?from=start begins at the start of the current part (rewind).
+
+    With ?from=start a "Range: bytes=N-" request continues at byte N (waiting
+    briefly when N is just past what is written): the app downloads a running
+    recording to the device and its player resumes from there, so a viewer
+    can keep a buffer of everything recorded so far. The answer is 206 with an
+    open-ended Content-Range (the length is not known until the recording ends)."""
     rec = await _own_recording(request)
     if rec["status"] != "recording" or not rec.get("local_path"):
         return _error("NOT_RECORDING", "This recording is not running", 409)
@@ -843,10 +855,22 @@ async def app_recording_live(request: web.Request) -> web.StreamResponse:
         part = _current_part(rec["local_path"])
     if not part or not part.exists():
         return _error("NOT_YET", "The recording has not written anything yet", 409)
-    resp = web.StreamResponse(headers={"Content-Type": "video/mp2t", "Cache-Control": "no-store"})
+    from_start = request.query.get("from") == "start"
+    want = _range_start(request.headers.get("Range", "")) if from_start else None
+    if want:
+        for _ in range(60):                     # just past the written end: wait up to 30 s
+            if part.stat().st_size >= want:
+                break
+            await asyncio.sleep(0.5)
+        else:
+            return web.Response(status=416, headers={"Content-Range": "bytes */*"})
+        resp = web.StreamResponse(status=206, headers={"Content-Type": "video/mp2t", "Cache-Control": "no-store",
+                                                       "Accept-Ranges": "bytes", "Content-Range": f"bytes {want}-*/*"})
+    else:
+        resp = web.StreamResponse(headers={"Content-Type": "video/mp2t", "Cache-Control": "no-store", "Accept-Ranges": "bytes"})
     await resp.prepare(request)
     size = part.stat().st_size
-    pos = 0 if request.query.get("from") == "start" else max(0, size - LIVE_TAIL_BYTES) // TS_PACKET * TS_PACKET
+    pos = want if want else 0 if from_start else max(0, size - LIVE_TAIL_BYTES) // TS_PACKET * TS_PACKET
     idle = 0.0
     try:
         f = open(part, "rb")

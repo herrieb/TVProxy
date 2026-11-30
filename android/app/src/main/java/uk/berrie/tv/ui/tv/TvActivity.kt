@@ -455,13 +455,26 @@ private fun DetailFrame(title: String, sub: String, body: String = "", buttons: 
 @Composable
 private fun RecordingPage(state: AppState, r: Recording, back: () -> Unit) {
     val ctx = LocalContext.current
-    val playable = state.orderedSources(r).isNotEmpty()
+    val downloads by uk.berrie.tv.download.Downloads.items.collectAsState()
+    val dl = state.api?.baseUrl?.let { downloads[uk.berrie.tv.download.Downloads.idFor(it, r.id)] }
+    val playable = state.orderedSources(r).isNotEmpty() || dl?.done == true
+    val dlText = when {
+        dl == null -> ""
+        dl.done -> "On this box (${Fmt.bytes(dl.bytes)}): plays without depending on the Wi-Fi."
+        dl.failed -> "The download failed."
+        else -> "Downloading ${dl.progress}: you can watch already, with a growing buffer."
+    }
     DetailFrame(r.title, "${r.channel} · ${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)}",
-        if (!playable) "Only at home: this copy is on srv01, which is not reachable from here." else "") {
+        listOf(if (!playable) "Only at home: this copy is on srv01, which is not reachable from here." else "", dlText).filter { it.isNotBlank() }.joinToString("\n")) {
         r.resumeAt?.let { pos -> Button(onClick = { back(); PlayerActivity.recording(ctx, r.id, resume = true) }, enabled = playable) { Text("Resume at ${Fmt.duration(pos)}") } }
         Button(onClick = { back(); PlayerActivity.recording(ctx, r.id) }, enabled = playable) { Text("▶ From the start") }
         r.markers.forEach { m ->
             Button(onClick = { back(); PlayerActivity.recording(ctx, r.id, m.byte, Players.offsetOf(r, m)) }, enabled = playable) { Text("▶ ${m.label}") }
+        }
+        when {
+            dl == null -> OutlinedButton(onClick = { state.say(uk.berrie.tv.download.Downloads.start(ctx, state, r)) }) { Text("Download") }
+            dl.failed -> OutlinedButton(onClick = { uk.berrie.tv.download.Downloads.remove(ctx, dl.id); state.say(uk.berrie.tv.download.Downloads.start(ctx, state, r)) }) { Text("Retry download") }
+            else -> OutlinedButton(onClick = { uk.berrie.tv.download.Downloads.remove(ctx, dl.id) }) { Text(if (dl.done) "Delete download" else "Stop download") }
         }
         OutlinedButton(onClick = back) { Text("Back") }
     }
@@ -476,6 +489,11 @@ private fun UpcomingPage(state: AppState, u: Upcoming, back: () -> Unit) {
         if (u.state == "recording" && u.id != null) {
             Button(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title) }) { Text("Watch live") }
             Button(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true) }) { Text("From the start") }
+            Button(onClick = {
+                if (uk.berrie.tv.download.Downloads.ofId(state, u.id) == null)
+                    state.say(uk.berrie.tv.download.Downloads.startLive(ctx, state, u.id, u.title, u.channel, u.start ?: 0.0))
+                PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true)
+            }) { Text("Download & watch (big buffer)") }
         }
         if (u.canCancel) {
             if (!confirm) OutlinedButton(onClick = { confirm = true }) { Text(if (u.state == "recording") "Stop recording" else "Cancel recording") }

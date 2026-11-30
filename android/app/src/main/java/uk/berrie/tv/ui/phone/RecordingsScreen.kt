@@ -22,6 +22,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import uk.berrie.tv.download.Downloads
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Downloading
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
@@ -112,6 +117,7 @@ private fun LibraryList(state: AppState) {
     val list = remember(library, kind) { Actions.filter(library ?: emptyList(), kind) }
     val resume = remember(library) { (library ?: emptyList()).filter { it.resumeAt != null }.sortedByDescending { it.progress?.updatedAt ?: 0.0 }.take(10) }
     val home = homeOk.values.any { it }
+    val downloads by Downloads.items.collectAsState()
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         if (resume.isNotEmpty()) {
@@ -130,7 +136,8 @@ private fun LibraryList(state: AppState) {
         if (library == null) item { EmptyState(Icons.Filled.VideoLibrary, "Loading…") }
         else if (list.isEmpty()) item { EmptyState(Icons.Filled.VideoLibrary, "No recordings here yet") }
         items(list, key = { it.id }) { r ->
-            RecordingCard(r, home = home && r.sources.any { it.where == "home" }) { open = r }
+            val dl = state.api?.baseUrl?.let { downloads[Downloads.idFor(it, r.id)] }
+            RecordingCard(r, home = home && r.sources.any { it.where == "home" }, dl = dl) { open = r }
         }
     }
     open?.let { r -> RecordingSheet(state, r) { open = null } }
@@ -152,7 +159,7 @@ private fun ContinueCard(r: Recording, onClick: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RecordingCard(r: Recording, home: Boolean, onClick: () -> Unit) {
+private fun RecordingCard(r: Recording, home: Boolean, dl: Downloads.Info? = null, onClick: () -> Unit) {
     OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.Top) {
@@ -164,6 +171,10 @@ private fun RecordingCard(r: Recording, home: Boolean, onClick: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (r.sources.any { it.where == "server" }) Icon(Icons.Filled.Cloud, "On the server", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
                 if (home) Icon(Icons.Filled.Home, "At home (srv01)", tint = Tone.ok, modifier = Modifier.size(14.dp))
+                when {
+                    dl?.done == true -> Icon(Icons.Filled.DownloadDone, "On this device", tint = Tone.ok, modifier = Modifier.size(14.dp))
+                    dl != null && !dl.failed -> Text("↓ ${dl.progress}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
             }
             if (r.badges.isNotEmpty() || r.markers.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 10.dp)) {
@@ -186,7 +197,9 @@ fun RecordingSheet(state: AppState, r: Recording, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
-    val playable = state.orderedSources(r).isNotEmpty()
+    val downloads by Downloads.items.collectAsState()
+    val dl = state.api?.baseUrl?.let { downloads[Downloads.idFor(it, r.id)] }
+    val playable = state.orderedSources(r).isNotEmpty() || dl?.done == true
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp)) {
             Text(r.title, style = MaterialTheme.typography.headlineSmall)
@@ -214,6 +227,7 @@ fun RecordingSheet(state: AppState, r: Recording, onDismiss: () -> Unit) {
             }
         }
         HorizontalDivider(Modifier.padding(vertical = 12.dp))
+        DownloadRow(state, r, dl)
         SheetAction(if (r.watched) Icons.Filled.RemoveDone else Icons.Filled.DoneAll, if (r.watched) "Mark as not watched" else "Mark as watched") {
             scope.launch {
                 state.guard { it.saveProgress(r.id, ProgressBody(if (r.watched) 0.0 else r.durationS, 0, r.durationS, !r.watched)) }
@@ -268,6 +282,10 @@ private fun UpcomingList(state: AppState) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 if (u.state == "recording" && u.id != null) {
+                                    TextButton(onClick = {
+                                        if (Downloads.ofId(state, u.id) == null) state.say(Downloads.startLive(ctx, state, u.id, u.title, u.channel, u.start ?: 0.0))
+                                        PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true)
+                                    }) { Text("Download & watch") }
                                     TextButton(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true) }) { Text("From the start") }
                                     TextButton(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title) }) { Text("Watch live") }
                                 }
@@ -338,4 +356,37 @@ private fun EditDialog(state: AppState, u: Upcoming, onDismiss: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
+}
+
+
+/** Download to the device / progress / delete (R11). */
+@Composable
+fun DownloadRow(state: AppState, r: Recording, dl: Downloads.Info?) {
+    val ctx = LocalContext.current
+    val size = r.sources.firstNotNullOfOrNull { it.size }
+    when {
+        dl == null -> SheetAction(Icons.Filled.Download, "Download to this device",
+            listOfNotNull(size?.let { Fmt.bytes(it) }, "watch while it downloads", "${Fmt.bytes(Downloads.freeBytes())} free").joinToString(" · ")) {
+            state.say(Downloads.start(ctx, state, r))
+        }
+        dl.done -> SheetAction(Icons.Filled.DownloadDone, "On this device (${Fmt.bytes(dl.bytes)})", "Plays without a connection · tap to delete it from this device",
+            tint = Tone.ok) { Downloads.remove(ctx, dl.id); state.say("Download deleted from this device") }
+        dl.failed -> SheetAction(Icons.Filled.ErrorOutline, "Download failed", "Tap to try again", tint = MaterialTheme.colorScheme.error) {
+            Downloads.remove(ctx, dl.id); state.say(Downloads.start(ctx, state, r))
+        }
+        else -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Downloading, null, tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                    Text(if (dl.state == androidx.media3.exoplayer.offline.Download.STATE_QUEUED) "Waiting to download (Wi-Fi?)"
+                         else "Downloading ${dl.progress}")
+                    Text("${Fmt.bytes(dl.bytes)}${if (dl.total > 0) " of " + Fmt.bytes(dl.total) else ""} · you can watch already",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = { Downloads.remove(ctx, dl.id) }) { Text("Stop") }
+            }
+            LinearProgressIndicator(progress = { dl.percent / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp),
+                drawStopIndicator = {}, gapSize = 0.dp, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+        }
+    }
 }

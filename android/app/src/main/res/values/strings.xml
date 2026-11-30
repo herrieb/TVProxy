@@ -5,4 +5,6 @@
     <string name="shortcut_recordings">Recordings</string>
     <string name="shortcut_guide">Guide</string>
     <string name="shortcut_upcoming">Upcoming</string>
+    <string name="downloads_channel">Downloads</string>
+    <string name="downloads_channel_description">Recordings being downloaded to this device</string>
 </resources>

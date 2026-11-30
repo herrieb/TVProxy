@@ -159,6 +159,28 @@ class PlayerActivity : ComponentActivity() {
     private var letRecord by mutableStateOf(setOf<Long>())
     /** "Watch & record": when this recording starts, keep watching it from the recording (no provider stream). */
     private var followId = -1L
+    /** Download to offer for deletion after watching. */
+    private var askDelete by mutableStateOf<uk.berrie.tv.download.Downloads.Info?>(null)
+    private var deleteAsked = false
+
+    private fun currentDownload(): uk.berrie.tv.download.Downloads.Info? = when (mode) {
+        "recording" -> recording?.let { uk.berrie.tv.download.Downloads.of(app, it) }
+        "reclive" -> liveRec?.let { uk.berrie.tv.download.Downloads.ofId(app, it.id) }
+        else -> null
+    }?.takeIf { it.done }
+
+    /** Leaving after watching (almost) all of a downloaded recording: offer to free the space. */
+    private fun offerDelete(): Boolean {
+        if (deleteAsked) return false
+        val dl = currentDownload() ?: return false
+        val r = recording
+        val dur = r?.durationS?.takeIf { it > 0 } ?: ((player?.duration ?: 0L) / 1000.0)
+        if (player?.playbackState != Player.STATE_ENDED && (dur <= 0 || positionS() < dur * 0.95)) return false
+        deleteAsked = true
+        askDelete = dl
+        player?.pause()
+        return true
+    }
     private var nowS by mutableStateOf(Fmt.now())
 
     private var triedDirect = false
@@ -295,12 +317,20 @@ class PlayerActivity : ComponentActivity() {
         title = r.title
         sources = app.orderedSources(r)
         sourceIndex = 0
-        if (sources.isEmpty()) { error = "This recording is not available from here"; return }
+        if (sources.isEmpty() && uk.berrie.tv.download.Downloads.of(app, r)?.done != true) { error = "This recording is not available from here"; return }
         val at = if (resume && startByte == 0L) ((r.resumeAt ?: 0.0) * 1000).toLong() else 0L
         startSource(at)
     }
 
     private fun startSource(positionMs: Long) {
+        val r = recording
+        val dl = r?.let { uk.berrie.tv.download.Downloads.of(app, it) }?.takeIf { !it.failed && sourceIndex == 0 }
+        if (dl != null) {             // downloaded (or downloading): from the device, the network only for the rest
+            val p = ensurePlayer(live = false)
+            p.setMediaSource(Players.cached(dl.uri, dl.key, startByte), positionMs)
+            p.prepare(); p.play()
+            return
+        }
         val src = sources.getOrNull(sourceIndex) ?: return
         val p = ensurePlayer(live = false)
         p.setMediaSource(Players.source(app.api, Players.skipUrl(src, startByte), live = false), positionMs)
@@ -320,6 +350,13 @@ class PlayerActivity : ComponentActivity() {
         mode = "reclive"; liveRec = r; recording = null; group = null; busyRec = null; error = null
         title = r.title.ifBlank { "Recording" } + " · live"
         val api = app.api ?: return
+        val dl = uk.berrie.tv.download.Downloads.ofId(app, r.id)?.takeIf { !it.failed }
+        if (dl != null && fromStart) {        // downloading while it records: a buffer of everything recorded so far
+            val p = ensurePlayer(live = false)
+            p.setMediaSource(Players.cached(dl.uri, dl.key, 0))
+            p.prepare(); p.play()
+            return
+        }
         val p = ensurePlayer(live = true)
         p.setMediaSource(Players.source(api, api.liveUrl(r.id, fromStart), live = true))
         p.prepare(); p.play()
@@ -362,6 +399,7 @@ class PlayerActivity : ComponentActivity() {
         override fun onPlaybackStateChanged(state: Int) {
             buffering = state == Player.STATE_BUFFERING
             if (state == Player.STATE_ENDED) {
+                if (mode != "live") offerDelete()
                 when (mode) {
                     "recording" -> saveProgress(ended = true)
                     "reclive" -> error = "The recording has ended"
@@ -523,6 +561,10 @@ class PlayerActivity : ComponentActivity() {
             error?.let { ErrorScreen(it) }
             if (showList) ChannelListOverlay(nowNext.keys)
             if (showOptions) OptionsDialog()
+            androidx.activity.compose.BackHandler(enabled = mode != "live" && !showList && !showOptions && askDelete == null) {
+                if (!offerDelete()) finish()
+            }
+            askDelete?.let { dl -> DeleteDownloadDialog(dl) }
         }
     }
 
@@ -769,6 +811,44 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @Composable
+    private fun DeleteDownloadDialog(dl: uk.berrie.tv.download.Downloads.Info) {
+        // the server copy: only offered when it is there and on this server
+        val onServer = dl.meta.server == app.api?.baseUrl &&
+            app.library.value?.firstOrNull { it.id == dl.meta.recordingId }?.sources?.any { it.where == "server" } == true
+        var alsoServer by remember { mutableStateOf(false) }
+        val focus = remember { FocusRequester() }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { askDelete = null; finish() },
+            title = { Text("Delete the download?") },
+            text = {
+                Column {
+                    Text("“${dl.meta.title}” is on this device (${Fmt.bytes(dl.bytes)}). Delete it to free the space?")
+                    if (onServer) Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 12.dp).clickable { alsoServer = !alsoServer },
+                    ) {
+                        androidx.compose.material3.Checkbox(checked = alsoServer, onCheckedChange = { alsoServer = it })
+                        Text("Also delete it from the Pi")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(modifier = Modifier.focusRequester(focus), onClick = {
+                    uk.berrie.tv.download.Downloads.remove(this, dl.id)
+                    if (alsoServer) app.launch {
+                        val msg = app.attempt { it.deleteRecording(dl.meta.recordingId) }
+                            .fold({ "Deleted from the Pi: ${dl.meta.title}" }, { "Not deleted from the Pi: ${it.message}" })
+                        app.refreshLibrary(); app.say(msg)
+                    }
+                    askDelete = null; finish()
+                }) { Text("Delete") }
+            },
+            dismissButton = { OutlinedButton(onClick = { askDelete = null; finish() }) { Text("Keep") } },
+        )
+        LaunchedEffect(dl.id) { if (isTv) runCatching { focus.requestFocus() } }
     }
 
     @Composable

@@ -27,6 +27,13 @@ class TvApp : Application(), ImageLoaderFactory {
             previous?.uncaughtException(thread, e)
         }
         state = AppState(this)
+        // downloads: resume unfinished ones, follow the Wi-Fi-only setting
+        uk.berrie.tv.download.Downloads.init(this)
+        state.launch {
+            uk.berrie.tv.download.Downloads.manager(this@TvApp)
+            uk.berrie.tv.download.Downloads.refresh()
+            state.settings.collect { uk.berrie.tv.download.Downloads.setWifiOnly(it.downloadWifiOnly) }
+        }
         uk.berrie.tv.notify.Notify.channels(this)
         if (!AppState.isTv(this)) {
             uk.berrie.tv.notify.Notify.schedule(this)

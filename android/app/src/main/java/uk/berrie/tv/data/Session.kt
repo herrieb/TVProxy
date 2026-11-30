@@ -37,6 +37,7 @@ data class Settings(
     val audioByChannel: Map<String, String> = emptyMap(),   // channel key -> audio language
     val guideGrid: Boolean = true,
     val bufferSeconds: Int = 2,                // live: seconds buffered before playing / after a stall
+    val downloadWifiOnly: Boolean = true,      // downloads wait for Wi-Fi (or another unmetered network)
 )
 
 /** Choices for [Settings.bufferSeconds]. */
@@ -71,6 +72,7 @@ class SessionStore(private val context: Context) {
     private val kAudio = stringPreferencesKey("audio_by_channel")
     private val kGrid = booleanPreferencesKey("guide_grid")
     private val kBuffer = androidx.datastore.preferences.core.intPreferencesKey("buffer_seconds")
+    private val kDlWifi = booleanPreferencesKey("download_wifi_only")
     private val kReminders = stringPreferencesKey("reminders")
     private val kNotifyState = stringPreferencesKey("notify_state")
 
@@ -129,6 +131,7 @@ class SessionStore(private val context: Context) {
         audioByChannel = (this[kAudio] ?: "").split('\n').mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap(),
         guideGrid = this[kGrid] ?: true,
         bufferSeconds = this[kBuffer] ?: 2,
+        downloadWifiOnly = this[kDlWifi] ?: true,
     )
 
     suspend fun update(f: (Settings) -> Settings) {
@@ -148,6 +151,7 @@ class SessionStore(private val context: Context) {
             p[kAudio] = s.audioByChannel.entries.joinToString("\n") { "${it.key}\t${it.value}" }
             p[kGrid] = s.guideGrid
             p[kBuffer] = s.bufferSeconds
+            p[kDlWifi] = s.downloadWifiOnly
         }
     }
 
