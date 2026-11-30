@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.3.0';
+  var VERSION = '1.3.1';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -211,7 +211,7 @@
       return h('div', { class: 'item f' + (S.view === view ? ' active' : ''), 'data-id': 'menu-' + view,
         onclick: function () { S.view = view; render(); Nav.refresh('menu-' + view); } }, label);
     }
-    return h('div', { class: 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), 'TVProxy'),
+    return h('div', { class: 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'TVProxy' })),
       item('live', 'Live TV'), item('guide', 'Guide'), item('recordings', 'Recordings'), h('div', { class: 'spacer' }), item('settings', 'Settings'));
   }
 

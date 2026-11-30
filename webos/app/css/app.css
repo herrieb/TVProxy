@@ -1,15 +1,14 @@
-/* TVProxy for LG webOS: 1920x1080, dark, red and blue diagonal lines (sharp in the menu, frosted glass over the page), for the remote.
+/* TVProxy for LG webOS: 1920x1080, dark, slowly moving red and blue light under glass panels, for the remote.
    webOS 6 runs Chrome 79: no flexbox "gap", no :focus-visible, no aspect-ratio. */
 :root {
-  /* red and blue (the diagonal lines), with a light blue for focus and actions */
+  /* red and blue light, with a light blue for focus and actions */
   --red: #e52521; --blue: #049cd8;
   --primary: #7fd3ff; --on-primary: #00344f; --primary-container: #0b5c8a; --on-primary-container: #d4eeff;
   --secondary-container: #e52521; --on-secondary-container: #ffffff;
   --bg: #0d1220; --on-surface: #e6e9f0; --muted: #c3c9d6; --outline: #8a93a6;
   --c-low: rgba(255,255,255,.07); --c: rgba(255,255,255,.09); --c-high: rgba(255,255,255,.12); --c-highest: rgba(255,255,255,.18);
   --live: #ff8a80; --ok: #81c784; --warn: #ffd54f; --info: #90caf9; --error: #ffb4ab;
-  /* the lines: red, gap, blue, gap */
-  --lines: repeating-linear-gradient(135deg, var(--red) 0, var(--red) 14px, transparent 14px, transparent 46px, var(--blue) 46px, var(--blue) 60px, transparent 60px, transparent 92px);
+  --glass: rgba(255,255,255,.06); --glass-edge: rgba(255,255,255,.10);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; }
@@ -20,37 +19,46 @@ body.playing, body.playing html { background: transparent; }
 body.playing #video { display: block; }
 body.playing #app { display: none; }
 #app { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: var(--bg); }
-#app::before { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: var(--lines); opacity: .4; }
+#app { overflow: hidden; }
+/* the light: red and blue clouds, blurred once and then only moved (cheap on the TV) */
+#app::before { content: ''; position: absolute; left: -300px; top: -260px; width: 2520px; height: 1600px; z-index: 0;
+  background:
+    radial-gradient(ellipse 760px 460px at 24% 30%, rgba(229,37,33,.55), rgba(229,37,33,0) 70%),
+    radial-gradient(ellipse 900px 520px at 76% 72%, rgba(4,156,216,.60), rgba(4,156,216,0) 70%),
+    radial-gradient(ellipse 520px 320px at 62% 22%, rgba(4,156,216,.22), rgba(4,156,216,0) 70%),
+    radial-gradient(ellipse 480px 300px at 36% 80%, rgba(229,37,33,.20), rgba(229,37,33,0) 70%);
+  -webkit-filter: blur(30px); filter: blur(30px); will-change: transform;
+  -webkit-animation: drift 36s ease-in-out infinite alternate; animation: drift 36s ease-in-out infinite alternate; }
+/* fine diagonal lines over everything, barely there */
+#app::after { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; z-index: 0; pointer-events: none;
+  background: repeating-linear-gradient(135deg, rgba(255,255,255,.035) 0, rgba(255,255,255,.035) 2px, rgba(255,255,255,0) 2px, rgba(255,255,255,0) 26px); }
+@-webkit-keyframes drift { 0% { -webkit-transform: translate(0, 0) rotate(0deg); } 50% { -webkit-transform: translate(-140px, 50px) rotate(3deg); } 100% { -webkit-transform: translate(80px, -40px) rotate(-2deg); } }
+@keyframes drift { 0% { transform: translate(0, 0) rotate(0deg); } 50% { transform: translate(-140px, 50px) rotate(3deg); } 100% { transform: translate(80px, -40px) rotate(-2deg); } }
 #overlay { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; }
 #overlay > * { pointer-events: auto; }
 
 /* focus: one clear ring for the remote */
 .f { outline: none; border: 3px solid transparent; transition: transform .12s, border-color .12s, background .12s; }
-.f.focused { border-color: var(--primary); background-color: rgba(13,18,32,.9); transform: scale(1.03); box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+.f.focused { border-color: var(--primary); background-color: rgba(16,24,44,.92); transform: scale(1.04);
+  box-shadow: 0 0 0 6px rgba(127,211,255,.18), 0 12px 36px rgba(4,156,216,.35);
+  -webkit-animation: glow 2.4s ease-in-out infinite; animation: glow 2.4s ease-in-out infinite; }
+@-webkit-keyframes glow { 50% { box-shadow: 0 0 0 10px rgba(127,211,255,.08), 0 12px 44px rgba(4,156,216,.5); } }
+@keyframes glow { 50% { box-shadow: 0 0 0 10px rgba(127,211,255,.08), 0 12px 44px rgba(4,156,216,.5); } }
 .btn.f.focused { background: var(--primary); color: var(--on-primary); }
 
-.shell { display: flex; height: 1080px; position: relative; background: var(--bg); }
-/* one set of lines across the whole screen: sharp in the menu ... */
-.shell::before { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: var(--lines); opacity: .55; }
-.menu { width: 300px; padding: 48px 24px; display: flex; flex-direction: column; position: relative; z-index: 1;
-  background: linear-gradient(90deg, rgba(13,18,32,.35), rgba(13,18,32,.55)); border-right: 2px solid rgba(255,255,255,.14);
-  text-shadow: 0 2px 6px rgba(0,0,0,.8); }
-/* ... and frosted glass over the main part: the same lines, blurred, under a dark tint
-   (a blurred copy, drawn once; cheaper on the TV than a live backdrop blur) */
-.page::before { content: ''; position: absolute; left: -340px; top: -40px; width: 1960px; height: 1160px; background: var(--lines); opacity: .55;
-  -webkit-filter: blur(22px); filter: blur(22px); will-change: transform; z-index: -2; }
-.page::after { content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: -1;
-  background: linear-gradient(160deg, rgba(13,18,32,.74), rgba(13,18,32,.84)); box-shadow: inset 1px 0 0 rgba(255,255,255,.25); }
-.menu .logo { display: flex; align-items: center; margin: 0 12px 48px; font-size: 36px; font-weight: 600; }
+.shell { display: flex; height: 1080px; position: relative; z-index: 1; }
+.menu { width: 300px; padding: 48px 24px; display: flex; flex-direction: column; position: relative;
+  background: linear-gradient(180deg, rgba(8,12,24,.62), rgba(8,12,24,.48)); border-right: 1px solid var(--glass-edge); }
+.menu .logo { display: flex; align-items: center; margin: 0 12px 48px; font-size: 36px; font-weight: 700; }
+.menu .logo span { background: linear-gradient(90deg, #ff6b5e, #7fd3ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .menu .logo img { width: 56px; height: 56px; margin-right: 16px; }
 .menu .item { padding: 18px 24px; border-radius: 28px; margin-bottom: 8px; font-size: 30px; color: var(--muted); }
-.menu .item { background: rgba(13,18,32,.55); }
-.menu .item.active { background: var(--secondary-container); color: var(--on-secondary-container); box-shadow: 0 4px 16px rgba(229,37,33,.45); }
+.menu .item.active { background: linear-gradient(135deg, #ef3b2f, #b8141b); color: #fff; box-shadow: 0 6px 22px rgba(229,37,33,.45); }
 .menu .spacer { flex: 1; }
-.page { flex: 1; padding: 48px 64px 0 56px; overflow: hidden; position: relative; z-index: 0; }
+.page { flex: 1; padding: 48px 64px 0 56px; overflow: hidden; position: relative; background: rgba(8,12,24,.22); }
 .title { font-size: 48px; font-weight: 400; margin: 0 0 24px; }
 .sub { color: var(--muted); font-size: 24px; }
-.status { display: flex; align-items: center; background: var(--c-high); border-radius: 24px; padding: 18px 28px; margin-bottom: 24px; font-size: 26px; }
+.status { display: flex; align-items: center; background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 24px; padding: 18px 28px; margin-bottom: 24px; font-size: 26px; }
 .dot { width: 16px; height: 16px; border-radius: 50%; margin-right: 18px; flex: none; }
 .scroll { position: absolute; left: 56px; right: 64px; bottom: 0; overflow: hidden; }
 .section { color: var(--primary); font-size: 26px; font-weight: 600; margin: 28px 8px 12px; }
@@ -67,7 +75,7 @@ body.playing #app { display: none; }
 .bar { height: 6px; border-radius: 3px; background: var(--c-highest); margin-top: 8px; overflow: hidden; width: 560px; }
 .bar i { display: block; height: 6px; background: var(--primary); }
 .cards { display: flex; flex-wrap: wrap; }
-.card { width: 380px; margin: 0 20px 20px 0; padding: 22px; border-radius: 24px; background: var(--c-low); }
+.card { width: 380px; margin: 0 20px 20px 0; padding: 22px; border-radius: 24px; background: var(--glass); border-color: var(--glass-edge); }
 .card .t { font-size: 28px; font-weight: 600; height: 76px; overflow: hidden; }
 .badge { display: inline-block; padding: 2px 12px; border-radius: 8px; font-size: 20px; font-weight: 600; margin: 8px 8px 0 0; }
 
@@ -86,12 +94,12 @@ body.playing #app { display: none; }
 
 /* dialogs */
 .scrim { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; }
-.dialog { width: 1100px; max-height: 900px; overflow: hidden; background: #1b2236; border-radius: 36px; padding: 48px 56px; border-top: 6px solid var(--red); box-shadow: 0 -6px 0 0 var(--blue) inset, 0 24px 80px rgba(0,0,0,.6); }
+.dialog { width: 1100px; max-height: 900px; overflow: hidden; background: #141b2e; border-radius: 36px; padding: 48px 56px; border: 1px solid var(--glass-edge); box-shadow: 0 24px 80px rgba(0,0,0,.6), 0 0 120px rgba(4,156,216,.18); }
 .dialog h2 { font-size: 40px; font-weight: 400; margin: 0 0 20px; }
 .dialog .actions { margin-top: 36px; }
 
 /* login */
-.login { width: 900px; margin: 110px auto 0; position: relative; background: rgba(13,18,32,.88); border-radius: 36px; padding: 48px 56px; box-shadow: 0 24px 80px rgba(0,0,0,.6); }
+.login { width: 900px; margin: 110px auto 0; position: relative; z-index: 1; background: rgba(10,14,28,.72); border: 1px solid var(--glass-edge); border-radius: 36px; padding: 48px 56px; box-shadow: 0 24px 80px rgba(0,0,0,.6); }
 .field { margin: 18px 0; }
 .field label { display: block; color: var(--muted); font-size: 24px; margin: 0 0 8px 8px; }
 .field input { width: 100%; height: 80px; border-radius: 16px; border: 3px solid var(--outline); background: var(--c-low); color: var(--on-surface); font-size: 32px; padding: 0 24px; }
