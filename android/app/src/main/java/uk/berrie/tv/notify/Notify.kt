@@ -301,7 +301,12 @@ object RecordingAlarms {
     const val LEAD_S = 5 * 60
     private const val PREFS = "recording_alarms"
 
-    private fun key(u: Upcoming) = "${u.id ?: 0}|${u.rule?.id ?: 0}|${u.rule?.key ?: ""}|${(u.start ?: 0.0).toLong()}"
+    /** The recordings that get an alarm: planned ones whose alarm time is not past, by a stable key. */
+    fun wanted(items: List<Upcoming>, now: Double): Map<String, Upcoming> = items
+        .filter { it.state in setOf("scheduled", "planned") && (it.start ?: 0.0) - LEAD_S > now - 30 }
+        .associateBy { key(it) }
+
+    internal fun key(u: Upcoming) = "${u.id ?: 0}|${u.rule?.id ?: 0}|${u.rule?.key ?: ""}|${(u.start ?: 0.0).toLong()}"
 
     private fun intent(ctx: Context, u: Upcoming): Intent = Intent(ctx, RecordingSoonReceiver::class.java)
         .putExtra("id", u.id ?: -1L).putExtra("title", u.title).putExtra("channel", u.channel)
@@ -313,9 +318,7 @@ object RecordingAlarms {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val am = ctx.getSystemService(AlarmManager::class.java)
         val now = System.currentTimeMillis() / 1000.0
-        val wanted = if (!enabled) emptyMap() else items
-            .filter { it.state in setOf("scheduled", "planned") && (it.start ?: 0.0) - LEAD_S > now - 30 }
-            .associateBy { key(it) }
+        val wanted = if (!enabled) emptyMap() else wanted(items, now)
         val old = prefs.getStringSet("keys", emptySet()) ?: emptySet()
         for (k in old - wanted.keys) {
             PendingIntent.getBroadcast(ctx, k.hashCode(), Intent(ctx, RecordingSoonReceiver::class.java),

@@ -41,12 +41,18 @@ object Reports {
         }
     }
 
-    /** The stack trace a crash handler saved: the first line says where, the rest is the trace. */
-    fun queueCrash(context: Context, text: String) {
+    /** A saved crash split into (message, trace, where): the first line says where, the next one what. */
+    fun crashParts(text: String): Triple<String, String, String> {
         val lines = text.lines()
         val head = lines.firstOrNull { it.isNotBlank() } ?: ""
         val message = lines.drop(1).firstOrNull { it.isNotBlank() } ?: "crash"
-        queue(context, "crash", message, lines.drop(1).joinToString("\n"), head)
+        return Triple(message, lines.drop(1).joinToString("\n"), head)
+    }
+
+    /** The stack trace a crash handler saved: the first line says where, the rest is the trace. */
+    fun queueCrash(context: Context, text: String) {
+        val (message, details, head) = crashParts(text)
+        queue(context, "crash", message, details, head)
     }
 
     /** Sends the pending reports to the server; they are gone when it worked. */

@@ -148,6 +148,33 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
 9. **Next feature: an LG webOS app** (an HTML5 app as an .ipk, sideloaded with
    developer mode); the plan and the first decisions are in `HANDOVER.md`.
 
+## Tests (30 Nov, evening)
+
+| Part | Tests | What they cover | Not covered (needs the real device) |
+|---|---|---|---|
+| Server | 274 (+ the CORS/signed-link tests) | API, sharing, relay, recorder, errors, downloads, desktop releases | — |
+| webOS app | 27 (node + jsdom, nothing drawn) | logic; every screen with real API answers; remote navigation (given layout); 5-minute warning and watch & record; reminders; error reports opt-in; red-button options; number keys; channel up/down; busy screen; saving the position; start on last channel; hidden groups; grid placement; cancel; 401 | how it looks; whether the TV plays the streams; seeking in recordings; the remote's key codes on this TV |
+| Desktop | 7 | update versions, jump URLs, settings and token storage, mpv keys, error reports queue/batch/retry | the screens, mpv in the window, the installers |
+| Android | 9 | channel grouping, jump URLs, buffer, reminders, which recordings get the 5-minute alarm, crash parsing, consent, download progress text, the API contract | screens, notifications, alarms, downloads, the player |
+
+## Plan: the TV session (after the match)
+
+1. **Server**: tv-proxy restarts by itself when nothing plays or records
+   (background job); check that `/api/app/v1/media-link` and CORS answer.
+2. **TV**: switch on developer mode (account at webostv.developer.lge.com, the
+   Developer Mode app, Dev Mode Status, Key Server); note the IP and passphrase.
+3. **Install** from srv01: `ares-setup-device`, `ares-novacom --getkey`,
+   `npm run install-tv`, `npm run launch-tv` (see `webos/README.md`).
+4. **Check on the TV, in this order**: sign in; the live list and moving with
+   the remote; a channel plays with sound (an AC-3 channel too); CH+/CH−, the
+   number keys, OK channel list; the red button; a recording from srv01 and
+   one from the Pi (signed link), a jump point, ◀▶ seeking; the guide grid and
+   search; the 5-minute warning (schedule a short test recording); Back
+   everywhere.
+5. **Fix** what does not work, build 1.1.x, install again.
+6. **Then**: the 50-hour developer mode limit (extend by hand, or the daily
+   job); the open items from the list above.
+
 ## How we work (agreed)
 
 - **No desktop apps, players or screenshot tests on the servers** (srv01, the
