@@ -80,12 +80,13 @@ class PhoneActivity : ComponentActivity() {
                     val ruleId: Long, val ruleKey: String, val canCancel: Boolean)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
         // a TV box that starts the phone launcher entry gets the TV interface
+        // (super.onCreate() has to run first, or Android kills the app)
         if (AppState.isTv(this)) {
             startActivity(Intent(this, TvActivity::class.java)); finish(); return
         }
-        enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
         readDeepLink(intent)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
