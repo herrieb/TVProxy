@@ -987,6 +987,63 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
         sock_connect=UPSTREAM_CONNECT_TIMEOUT,
         sock_read=UPSTREAM_READ_TIMEOUT,
     )
+    # One provider stream per channel: join it when it is already open (sharing.py).
+    hub = request.app.get("stream_hub")
+    lock = _HeldLock(hub.lock(channel["id"])) if hub is not None else None
+    if lock is not None:
+        await lock.acquire()
+    try:
+        shared = hub.get(channel["id"]) if hub is not None else None
+        if shared is not None:
+            logger.info("stream-shared slug=%s viewers=%d", slug, len(shared.subscribers) + 1)
+            return await _serve_shared(request, shared, shared.subscribe(joiner=True), viewer, channel, slug, lock)
+        return await _open_upstream(request, session, upstream_url, headers, timeout, viewer, channel, slug, token, hub, lock)
+    finally:
+        if lock is not None:
+            lock.release()
+
+
+class _HeldLock:
+    """A lock that this request releases at most once (it may hand it on early)."""
+
+    def __init__(self, lock: asyncio.Lock) -> None:
+        self.lock, self.held = lock, False
+
+    async def acquire(self) -> None:
+        await self.lock.acquire()
+        self.held = True
+
+    def release(self) -> None:
+        if self.held:
+            self.held = False
+            self.lock.release()
+
+
+async def _serve_shared(request, shared, sub, viewer, channel, slug, lock):
+    """Copy a shared provider stream to this client until it or the provider stops."""
+    out = web.StreamResponse(status=200)
+    for key, value in shared.headers.items():
+        out.headers[key] = value
+    if lock is not None:
+        lock.release()                     # the next one may join while we stream
+    await out.prepare(request)
+    streams = request.app.get("active_streams")
+    sid = streams.add(viewer["id"], channel["id"], slug,
+                      request.headers.get("User-Agent", ""),
+                      request.headers.get("X-Real-IP") or request.remote or "") if streams else None
+    try:
+        while (chunk := await sub.queue.get()) is not None:
+            await out.write(chunk)
+    except (ConnectionResetError, aiohttp.ClientConnectionResetError, ConnectionError, asyncio.CancelledError):
+        logger.info("viewer-disconnected slug=%s", slug)
+    finally:
+        shared.unsubscribe(sub)
+        if streams:
+            streams.remove(sid)
+    return out
+
+
+async def _open_upstream(request, session, upstream_url, headers, timeout, viewer, channel, slug, token, hub, lock):
     try:
         resp = await session.get(
             upstream_url, headers=headers, allow_redirects=True,
@@ -996,6 +1053,7 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
         logger.warning("upstream-connect-fail slug=%s err=%s", slug, type(exc).__name__)
         return web.json_response({"error": "upstream-fetch-fail"}, status=502)
 
+    owned = False   # True once the shared stream owns resp (it releases it)
     try:
         if resp.status not in (200, 206):
             logger.warning("upstream-fetch-fail slug=%s code=%s", slug, resp.status)
@@ -1007,6 +1065,11 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
             logger.warning("upstream-redirect-reject reason=%s slug=%s", reason, slug)
             return web.json_response({"error": "upstream-redirect-blocked"}, status=502)
         ctype = resp.headers.get("Content-Type", "")
+        if not looks_like_playlist(upstream_url, ctype) and hub is not None and resp.status == 200:
+            copied = {k: resp.headers[k] for k in ("content-type", "cache-control") if k in resp.headers}
+            shared = hub.start(channel["id"], resp, copied, CHUNK_SIZE)
+            owned = True
+            return await _serve_shared(request, shared, shared.subscribe(joiner=False), viewer, channel, slug, lock)
         if not looks_like_playlist(upstream_url, ctype):
             out = web.StreamResponse(status=resp.status)
             for key in ("content-type", "content-length", "content-range",
@@ -1029,7 +1092,8 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
             return out
         body = await resp.text()
     finally:
-        await resp.release()
+        if not owned:
+            await resp.release()
 
     proxy_base = f"{str(request.scheme)}://{request.host}/proxy"
     rewritten = rewrite_playlist(body, str(resp.url), proxy_base, token)
@@ -1272,6 +1336,8 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app["session"] = session
     from .streams import ActiveStreams
     app["active_streams"] = ActiveStreams()
+    from .sharing import StreamHub
+    app["stream_hub"] = StreamHub()
 
     app.router.add_get("/", handle_root)
     app.router.add_get("/health", handle_health)

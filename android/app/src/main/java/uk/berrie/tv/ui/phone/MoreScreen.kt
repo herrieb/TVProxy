@@ -191,7 +191,7 @@ fun MoreScreen(state: AppState) {
                 }
                 SwitchRow(Icons.Filled.FiberManualRecord, "Recordings", "Started, finished, partly recorded, conflicts", settings.notifyRecordings) { on -> set { it.copy(notifyRecordings = on) } }
                 Divider()
-                SwitchRow(Icons.Filled.NotificationsActive, "Who gets the stream", "A recording is about to take the stream someone is watching: keep watching or let it record",
+                SwitchRow(Icons.Filled.NotificationsActive, "5 minutes before a recording", "Cancel it, or watch it while it records",
                     settings.notifyStream) { on -> set { it.copy(notifyStream = on) } }
                 if (manager) {
                     Divider()

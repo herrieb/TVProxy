@@ -245,7 +245,12 @@ class AppState(private val context: Context) {
 
     suspend fun refreshStatus() { guard { it.status() }?.let { _status.value = it } }
     suspend fun refreshLibrary() { guard { it.library() }?.let { _library.value = it.items } }
-    suspend fun refreshUpcoming() { guard { it.upcoming(all = me?.account?.isManager == true) }?.let { _upcoming.value = it.items } }
+    suspend fun refreshUpcoming() {
+        guard { it.upcoming(all = me?.account?.isManager == true) }?.let {
+            _upcoming.value = it.items
+            if (!isTv(context)) runCatching { uk.berrie.tv.notify.RecordingAlarms.sync(context, it.items, settings.value.notifyStream) }
+        }
+    }
 
     fun nowFor(group: ChannelGroup): NowNext? = group.variants.firstNotNullOfOrNull { _nowNext.value[it.id] }
 

@@ -113,13 +113,15 @@ class PlayerActivity : ComponentActivity() {
         private const val TITLE = "title"
 
         private const val VARIANT = "variant_id"
+        private const val FOLLOW = "follow_recording"
 
         /** Show "who gets the stream?" this long before a recording starts. */
         private const val STREAM_WARNING_S = 10 * 60.0
 
         /** [variantId]: play this quality instead of the default choice. */
-        fun live(ctx: Context, key: String, variantId: Long = -1) = ctx.startActivity(
-            Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "live").putExtra(KEY, key).putExtra(VARIANT, variantId))
+        fun live(ctx: Context, key: String, variantId: Long = -1, follow: Long = -1) = ctx.startActivity(
+            Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "live").putExtra(KEY, key).putExtra(VARIANT, variantId)
+                .putExtra(FOLLOW, follow))
 
         /** [byte]/[offset]: start at a jump point; [resume]: continue where the user stopped. */
         fun recording(ctx: Context, id: Long, byte: Long = 0, offset: Double = 0.0, resume: Boolean = false) =
@@ -155,6 +157,8 @@ class PlayerActivity : ComponentActivity() {
     private var sleepAt by mutableStateOf<Long?>(null)
     private var buffering by mutableStateOf(false)
     private var letRecord by mutableStateOf(setOf<Long>())
+    /** "Watch & record": when this recording starts, keep watching it from the recording (no provider stream). */
+    private var followId = -1L
     private var nowS by mutableStateOf(Fmt.now())
 
     private var triedDirect = false
@@ -192,6 +196,7 @@ class PlayerActivity : ComponentActivity() {
             "reclive" -> playRecordingLive(
                 RecordingRef(i.getLongExtra(REC, -1), i.getStringExtra(TITLE) ?: ""), i.getBooleanExtra(FROM_START, false))
             else -> app.groupByKey(i.getStringExtra(KEY) ?: "")?.let { g ->
+                followId = i.getLongExtra(FOLLOW, -1)
                 playLive(g, g.variants.firstOrNull { it.id == i.getLongExtra(VARIANT, -1) })
             } ?: finish()
         }
@@ -226,7 +231,9 @@ class PlayerActivity : ComponentActivity() {
         variant = chosen
         title = g.name
         app.launch { app.sessions.update { it.copy(lastChannelKey = g.key) } }
-        val busy = app.status.value.takeIf { it.state == "recording" }?.recording
+        // a recording on this same channel shares the one provider stream (server side): not busy
+        val busy = app.status.value.takeIf { it.state == "recording" }?.recording?.takeIf { it.channel != chosen.name }
+        if (busy != null && busy.id == followId) { playRecordingLive(busy, false); return }
         if (busy != null) { showBusy(busy); return }
         busyRec = null
         val url = chosen.streams.ts.ifBlank { chosen.streams.direct }
@@ -275,8 +282,9 @@ class PlayerActivity : ComponentActivity() {
 
     private fun onStatus(s: StreamStatus) {
         if (mode != "live" || group == null) return
-        val rec = s.recording.takeIf { s.state == "recording" }
-        if (rec != null && busyRec == null) showBusy(rec)
+        val rec = s.recording.takeIf { s.state == "recording" && it?.channel != variant?.name }   // same channel: shared
+        if (rec != null && rec.id == followId) playRecordingLive(rec, false)     // watch & record: switch over
+        else if (rec != null && busyRec == null) showBusy(rec)
         else if (rec == null && busyRec != null) group?.let { playLive(it, variant) }   // stream free again
     }
 
@@ -504,8 +512,9 @@ class PlayerActivity : ComponentActivity() {
             if (mode == "recording" && controllerVisible && !isTv) recording?.let { r -> JumpRow(r, Modifier.align(Alignment.BottomCenter)) }
             if (mode == "live" && busyRec == null) status.nextRecording?.let { n ->
                 if (n.start - nowS in -30.0..STREAM_WARNING_S) {
-                    if (n.id !in letRecord) StreamChoice(n, Modifier.align(Alignment.BottomCenter))
-                    else SubtitleLine(warningText(n), Modifier.align(Alignment.BottomCenter))
+                    if (n.channel == variant?.name) SubtitleLine(warningText(n) + " · same channel, you keep watching", Modifier.align(Alignment.BottomCenter))
+                    else if (n.id !in letRecord) StreamChoice(n, Modifier.align(Alignment.BottomCenter))
+                    else SubtitleLine(warningText(n) + if (followId == n.id) " · you keep watching it" else "", Modifier.align(Alignment.BottomCenter))
                 }
             }
             if (digits.isNotEmpty()) Text(digits, color = Palette.cyan, fontSize = 48.sp, fontWeight = FontWeight.Bold,
@@ -601,7 +610,8 @@ class PlayerActivity : ComponentActivity() {
                             if (!ok) { busy = false; error = "Could not cancel “${n.title}”" }
                         }
                     }) { Text("Keep watching") }
-                    OutlinedButton(onClick = { letRecord = letRecord + n.id }) { Text("Let it record", color = Color.White) }
+                    OutlinedButton(onClick = { followId = n.id; letRecord = letRecord + n.id }) { Text("Watch & record", color = Color.White) }
+                    TextButton(onClick = { letRecord = letRecord + n.id }) { Text("Let it record", color = Color.White) }
                 }
             }
         }

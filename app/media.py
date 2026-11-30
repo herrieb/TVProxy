@@ -442,7 +442,9 @@ def _recordings_query(db_path: str, sql: str, params: tuple) -> list[dict]:
 
 
 _REC_COLUMNS = ("SELECT id, COALESCE(NULLIF(title, ''), 'Recording ' || id) AS title,"
-                " status, start_at, end_at FROM recordings")
+                " status, start_at, end_at,"
+                " (SELECT slug FROM channels WHERE channels.id = recordings.channel_id) AS slug"
+                " FROM recordings")
 
 
 def active_streams(port: int, proc_files=("/proc/net/tcp", "/proc/net/tcp6")) -> int:
@@ -757,6 +759,10 @@ def create_app(config: Config) -> web.Application:
         tv-proxy does all auth and limits; this only relays the bytes."""
         code, slug = request.match_info["code"], request.match_info["slug"]
         busy = await priority_check()
+        if busy and busy.get("slug") == slug:
+            # same channel: tv-proxy shares the one provider stream with the recorder
+            logger.info("ts stream %s shares the stream with recording %r", slug, busy["title"])
+            busy = None
         if busy:
             logger.info("ts stream %s refused: recording %r has priority", slug, busy["title"])
             return await busy_response(request, busy)
@@ -817,7 +823,7 @@ def create_app(config: Config) -> web.Application:
                         if time.monotonic() >= next_check:
                             next_check = time.monotonic() + PRIORITY_CHECK_SECONDS
                             busy = await priority_check()
-                            if busy:
+                            if busy and busy.get("slug") != slug:   # same channel: shared, keep going
                                 logger.info("ts stream %s stopped: recording %r has priority",
                                             slug, busy["title"])
                                 break   # closes tv-proxy's (and the provider's) stream

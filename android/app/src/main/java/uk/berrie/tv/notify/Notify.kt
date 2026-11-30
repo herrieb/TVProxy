@@ -30,6 +30,7 @@ import uk.berrie.tv.R
 import uk.berrie.tv.appState
 import uk.berrie.tv.data.Reminder
 import uk.berrie.tv.data.SessionState
+import uk.berrie.tv.data.Upcoming
 import uk.berrie.tv.data.json
 import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.phone.PhoneActivity
@@ -46,8 +47,6 @@ object Notify {
     const val CH_REMINDERS = "reminders"
     const val CH_SYSTEM = "system"
 
-    /** A recording this close while someone watches: ask "who gets the stream?" (#4). */
-    const val STREAM_WARNING_S = 20 * 60
 
     fun channels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -128,6 +127,7 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         return try {
             val status = api.status()
             val upcoming = api.upcoming(all = isManager).items
+            RecordingAlarms.sync(ctx, upcoming, settings.notifyStream)
             val library = api.library().items
             val before = runCatching { json.decodeFromString<Seen>(state.sessions.notifyState()) }.getOrDefault(Seen())
             val now = Fmt.now()
@@ -160,23 +160,6 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                             Notify.open(ctx, "tvproxy://upcoming", 4))
                     }
                 }
-                // #4: someone is watching and a recording will take the stream soon
-                val next = status.nextRecording
-                val watching = status.streams.any { it.kind == "viewer" }
-                if (settings.notifyStream && next != null && watching && status.state != "recording" &&
-                    next.start - now in 0.0..Notify.STREAM_WARNING_S.toDouble() && next.id !in before.streamWarned) {
-                    val item = upcoming.firstOrNull { it.id == next.id }
-                    val viewer = status.streams.first { it.kind == "viewer" }
-                    val actions = mutableListOf<Pair<String, PendingIntent>>()
-                    if (item?.canCancel == true) actions += "Keep watching" to ActionReceiver.cancelRecording(ctx, next.id, next.title)
-                    actions += "Let it record" to ActionReceiver.dismiss(ctx, ActionReceiver.streamId(next.id))
-                    Notify.post(ctx, ActionReceiver.streamId(next.id), Notify.CH_STREAM,
-                        "${next.title} wants the stream at ${Fmt.time(next.start)}",
-                        "${viewer.channel} is being watched${viewer.client.takeIf { it.isNotBlank() }?.let { " on $it" } ?: ""}. " +
-                            "Keep watching cancels this recording; Let it record stops the viewer at ${Fmt.time(next.start)}.",
-                        Notify.open(ctx, "tvproxy://upcoming", 5), actions)
-                    after = after.copy(streamWarned = (before.streamWarned + next.id).toList().takeLast(20).toSet())
-                }
                 // owner: no room for recordings
                 val low = (status.disk?.recordingSpaceAvailable ?: 1) <= 0
                 if (isManager && settings.notifySystem && low && !before.diskLow) {
@@ -208,13 +191,19 @@ class ActionReceiver : BroadcastReceiver() {
             ACTION_CANCEL -> {
                 val id = intent.getLongExtra(EXTRA_ID, -1)
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: ""
+                val ruleId = intent.getLongExtra(EXTRA_RULE, -1)
+                val ruleKey = intent.getStringExtra(EXTRA_KEY) ?: ""
                 val pending = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     val state = ctx.appState
                     withTimeoutOrNull(15_000) { state.session.first { it !is SessionState.Loading } }
-                    val msg = runCatching { state.api!!.cancel(id); "Cancelled “$title”; you keep the stream. Auto-record will not add it again." }
-                        .getOrElse { "Could not cancel “$title”: ${it.message}" }
-                    Notify.post(ctx, nid, Notify.CH_STREAM, "Keep watching", msg, Notify.open(ctx, "tvproxy://upcoming", 6))
+                    val msg = runCatching {
+                        val api = state.api!!
+                        if (id > 0) api.cancel(id) else api.skip(ruleId, ruleKey)
+                        "“$title” will not be recorded. Auto-record will not add it again."
+                    }.getOrElse { "Could not cancel “$title”: ${it.message}" }
+                    Notify.post(ctx, nid, Notify.CH_STREAM, "Recording cancelled", msg, Notify.open(ctx, "tvproxy://upcoming", 6))
+                    runCatching { state.refreshUpcoming() }
                     pending.finish()
                 }
             }
@@ -227,12 +216,16 @@ class ActionReceiver : BroadcastReceiver() {
         private const val EXTRA_ID = "id"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_NOTIFICATION = "notification"
+        private const val EXTRA_RULE = "rule"
+        private const val EXTRA_KEY = "key"
 
         fun streamId(recordingId: Long) = 5000 + (recordingId % 1000).toInt()
 
-        fun cancelRecording(ctx: Context, id: Long, title: String): PendingIntent =
-            PendingIntent.getBroadcast(ctx, streamId(id), Intent(ctx, ActionReceiver::class.java).setAction(ACTION_CANCEL)
-                .putExtra(EXTRA_ID, id).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_NOTIFICATION, streamId(id)),
+        /** Cancels recording [id], or skips the automatic one ([ruleId], [ruleKey]) that has no id yet. */
+        fun cancelRecording(ctx: Context, notification: Int, id: Long, title: String, ruleId: Long = -1, ruleKey: String = ""): PendingIntent =
+            PendingIntent.getBroadcast(ctx, notification, Intent(ctx, ActionReceiver::class.java).setAction(ACTION_CANCEL)
+                .putExtra(EXTRA_ID, id).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_NOTIFICATION, notification)
+                .putExtra(EXTRA_RULE, ruleId).putExtra(EXTRA_KEY, ruleKey),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         fun dismiss(ctx: Context, notification: Int): PendingIntent =
@@ -295,5 +288,88 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch { runCatching { Reminders.rescheduleAll(ctx) }; pending.finish() }
+    }
+}
+
+/**
+ * "Recording starts in 5 minutes" (asked for instead of in-stream subtitles):
+ * the phone sets an alarm per upcoming recording from the list it already has,
+ * so the Pi does no extra work. The notification offers Cancel recording and
+ * Watch & record; tapping it opens the choice screen in the app.
+ */
+object RecordingAlarms {
+    const val LEAD_S = 5 * 60
+    private const val PREFS = "recording_alarms"
+
+    private fun key(u: Upcoming) = "${u.id ?: 0}|${u.rule?.id ?: 0}|${u.rule?.key ?: ""}|${(u.start ?: 0.0).toLong()}"
+
+    private fun intent(ctx: Context, u: Upcoming): Intent = Intent(ctx, RecordingSoonReceiver::class.java)
+        .putExtra("id", u.id ?: -1L).putExtra("title", u.title).putExtra("channel", u.channel)
+        .putExtra("channel_id", u.channelId ?: -1L).putExtra("start", u.start ?: 0.0)
+        .putExtra("rule_id", u.rule?.id ?: -1L).putExtra("rule_key", u.rule?.key ?: "")
+        .putExtra("can_cancel", u.canCancel || (u.id == null && u.rule != null))
+
+    fun sync(ctx: Context, items: List<Upcoming>, enabled: Boolean) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        val now = System.currentTimeMillis() / 1000.0
+        val wanted = if (!enabled) emptyMap() else items
+            .filter { it.state in setOf("scheduled", "planned") && (it.start ?: 0.0) - LEAD_S > now - 30 }
+            .associateBy { key(it) }
+        val old = prefs.getStringSet("keys", emptySet()) ?: emptySet()
+        for (k in old - wanted.keys) {
+            PendingIntent.getBroadcast(ctx, k.hashCode(), Intent(ctx, RecordingSoonReceiver::class.java),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.let { am.cancel(it); it.cancel() }
+        }
+        for ((k, u) in wanted) {
+            val at = (((u.start ?: 0.0) - LEAD_S) * 1000).toLong().coerceAtLeast(System.currentTimeMillis() + 1000)
+            val pi = PendingIntent.getBroadcast(ctx, k.hashCode(), intent(ctx, u), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        }
+        prefs.edit().putStringSet("keys", wanted.keys).apply()
+    }
+
+    /** tvproxy://soon?... : the choice screen in the app. */
+    fun soonUri(i: Intent): String = Uri.Builder().scheme("tvproxy").authority("soon")
+        .appendQueryParameter("id", i.getLongExtra("id", -1).toString())
+        .appendQueryParameter("title", i.getStringExtra("title") ?: "")
+        .appendQueryParameter("channel", i.getStringExtra("channel") ?: "")
+        .appendQueryParameter("channel_id", i.getLongExtra("channel_id", -1).toString())
+        .appendQueryParameter("start", i.getDoubleExtra("start", 0.0).toLong().toString())
+        .appendQueryParameter("rule_id", i.getLongExtra("rule_id", -1).toString())
+        .appendQueryParameter("rule_key", i.getStringExtra("rule_key") ?: "")
+        .appendQueryParameter("can_cancel", i.getBooleanExtra("can_cancel", false).toString())
+        .build().toString()
+}
+
+class RecordingSoonReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            val state = ctx.appState
+            val id = intent.getLongExtra("id", -1)
+            val title = intent.getStringExtra("title") ?: ""
+            val start = intent.getDoubleExtra("start", 0.0)
+            // still planned? (it may have been cancelled on another device since the alarm was set)
+            val still = withTimeoutOrNull(8_000) {
+                state.session.first { it !is SessionState.Loading }
+                runCatching { state.api?.upcoming(all = state.me?.account?.isManager == true)?.items }.getOrNull()
+            }?.any { (id > 0 && it.id == id) || (it.title == title && it.start == start) } ?: true
+            if (still && state.settings.value.notifyStream) {
+                val code = 7000 + (title.hashCode() and 0xfff)
+                val channel = intent.getStringExtra("channel") ?: ""
+                val actions = mutableListOf<Pair<String, PendingIntent>>()
+                if (intent.getBooleanExtra("can_cancel", false)) actions += "Cancel recording" to ActionReceiver.cancelRecording(
+                    ctx, code, id, title, intent.getLongExtra("rule_id", -1), intent.getStringExtra("rule_key") ?: "")
+                val chId = intent.getLongExtra("channel_id", -1)
+                if (chId > 0) actions += "Watch & record" to Notify.open(ctx, "tvproxy://play/follow?id=$id&channel_id=$chId&title=${Uri.encode(title)}", code + 1)
+                Notify.post(ctx, code, Notify.CH_STREAM, "Recording in 5 min: $title",
+                    listOf(channel, "starts ${Fmt.time(start)}").filter { it.isNotBlank() }.joinToString(" · ") +
+                        ". It takes the stream then: cancel it, or watch it while it records.",
+                    Notify.open(ctx, RecordingAlarms.soonUri(intent), code + 2), actions)
+            }
+            pending.finish()
+        }
     }
 }

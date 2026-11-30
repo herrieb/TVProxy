@@ -26,6 +26,11 @@ import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +73,11 @@ class PhoneActivity : ComponentActivity() {
     private var startTab by mutableIntStateOf(0)
     private var startUpcoming by mutableStateOf(false)
     private var tabRequest by mutableIntStateOf(0)
+    private var soon by mutableStateOf<Soon?>(null)
+
+    /** "Recording in 5 minutes" choice, from the notification. */
+    data class Soon(val id: Long, val title: String, val channel: String, val channelId: Long, val start: Double,
+                    val ruleId: Long, val ruleKey: String, val canCancel: Boolean)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // a TV box that starts the phone launcher entry gets the TV interface
@@ -97,6 +107,11 @@ class PhoneActivity : ComponentActivity() {
             "guide" -> startTab = 1
             "recordings" -> { startTab = 2; startUpcoming = false }
             "upcoming" -> { startTab = 2; startUpcoming = true }
+            "soon" -> {
+                fun q(k: String) = uri.getQueryParameter(k) ?: ""
+                soon = Soon(q("id").toLongOrNull() ?: -1, q("title"), q("channel"), q("channel_id").toLongOrNull() ?: -1,
+                    q("start").toDoubleOrNull() ?: 0.0, q("rule_id").toLongOrNull() ?: -1, q("rule_key"), q("can_cancel") == "true")
+            }
             "play" -> {
                 val state = appState
                 // wait until the session, channels and library are there, then start the player
@@ -113,6 +128,8 @@ class PhoneActivity : ComponentActivity() {
                             withTimeoutOrNull(15_000) { state.library.first { l -> l?.any { it.id == id } == true } }
                             if (state.library.value?.any { it.id == id } == true) PlayerActivity.recording(this@PhoneActivity, id, resume = true)
                         }
+                        "/follow" -> followRecording(state, uri.getQueryParameter("id")?.toLongOrNull() ?: -1,
+                            uri.getQueryParameter("channel_id")?.toLongOrNull() ?: -1, uri.getQueryParameter("title") ?: "")
                         "/reclive" -> {
                             val id = uri.getQueryParameter("id")?.toLongOrNull() ?: return@launch
                             PlayerActivity.recordingLive(this@PhoneActivity, id, uri.getQueryParameter("title") ?: "")
@@ -122,6 +139,18 @@ class PhoneActivity : ComponentActivity() {
             }
         }
         tabRequest++
+    }
+
+    /** Watch & record: the channel now, the recording (no provider stream) once it starts. */
+    private suspend fun followRecording(state: AppState, id: Long, channelId: Long, title: String) {
+        withTimeoutOrNull(15_000) { state.groups.first { it.isNotEmpty() } }
+        val running = state.status.value.recording?.takeIf { state.status.value.state == "recording" && it.id == id }
+        val g = state.groupOf(channelId)
+        when {
+            running != null -> PlayerActivity.recordingLive(this, id, running.title)
+            g != null -> PlayerActivity.live(this, g.key, follow = id)
+            else -> state.say("“$title” is not on one of your channels; open it under Upcoming once it records")
+        }
     }
 
     @Composable
@@ -193,6 +222,7 @@ class PhoneActivity : ComponentActivity() {
                 }
             }
         }
+        soon?.let { s -> SoonDialog(state, s) { soon = null } }
         update?.let { rel ->
             AlertDialog(
                 onDismissRequest = { update = null },
@@ -207,5 +237,37 @@ class PhoneActivity : ComponentActivity() {
                 dismissButton = { TextButton(onClick = { update = null }) { Text("Later") } },
             )
         }
+    }
+
+    @Composable
+    private fun SoonDialog(state: AppState, s: Soon, onDismiss: () -> Unit) {
+        val scope = rememberCoroutineScope()
+        var busy by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            icon = { Icon(Icons.Filled.FiberManualRecord, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Recording at ${uk.berrie.tv.ui.common.Fmt.time(s.start)}") },
+            text = {
+                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    Text(s.title, style = MaterialTheme.typography.titleMedium)
+                    if (s.channel.isNotBlank()) Text(s.channel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("The recording takes the provider stream when it starts. Whatever is being watched then stops, unless it is watched from the recording.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    Button(onClick = { onDismiss(); state.launch { followRecording(state, s.id, s.channelId, s.title) } },
+                        enabled = s.channelId > 0, modifier = Modifier.fillMaxWidth()) { Text("Watch & record") }
+                    if (s.canCancel) OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                        busy = true
+                        scope.launch {
+                            val r = state.attempt { api -> if (s.id > 0) api.cancel(s.id) else api.skip(s.ruleId, s.ruleKey) }
+                            state.refreshUpcoming(); state.refreshStatus()
+                            state.say(r.fold({ "“${s.title}” will not be recorded" }, { it.message ?: "Could not cancel" }))
+                            onDismiss()
+                        }
+                    }) { Text("Cancel recording", color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("Let it record") } },
+        )
     }
 }

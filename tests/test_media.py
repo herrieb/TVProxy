@@ -553,6 +553,8 @@ class TestRecordingPriority:
         assert recording_has_priority(db, 60, now) is None
         _add_recording(db, 4, "recording", now - 60, now + 60, "Now")
         assert recording_has_priority(db, 60, now)["title"] == "Now"
+        conn = _sqlite3.connect(db); conn.execute("UPDATE recordings SET channel_id = 3 WHERE id = 4"); conn.commit(); conn.close()
+        assert recording_has_priority(db, 60, now)["slug"] == "espn"     # the relay lets a viewer of this channel share
 
     async def test_busy_clip_instead_of_channel(self, tmp_path, upstream, client_factory,
                                                 monkeypatch):
