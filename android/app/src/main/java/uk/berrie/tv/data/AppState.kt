@@ -362,6 +362,10 @@ class AppState(private val context: Context) {
         return f.sources.filter { it.where == "home" && (mode == "home" || _homeOk.value[origin(it.url)] == true) }
     }
 
+    /** A film's poster from a home address that answered the probe (null: none, show the gradient card). */
+    fun posterOf(f: Film, homeOk: Map<String, Boolean> = _homeOk.value): String? =
+        Films.posterUrl(f, homeOk, settings.value.homeMode == "home")
+
     // --- live updates (/events) ---------------------------------------------
 
     private var events: EventSource? = null

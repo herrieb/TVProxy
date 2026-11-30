@@ -281,6 +281,9 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun filmSources(f: Film): List<Source> =
         f.sources.filter { it.where == "home" && (settings.homeMode == "home" || homeOk[origin(it.url)] == true) }
 
+    /** A film's poster from a home address that answers (null: none, the gradient card). */
+    fun posterOf(f: Film): String? = Films.posterUrl(f, homeOk, settings.homeMode == "home")
+
     // --- actions -------------------------------------------------------------------------------------
 
     fun record(p: uk.berrie.tv.data.Programme) = scope.launch {

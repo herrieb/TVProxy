@@ -90,4 +90,55 @@ class FilmsTest {
         assertEquals(600.0, Films.resumeAt(updated.items.first { it.id == "abcdefabcdef" })!!, 0.1)
         assertEquals(l.items.first(), updated.items.first())
     }
+
+    // --- posters (server: "posters" per home address, plus overview / year / rating) ---
+
+    private val withPosters = """
+        {"available": true, "items": [
+          {"id": "a1b2c3d4e5f6", "kind": "films", "title": "Hidden Figures", "group": "Films", "state": "ready", "container": "mp4", "duration_s": 7620,
+           "sources": [{"where": "home", "url": "http://192.168.1.35:8090/TOKEN/files/films/hf.mp4"},
+                       {"where": "home", "url": "http://100.64.0.5:8090/TOKEN/files/films/hf.mp4"}],
+           "posters": ["http://192.168.1.35:8090/TOKEN/posters/0123456789ab.jpg", "http://100.64.0.5:8090/TOKEN/posters/0123456789ab.jpg"],
+           "overview": "The story of a team of African-American women mathematicians.", "year": "2016", "rating": 8.1, "progress": null},
+          {"id": "bbbbbbbbbbbb", "kind": "films", "title": "No Poster Yet", "state": "queued", "sources": [], "posters": [], "overview": "", "year": "", "rating": null}
+        ]}
+    """.trimIndent()
+
+    @Test fun postersAndInfoDecode() {
+        val l = json.decodeFromString<FilmList>(withPosters)
+        val hf = l.items.first()
+        assertEquals(2, hf.posters.size)
+        assertEquals("2016", hf.year)
+        assertEquals(8.1, hf.rating!!, 0.001)
+        assertTrue(hf.overview.startsWith("The story"))
+        assertEquals("2016 · 2 h 7 min · ★ 8.1", Films.infoLine(hf))
+        assertEquals("2016 · 2 h 7 min · ★ 8.1 · Films", Films.infoLine(hf, group = true))
+        val none = l.items.last()
+        assertTrue(none.posters.isEmpty())
+        assertNull(none.rating)
+        assertEquals("", Films.infoLine(none))
+    }
+
+    @Test fun oldAnswerWithoutPostersDecodes() {
+        val hf = list().items.first()                    // films.json predates the posters
+        assertTrue(hf.posters.isEmpty())
+        assertEquals("", hf.overview)
+        assertEquals("", hf.year)
+        assertNull(hf.rating)
+        assertNull(Films.posterUrl(hf, mapOf("http://192.168.1.35:8090" to true)))
+        assertEquals("2 h 7 min", Films.infoLine(hf))
+    }
+
+    @Test fun posterFromAReachableHomeAddress() {
+        val hf = json.decodeFromString<FilmList>(withPosters).items.first()
+        val lan = "http://192.168.1.35:8090/TOKEN/posters/0123456789ab.jpg"
+        val tailscale = "http://100.64.0.5:8090/TOKEN/posters/0123456789ab.jpg"
+        assertEquals("http://192.168.1.35:8090", Films.origin(lan))
+        assertEquals(lan, Films.posterUrl(hf, mapOf("http://192.168.1.35:8090" to true, "http://100.64.0.5:8090" to true)))
+        assertEquals(tailscale, Films.posterUrl(hf, mapOf("http://192.168.1.35:8090" to false, "http://100.64.0.5:8090" to true)))
+        assertNull(Films.posterUrl(hf, mapOf("http://192.168.1.35:8090" to false, "http://100.64.0.5:8090" to false)))
+        assertNull(Films.posterUrl(hf, emptyMap()))                       // not probed yet
+        assertNull(Films.posterUrl(hf, mapOf("http://192.168.1.35:80" to true)))   // another port is another origin
+        assertEquals(lan, Films.posterUrl(hf, emptyMap(), forceHome = true))     // "always home"
+    }
 }

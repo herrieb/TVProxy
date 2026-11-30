@@ -201,6 +201,10 @@ data class Film(
     val dvd: Boolean = false,
     val sources: List<Source> = emptyList(),    // only "home": srv01 on the LAN or Tailscale
     val progress: FilmProgress? = null,
+    val posters: List<String> = emptyList(),    // one URL per home address, same order/origins as sources; empty: no poster yet
+    val overview: String = "",
+    val year: String = "",
+    val rating: Double? = null,
 ) {
     val ready: Boolean get() = state == "ready"
     val archive: Boolean get() = kind == "recordings"

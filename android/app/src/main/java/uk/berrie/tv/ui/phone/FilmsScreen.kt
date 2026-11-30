@@ -1,6 +1,16 @@
 package uk.berrie.tv.ui.phone
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
+import uk.berrie.tv.ui.common.FilmPoster
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
@@ -97,8 +108,22 @@ fun FilmsScreen(state: AppState) {
             refreshing = true
             scope.launch { state.refreshFilms(); state.probeHome(); refreshing = false }
         }, modifier = Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-                val f = films
+            val f = films
+            if (f != null && f.available && tab == FilmTab.FILMS && groups.isNotEmpty()) {
+                // the films: a poster grid (about three columns on a phone)
+                LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    groups.forEach { (name, list) ->
+                        item(key = "g_$name", span = { GridItemSpan(maxLineSpan) }) { SectionTitle(name, trailing = "${list.size}", modifier = Modifier.offset(x = (-16).dp)) }
+                        gridItems(list, key = { it.id }) { film ->
+                            PosterCard(film, state.posterOf(film, homeOk)) {
+                                if (film.ready) open = film else state.say(Films.notReadyMessage(film))
+                            }
+                        }
+                    }
+                }
+            } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                 when {
                     f == null -> item { EmptyState(Icons.Filled.Movie, "Loading…") }
                     !f.available -> item { EmptyState(Icons.Filled.CloudOff, Films.unavailableText(f.reason)) }
@@ -118,6 +143,19 @@ fun FilmsScreen(state: AppState) {
         }
     }
     open?.let { f -> FilmSheet(state, items.firstOrNull { it.id == f.id } ?: f) { open = null } }
+}
+
+/** A film in the grid: the 2:3 poster (badges and resume bar on it), the title and "year · length · ★ rating". */
+@Composable
+private fun PosterCard(f: Film, poster: String?, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(bottom = 6.dp)) {
+        FilmPoster(f, poster, Modifier.fillMaxWidth(), titleSize = 14.sp)
+        Text(f.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp),
+            color = if (f.ready) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+        val info = Films.infoLine(f)
+        if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -165,12 +203,21 @@ private fun FilmSheet(state: AppState, f: Film, onDismiss: () -> Unit) {
     val playable = state.orderedSources(f).isNotEmpty()
     val resume = Films.resumeAt(f)
     val watched = Films.watched(f)
+    val homeOk by state.homeOk.collectAsState()
+    val poster = state.posterOf(f, homeOk)
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 24.dp)) {
-            Text(f.title, style = MaterialTheme.typography.headlineSmall)
-            val sub = listOfNotNull(f.group.takeIf { it.isNotBlank() }, f.start?.let { Fmt.dayTime(it) }, f.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) })
-            if (sub.isNotEmpty()) Text(sub.joinToString(" · "), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        Column(Modifier.padding(horizontal = 24.dp).verticalScroll(rememberScrollState())) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(f.title, style = MaterialTheme.typography.headlineSmall)
+                    val sub = Films.infoLine(f, group = true)
+                    if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+                // films get the poster on the right (the archive has none)
+                if (!f.archive) FilmPoster(f, poster, Modifier.padding(start = 16.dp).width(110.dp), badges = false, titleSize = 13.sp)
+            }
+            if (f.overview.isNotBlank()) Text(f.overview, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
             if (!playable) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 12.dp)) {
                 Text("Only at home: this film is on srv01, which is not reachable from here.", modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
             }
