@@ -67,6 +67,7 @@ from .streaming import (
     safe_host,
 )
 from .epg import EPG_ROOT, EpgStore, run_daily
+from .theme import theme_middleware
 
 
 APP_VERSION = "1.2.0"
@@ -1337,7 +1338,7 @@ async def error_middleware(request: web.Request, handler):
 
 def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app = web.Application(
-        middlewares=[access_log_middleware, error_middleware],
+        middlewares=[access_log_middleware, error_middleware, theme_middleware],
     )
     app["viewers"] = stores["viewers"]
     app["channels"] = stores["channels"]
