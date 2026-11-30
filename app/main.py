@@ -935,9 +935,18 @@ def _extract_token(request: web.Request) -> Optional[str]:
     return None
 
 
-async def handle_app_shortlink(request: web.Request) -> web.Response:
-    """tv.berrie.uk/dl -> the Android app download (the admin login asks for the account first)."""
-    raise web.HTTPFound("/admin/app/download")
+async def handle_app_shortlink(request: web.Request) -> web.StreamResponse:
+    """tv.berrie.uk/dl: the latest Android app, without signing in (easy to type on a TV).
+
+    The APK holds no secrets: the app itself asks for the account."""
+    from .admin import _app_release
+    info, path = _app_release()
+    if not path:
+        raise web.HTTPNotFound(text="No app has been published on this server yet.")
+    name = os.path.basename(path)
+    return web.FileResponse(path, headers={"Content-Type": "application/vnd.android.package-archive",
+                                           "Content-Disposition": f'attachment; filename="{name}"',
+                                           "Cache-Control": "no-store"})
 
 
 async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):

@@ -401,17 +401,14 @@ async def test_crash_report_goes_to_the_log(app, caplog):
     assert (await client.post(f"{API}/crash", headers=H(token), data="nope")).status == 400
 
 
-async def test_dl_shortlink_leads_to_the_apk_after_login(app, tmp_path, monkeypatch):
+async def test_dl_shortlink_gives_the_apk_without_login(app, tmp_path, monkeypatch):
     client, stores, data, token = app
     monkeypatch.setenv("TVPROXY_APP_DIR", str(tmp_path))
+    assert (await client.get("/dl")).status == 404                 # nothing published yet
     (tmp_path / "tvproxy-2026.12.5.apk").write_bytes(b"PK apk")
     (tmp_path / "latest.json").write_text(json.dumps({"version": "2026.12.5", "code": 5, "file": "tvproxy-2026.12.5.apk"}))
-    r = await client.get("/dl", allow_redirects=False)
-    assert r.status == 302 and r.headers["Location"] == "/admin/app/download"
-    r = await client.get("/admin/app/download", allow_redirects=False, headers={"Accept": "text/html", "User-Agent": "Mozilla/5.0"})
-    assert r.status == 302 and r.headers["Location"] == "/admin/login?next=/admin/app/download"
-    r = await client.post("/admin/login", data={"email": "twan@x.nl", "password": "geheim1", "next": "/admin/app/download"},
-                          allow_redirects=False)
-    assert r.status == 302 and r.headers["Location"] == "/admin/app/download"
-    r = await client.get("/admin/app/download")
+    r = await client.get("/dl")
     assert r.status == 200 and await r.read() == b"PK apk"
+    assert r.headers["Content-Type"] == "application/vnd.android.package-archive"
+    assert 'filename="tvproxy-2026.12.5.apk"' in r.headers["Content-Disposition"]
+    assert (await client.get("/dl/")).status == 200
