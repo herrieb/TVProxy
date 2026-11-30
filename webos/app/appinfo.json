@@ -1,0 +1,18 @@
+{
+  "id": "uk.berrie.tvproxy",
+  "version": "1.0.0",
+  "vendor": "TVProxy",
+  "type": "web",
+  "main": "index.html",
+  "title": "TVProxy",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "splashBackground": "splash.png",
+  "bgColor": "#0e1415",
+  "iconColor": "#006874",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "handlesRelaunch": false,
+  "transparent": false,
+  "requiredACG": []
+}

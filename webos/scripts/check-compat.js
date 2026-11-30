@@ -1,0 +1,36 @@
+'use strict';
+// webOS 6 (2021 LG TVs) runs Chrome 79. Fails the build when the app uses
+// something newer: "?." and "??" (Chrome 80), replaceAll (85), .at() (92),
+// flexbox "gap" (84), :focus-visible (86), aspect-ratio (88), "inset" (87).
+const fs = require('fs');
+const path = require('path');
+const app = path.join(__dirname, '..', 'app');
+const rules = [
+  [/\.js$/, /\?\.(?![0-9])/, 'optional chaining "?." (Chrome 80)'],
+  [/\.js$/, /\?\?/, 'nullish "??" (Chrome 80)'],
+  [/\.js$/, /\.replaceAll\(/, 'String.replaceAll (Chrome 85)'],
+  [/\.js$/, /\.at\(-?\d/, 'Array.at (Chrome 92)'],
+  [/\.js$/, /\bstructuredClone\(/, 'structuredClone (Chrome 98)'],
+  [/\.css$/, /(^|[;{\s])gap\s*:/, 'flexbox/grid "gap" (Chrome 84)'],
+  [/\.css$/, /:focus-visible/, ':focus-visible (Chrome 86)'],
+  [/\.css$/, /aspect-ratio\s*:/, 'aspect-ratio (Chrome 88)'],
+  [/\.css$/, /(^|[;{\s])inset\s*:/, '"inset" (Chrome 87)'],
+];
+let bad = 0;
+for (const dir of ['js', 'css']) {
+  for (const f of fs.readdirSync(path.join(app, dir))) {
+    const file = path.join(app, dir, f);
+    // comments out (block comments over several lines too), line numbers kept
+    const text = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
+    text.split('\n').forEach((line, i) => {
+      const code = line.replace(/(^|[^:'"])\/\/.*$/, '$1');
+      for (const [ext, re, what] of rules) {
+        if (ext.test(f) && re.test(code)) { console.log(`${dir}/${f}:${i + 1}: ${what}`); bad++; }
+      }
+    });
+  }
+}
+const info = JSON.parse(fs.readFileSync(path.join(app, 'appinfo.json'), 'utf8'));
+for (const k of ['id', 'version', 'main', 'title', 'icon']) if (!info[k]) { console.log(`appinfo.json: ${k} missing`); bad++; }
+if (bad) { console.log(`${bad} problem(s) for webOS 6 / Chrome 79`); process.exit(1); }
+console.log('ok: nothing newer than Chrome 79');

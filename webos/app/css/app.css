@@ -1,0 +1,94 @@
+/* TVProxy for LG webOS: 1920x1080, dark Material 3 colours (brand teal), for the remote.
+   webOS 6 runs Chrome 79: no flexbox "gap", no :focus-visible, no aspect-ratio. */
+:root {
+  --primary: #4fd8eb; --on-primary: #00363d; --primary-container: #004f58; --on-primary-container: #97f0ff;
+  --secondary-container: #334b4f; --on-secondary-container: #cde7ec;
+  --bg: #0e1415; --on-surface: #dee3e5; --muted: #bfc8ca; --outline: #899294;
+  --c-low: #171d1e; --c: #1b2122; --c-high: #252b2c; --c-highest: #303637;
+  --live: #ff8a80; --ok: #81c784; --warn: #ffd54f; --info: #90caf9; --error: #ffb4ab;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; }
+body { background: var(--bg); color: var(--on-surface); font-family: "LG Smart UI", "Museo Sans", Arial, sans-serif; font-size: 28px; line-height: 1.35; }
+body.playing, body.playing html { background: transparent; }
+/* the video plane is under the page: while playing, the page is transparent */
+#video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #000; display: none; }
+body.playing #video { display: block; }
+body.playing #app { display: none; }
+#app { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+#overlay { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; }
+#overlay > * { pointer-events: auto; }
+
+/* focus: one clear ring for the remote */
+.f { outline: none; border: 3px solid transparent; transition: transform .12s, border-color .12s, background .12s; }
+.f.focused { border-color: var(--primary); background-color: var(--c-highest); transform: scale(1.03); }
+.btn.f.focused { background: var(--primary); color: var(--on-primary); }
+
+.shell { display: flex; height: 1080px; }
+.menu { width: 300px; padding: 48px 24px; background: var(--c-low); display: flex; flex-direction: column; }
+.menu .logo { display: flex; align-items: center; margin: 0 12px 48px; font-size: 36px; font-weight: 600; }
+.menu .logo img { width: 56px; height: 56px; margin-right: 16px; }
+.menu .item { padding: 18px 24px; border-radius: 28px; margin-bottom: 8px; font-size: 30px; color: var(--muted); }
+.menu .item.active { background: var(--secondary-container); color: var(--on-secondary-container); }
+.menu .spacer { flex: 1; }
+.page { flex: 1; padding: 48px 64px 0 56px; overflow: hidden; position: relative; }
+.title { font-size: 48px; font-weight: 400; margin: 0 0 24px; }
+.sub { color: var(--muted); font-size: 24px; }
+.status { display: flex; align-items: center; background: var(--c-high); border-radius: 24px; padding: 18px 28px; margin-bottom: 24px; font-size: 26px; }
+.dot { width: 16px; height: 16px; border-radius: 50%; margin-right: 18px; flex: none; }
+.scroll { position: absolute; left: 56px; right: 64px; bottom: 0; overflow: hidden; }
+.section { color: var(--primary); font-size: 26px; font-weight: 600; margin: 28px 8px 12px; }
+.row { display: flex; align-items: center; }
+.grow { flex: 1; min-width: 0; }
+.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.ch { display: flex; align-items: center; padding: 14px 20px; border-radius: 20px; margin-bottom: 6px; }
+.ch .num { width: 70px; color: var(--muted); font-size: 24px; text-align: right; margin-right: 20px; }
+.logo-box { width: 72px; height: 72px; border-radius: 14px; background: var(--c-highest); display: flex; align-items: center; justify-content: center; flex: none; overflow: hidden; margin-right: 24px; }
+.logo-box img { max-width: 62px; max-height: 62px; }
+.ch .name { font-size: 30px; }
+.ch .now { color: var(--muted); font-size: 24px; }
+.bar { height: 6px; border-radius: 3px; background: var(--c-highest); margin-top: 8px; overflow: hidden; width: 560px; }
+.bar i { display: block; height: 6px; background: var(--primary); }
+.cards { display: flex; flex-wrap: wrap; }
+.card { width: 380px; margin: 0 20px 20px 0; padding: 22px; border-radius: 24px; background: var(--c-low); }
+.card .t { font-size: 28px; font-weight: 600; height: 76px; overflow: hidden; }
+.badge { display: inline-block; padding: 2px 12px; border-radius: 8px; font-size: 20px; font-weight: 600; margin: 8px 8px 0 0; }
+
+.btn { display: inline-block; padding: 16px 36px; border-radius: 36px; background: var(--c-highest); color: var(--on-surface); font-size: 28px; margin: 0 16px 16px 0; }
+.btn.primary { background: var(--primary-container); color: var(--on-primary-container); }
+.btn.danger { color: var(--error); }
+
+.tabs { display: flex; margin-bottom: 24px; }
+.tabs .btn { margin-bottom: 0; }
+.tabs .btn.on { background: var(--secondary-container); color: var(--on-secondary-container); }
+
+.prog { display: flex; padding: 16px 20px; border-radius: 18px; margin-bottom: 4px; }
+.prog .time { width: 130px; color: var(--muted); }
+.prog.onair { background: var(--secondary-container); }
+.prog.onair .time { color: var(--primary); }
+
+/* dialogs */
+.scrim { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; }
+.dialog { width: 1100px; max-height: 900px; overflow: hidden; background: var(--c-high); border-radius: 36px; padding: 48px 56px; }
+.dialog h2 { font-size: 40px; font-weight: 400; margin: 0 0 20px; }
+.dialog .actions { margin-top: 36px; }
+
+/* login */
+.login { width: 900px; margin: 110px auto 0; }
+.field { margin: 18px 0; }
+.field label { display: block; color: var(--muted); font-size: 24px; margin: 0 0 8px 8px; }
+.field input { width: 100%; height: 80px; border-radius: 16px; border: 3px solid var(--outline); background: var(--c-low); color: var(--on-surface); font-size: 32px; padding: 0 24px; }
+.field input.focused { border-color: var(--primary); }
+.err { color: var(--error); margin-top: 16px; }
+
+/* player overlays */
+.osd { position: absolute; left: 64px; right: 64px; bottom: 56px; background: rgba(14,20,21,.88); border-radius: 32px; padding: 32px 40px; }
+.osd .t { font-size: 40px; font-weight: 600; }
+.chlist { position: absolute; left: 0; top: 0; bottom: 0; width: 760px; background: rgba(14,20,21,.94); padding: 40px 24px; overflow: hidden; }
+.busy { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(14,20,21,.96); display: flex; align-items: center; justify-content: center; text-align: center; }
+.digits { position: absolute; right: 80px; top: 60px; font-size: 96px; font-weight: 700; color: var(--primary); text-shadow: 0 2px 12px #000; }
+.spinner { position: absolute; right: 80px; bottom: 80px; color: var(--muted); font-size: 28px; }
+
+#toast { position: absolute; left: 50%; bottom: 80px; transform: translateX(-50%); background: #dee3e5; color: #2b3133; padding: 22px 40px; border-radius: 16px; font-size: 28px; opacity: 0; transition: opacity .2s; max-width: 1400px; }
+#toast.show { opacity: 1; }
