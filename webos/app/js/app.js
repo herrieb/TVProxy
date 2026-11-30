@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.2.1';
+  var VERSION = '1.2.2';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -486,7 +486,7 @@
   }
   function recordingDialog(r) {
     var pos = resumeAt(r), actions = [];
-    if (pos) actions.push(btn('Resume at ' + fmtDur(pos), function () { closeDialog(); playRecording(r, 0, 0, pos); }, 'primary', null, true));
+    if (pos) actions.push(btn('Resume at ' + fmtDur(pos), function () { closeDialog(); playFrom(r, pos); }, 'primary', null, true));
     actions.push(btn(pos ? 'From the start' : 'Play', function () { closeDialog(); playRecording(r, 0, 0, 0); }, pos ? null : 'primary', null, !pos));
     (r.markers || []).forEach(function (m) { actions.push(btn('▶ ' + m.label, function () { closeDialog(); playRecording(r, m.byte, Math.max(0, m.at - r.start), 0); })); });
     actions.push(btn('Close', closeDialog));
@@ -645,6 +645,11 @@
   function mediaLink(path) {
     return api('GET', '/media-link?path=' + encodeURIComponent(path)).then(function (r) { return r.url; });
   }
+  /** Play a recording from second t: the file starts at the matching byte (the TV cannot seek in TS). */
+  function playFrom(r, t) {
+    var byte = Logic.seekByte(t, r.duration_s || 0, Logic.recSize(r));
+    if (byte > 0) playRecording(r, byte, t, 0); else playRecording(r, 0, 0, t);
+  }
   function playRecording(r, byte, offset, startS) {
     var sources = orderedSources(r);
     if (!sources.length) { toast('This recording is not reachable from here'); return; }
@@ -705,6 +710,8 @@
     var pos = p.offset + (video.currentTime || 0), dur = p.rec.duration_s || video.duration || 0;
     var watched = ended || (dur > 0 && pos >= dur * 0.95);
     if (pos < 5 && !watched) return;
+    // remembered here too, so 'Resume' is offered straight away (the list is not loaded again)
+    p.rec.progress = { position_s: pos, position_byte: p.byte || 0, duration_s: dur, watched: watched ? 1 : 0, updated_at: now() };
     api('PUT', '/progress/' + p.rec.id, { position_s: pos, position_byte: p.byte || 0, duration_s: dur, watched: watched }).catch(function () {});
   }
   progressTimer = setInterval(function () { if (S.playing && S.playing.mode === 'recording' && !video.paused) saveProgress(false); }, 15000);
@@ -760,8 +767,7 @@
     // does nothing on a TS stream on webOS 6 (found on the 75UP7700: back did not move).
     var local = t - p.offset;
     var byte = Logic.seekByte(t, p.rec.duration_s || 0, Logic.recSize(p.rec));
-    if (byte > 0) { playRecording(p.rec, byte, t, 0); return; }
-    if (t < 1) { playRecording(p.rec, 0, 0, 0); return; }
+    if (byte > 0 || t < 1) { playFrom(p.rec, t); return; }
     try { video.currentTime = Math.max(0, local); } catch (e) { toast('Cannot jump in this recording'); }
     renderOsd(true, true);
   }

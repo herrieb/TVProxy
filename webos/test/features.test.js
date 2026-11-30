@@ -350,3 +350,24 @@ test('back in a recording also restarts the file at the right byte (the TV canno
   const want = Math.floor(1180 / 8400 * size / 188) * 188;
   assert.ok(decodeURIComponent(last.url).includes('?skip=' + want), last.url);
 });
+
+test('resume: the position is remembered after stopping, and Resume starts the file at that byte', async () => {
+  const size = 8400 * 1000000;
+  const lib = fixture('library');
+  lib.items[0].sources[0].size = size;
+  lib.items[0].progress = null;
+  const { w, d, calls } = boot({ routes: { '/library': () => lib } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-recordings"]').click(); await settle();
+  d.querySelector('[data-id^="r-"]').click();
+  button(d, /^Play$/).click(); await settle(); await settle();
+  const video = d.getElementById('video');
+  Object.defineProperty(video, 'currentTime', { value: 1500, writable: true, configurable: true });
+  key(w, BACK); await settle();
+  d.querySelector('[data-id^="r-"]').click();
+  const resume = button(d, /Resume at 25 min/);
+  assert.ok(resume, 'Resume offered straight after stopping');
+  resume.click(); await settle(); await settle();
+  const last = calls.filter((c) => c.url.includes('/media-link')).pop();
+  assert.ok(decodeURIComponent(last.url).includes('?skip=' + Math.floor(1500 / 8400 * size / 188) * 188), last.url);
+});
