@@ -18,6 +18,7 @@ from urllib.parse import quote
 import aiohttp
 
 _CACHE: dict[str, tuple[float, dict]] = {}
+_GOOD: dict[str, str] = {}
 
 
 def api_bases() -> list[str]:
@@ -42,7 +43,13 @@ async def call(method: str, path: str, *, params: dict | None = None, json_body:
                timeout: float = 6.0) -> tuple[int, dict]:
     """One request to the home server's media service; the first base that answers."""
     last = "the home server is not configured (TVPROXY_HOME_FILES_URLS)"
-    for base in api_bases():
+    bases = api_bases()
+    # the address that answered last time first (the Pi reaches srv01 only over Tailscale,
+    # so the LAN address would cost a connect timeout on every call)
+    if _GOOD.get("base") in bases:
+        bases.remove(_GOOD["base"])
+        bases.insert(0, _GOOD["base"])
+    for base in bases:
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout, connect=3)) as s:
                 async with s.request(method, base + path, params=params, json=json_body) as r:
@@ -50,6 +57,7 @@ async def call(method: str, path: str, *, params: dict | None = None, json_body:
                         data = await r.json(content_type=None)
                     except Exception:
                         data = {}
+                    _GOOD["base"] = base
                     return r.status, data if isinstance(data, dict) else {}
         except (aiohttp.ClientError, TimeoutError, OSError) as exc:
             last = f"{type(exc).__name__}: {exc}"

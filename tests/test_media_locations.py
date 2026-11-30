@@ -147,3 +147,16 @@ def test_app_items_and_bases(monkeypatch):
     assert [s["url"] for s in items[0]["sources"]] == ["http://lan:8090/T/files/films/A%20b/x%20y.mp4",
                                                        "http://ts:8090/T/files/films/A%20b/x%20y.mp4"]
     assert items[1]["sources"] == [] and items[1]["progress_convert"] == .4
+
+
+async def test_the_address_that_answered_is_tried_first(home, monkeypatch):
+    server, tmp = home
+    good = f"http://127.0.0.1:{server.port}/{TOKEN}/files/thuis"
+    monkeypatch.setenv("TVPROXY_HOME_FILES_URLS", f"http://10.255.255.1:8090/{TOKEN}/files/thuis,{good}")
+    home_media._GOOD.clear()
+    t = time.time()
+    assert (await home_media.call("GET", "/locations"))[0] == 200            # the first one times out
+    first = time.time() - t
+    t = time.time()
+    assert (await home_media.call("GET", "/locations"))[0] == 200
+    assert time.time() - t < 1 < first
