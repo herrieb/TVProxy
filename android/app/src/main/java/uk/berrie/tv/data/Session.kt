@@ -38,6 +38,7 @@ data class Settings(
     val guideGrid: Boolean = true,
     val bufferSeconds: Int = 2,                // live: seconds buffered before playing / after a stall
     val downloadWifiOnly: Boolean = true,      // downloads wait for Wi-Fi (or another unmetered network)
+    val errorReports: String = "",             // "" = not asked yet, "yes" or "no"
 )
 
 /** Choices for [Settings.bufferSeconds]. */
@@ -75,6 +76,7 @@ class SessionStore(private val context: Context) {
     private val kDlWifi = booleanPreferencesKey("download_wifi_only")
     private val kReminders = stringPreferencesKey("reminders")
     private val kNotifyState = stringPreferencesKey("notify_state")
+    private val kErrorReports = stringPreferencesKey("error_reports")
 
     // Tink AEAD; its keyset is wrapped by a key in the Android Keystore.
     private val aead: Aead by lazy {
@@ -132,6 +134,7 @@ class SessionStore(private val context: Context) {
         guideGrid = this[kGrid] ?: true,
         bufferSeconds = this[kBuffer] ?: 2,
         downloadWifiOnly = this[kDlWifi] ?: true,
+        errorReports = this[kErrorReports] ?: "",
     )
 
     suspend fun update(f: (Settings) -> Settings) {
@@ -152,8 +155,12 @@ class SessionStore(private val context: Context) {
             p[kGrid] = s.guideGrid
             p[kBuffer] = s.bufferSeconds
             p[kDlWifi] = s.downloadWifiOnly
+            p[kErrorReports] = s.errorReports
         }
     }
+
+    /** What the user answered about sharing error reports: "" (not asked), "yes" or "no". */
+    suspend fun errorReports(): String = context.store.data.first()[kErrorReports] ?: ""
 
     suspend fun updateCheckedAt(): Long = context.store.data.first()[kUpdateCheck] ?: 0L
     suspend fun setUpdateCheckedAt(t: Long) = context.store.edit { it[kUpdateCheck] = t }

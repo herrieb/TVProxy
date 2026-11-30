@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.FiberManualRecord
@@ -211,6 +212,16 @@ fun MoreScreen(state: AppState) {
                     })
                 }
                 Text("The app checks the server every 15 minutes in the background.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+
+            SectionTitle("Privacy")
+            GroupCard {
+                SwitchRow(Icons.Filled.BugReport, "Send error reports", "Crashes and playback errors go to your server; nothing else", settings.errorReports == "yes") { on ->
+                    state.setErrorReports(on)
+                }
+                Text("Only the error: the type, the message with its stack trace, the app version, the device model and the Android version. " +
+                    "No passwords, no tokens, no viewing history.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
 

@@ -154,6 +154,7 @@ private fun TvMain(state: AppState) {
         }
     }
     if (page != TvPage.Main) BackHandler { page = TvPage.Main }
+    uk.berrie.tv.ui.common.ErrorReportsDialog(state)
 }
 
 @Composable
@@ -419,6 +420,16 @@ private fun SettingsTab(state: AppState) {
                     val click = { state.launch { state.sessions.update { it.copy(tvStartOnLive = v) } }; Unit }
                     if (settings.tvStartOnLive == v) Button(onClick = click) { Text(label) } else OutlinedButton(onClick = click) { Text(label) }
                 }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Error reports", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                val on = settings.errorReports == "yes"
+                val yes = { state.launch { state.sessions.update { it.copy(errorReports = "yes") } }; Unit }
+                val no = { state.launch { state.sessions.update { it.copy(errorReports = "no") } }; Unit }
+                if (on) Button(onClick = yes) { Text("Sending") } else OutlinedButton(onClick = yes) { Text("Send them") }
+                if (!on) Button(onClick = no) { Text("Don't send") } else OutlinedButton(onClick = no) { Text("Don't send") }
             }
         }
         item {

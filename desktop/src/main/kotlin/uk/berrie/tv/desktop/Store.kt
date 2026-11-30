@@ -23,6 +23,7 @@ data class DesktopSettings(
     val lastChannel: String = "",
     val window: WindowSave = WindowSave(),
     val notified: List<String> = emptyList(),
+    val errorReports: String = "",           // "" = not asked yet, "yes" or "no"
 )
 
 @Serializable

@@ -223,6 +223,7 @@ class PhoneActivity : ComponentActivity() {
             }
         }
         soon?.let { s -> SoonDialog(state, s) { soon = null } }
+        uk.berrie.tv.ui.common.ErrorReportsDialog(state)
         update?.let { rel ->
             AlertDialog(
                 onDismissRequest = { update = null },

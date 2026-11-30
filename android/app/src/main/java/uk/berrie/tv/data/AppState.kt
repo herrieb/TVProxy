@@ -71,6 +71,13 @@ class AppState(private val context: Context) {
     /** One-line messages for a snackbar/toast. */
     val message = _message.asStateFlow()
 
+    /** True when the user agreed to share error reports with the server. */
+    private val _errorReportsAllowed = MutableStateFlow(false)
+    val errorReportsAllowed = _errorReportsAllowed.asStateFlow()
+    /** True while the app still has to ask whether to share error reports. */
+    private val _askErrorReports = MutableStateFlow(false)
+    val askErrorReports = _askErrorReports.asStateFlow()
+
     val settings: StateFlow<Settings> = sessions.settings.stateIn(scope, SharingStarted.Eagerly, Settings())
 
     val me get() = (session.value as? SessionState.SignedIn)?.me
@@ -102,6 +109,7 @@ class AppState(private val context: Context) {
 
     init {
         scope.launch { restore() }
+        scope.launch { sessions.settings.collect { _errorReportsAllowed.value = Reports.allowed(it) } }
     }
 
     fun say(msg: String?) { _message.value = msg }
@@ -133,6 +141,7 @@ class AppState(private val context: Context) {
             scope.launch { while (isActive && !_online.value) { delay(10_000); retryMe() } }
         }
         refreshAll()
+        maybeAskErrorReports()
     }
 
     private suspend fun retryMe() {
@@ -167,6 +176,7 @@ class AppState(private val context: Context) {
             _session.value = SessionState.SignedIn(a.me())
             _online.value = true
             refreshAll()
+            maybeAskErrorReports()
             null
         } catch (e: ApiException) {
             e
@@ -196,6 +206,7 @@ class AppState(private val context: Context) {
         } catch (e: kotlinx.serialization.SerializationException) {
             // a server newer or older than this app: report, never crash
             say("Unexpected answer from the server; is the app up to date?")
+            reportError("server", e.message ?: "Unexpected answer from the server", e.toString())
             null
         }
     }
@@ -215,16 +226,39 @@ class AppState(private val context: Context) {
         }
     }
 
-    /** A crash saved by TvApp goes to the server log once, then is deleted. */
-    private suspend fun sendCrashReport() {
-        val f = context.filesDir.resolve(uk.berrie.tv.CRASH_FILE)
-        if (!f.exists()) return
+    /** A crash saved by TvApp and the other pending reports go to the server, but only
+     * when the user agreed to share them. */
+    private suspend fun sendReports() {
         val a = api ?: return
-        runCatching { a.reportCrash(f.readText()) }.onSuccess { f.delete() }
+        if (sessions.errorReports() != "yes") return
+        val f = context.filesDir.resolve(uk.berrie.tv.CRASH_FILE)
+        if (f.exists()) {
+            runCatching { Reports.queueCrash(context, f.readText()) }
+            f.delete()
+        }
+        runCatching { Reports.send(context, a) }
+    }
+
+    /** Keeps an error for the server; nothing is sent without the user's consent. */
+    fun reportError(kind: String, message: String, details: String = "", where: String = "") = scope.launch {
+        if (sessions.errorReports() != "yes") return@launch
+        Reports.queue(context, kind, message, details, where)
+    }
+
+    /** The user's answer to "Send error reports automatically?". */
+    fun setErrorReports(yes: Boolean) = scope.launch {
+        sessions.update { it.copy(errorReports = if (yes) "yes" else "no") }
+        _errorReportsAllowed.value = yes
+        _askErrorReports.value = false
+    }
+
+    /** The app asks once, after the first sign-in. */
+    private suspend fun maybeAskErrorReports() {
+        _askErrorReports.value = sessions.errorReports().isEmpty()
     }
 
     fun refreshAll() = scope.launch {
-        launch { sendCrashReport() }
+        launch { sendReports() }
         listOf(
             async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },
             async { refreshLibrary() }, async { refreshUpcoming() },

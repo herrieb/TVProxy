@@ -876,6 +876,15 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
                 Text("Page Up / Page Down: next / previous channel · Backspace: last channel · Space: pause · F or double click: full screen · Esc: leave full screen · ← →: 10 s back / forward · #: audio track",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
             }
+            SectionTitle("Privacy")
+            Card {
+                Row2("Send error reports", "Crashes and playback errors go to your server; nothing else") {
+                    Switch(s.errorReports == "yes", { v -> state.setErrorReports(v) })
+                }
+                Text("Only the error: the type, the message with its stack trace, the app version, the computer and the operating system. " +
+                    "No passwords, no tokens, no viewing history.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
             SectionTitle("App")
             Card {
                 Row2("TVProxy ${state.version}", if (Mpv.isWindows) "Windows" else "Ubuntu") { FilledTonalButton(onClick = { scope.launch { state.checkUpdate(true) } }) { Text("Check for updates") } }

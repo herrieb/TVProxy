@@ -80,6 +80,9 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     var fullscreenToggle by mutableStateOf(0)   // keys in the video (F, double click): toggle full screen
     var fullscreenExit by mutableStateOf(0)     // Escape in the video: leave full screen
     var update by mutableStateOf<DesktopRelease?>(null)
+    /** True while the app still has to ask whether to share error reports. */
+    var askErrorReports by mutableStateOf(false)
+        private set
     private var channelsRaw = emptyList<uk.berrie.tv.data.Channel>()
     private var lastKey: String? = null
     private var followId: Long? = null
@@ -93,6 +96,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     // --- session -------------------------------------------------------------------------
 
     fun start() = scope.launch {
+        installCrashHandler()
         val token = store.token
         val server = settings.server
         if (token != null && server.isNotBlank()) {
@@ -105,8 +109,52 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             } catch (_: Exception) { /* offline: keep the session */ }
         }
         loading = false
-        if (api != null) refreshAll()
+        if (api != null) {
+            refreshAll()
+            sendPending()
+            askErrorReports = settings.errorReports.isEmpty()
+        }
         loops()
+    }
+
+    /** Keeps the stack trace of a crash; it is sent to the server on the next start. */
+    private fun installCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            runCatching {
+                File(store.dir, "last-crash.txt").writeText(
+                    "$version ${System.getProperty("os.name")} thread ${thread.name}\n" + e.stackTraceToString().take(12_000))
+            }
+            previous?.uncaughtException(thread, e)
+        }
+    }
+
+    /** The user's answer to "Send error reports automatically?". */
+    fun setErrorReports(yes: Boolean) {
+        updateSettings { it.copy(errorReports = if (yes) "yes" else "no") }
+        askErrorReports = false
+    }
+
+    /** Keeps an error for the server; nothing is sent without the user's consent. */
+    fun reportError(kind: String, message: String, details: String = "", where: String = "") = scope.launch {
+        if (settings.errorReports != "yes") return@launch
+        Reports.queue(store.dir, kind, message, details, where, version)
+        api?.let { runCatching { Reports.send(store.dir, it) } }
+    }
+
+    /** The pending reports (and a crash from last time) go to the server. */
+    private suspend fun sendPending() {
+        val a = api ?: return
+        if (settings.errorReports != "yes") return
+        val crash = File(store.dir, "last-crash.txt")
+        if (crash.exists()) {
+            val lines = crash.readText().lines()
+            val head = lines.firstOrNull { it.isNotBlank() } ?: ""
+            val message = lines.drop(1).firstOrNull { it.isNotBlank() } ?: "crash"
+            Reports.queue(store.dir, "crash", message, lines.drop(1).joinToString("\n"), head, version)
+            crash.delete()
+        }
+        runCatching { Reports.send(store.dir, a) }
     }
 
     suspend fun login(server: String, email: String, password: String, viewerId: Long?): ApiException? {
@@ -122,6 +170,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             api = a
             me = a.me()
             refreshAll()
+            sendPending()
+            askErrorReports = settings.errorReports.isEmpty()
             null
         } catch (e: ApiException) {
             e
@@ -150,6 +200,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             null
         } catch (e: kotlinx.serialization.SerializationException) {
             say("Unexpected answer from the server; is the app up to date?")
+            reportError("server", e.message ?: "Unexpected answer from the server", e.toString())
             null
         }
     }
@@ -308,7 +359,11 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                         if (p.mode == "recording") saveProgress(ended = true)
                         if (p.mode == "live") p.group?.let { g -> delay(2000); if (playing?.group?.key == g.key) playLive(g) }   // stream ended: reconnect
                     }
-                    if (p != null && reason == "error") say("Cannot play ${p.title}" + (mpv?.lastError?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""))
+                    if (p != null && reason == "error") {
+                        val why = mpv?.lastError?.takeIf { it.isNotBlank() }
+                        say("Cannot play ${p.title}" + (why?.let { ": $it" } ?: ""))
+                        reportError("player", "Cannot play ${p.title}" + (why?.let { ": $it" } ?: ""), why ?: "", p.title)
+                    }
                 }
                 "mpv-exit" -> { mpv = null; mpvWindow = 0 }
             }

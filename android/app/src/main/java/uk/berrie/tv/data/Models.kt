@@ -312,6 +312,22 @@ data class AppRelease(
 @Serializable
 data class CrashReport(val report: String)
 
+/** An error the app may report to the server; only sent with the user's consent. */
+@Serializable
+data class ErrorReport(
+    val kind: String,                            // crash | player | network | server | app
+    val message: String,
+    val details: String = "",
+    val context: String = "",
+    val at: Double = 0.0,
+    val platform: String = "",
+    val os: String = "",
+    @SerialName("app_version") val appVersion: String = "",
+)
+
+@Serializable
+data class ErrorReports(val items: List<ErrorReport>)
+
 @Serializable
 data class ApiErrorBody(val error: ApiErrorDetail)
 

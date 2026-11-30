@@ -424,7 +424,11 @@ class PlayerActivity : ComponentActivity() {
                     error = when {
                         code == 503 || other != null -> "The stream is in use" + (other?.let { " (${it.channel} on ${it.client.ifBlank { "another device" }})" } ?: "")
                         code == 403 -> "This channel is not available"
-                        else -> "Cannot play this channel (${e.errorCodeName})"
+                        else -> {
+                            app.reportError("player", "Cannot play this channel (${e.errorCodeName})", e.toString(),
+                                group?.name ?: variant?.name ?: "")
+                            "Cannot play this channel (${e.errorCodeName})"
+                        }
                     }
                     lifecycleScope.launch { app.refreshStatus() }
                 }
@@ -433,9 +437,15 @@ class PlayerActivity : ComponentActivity() {
                         val pos = player?.currentPosition ?: 0L
                         sourceIndex++
                         startSource(pos)
-                    } else error = "Cannot play this recording (${code ?: e.errorCodeName})"
+                    } else {
+                        app.reportError("player", "Cannot play this recording (${code ?: e.errorCodeName})", e.toString(), recording?.title ?: "")
+                        error = "Cannot play this recording (${code ?: e.errorCodeName})"
+                    }
                 }
-                else -> error = if (code == 409) "This recording is not running any more" else "Cannot play (${code ?: e.errorCodeName})"
+                else -> {
+                    if (code != 409) app.reportError("player", "Cannot play (${code ?: e.errorCodeName})", e.toString(), "")
+                    error = if (code == 409) "This recording is not running any more" else "Cannot play (${code ?: e.errorCodeName})"
+                }
             }
         }
     }

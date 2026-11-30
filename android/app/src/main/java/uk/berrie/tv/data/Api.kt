@@ -144,6 +144,7 @@ class Api(
     suspend fun logout() = callNoBody(request("/logout").post(ByteArray(0).toRequestBody()).build())
     suspend fun me(): Me = get("/me")
     suspend fun reportCrash(report: String) = callNoBody(request("/crash").post(bodyOf(CrashReport(report))).build())
+    suspend fun reportErrors(items: List<ErrorReport>) = callNoBody(request("/errors").post(bodyOf(ErrorReports(items))).build())
     suspend fun viewers(): ViewerList = get("/viewers")
     suspend fun switchViewer(id: Long): Map<String, Viewer> = send("PUT", "/me/viewer", ViewerChoice(id))
     suspend fun devices(): DeviceList = get("/devices")
