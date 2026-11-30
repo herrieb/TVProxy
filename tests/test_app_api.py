@@ -491,3 +491,50 @@ async def test_error_reports_are_grouped_and_listed_for_the_admin(app):
     r = await client.post(f"/admin/errors/{crash[0]['id']}/delete", data={"_csrf": csrf}, allow_redirects=False)
     assert r.status == 302
     assert not [x for x in errors_mod.list_errors(stores["recordings"].path) if x["kind"] == "crash"]
+
+
+async def test_signed_media_links_for_players_that_cannot_send_a_header(app, tmp_path, monkeypatch):
+    """webOS: <video> cannot send Authorization; a signed link for one recording works instead."""
+    client, stores, data, token = app
+    rec_dir = tmp_path / "recordings"; rec_dir.mkdir()
+    monkeypatch.setenv("TVPROXY_RECORDING_DIR", str(rec_dir))
+    now = time.time()
+    payload = bytes(range(256)) * 100
+    f = rec_dir / "x-1.ts"; f.write_bytes(payload)
+    rec = await stores["recordings"].create(data["viewer"]["id"], data["channels"][0]["id"], "PSV - AZ", now - 9000, now - 600, "UTC")
+    await stores["recordings"].update(rec["id"], status="completed", local_path=str(f))
+    from urllib.parse import urlsplit
+    r = await client.get(f"{API}/media-link", headers=H(token), params={"path": f"/recordings/{rec['id']}/file?skip=376"})
+    assert r.status == 200
+    link = (await r.json())["url"]
+    u = urlsplit(link)
+    local = f"{u.path}?{u.query}"
+    assert "token" not in link and token not in link
+    got = await client.get(local)                                    # no header at all
+    assert got.status == 200 and await got.read() == payload[376:]
+    got = await client.get(local, headers={"Range": "bytes=10-19"})  # seeking still works
+    assert got.status == 206 and await got.read() == payload[386:396]
+    assert (await client.get(local.replace("skip=376", "skip=0"))).status == 401          # another start: refused
+    assert (await client.get(local.replace(f"/recordings/{rec['id']}/", "/recordings/999/"))).status == 401
+    assert (await client.get(f"{API}/library?{u.query}")).status == 401                    # only for media paths
+    assert (await client.get(f"{API}/media-link", headers=H(token), params={"path": "/library"})).status == 400
+    monkeypatch.setattr(app_api, "time", type("T", (), {"time": staticmethod(lambda: now + app_api.MEDIA_LINK_TTL + 60)}))
+    assert (await client.get(local)).status == 401                                          # expired
+    monkeypatch.undo()
+    monkeypatch.setenv("TVPROXY_RECORDING_DIR", str(rec_dir))
+    await client.post(f"{API}/logout", headers=H(token))
+    assert (await client.get(local)).status == 401                                          # device signed out
+
+
+async def test_cors_for_the_webos_app(app):
+    """The webOS app runs from file://: preflight and answers carry CORS headers (token auth, no cookies)."""
+    client, stores, data, token = app
+    r = await client.options(f"{API}/channels", headers={"Origin": "null", "Access-Control-Request-Method": "GET",
+                                                          "Access-Control-Request-Headers": "authorization"})
+    assert r.status == 204 and r.headers["Access-Control-Allow-Origin"] == "*"
+    assert "Authorization" in r.headers["Access-Control-Allow-Headers"]
+    r = await client.get(f"{API}/me", headers={**H(token), "Origin": "null"})
+    assert r.status == 200 and r.headers["Access-Control-Allow-Origin"] == "*"
+    r = await client.get(f"{API}/me", headers={"Origin": "null"})                 # errors too, so the app can read them
+    assert r.status == 401 and r.headers["Access-Control-Allow-Origin"] == "*"
+    assert "Access-Control-Allow-Origin" not in (await client.get("/admin/login")).headers   # only the App API

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -27,7 +28,7 @@ import shutil
 import sqlite3
 import time
 from pathlib import Path
-from urllib.parse import quote, urlsplit, parse_qs
+from urllib.parse import quote, urlsplit, parse_qs, parse_qsl
 
 from aiohttp import web
 
@@ -162,6 +163,82 @@ async def _public_url(request: web.Request) -> str:
 PUBLIC_PATHS = {"/login", ""}
 
 
+# --- signed media links ------------------------------------------------------
+# A TV's <video> element cannot send "Authorization: Bearer". For the video of a
+# recording the app asks for a signed link instead: valid for one path (with its
+# query, e.g. ?skip=N), for MEDIA_LINK_TTL seconds, and only while the device is
+# still signed in. The device token itself never appears in a URL.
+
+MEDIA_LINK_TTL = 6 * 3600
+_MEDIA_LINK_PATH = re.compile(r"^/recordings/\d+/(file|live)$")
+_LINK_PARAMS = ("dev", "exp", "sig")
+
+
+def _link_canonical(sub: str, query_pairs: list, device_id: int, exp: int) -> str:
+    rest = "&".join(f"{k}={v}" for k, v in query_pairs if k not in _LINK_PARAMS)
+    return f"{device_id}|{sub}|{rest}|{exp}"
+
+
+def _link_sig(db_path: str, canonical: str) -> str:
+    from .admin import server_secret
+    return hmac.new(server_secret(db_path), b"media-link|" + canonical.encode(), hashlib.sha256).hexdigest()[:40]
+
+
+def _signed_device_id(request: web.Request, sub: str) -> int | None:
+    """The device a valid signed media link was made for, else None."""
+    q = request.query
+    if not all(k in q for k in _LINK_PARAMS) or not _MEDIA_LINK_PATH.match(sub):
+        return None
+    try:
+        device_id, exp = int(q["dev"]), int(q["exp"])
+    except ValueError:
+        return None
+    if exp < time.time():
+        return None
+    pairs = parse_qsl(request.query_string, keep_blank_values=True)
+    expected = _link_sig(_db_path(request), _link_canonical(sub, pairs, device_id, exp))
+    return device_id if hmac.compare_digest(expected, str(q["sig"])) else None
+
+
+async def app_media_link(request: web.Request) -> web.Response:
+    """GET /media-link?path=/recordings/12/file?skip=99 -> {"url": signed absolute URL, "expires": t}."""
+    target = request.query.get("path", "")
+    sub, _, query = target.partition("?")
+    if not _MEDIA_LINK_PATH.match(sub):
+        return _error("BAD_PATH", "Only /recordings/<id>/file or /live can be linked", 400)
+    pairs = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k not in _LINK_PARAMS]
+    exp = int(time.time()) + MEDIA_LINK_TTL
+    dev = request["device"]["id"]
+    sig = _link_sig(_db_path(request), _link_canonical(sub, pairs, dev, exp))
+    qs = "&".join([f"{quote(k)}={quote(v)}" for k, v in pairs] + [f"dev={dev}", f"exp={exp}", f"sig={sig}"])
+    return web.json_response({"url": f"{await _public_url(request)}/api/app/v1{sub}?{qs}", "expires": exp})
+
+
+# --- CORS --------------------------------------------------------------------
+# The webOS app is loaded from the TV's storage (origin file://), so the browser
+# engine only lets it call the API when the API allows it. Allowing any origin
+# is safe here: the App API takes no cookies, only a device token in a header,
+# which a page that does not already have it cannot send.
+
+_CORS = {"Access-Control-Allow-Origin": "*",
+         "Access-Control-Allow-Headers": "Authorization, Content-Type, If-None-Match",
+         "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+         "Access-Control-Expose-Headers": "ETag",
+         "Access-Control-Max-Age": "86400"}
+
+
+@web.middleware
+async def cors_middleware(request: web.Request, handler):
+    if request.method == "OPTIONS":
+        return web.Response(status=204, headers=_CORS)
+    return await handler(request)
+
+
+async def _cors_headers(request: web.Request, response: web.StreamResponse) -> None:
+    for k, v in _CORS.items():
+        response.headers.setdefault(k, v)
+
+
 @web.middleware
 async def app_auth_middleware(request: web.Request, handler):
     sub = request.path[len("/api/app/v1"):] if request.path.startswith("/api/app/v1") else request.path
@@ -169,12 +246,16 @@ async def app_auth_middleware(request: web.Request, handler):
         return await handler(request)
     auth = request.headers.get("Authorization", "")
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-    if not token:
+    signed_device = None if token else _signed_device_id(request, sub)
+    if not token and signed_device is None:
         return _error("AUTH_REQUIRED", "Authorization: Bearer <device token> is required", 401)
     path = _db_path(request)
 
     def lookup(db):
-        row = db.execute("SELECT * FROM app_devices WHERE token_hash=?", (_hash(token),)).fetchone()
+        if signed_device is not None:
+            row = db.execute("SELECT * FROM app_devices WHERE id=?", (signed_device,)).fetchone()
+        else:
+            row = db.execute("SELECT * FROM app_devices WHERE token_hash=?", (_hash(token),)).fetchone()
         if not row:
             return None
         db.execute("UPDATE app_devices SET last_seen_at=?, last_ip=? WHERE id=?",
@@ -1246,7 +1327,8 @@ def init_schema(db_path: str) -> None:
 
 def make_app_api(stores: dict) -> web.Application:
     init_schema(stores["recordings"].path)
-    app = web.Application(middlewares=[app_auth_middleware])
+    app = web.Application(middlewares=[cors_middleware, app_auth_middleware])
+    app.on_response_prepare.append(_cors_headers)
     r = app.router
     r.add_get("", app_info)
     r.add_get("/", app_info)
@@ -1285,6 +1367,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_post("/errors", app_errors)
     r.add_get("/app/latest", app_latest)
     r.add_get("/app/download/{file}", app_download)
+    r.add_get("/media-link", app_media_link)
     r.add_get("/desktop/latest", desktop_latest)
     r.add_get("/desktop/download/{file}", desktop_download)
     return app
