@@ -81,10 +81,12 @@ async def test_viewer_account_is_app_only_and_bound_to_its_viewer(app):
     assert (await client.get(f"{API}/system", headers=H(token))).status == 403
     status, body = await login(client, email="nolink@x.nl")
     assert status == 403 and body["error"]["code"] == "NO_VIEWER"
-    # the same account in the admin: refused
+    # the same account on the site: only the app download page
     r = await client.post("/admin/login", data={"email": "t@x.nl", "password": "geheim1"}, allow_redirects=False)
     assert r.status == 302
-    assert (await client.get("/admin/dashboard")).status == 403
+    r = await client.get("/admin/dashboard", allow_redirects=False)
+    assert r.status == 302 and r.headers["Location"] == "/admin/app"
+    assert (await client.get("/admin/viewers")).status == 403
 
 
 async def test_devices_list_logout_and_revoke(app):
@@ -344,3 +346,47 @@ async def test_admin_page_lists_and_signs_out_devices(app):
     did = re.search(r'/admin/devices/(\d+)/revoke', page).group(1)
     await client.post(f"/admin/devices/{did}/revoke", data={"_csrf": csrf}, allow_redirects=False)
     assert (await client.get(f"{API}/me", headers=H(token))).status == 401
+
+
+# ---- APK download on the web site ----------------------------------------
+
+async def web_login(client, email, password="geheim1"):
+    r = await client.post("/admin/login", data={"email": email, "password": password, "next": "/admin/"},
+                          allow_redirects=False)
+    assert r.status == 302, await r.text()
+    return r
+
+
+async def test_site_offers_the_apk_to_admins_and_app_only_accounts(app, tmp_path, monkeypatch):
+    client, stores, data, token = app
+    monkeypatch.setenv("TVPROXY_APP_DIR", str(tmp_path))
+    await web_login(client, "twan@x.nl")
+    page = await client.get("/admin/app")
+    assert page.status == 200 and "No app has been published" in await page.text()
+    assert (await client.get("/admin/app/download")).status == 404
+
+    (tmp_path / "tvproxy-2026.12.1.apk").write_bytes(b"PK apk")
+    (tmp_path / "latest.json").write_text(json.dumps({"version": "2026.12.1", "code": 1, "file": "tvproxy-2026.12.1.apk",
+                                                      "sha256": "ab" * 32, "notes": "First <release>"}))
+    html = await (await client.get("/admin/app")).text()
+    assert "Download version 2026.12.1" in html and "First &lt;release&gt;" in html and 'href="/admin/app"' in html
+    r = await client.get("/admin/app/download")
+    assert r.status == 200 and await r.read() == b"PK apk"
+    assert r.headers["Content-Type"] == "application/vnd.android.package-archive"
+    assert 'filename="tvproxy-2026.12.1.apk"' in r.headers["Content-Disposition"]
+
+    # a viewer-role account may only use the app page
+    client.session.cookie_jar.clear()
+    _, _, tugce = await stores["viewers"].create("tugce", "", [], 1, None)
+    await stores["admin_users"].create("t@x.nl", "Tugce", "geheim1", "viewer", tugce["id"])
+    await web_login(client, "t@x.nl")
+    r = await client.get("/admin/", allow_redirects=False)
+    assert r.status == 302 and r.headers["Location"] == "/admin/app"
+    html = await (await client.get("/admin/app")).text()
+    assert "Download version" in html and "/admin/viewers" not in html
+    assert (await client.get("/admin/app/download")).status == 200
+    assert (await client.get("/admin/recordings")).status == 403
+
+    # a bad file name in latest.json is never served
+    (tmp_path / "latest.json").write_text(json.dumps({"version": "x", "code": 2, "file": "../secret.apk"}))
+    assert (await client.get("/admin/app/download")).status == 404

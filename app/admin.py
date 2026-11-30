@@ -224,7 +224,11 @@ NAV_ITEMS = [
     ("System",      "/admin/system"),
     ("Settings",    "/admin/settings"),
     ("Admins",      "/admin/admins"),
+    ("App",         "/admin/app"),
 ]
+
+# Pages an app-only (viewer role) account may open on the site.
+VIEWER_PATHS = ("/admin/app", "/admin/app/download", "/admin/logout")
 
 
 def _nav(request: web.Request, current: str) -> str:
@@ -236,6 +240,8 @@ def _nav(request: web.Request, current: str) -> str:
         "Monitor": NAV_ITEMS[6:9],
         "Configure": NAV_ITEMS[9:],
     }
+    if user.get("role") == "viewer":
+        groups = {"App": [("App", "/admin/app")]}
     links = []
     for group, items in groups.items():
         links.append(f'<div class="nav-group" data-label="{group}">')
@@ -366,7 +372,9 @@ async def admin_auth_middleware(request: web.Request, handler):
             text="Authentication required",
             content_type="text/plain",
         )
-    if user.get("role") == "viewer" and request.path != "/admin/logout":
+    if user.get("role") == "viewer" and request.path not in VIEWER_PATHS:
+        if request.method == "GET" and request.path in ("/admin", "/admin/", "/admin/dashboard"):
+            raise web.HTTPFound("/admin/app")
         return web.Response(status=403, text="This account is for the app only.",
                             content_type="text/plain")
     request["admin_user"] = user
@@ -557,6 +565,9 @@ def make_admin_subapp(stores: dict) -> web.Application:
     sub.router.add_post("/settings", admin_settings_post)
 
     sub.router.add_get("/logs", admin_logs_get)
+
+    sub.router.add_get("/app", admin_app_get)
+    sub.router.add_get("/app/download", admin_app_download)
 
     sub.router.add_get("/system", admin_system_get)
     sub.router.add_post("/system/restart", admin_system_restart)
@@ -2373,6 +2384,59 @@ async def admin_logs_get(request: web.Request) -> web.Response:
         + _render_audit_rows(rows)
     )
     return _render(request, "Logs", "/admin/logs", body)
+
+
+# ---- App (Android APK download) ----
+
+
+def _app_release() -> tuple[Optional[dict], Optional[str]]:
+    """latest.json and the APK path published with android/publish-apk.sh."""
+    from .app_api import _app_dir
+    try:
+        info = json.loads((_app_dir() / "latest.json").read_text())
+    except (OSError, ValueError):
+        return None, None
+    name = str(info.get("file", ""))
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.apk", name) or not (_app_dir() / name).is_file():
+        return info, None
+    return info, str(_app_dir() / name)
+
+
+async def admin_app_get(request: web.Request) -> web.Response:
+    info, path = _app_release()
+    if not info or not path:
+        body = ('<div class="msg err">No app has been published on this server yet.</div>'
+                '<p class="muted">Publish one with <code>android/publish-apk.sh &lt;apk&gt; &lt;host&gt;</code>.</p>')
+        return _render(request, "Android app", "/admin/app", body)
+    size_mb = os.path.getsize(path) / 1e6
+    notes = _html_escape(info.get("notes") or "")
+    body = (
+        '<h2>TVProxy for Android</h2>'
+        '<p>For phones (Android 10 or newer, e.g. Samsung S9 / S21) and Android TV. '
+        'Sign in with the same email and password as this site.</p>'
+        f'<p><a href="/admin/app/download"><button class="primary" type="button">'
+        f'Download version {_html_escape(info.get("version"))} ({size_mb:.1f} MB)</button></a></p>'
+        + (f'<p>{notes}</p>' if notes else '')
+        + '<h2>Installing</h2>'
+        '<p><b>Phone:</b> open this page on the phone, tap Download, open the file and allow '
+        '"Install unknown apps" for your browser when asked. Later versions install from inside the app '
+        '(More → Check for updates).</p>'
+        '<p><b>Android TV:</b> enable developer options and network debugging on the TV, then from a computer: '
+        f'<code>adb connect &lt;tv-ip&gt;</code> and <code>adb install {_html_escape(info.get("file"))}</code>. '
+        'Or download it on the TV with a browser or "Downloader" app and open it.</p>'
+        f'<p class="muted">Version {_html_escape(info.get("version"))} (build {_html_escape(info.get("code"))}) · '
+        f'SHA-256 <code>{_html_escape(info.get("sha256"))}</code></p>'
+    )
+    return _render(request, "Android app", "/admin/app", body)
+
+
+async def admin_app_download(request: web.Request) -> web.StreamResponse:
+    info, path = _app_release()
+    if not path:
+        raise web.HTTPNotFound(text="No app has been published on this server yet.")
+    name = os.path.basename(path)
+    return web.FileResponse(path, headers={"Content-Type": "application/vnd.android.package-archive",
+                                           "Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # ---- System ----
