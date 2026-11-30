@@ -7,6 +7,7 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -173,10 +174,15 @@ class AppState(private val context: Context) {
             a.clearCache()
             sessions.save(SavedSession(base, r.token, email.trim()))
             api = a
-            _session.value = SessionState.SignedIn(a.me())
-            _online.value = true
-            refreshAll()
-            maybeAskErrorReports()
+            // The sign-in screen leaves the composition as soon as the session
+            // changes, and that cancels this coroutine: the work after it must
+            // not be cut short, or the app shows no channels and no guide.
+            withContext(NonCancellable) {
+                _session.value = SessionState.SignedIn(a.me())
+                _online.value = true
+                refreshAll()
+                maybeAskErrorReports()
+            }
             null
         } catch (e: ApiException) {
             e

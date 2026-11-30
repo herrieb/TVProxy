@@ -87,17 +87,22 @@ class Api(
             err?.message ?: "The server answered ${resp.code}", err?.viewers ?: emptyList())
     }
 
-    suspend fun <T> call(req: Request, ser: KSerializer<T>): T {
-        execute(req).use { resp ->
-            val body = withContext(Dispatchers.IO) { resp.body?.string() ?: "" }
+    /**
+     * The whole exchange runs off the calling thread, closing the answer too:
+     * closing an https response writes to the socket, and on the main thread
+     * Android throws NetworkOnMainThreadException for it.
+     */
+    suspend fun <T> call(req: Request, ser: KSerializer<T>): T = withContext(Dispatchers.IO) {
+        http.newCall(req).await().use { resp ->
+            val body = resp.body?.string() ?: ""
             if (!resp.isSuccessful) fail(resp, body)
-            return json.decodeFromString(ser, body)
+            json.decodeFromString(ser, body)
         }
     }
 
-    suspend fun callNoBody(req: Request) {
-        execute(req).use { resp ->
-            if (!resp.isSuccessful) fail(resp, withContext(Dispatchers.IO) { resp.body?.string() ?: "" })
+    suspend fun callNoBody(req: Request): Unit = withContext(Dispatchers.IO) {
+        http.newCall(req).await().use { resp ->
+            if (!resp.isSuccessful) fail(resp, resp.body?.string() ?: "")
         }
     }
 
@@ -124,15 +129,16 @@ class Api(
             if (offlineOk && bodyFile.exists()) return json.decodeFromString(ser, bodyFile.readText())
             throw e
         }
-        resp.use {
-            if (it.code == 304 && bodyFile.exists()) return json.decodeFromString(ser, bodyFile.readText())
-            val text = withContext(Dispatchers.IO) { it.body?.string() ?: "" }
-            if (!it.isSuccessful) fail(it, text)
-            withContext(Dispatchers.IO) {
+        // the answer is read and closed off the calling thread (see call)
+        return withContext(Dispatchers.IO) {
+            resp.use {
+                if (it.code == 304 && bodyFile.exists()) return@withContext json.decodeFromString(ser, bodyFile.readText())
+                val text = it.body?.string() ?: ""
+                if (!it.isSuccessful) fail(it, text)
                 bodyFile.writeText(text)
                 it.header("ETag")?.let { tag -> tagFile.writeText(tag) } ?: tagFile.delete()
+                json.decodeFromString(ser, text)
             }
-            return json.decodeFromString(ser, text)
         }
     }
 

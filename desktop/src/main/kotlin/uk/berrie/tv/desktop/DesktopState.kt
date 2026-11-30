@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -168,10 +169,15 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             store.token = r.token
             updateSettings { it.copy(server = base, email = email.trim()) }
             api = a
-            me = a.me()
-            refreshAll()
-            sendPending()
-            askErrorReports = settings.errorReports.isEmpty()
+            // The sign-in window goes away as soon as the session changes, and
+            // that cancels this coroutine: the work after it must not be cut
+            // short, or the app shows no channels and no guide.
+            withContext(NonCancellable) {
+                me = a.me()
+                refreshAll()
+                sendPending()
+                askErrorReports = settings.errorReports.isEmpty()
+            }
             null
         } catch (e: ApiException) {
             e
