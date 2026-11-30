@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.1.0';
+  var VERSION = '1.2.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -55,6 +55,7 @@
     if (diff === 0) return 'Today'; if (diff === 1) return 'Tomorrow'; if (diff === -1) return 'Yesterday';
     return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
   }
+  function clock(s) { s = Math.max(0, Math.floor(s)); var hh = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60; return (hh ? hh + ':' + (mm < 10 ? '0' : '') : '') + mm + ':' + (ss < 10 ? '0' : '') + ss; }
   function fmtDur(s) { var m = Math.floor(s / 60); return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min'; }
   function now() { return Date.now() / 1000; }
   var toastTimer;
@@ -545,7 +546,7 @@
         row('Error reports', 'Send crashes and playback errors to the server, so problems can be found and fixed. No passwords or viewing history.',
           [btn('Send', function () { store.set('errorReports', 'yes'); render(); sendReports(); }, rep === 'yes' ? 'on primary' : '', 'er-yes'),
            btn('Don\'t send', function () { store.set('errorReports', 'no'); store.set('pendingReports', []); render(); }, rep === 'no' ? 'on primary' : '', 'er-no')]),
-        row('TVProxy for webOS ' + VERSION, 'Remote: CH+/CH− zap · OK channel list · numbers jump · ◀▶ seek recordings · Back stops', [
+        row('TVProxy for webOS ' + VERSION, 'Remote: CH+/CH− zap · OK channel list · numbers jump · ◀▶ ⏪⏩ one minute in recordings · Back stops', [
           btn('Sign out', function () {
             dialog('Sign out?', h('p', { text: 'This TV is signed out on the server too.' }), [btn('Cancel', closeDialog, null, null, true), btn('Sign out', function () {
               closeDialog(); api('POST', '/logout').catch(function () {}).then(function () { signedOut(); });
@@ -624,7 +625,7 @@
       video.addEventListener('loadedmetadata', once);
     }
     var p = video.play(); if (p && p.catch) p.catch(function () { /* autoplay is allowed on webOS */ });
-    renderOsd(true);
+    renderOsd(true, true);    // without the jump buttons: ◀ ▶ seek straight away (OK shows them)
   }
   function playLive(g, variant) {
     if (S.playing && S.playing.group && S.playing.group.key !== g.key) S.lastKey = S.playing.group.key;
@@ -740,7 +741,35 @@
     Nav.refresh();
   }
 
-  function renderOsd(show) {
+  // Seeking in recordings: every ◀ ▶ ⏪ ⏩ press is one minute; presses add up and
+  // the jump happens 0.8 s after the last one (one jump, not one per press).
+  var SEEK_STEP = 60, seekTimer = null;
+  function position() { var p = S.playing; return p ? p.offset + (video.currentTime || 0) : 0; }
+  function seekBy(delta) {
+    var p = S.playing; if (!p || p.mode !== 'recording') return;
+    var dur = p.rec.duration_s || 0;
+    p.seekTo = Logic.seekTarget(p.seekTo !== undefined ? p.seekTo : position(), delta, dur);
+    renderOsd(true, true);
+    clearTimeout(seekTimer);
+    seekTimer = setTimeout(applySeek, 800);
+  }
+  function applySeek() {
+    var p = S.playing; if (!p || p.mode !== 'recording' || p.seekTo === undefined) return;
+    var t = p.seekTo; delete p.seekTo;
+    // inside what the TV already has: just move
+    var local = t - p.offset, r = video.seekable;
+    for (var i = 0; r && i < r.length; i++) {
+      if (local >= r.start(i) && local <= r.end(i)) { try { video.currentTime = local; renderOsd(true, true); return; } catch (e) { break; } }
+    }
+    // otherwise start the file again at the matching byte
+    var byte = Logic.seekByte(t, p.rec.duration_s || 0, Logic.recSize(p.rec));
+    if (byte > 0) { playRecording(p.rec, byte, t, 0); return; }
+    if (t < 1) { playRecording(p.rec, 0, 0, 0); return; }
+    try { video.currentTime = Math.max(0, local); } catch (e) { toast('Cannot jump in this recording'); }
+    renderOsd(true, true);
+  }
+
+  function renderOsd(show, seeking) {
     var p = S.playing; if (!p) return;
     var ov = document.getElementById('overlay');
     if (ov.querySelector('.chlist') || ov.querySelector('.busy') || ov.querySelector('.scrim')) return;
@@ -748,11 +777,15 @@
     ov.innerHTML = '';
     var sub = '';
     if (p.mode === 'live') { var nn = nowFor(p.group); sub = nn && nn.now ? nn.now.title + ' · until ' + fmtTime(nn.now.end) + (nn.next ? '   Next ' + fmtTime(nn.next.start) + ' ' + nn.next.title : '') : (p.variant.quality || ''); }
-    else if (p.mode === 'recording') sub = fmtDur(p.offset + (video.currentTime || 0)) + ' of ' + fmtDur(p.rec.duration_s);
+    else if (p.mode === 'recording') {
+      var at = p.seekTo !== undefined ? p.seekTo : position(), cur = position();
+      sub = (p.seekTo !== undefined ? (at >= cur ? '⏩ ' : '⏪ ') + 'to ' : '') + clock(at) + ' of ' + clock(p.rec.duration_s || 0) + '   ◀ ▶ 1 min' + ((p.rec.markers || []).length && seeking ? ' · OK jump points' : '');
+    }
     else sub = 'A few seconds behind live';
-    var jumps = p.mode === 'recording' ? (p.rec.markers || []).map(function (m) { return btn('▶ ' + m.label, function () { playRecording(p.rec, m.byte, Math.max(0, m.at - p.rec.start), 0); }); }) : null;
+    var jumps = p.mode === 'recording' && !seeking ? (p.rec.markers || []).map(function (m) { return btn('▶ ' + m.label, function () { playRecording(p.rec, m.byte, Math.max(0, m.at - p.rec.start), 0); }); }) : null;
     ov.appendChild(h('div', { class: 'osd layer' }, h('div', { class: 't', text: p.title }), h('div', { class: 'sub', text: sub }),
       video.readyState < 3 && !video.paused ? h('div', { class: 'sub', text: 'Loading…' }) : null,
+      p.mode === 'recording' && p.rec.duration_s ? h('div', { class: 'bar' }, h('div', { style: { width: Math.min(100, 100 * (p.seekTo !== undefined ? p.seekTo : position()) / p.rec.duration_s) + '%' } })) : null,
       jumps && jumps.length ? h('div', { style: { marginTop: '20px' } }, jumps) : null));
     if (jumps && jumps.length) Nav.refresh();
     clearTimeout(osdTimer);
@@ -836,10 +869,9 @@
       if (k === K.RED || k === K.GREEN) { playerOptions(); return; }
       if (k === K.OK && p.mode === 'live') { channelList(); return; }
       if (k === K.OK && !ov.querySelector('.osd .f')) { renderOsd(true); return; }
-      if (k === K.LEFT && p.mode === 'recording' && !ov.querySelector('.osd .f')) { try { video.currentTime = Math.max(0, video.currentTime - 10); } catch (x) { /* */ } renderOsd(true); return; }
-      if (k === K.RIGHT && p.mode === 'recording' && !ov.querySelector('.osd .f')) { try { video.currentTime = video.currentTime + 30; } catch (x) { /* */ } renderOsd(true); return; }
-      if (k === K.REW) { try { video.currentTime = Math.max(0, video.currentTime - 30); } catch (x) { /* */ } return; }
-      if (k === K.FF) { try { video.currentTime = video.currentTime + 60; } catch (x) { /* */ } return; }
+      if (p.mode === 'recording' && (k === K.REW || k === K.FF || ((k === K.LEFT || k === K.RIGHT) && !ov.querySelector('.osd .f')))) {
+        seekBy(k === K.LEFT || k === K.REW ? -SEEK_STEP : SEEK_STEP); e.preventDefault(); return;
+      }
       if (k === K.PAUSE || (k === K.PLAY && !video.paused)) { video.pause(); renderOsd(true); return; }
       if (k === K.PLAY) { video.play(); return; }
       if (k === K.STOP) { stopVideo(); return; }

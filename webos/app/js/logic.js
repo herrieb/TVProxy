@@ -68,6 +68,26 @@
   /** The App API path of a server copy, from a jump point. */
   function filePath(id, byte) { return '/recordings/' + id + '/file' + (byte > 0 ? '?skip=' + byte : ''); }
 
+  /** A seek target: the position plus the steps, kept inside the recording (not the last 5 s). */
+  function seekTarget(pos, delta, dur) {
+    var t = pos + delta;
+    if (dur > 0) t = Math.min(t, Math.max(0, dur - 5));
+    return Math.max(0, t);
+  }
+
+  /** The byte to start a recording file at for second t (the average bit rate, whole 188-byte TS packets). */
+  function seekByte(t, dur, size) {
+    if (!(dur > 0) || !(size > 0) || t <= 0) return 0;
+    var b = Math.floor(Math.min(1, t / dur) * size / 188) * 188;
+    return Math.min(b, Math.max(0, size - 188 * 1000));
+  }
+
+  /** The size of a recording from any of its sources. */
+  function recSize(r) {
+    var s = (r.sources || []).filter(function (x) { return x.size > 0; })[0];
+    return s ? s.size : 0;
+  }
+
   function resumeAt(r) { var p = r.progress; return p && !p.watched && p.position_s > 30 ? p.position_s : null; }
 
   /** Upcoming recordings that cover programme p on one of the channel ids. */
@@ -81,6 +101,7 @@
   }
 
   var L = { cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
-    orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, plannedFor: plannedFor };
+    orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, plannedFor: plannedFor,
+    seekTarget: seekTarget, seekByte: seekByte, recSize: recSize };
   if (typeof module !== 'undefined' && module.exports) module.exports = L; else root.Logic = L;
 })(this);

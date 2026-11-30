@@ -296,3 +296,37 @@ test('a 401 (device signed out on the server) brings back the sign-in screen', a
   assert.match(d.getElementById('app').textContent, /Sign in with your TVProxy account/);
   assert.match(d.getElementById('toast').textContent, /Signed out/);
 });
+
+test('recordings: each ◀ ▶ ⏪ ⏩ press is one minute; presses add up into one jump', async () => {
+  const size = 8400 * 1000000;
+  const lib = fixture('library');
+  lib.items[0].sources[0].size = size;
+  const { w, d, calls } = boot({ routes: { '/library': () => lib } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-recordings"]').click(); await settle();
+  d.querySelector('[data-id^="r-"]').click();
+  button(d, /Aftrap/).click(); await settle(); await settle();
+  const offset = lib.items[0].markers[0].at - lib.items[0].start;      // 1000 s
+  const links = () => calls.filter((c) => c.url.includes('/media-link')).length;
+  const before = links();
+  key(w, 39); key(w, 39); key(w, 417); key(w, 37);                     // +1 +1 +1 -1 = +2 min
+  assert.match(overlayText(d), /⏩ to 18:40 of 2:20:00/);              // 1000 s + 2 min
+  await settle(900);
+  assert.strictEqual(links(), before + 1, 'one jump for four presses');
+  const last = calls.filter((c) => c.url.includes('/media-link')).pop();
+  const want = Math.floor((offset + 120) / 8400 * size / 188) * 188;
+  assert.ok(decodeURIComponent(last.url).includes('/recordings/1/file?skip=' + want), last.url);
+});
+
+test('seeking stays inside the recording', () => {
+  const { w } = boot({ scripts: ['logic.js'] });
+  const L = w.Logic;
+  assert.strictEqual(L.seekTarget(30, -60, 8400), 0);
+  assert.strictEqual(L.seekTarget(8380, 60, 8400), 8395);
+  assert.strictEqual(L.seekTarget(100, 60, 0), 160);                     // unknown length: no upper limit
+  assert.strictEqual(L.seekByte(4200, 8400, 188 * 2000000) % 188, 0);
+  assert.strictEqual(L.seekByte(4200, 8400, 188 * 2000000), 188 * 1000000);
+  assert.strictEqual(L.seekByte(0, 8400, 188 * 2000000), 0);
+  assert.strictEqual(L.seekByte(100, 0, 188 * 2000000), 0);              // no length: no byte
+  assert.strictEqual(L.recSize({ sources: [{ where: 'home' }, { where: 'server', size: 5 }] }), 5);
+});
