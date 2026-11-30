@@ -34,6 +34,7 @@ from aiohttp import web
 
 from . import autorecord as ar
 from . import errors as errors_mod
+from . import home_media
 from . import markers as markers_mod
 
 logger = logging.getLogger("tvproxy.app_api")
@@ -68,6 +69,15 @@ CREATE TABLE IF NOT EXISTS app_progress (
     watched       INTEGER NOT NULL DEFAULT 0,
     updated_at    REAL NOT NULL,
     PRIMARY KEY (account_id, recording_id)
+);
+CREATE TABLE IF NOT EXISTS app_film_progress (
+    account_id    INTEGER NOT NULL,
+    film_id       TEXT NOT NULL,
+    position_s    REAL NOT NULL DEFAULT 0,
+    duration_s    REAL NOT NULL DEFAULT 0,
+    watched       INTEGER NOT NULL DEFAULT 0,
+    updated_at    REAL NOT NULL,
+    PRIMARY KEY (account_id, film_id)
 );
 """
 
@@ -1011,6 +1021,49 @@ async def app_progress_get(request: web.Request) -> web.Response:
 
 
 # ---------------------------------------------------------------------------
+# films and archived recordings on the home server (app/home_media.py)
+# ---------------------------------------------------------------------------
+
+async def app_films(request: web.Request) -> web.Response:
+    """Films and recordings from the folders set on the website (Media
+    locations), played from the home server. Only works at home or over
+    Tailscale: the files stay on the home server."""
+    if not home_media.configured():
+        return web.json_response({"items": [], "available": False, "reason": "no home server configured"})
+    try:
+        data = await home_media.library()
+    except home_media.HomeUnreachable as exc:
+        return web.json_response({"items": [], "available": False, "reason": f"home server unreachable ({exc})"})
+    account = request["account"]["id"]
+
+    def db_part(db):
+        known = {r[0] for r in db.execute("SELECT id FROM recordings")}
+        prog = {r["film_id"]: dict(r) for r in db.execute("SELECT * FROM app_film_progress WHERE account_id=?", (account,))}
+        return known, prog
+
+    known, prog = await _run(_db_path(request), db_part)
+    items = home_media.app_items(data, known, prog)
+    etag = hashlib.sha256(json.dumps(items, sort_keys=True, default=str).encode()).hexdigest()[:20]
+    return _etag_response(request, {"items": items, "available": True}, etag)
+
+
+async def app_film_progress_put(request: web.Request) -> web.Response:
+    film = request.match_info["id"]
+    if not re.fullmatch(r"[0-9a-f]{12}", film):
+        return _error("NOT_FOUND", "Unknown film", 404)
+    try:
+        data = await request.json()
+    except ValueError:
+        return _error("INVALID_JSON", "Request body must be JSON", 400)
+    values = (request["account"]["id"], film, max(0.0, _float(data.get("position_s"), 0.0)),
+              max(0.0, _float(data.get("duration_s"), 0.0)), 1 if data.get("watched") else 0, time.time())
+    await _run(_db_path(request), lambda db: (db.execute(
+        "INSERT OR REPLACE INTO app_film_progress (account_id, film_id, position_s, duration_s, watched, updated_at) "
+        "VALUES (?,?,?,?,?,?)", values), db.commit()))
+    return web.json_response({"ok": True})
+
+
+# ---------------------------------------------------------------------------
 # auto-record
 # ---------------------------------------------------------------------------
 
@@ -1357,6 +1410,8 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/recordings/{id}/live", app_recording_live)
     r.add_put("/progress/{id}", app_progress_put)
     r.add_get("/progress", app_progress_get)
+    r.add_get("/films", app_films)
+    r.add_put("/films/{id}/progress", app_film_progress_put)
     r.add_get("/autorecord/rules", app_rules)
     r.add_patch("/autorecord/rules/{id}", app_rule_patch)
     r.add_post("/autorecord/skip", app_skip)

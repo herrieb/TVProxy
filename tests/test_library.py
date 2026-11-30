@@ -1,0 +1,156 @@
+"""Films and recordings from folders set on the website (app/library.py, served by app.media)."""
+import asyncio
+import shutil
+import subprocess
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from app import library as lib
+from app.media import Config, Source, create_app, parse_networks
+
+TOKEN = "s3cret-token"
+MB = 1024 * 1024
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+
+
+def big(path, size=21 * MB):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        f.truncate(size)
+
+
+def test_titles():
+    assert lib.pretty_title("The.Upside.2019.HDRip.XviD.AC3-EVO") == "The Upside (2019)"
+    assert lib.pretty_title("Weird.The.Al.Yankovic.Story.2022.1080p.WEB-DL") == "Weird The Al Yankovic Story (2022)"
+    assert lib.pretty_title("Life of Brian (1979) 1080p") == "Life of Brian (1979)"
+    title, start = lib.recording_title("20261108-153500-Eredivisie-SC-Cambuur---PSV-110")
+    assert title == "Eredivisie SC Cambuur – PSV" and start
+
+
+def test_scan_films_dvds_and_what_needs_converting(tmp_path):
+    root = tmp_path / "films"
+    big(root / "Hidden.Figures.2016.1080p" / "Hidden.Figures.2016.1080p.mp4")     # own folder: folder name
+    big(root / "The.Upside.2019.XviD.avi")                                         # loose AVI: convert
+    big(root / "Kids" / "Cars.2006.mkv")
+    big(root / "Kids" / "Up.2009.mkv")                                             # two in one folder: grouped by it
+    big(root / "Brazil (1985)" / "VIDEO_TS" / "VTS_01_1.VOB")                      # DVD folder
+    (root / "Brazil (1985)" / "VIDEO_TS" / "VIDEO_TS.IFO").write_bytes(b"x")
+    big(root / "Amelie.2001.iso")                                                  # DVD image
+    big(root / "small.mp4", 1000)                                                  # too small: left out
+    big(root / ".hidden" / "x.mp4")
+    items = {i.title: i for i in lib.scan_location(lib.Location("films", "Films", str(root)))}
+    assert set(items) == {"Hidden Figures (2016)", "The Upside (2019)", "Cars (2006)", "Up (2009)",
+                          "Brazil (1985)", "Amelie (2001)"}
+    assert not items["Hidden Figures (2016)"].needs_convert and items["Hidden Figures (2016)"].group == "Films"
+    assert items["The Upside (2019)"].needs_convert
+    assert items["Cars (2006)"].group == "Films / Kids"
+    assert items["Brazil (1985)"].dvd and items["Brazil (1985)"].rel == "Brazil (1985)/VIDEO_TS"
+    assert items["Amelie (2001)"].dvd and items["Amelie (2001)"].needs_convert
+    assert len({i.id for i in items.values()}) == 6
+
+
+def test_locations_are_checked_and_kept(tmp_path):
+    (tmp_path / "f").mkdir()
+    locs = lib.Locations(tmp_path / "cfg" / "locations.json", reserved={"thuis", "converted"})
+    a = locs.add("Films", str(tmp_path / "f"), "films")
+    assert a.key == "films" and locs.all()[0].path == str(tmp_path / "f")
+    with pytest.raises(ValueError):
+        locs.add("Again", str(tmp_path / "f"), "films")                # same folder twice
+    with pytest.raises(ValueError):
+        locs.add("Nope", str(tmp_path / "missing"), "films")
+    with pytest.raises(ValueError):
+        locs.add("X", str(tmp_path), "music")
+    (tmp_path / "g").mkdir()
+    assert locs.add("thuis", str(tmp_path / "g"), "recordings").key == "thuis-2"   # not a reserved key
+    assert locs.remove("films") and not locs.remove("films")
+    assert [l.key for l in lib.Locations(tmp_path / "cfg" / "locations.json").all()] == ["thuis-2"]
+
+
+def test_the_folder_picker_stays_inside_its_roots(tmp_path):
+    (tmp_path / "mnt" / "data" / "films").mkdir(parents=True)
+    roots = [str(tmp_path / "mnt")]
+    top = lib.browse(str(tmp_path / "mnt"), roots)
+    assert [f["name"] for f in top["folders"]] == ["data"] and top["parent"] == ""
+    inner = lib.browse(str(tmp_path / "mnt" / "data"), roots)
+    assert inner["parent"] == str(tmp_path / "mnt") and inner["folders"][0]["name"] == "films"
+    outside = lib.browse("/etc", roots)
+    assert outside["path"] == "" and [f["path"] for f in outside["folders"]] == roots
+    assert lib.browse(str(tmp_path / "mnt" / ".." / ".."), roots)["path"] == ""
+
+
+def make_avi(path, seconds=2):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size=320x240:rate=25:duration={seconds}",
+                    "-f", "lavfi", "-i", f"sine=duration={seconds}", "-c:v", "mpeg4", "-c:a", "libmp3lame", str(path)], check=True)
+
+
+@needs_ffmpeg
+async def test_an_avi_is_converted_once_to_mp4(tmp_path):
+    films = tmp_path / "films"
+    make_avi(films / "Clip.2020.avi")
+    locs = lib.Locations(tmp_path / "locations.json")
+    locs.add("Films", str(films), "films")
+    library = lib.Library(locs, tmp_path / "cache")
+    for it in await asyncio.to_thread(library.scan):
+        pass
+    library.items = {i.id: i for i in lib.scan_location(locs.all()[0], min_bytes=1)}
+    item = next(iter(library.items.values()))
+    assert item.needs_convert and library.as_list()[0]["state"] == "queued"
+    await library._convert_one(item)
+    out = library.as_list()[0]
+    assert out["state"] == "ready" and out["container"] == "mp4" and out["file"] == f"converted/{item.id}.mp4"
+    assert 1.5 < out["duration_s"] < 3
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0",
+                            str(tmp_path / "cache" / "converted" / f"{item.id}.mp4")], capture_output=True, text=True).stdout.split()
+    assert probe == ["h264", "aac"]
+    assert (films / "Clip.2020.avi").is_file()                                   # the original stays
+
+
+@needs_ffmpeg
+async def test_a_broken_file_fails_with_the_reason_and_can_be_retried(tmp_path):
+    films = tmp_path / "films"
+    big(films / "Broken.avi", 2000)
+    locs = lib.Locations(tmp_path / "locations.json")
+    locs.add("Films", str(films), "films")
+    library = lib.Library(locs, tmp_path / "cache")
+    library.items = {i.id: i for i in lib.scan_location(locs.all()[0], min_bytes=1)}
+    item = next(iter(library.items.values()))
+    await library._convert_one(item)
+    out = library.as_list()[0]
+    assert out["state"] == "failed" and out["error"]
+    assert not list((tmp_path / "cache" / "converted").glob("*.part*"))
+    library.retry(item.id)
+    assert library.as_list()[0]["state"] == "queued"
+
+
+async def test_locations_and_the_library_over_http(tmp_path):
+    films = tmp_path / "mnt" / "films"
+    big(films / "Hidden.Figures.2016.mp4")
+    big(films / "Old.avi")
+    cfg = Config(token=TOKEN, sources=(Source("thuis", "Opnames", tmp_path / "rec"),),
+                 networks=parse_networks("127.0.0.0/8,::1/128"), locations_file=str(tmp_path / "locations.json"),
+                 cache_dir=str(tmp_path / "cache"), browse_roots=(str(tmp_path / "mnt"),), convert=False)
+    client = TestClient(TestServer(create_app(cfg)))
+    await client.start_server()
+    try:
+        assert (await client.get("/wrong/locations")).status == 403
+        r = await client.get(f"/{TOKEN}/browse", params={"path": str(tmp_path / "mnt")})
+        assert [f["name"] for f in (await r.json())["folders"]] == ["films"]
+        r = await client.post(f"/{TOKEN}/locations", json={"label": "Films", "path": str(films), "kind": "films"})
+        assert r.status == 201
+        assert (await client.post(f"/{TOKEN}/locations", json={"label": "x", "path": "/nope"})).status == 400
+        app = client.server.app
+        await asyncio.to_thread(app["library"].scan)
+        data = await (await client.get(f"/{TOKEN}/library.json")).json()
+        by = {i["title"]: i for i in data["items"]}
+        assert by["Hidden Figures (2016)"]["state"] == "ready"
+        assert by["Hidden Figures (2016)"]["file"] == "films/Hidden.Figures.2016.mp4"
+        assert by["Old"]["state"] == "unsupported"                               # converting is off here
+        r = await client.get(f"/{TOKEN}/files/films/Hidden.Figures.2016.mp4", headers={"Range": "bytes=0-99"})
+        assert r.status == 206 and len(await r.read()) == 100
+        assert (await client.get(f"/{TOKEN}/files/films/%2E%2E/locations.json")).status in (403, 404)
+        assert (await client.delete(f"/{TOKEN}/locations/films")).status == 200
+        assert (await client.get(f"/{TOKEN}/files/films/Hidden.Figures.2016.mp4")).status == 404
+    finally:
+        await client.close()

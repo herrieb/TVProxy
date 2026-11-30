@@ -104,6 +104,7 @@ import aiohttp
 from aiohttp import web
 
 from app import dvbsub, markers
+from app import library as lib
 from app.security import constant_time_eq, redact_token
 
 logger = logging.getLogger("tvproxy.media")
@@ -182,6 +183,10 @@ class Config:
     sub_warnings: bool = False          # DVB subtitle "recording X starts in N min" in live .ts streams
     sub_warn_minutes: int = 10
     sub_test: tuple = ()                # channel slugs with a "Subtitle test" copy in the playlist
+    locations_file: str = "/var/lib/tv-media/locations.json"   # films/recordings folders set on the website
+    cache_dir: str = "/var/lib/tv-media/cache"                 # converted films, probe data
+    browse_roots: tuple = ("/mnt", "/media", "/home")
+    convert: bool = True
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> "Config":
@@ -210,6 +215,10 @@ class Config:
             sub_warnings=env.get("MEDIA_SUBTITLE_WARNINGS", "") in ("1", "true", "yes"),
             sub_warn_minutes=int(env.get("MEDIA_SUBTITLE_MINUTES", "10")),
             sub_test=tuple(v.strip() for v in env.get("MEDIA_SUBTITLE_TEST", "").split(",") if v.strip()),
+            locations_file=env.get("MEDIA_LOCATIONS", "/var/lib/tv-media/locations.json"),
+            cache_dir=env.get("MEDIA_CACHE", "/var/lib/tv-media/cache"),
+            browse_roots=tuple(v.strip() for v in env.get("MEDIA_BROWSE_ROOTS", "/mnt,/media,/home").split(",") if v.strip()),
+            convert=env.get("MEDIA_CONVERT", "1") not in ("0", "false", "no"),
         )
 
 
@@ -665,6 +674,8 @@ def create_app(config: Config) -> web.Application:
     if not config.token:
         raise RuntimeError("MEDIA_TOKEN is not set")
     sources = {s.key: s for s in config.sources}
+    library = lib.Library(lib.Locations(Path(config.locations_file), reserved=set(sources) | {"converted"}),
+                          Path(config.cache_dir), convert=config.convert)
     upstream_port = urlsplit(config.upstream).port or 80
 
     @web.middleware
@@ -924,10 +935,11 @@ def create_app(config: Config) -> web.Application:
 
     def resolve_file(request: web.Request) -> tuple[Path, str]:
         source = sources.get(request.match_info["source"])
-        if source is None:
+        root = source.root if source else library.source_root(request.match_info["source"])
+        if root is None:
             raise web.HTTPNotFound()
         rel = request.match_info["path"]
-        root = source.root.resolve()
+        root = root.resolve()
         try:
             path = (root / rel).resolve()
         except (OSError, ValueError):
@@ -962,8 +974,52 @@ def create_app(config: Config) -> web.Application:
         yield
         await app[HTTP_KEY].close()
 
+    # --- films and recordings from the folders set on the website (app/library.py) ---
+    async def library_json(request: web.Request):
+        if not library.items:
+            await asyncio.to_thread(library.scan)
+        return web.json_response({"items": library.as_list(), "locations": [l.as_dict() for l in library.locations.all()],
+                                  "converting": library.current, "scanned_at": library.scanned_at},
+                                 headers=NO_CACHE_HEADERS)
+
+    async def locations_get(request: web.Request):
+        return web.json_response({"locations": [l.as_dict() for l in library.locations.all()]})
+
+    async def locations_add(request: web.Request):
+        try:
+            data = await request.json()
+            loc = library.locations.add(str(data.get("label", "")), str(data.get("path", "")), str(data.get("kind", "films")))
+        except (ValueError, TypeError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        library.wake.set()
+        return web.json_response({"location": loc.as_dict()}, status=201)
+
+    async def locations_delete(request: web.Request):
+        if not library.locations.remove(request.match_info["key"]):
+            raise web.HTTPNotFound()
+        library.wake.set()
+        return web.json_response({"ok": True})
+
+    async def browse_get(request: web.Request):
+        return web.json_response(lib.browse(request.query.get("path", ""), list(config.browse_roots)))
+
+    async def library_scan(request: web.Request):
+        item = request.query.get("retry", "")
+        if item:
+            library.retry(item)
+        library.wake.set()
+        return web.json_response({"ok": True})
+
+    async def library_task(app):
+        task = asyncio.create_task(library.run())
+        yield
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
     app = web.Application(middlewares=[guard])
+    app["library"] = library
     app.cleanup_ctx.append(http_client)
+    app.cleanup_ctx.append(library_task)
     app.router.add_get("/health", health)
     app.router.add_get("/icons/{name}.png", icon, name="icons")
     # Registered before /{token}/playlist.m3u so /tv/<code> always lands here.
@@ -973,6 +1029,12 @@ def create_app(config: Config) -> web.Application:
         app.router.add_get("/{token}/" + name, playlist)
     app.router.add_get("/{token}/files/{source}/{path:.+}", media_file)
     app.router.add_get("/{token}/skip/{offset:\\d+}/{source}/{path:.+}", skip_file)
+    app.router.add_get("/{token}/library.json", library_json)
+    app.router.add_post("/{token}/library/scan", library_scan)
+    app.router.add_get("/{token}/locations", locations_get)
+    app.router.add_post("/{token}/locations", locations_add)
+    app.router.add_delete("/{token}/locations/{key}", locations_delete)
+    app.router.add_get("/{token}/browse", browse_get)
     return app
 
 

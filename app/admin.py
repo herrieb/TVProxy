@@ -226,6 +226,7 @@ NAV_ITEMS = [
     ("Settings",    "/admin/settings"),
     ("Admins",      "/admin/admins"),
     ("App",         "/admin/app"),
+    ("Media",       "/admin/media"),
 ]
 
 # Pages an app-only (viewer role) account may open on the site.
@@ -578,6 +579,10 @@ def make_admin_subapp(stores: dict) -> web.Application:
     sub.router.add_get("/app/download", admin_app_download)
     sub.router.add_get("/app/download/{platform}", admin_desktop_download)
 
+    sub.router.add_get("/media", admin_media_get)
+    sub.router.add_post("/media/locations", admin_media_add)
+    sub.router.add_post("/media/locations/{key}/delete", admin_media_delete)
+    sub.router.add_post("/media/scan", admin_media_scan)
     sub.router.add_get("/errors", admin_errors_get)
     sub.router.add_post("/errors/{id}/delete", admin_errors_delete)
     sub.router.add_post("/errors/clear", admin_errors_clear)
@@ -2609,3 +2614,155 @@ async def _read_text(path: str) -> Optional[str]:
             return fh.read()
     except (FileNotFoundError, PermissionError):
         return None
+
+
+# ---------------------------------------------------------------------------
+# media locations: film and recording folders on the home server (srv01)
+# ---------------------------------------------------------------------------
+
+def _gb(n) -> str:
+    n = float(n or 0)
+    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
+
+
+def _dur(s) -> str:
+    s = int(s or 0)
+    return f"{s // 3600}:{s % 3600 // 60:02d} h" if s >= 3600 else (f"{s // 60} min" if s else "")
+
+
+async def admin_media_get(request: web.Request) -> web.Response:
+    from . import home_media
+    csrf = await _emit_csrf_field(request)
+    flash = _flash_consume(request.app)
+    if not home_media.configured():
+        return _render(request, "Media locations", "/admin/media", flash +
+                       '<p class="muted">No home server is configured (TVPROXY_HOME_FILES_URLS).</p>')
+    browse_path = request.query.get("browse", "")
+    try:
+        home_media.forget()
+        data = await home_media.library(max_age=0)
+        _, folders = await home_media.call("GET", "/browse", params={"path": browse_path})
+    except home_media.HomeUnreachable as exc:
+        return _render(request, "Media locations", "/admin/media", flash +
+                       f'<div class="msg err">The home server does not answer: {_html_escape(str(exc))}</div>')
+    locs = data.get("locations", [])
+    items = data.get("items", [])
+    counts: dict[str, dict] = {}
+    for it in items:
+        c = counts.setdefault(it["location"], {"n": 0, "ready": 0, "size": 0})
+        c["n"] += 1
+        c["ready"] += it["state"] == "ready"
+        c["size"] += it.get("size", 0)
+    rows = []
+    for l in locs:
+        c = counts.get(l["key"], {"n": 0, "ready": 0, "size": 0})
+        missing = "" if l.get("exists") else ' <span class="pill err">folder missing</span>'
+        rows.append(
+            f'<tr><td><b>{_html_escape(l["label"])}</b>{missing}</td>'
+            f'<td><code>{_html_escape(l["path"])}</code></td>'
+            f'<td>{"Films" if l["kind"] == "films" else "Recordings"}</td>'
+            f'<td>{c["ready"]} of {c["n"]} playable<div class="muted">{_gb(c["size"])}</div></td>'
+            f'<td><form class="inline" method="post" action="/admin/media/locations/{_html_escape(l["key"])}/delete" '
+            f'onsubmit="return confirm(\'Remove this location? The files stay where they are.\')">{csrf}'
+            '<button class="danger" type="submit">Remove</button></form></td></tr>')
+    table = ("<table><tr><th>Name</th><th>Folder on the home server</th><th>Type</th><th>Contents</th><th></th></tr>"
+             + "".join(rows) + "</table>") if rows else '<p class="muted">No locations yet. Add a folder below.</p>'
+
+    # folder picker: click through the home server's folders, then "Use this folder"
+    crumbs = []
+    here = folders.get("path", "")
+    if here:
+        up = folders.get("parent", "")
+        crumbs.append(f'<a href="/admin/media?browse={_html_escape(up)}#add">⬑ up</a> · ' if up else
+                      '<a href="/admin/media#add">⬑ start</a> · ')
+        crumbs.append(f'<code>{_html_escape(here)}</code>')
+    links = "".join(f'<li><a href="/admin/media?browse={_html_escape(f["path"])}#add">📁 {_html_escape(f["name"])}</a></li>'
+                    for f in folders.get("folders", [])) or '<li class="muted">no sub-folders</li>'
+    picker = (f'<div class="login-card" style="max-height:340px;overflow:auto"><div>{"".join(crumbs) or "Choose a starting point:"}</div>'
+              f'<ul style="list-style:none;padding-left:.2rem;columns:2">{links}</ul></div>')
+    add = (
+        '<h2 id="add">Add a location</h2>'
+        '<p class="muted">Pick a folder on the home server. Films: everything in it and its sub-folders becomes a film '
+        '(a film in its own folder takes the folder name; DVD folders (VIDEO_TS) and .iso images count as one film). '
+        'Recordings: recordings copied from the Pi (dated file names).</p>'
+        + picker +
+        f'<form method="post" action="/admin/media/locations">{csrf}<div class="grid">'
+        f'<div><label>Folder</label><input type="text" name="path" required value="{_html_escape(here)}" placeholder="/mnt/filestore3/Films"></div>'
+        f'<div><label>Name</label><input type="text" name="label" placeholder="{_html_escape(here.rsplit("/", 1)[-1] if here else "Films")}"></div>'
+        '<div><label>Type</label><select name="kind"><option value="films">Films</option><option value="recordings">Recordings</option></select></div>'
+        '</div><p><button class="primary" type="submit">Add this folder</button></p></form>')
+
+    # what is being converted / waiting / failed
+    work = [it for it in items if it["state"] in ("converting", "queued", "failed")]
+    order = {"converting": 0, "queued": 1, "failed": 2}
+    wrows = []
+    for it in sorted(work, key=lambda i: order[i["state"]]):
+        if it["state"] == "converting":
+            st = f'<span class="pill warn">converting {it["progress"] * 100:.0f}%</span>'
+        elif it["state"] == "queued":
+            st = '<span class="pill">waiting</span>'
+        else:
+            st = (f'<span class="pill err">failed</span><details><summary class="muted">why</summary>'
+                  f'<pre style="white-space:pre-wrap;font-size:.8em">{_html_escape(it["error"])}</pre></details>'
+                  f'<form class="inline" method="post" action="/admin/media/scan?retry={_html_escape(it["id"])}">{csrf}'
+                  '<button type="submit">Try again</button></form>')
+        wrows.append(f'<tr><td><b>{_html_escape(it["title"])}</b><div class="muted">{_html_escape(it["original"])}</div></td>'
+                     f'<td>{"DVD" if it.get("dvd") else "video"} · {_gb(it.get("size"))}</td><td>{st}</td></tr>')
+    work_html = ('<h2>Converting</h2><p class="muted">AVI, MPEG, DVD folders and .iso images are converted once to MP4 '
+                 '(H.264, AAC) so every app and the TV can play them; one at a time, at low priority. The originals are '
+                 'not changed.</p><table><tr><th>Film</th><th>What</th><th>State</th></tr>' + "".join(wrows) + "</table>") if wrows else ""
+
+    ready = [it for it in items if it["state"] == "ready"]
+    lib_rows = "".join(
+        f'<tr><td>{_html_escape(it["title"])}</td><td class="muted">{_html_escape(it["group"])}</td>'
+        f'<td>{_dur(it.get("duration_s"))}</td><td class="muted">{_gb(it.get("size"))}</td></tr>' for it in ready[:300])
+    lib_html = (f'<h2>In the apps ({len(ready)})</h2><table><tr><th>Title</th><th>Group</th><th>Length</th><th>Size</th></tr>'
+                + lib_rows + "</table>") if ready else ""
+    body = flash + (
+        '<p class="muted">Folders on the home server with films and recordings. They appear in the apps under Films '
+        '(at home, or away over Tailscale). Changes are picked up within a few minutes; '
+        f'<form class="inline" method="post" action="/admin/media/scan">{csrf}<button type="submit">look again now</button></form></p>'
+        + table + work_html + add + lib_html)
+    return _render(request, "Media locations", "/admin/media", body)
+
+
+async def admin_media_add(request: web.Request) -> web.Response:
+    from . import home_media
+    data = await request.post()
+    try:
+        status, out = await home_media.call("POST", "/locations", json_body={
+            "label": str(data.get("label", "")).strip(), "path": str(data.get("path", "")).strip(),
+            "kind": str(data.get("kind", "films"))})
+    except home_media.HomeUnreachable as exc:
+        status, out = 0, {"error": f"the home server does not answer ({exc})"}
+    if status == 201:
+        _flash_set(request.app, "ok", f'Added {out["location"]["label"]} ({out["location"]["path"]}). It is being scanned.')
+    else:
+        _flash_set(request.app, "err", out.get("error") or f"Could not add the folder (HTTP {status})")
+    home_media.forget()
+    raise web.HTTPFound("/admin/media")
+
+
+async def admin_media_delete(request: web.Request) -> web.Response:
+    from . import home_media
+    key = request.match_info["key"]
+    try:
+        status, _ = await home_media.call("DELETE", f"/locations/{key}")
+    except home_media.HomeUnreachable as exc:
+        status = 0
+    _flash_set(request.app, "ok" if status == 200 else "err",
+               "Location removed (the files are untouched)." if status == 200 else "Could not remove the location.")
+    home_media.forget()
+    raise web.HTTPFound("/admin/media")
+
+
+async def admin_media_scan(request: web.Request) -> web.Response:
+    from . import home_media
+    params = {"retry": request.query["retry"]} if request.query.get("retry") else None
+    try:
+        await home_media.call("POST", "/library/scan", params=params)
+        _flash_set(request.app, "ok", "The home server is looking again; refresh in a minute.")
+    except home_media.HomeUnreachable as exc:
+        _flash_set(request.app, "err", f"The home server does not answer ({exc})")
+    home_media.forget()
+    raise web.HTTPFound("/admin/media")
