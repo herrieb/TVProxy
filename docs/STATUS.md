@@ -4,15 +4,21 @@ What runs where, what was built today, what has been tested and what is still
 open. Written from the repository, the published files and the servers
 themselves (not from memory). Update it when something changes.
 
+**Work in `/home/twan/tvproxy-work`** (on srv01). The earlier work tree in the
+session scratchpad under `/tmp` is no longer used. How-to's (publishing the
+apps, deploying the server, the webOS plans) are in `HANDOVER.md`.
+
 ## In short
 
 - **Pi (tv.berrie.uk)** runs all of today's server work; tests: 272 pass.
 - **srv01 (tv2.berrie.uk)** has **not** been updated today: its tv-proxy has run
   since 29 Nov 15:11 UTC, so stream sharing, downloads, desktop updates and
   error reports do not exist there yet.
-- **Android app 2026.12.9** is published (phone, Android TV, Mi Box 4). It
-  crashes on the Mi Box (Android 9) after signing in; the fix (2026.12.10) is
-  written but not yet committed, built or published.
+- **Android app 2026.12.9** is published (phone, Android TV, Mi Box 4). After
+  choosing a viewer the Mi Box got no channels (`NetworkOnMainThreadException`);
+  the fix is commit `7f33a32` (2026.12.10), being built, not yet published.
+- **The Mi Box's Wi-Fi** loses ~95-100 % of its packets to the home server:
+  recordings keep loading there. Not an app problem (see below).
 - **Desktop app 2026.12.8** (Windows installer, Ubuntu .deb) is published, but
   has **never run on a real PC** yet.
 - **Error reports** work: two crashes from the Mi Box have come in.
@@ -22,14 +28,14 @@ themselves (not from memory). Update it when something changes.
 | | Pi (tv.berrie.uk) | srv01 (tv2.berrie.uk) |
 |---|---|---|
 | Code | `/opt/tv-proxy`, branch `feature/media-relay-autorecord` at `6e5f19a` | checkout `/opt/tv-proxy-src` at `3b18236`, installed copy older |
-| tv-proxy | restarted 30 Nov 15:48 (all of today) | running since 29 Nov 15:11 UTC |
+| tv-proxy | restarted 30 Nov 15:48 CET (all of today) | running since 29 Nov 15:11 UTC (16:11 CET) |
 | tv-proxy-media (relay) | restarted 30 Nov 11:28 (stream sharing) | not updated |
 | tv-proxy-recorder | running since 29 Nov 16:07 (no recorder changes since) | not updated |
 | Android APK | 2026.12.9 (`/var/lib/tv-proxy/app`) | none |
 | Desktop | 2026.12.8 exe and deb (`/var/lib/tv-proxy/app/desktop`) | none |
 
-Repository: the working copy and the Pi are at the same commit (`6e5f19a`). Four
-files have uncommitted changes (the 2026.12.10 fix, see below).
+Repository: `/home/twan/tvproxy-work`, branch `feature/media-relay-autorecord`.
+The Pi gets the same commits (git bundle, fast-forward).
 
 ## Server: what changed today
 
@@ -72,21 +78,31 @@ Features added today (2026.12.3 to 2026.12.9):
 - 2026.12.9: the app no longer closes on a TV box right after signing in
   (`SuperNotCalledException`).
 
-**Known problem in 2026.12.9 (Mi Box, Android 9):** crash
-`NetworkOnMainThreadException` (reported 30 Nov 16:32). Closing an https answer
-happened on the main thread. The fix is in the working copy, **uncommitted**,
-version 2026.12.10:
+**Known problem in 2026.12.9 (Mi Box, Android 9):** after choosing a viewer the
+app showed no channels, guide or library: `NetworkOnMainThreadException`
+(reported 30 Nov 16:32). Picking a viewer removes the sign-in screen, which
+cancelled the sign-in work, and the https answer was then closed on the main
+thread. Fixed in commit `7f33a32`, version 2026.12.10:
 - `Api.kt`: the whole request, including closing the answer, runs off the main
-  thread.
-- `AppState.kt` (and the same in the desktop `DesktopState.kt`): the work after
-  signing in can no longer be cancelled when the sign-in screen goes away (the
-  app showed no channels and no guide).
+  thread (the desktop app uses the same file).
+- `AppState.kt` and the desktop `DesktopState.kt`: the work after signing in
+  can no longer be cancelled.
 
-To do: build, test, commit and publish 2026.12.10.
+To do: publish 2026.12.10 once its build is done, and install it on the Mi Box
+by hand (`tv.berrie.uk/dl`): the version on the box cannot update itself past
+the crash.
+
+**The Mi Box and recordings that keep loading:** measured ~95-100 % packet loss
+between the box (192.168.1.28) and the home server (192.168.1.35), while the
+router has none: the stream trickles at ~50 KB/s and a recording needs
+1.1 MB/s. A Wi-Fi problem on the box: restart it, move it, try 5 GHz, or use a
+USB Ethernet adapter (the Mi Box 4 has no Ethernet port).
 
 ## Desktop app (Windows and Ubuntu)
 
-Published: **2026.12.8**. A native Kotlin Compose app (not a web app), the same
+Published: **2026.12.8**, which still has the sign-in problem above (it uses
+the same `Api.kt`): 2026.12.10 for Windows and Ubuntu follows the Android build.
+A native Kotlin Compose app (not a web app), the same
 Material 3 design as the Android app; the API client, models and channel
 grouping are shared with Android. mpv plays inside the window (`--wid`), full
 screen and windowed (F11, button, setting), the window is remembered.
@@ -113,7 +129,10 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
 
 ## Open items
 
-1. **Android 2026.12.10**: build, check, commit and publish (the Mi Box crash).
+1. **Android 2026.12.10**: publish when the build is done (checks in
+   `HANDOVER.md`), then install it on the Mi Box by hand.
+1a. **Desktop 2026.12.10** (Windows and Ubuntu, with the same fix): build and
+   publish after the Android build (they would compete for srv01's memory).
 2. **Update srv01** (`deploy/update-srv01.sh`): today's server changes are only
    on the Pi.
 3. **USB stick as download location** (asked for the Mi Box, which has 8 GB):
@@ -123,7 +142,13 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
    5-minute alarm, sharing a stream) have only run on the Mi Box so far.
 6. **Back up the signing key** `~/Android/keys/` on srv01: without it, phones
    and TVs do not accept updates.
-7. Count how many Turkish channels now have a guide.
+7. **S Sport and TiviBu Sport have no guide yet**: the sources work, but the
+   importer only maps channels in the viewer's favourites. Mark them as
+   favourites, then `refresh-epg` on the Pi.
+8. **Exxen Sports 1-5**: no guide possible for now (exxen.com.tr's name
+   servers refuse every query).
+9. **Next feature: an LG webOS app** (an HTML5 app as an .ipk, sideloaded with
+   developer mode); the plan and the first decisions are in `HANDOVER.md`.
 
 ## How we work (agreed)
 
