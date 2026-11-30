@@ -218,9 +218,16 @@ def scan_location(loc: Location, min_bytes: int = 20 * 1024 * 1024) -> list[Item
     return out
 
 
-def ffmpeg_args(src: Path, dst: Path, dvd: bool) -> list[str]:
+def main_title(titles: dict[int, float]) -> int:
+    """The DVD title with the film: the longest one (menus are not titles; the
+    others are trailers, extras, intros). 0 = let ffmpeg choose (title 1)."""
+    return max(titles, key=lambda t: (titles[t], -t)) if titles else 0
+
+
+def ffmpeg_args(src: Path, dst: Path, dvd: bool, title: int = 0) -> list[str]:
     """One conversion: H.264 (deinterlaced where needed) + AAC stereo, all audio tracks, MP4 that starts at once."""
-    inp = ["-f", "dvdvideo", "-preindex", "0", "-i", str(src)] if dvd else ["-i", str(src)]
+    inp = (["-f", "dvdvideo", "-preindex", "0", *(["-title", str(title)] if title else []), "-i", str(src)]
+           if dvd else ["-i", str(src)])
     return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *inp,
             "-map", "0:v:0", "-map", "0:a?", "-sn", "-dn",
             "-vf", "bwdif=mode=send_frame:deint=interlaced,format=yuv420p",
@@ -305,8 +312,23 @@ class Library:
         return out
 
     # -- background work
-    async def _duration(self, path: Path, dvd: bool = False) -> float:
-        args = ["ffprobe", "-v", "error", *(["-f", "dvdvideo"] if dvd else []), "-show_entries", "format=duration",
+    async def dvd_titles(self, path: Path) -> dict[int, float]:
+        """Title number -> length, for every title on a DVD (ISO or VIDEO_TS)."""
+        titles: dict[int, float] = {}
+        misses = 0
+        for t in range(1, 100):
+            d = await self._duration(path, True, t)
+            if d > 0:
+                titles[t], misses = d, 0
+            else:
+                misses += 1
+                if misses >= 3 or (titles and misses >= 1 and t > max(titles) + 1):
+                    break
+        return titles
+
+    async def _duration(self, path: Path, dvd: bool = False, title: int = 0) -> float:
+        dvd_args = ["-f", "dvdvideo", *(["-title", str(title)] if title else [])] if dvd else []
+        args = ["ffprobe", "-v", "error", *dvd_args, "-show_entries", "format=duration",
                 "-of", "default=nw=1:nk=1", str(path)]
         try:
             p = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
@@ -320,6 +342,12 @@ class Library:
         for it in list(self.items.values()):
             p = self.probe.get(it.id)
             if p and p.get("mtime") == it.mtime:
+                continue
+            if it.dvd and not self.converted(it).is_file():
+                titles = await self.dvd_titles(Path(self.source_root(it.location) or "/") / it.rel)
+                self.probe[it.id] = {"mtime": it.mtime, "duration": titles.get(main_title(titles), 0.0),
+                                     "title": main_title(titles), "titles": len(titles)}
+                changed = True
                 continue
             if it.needs_convert and not self.converted(it).is_file():
                 path, dvd = Path(self.source_root(it.location) or "/") / it.rel, it.dvd
@@ -337,10 +365,17 @@ class Library:
         out = self.converted(it)
         out.parent.mkdir(parents=True, exist_ok=True)
         part = out.with_suffix(".part.mp4")
-        total = self.probe.get(it.id, {}).get("duration") or await self._duration(src, it.dvd)
+        title = 0
+        if it.dvd:
+            titles = await self.dvd_titles(src)
+            title = main_title(titles)
+            total = titles.get(title, 0.0)
+            logger.info("dvd %s: %d titles, main film is title %s (%.0f min)", it.title, len(titles), title, total / 60)
+        else:
+            total = self.probe.get(it.id, {}).get("duration") or await self._duration(src)
         self.current, it.progress, it.state = it.id, 0.0, "converting"
         logger.info("convert start %s (%s)", it.title, it.rel)
-        proc = await asyncio.create_subprocess_exec("nice", "-n", "15", *ffmpeg_args(src, part, it.dvd),
+        proc = await asyncio.create_subprocess_exec("nice", "-n", "15", *ffmpeg_args(src, part, it.dvd, title),
                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         err_task = asyncio.create_task(proc.stderr.read())
         try:

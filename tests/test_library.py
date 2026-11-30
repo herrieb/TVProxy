@@ -154,3 +154,22 @@ async def test_locations_and_the_library_over_http(tmp_path):
         assert (await client.get(f"/{TOKEN}/files/films/Hidden.Figures.2016.mp4")).status == 404
     finally:
         await client.close()
+
+
+def test_a_dvd_converts_its_longest_title_the_film_not_the_trailers():
+    titles = {1: 95.0, 2: 6120.0, 3: 180.0, 4: 6120.0}          # intro, film, trailer, same film (other angle)
+    assert lib.main_title(titles) == 2
+    assert lib.main_title({}) == 0
+    args = lib.ffmpeg_args(lib.Path("/films/Brazil/VIDEO_TS"), lib.Path("/c/x.mp4"), True, 2)
+    assert args[args.index("-f") + 1] == "dvdvideo" and args[args.index("-title") + 1] == "2"
+    assert "-title" not in lib.ffmpeg_args(lib.Path("/a.avi"), lib.Path("/c/x.mp4"), False)
+
+
+async def test_dvd_titles_are_read_one_by_one_until_there_are_no_more(tmp_path):
+    library = lib.Library(lib.Locations(tmp_path / "l.json"), tmp_path / "cache")
+    lengths = {1: 30.0, 2: 6000.0, 3: 120.0}
+
+    async def fake(path, dvd=False, title=0):
+        return lengths.get(title, 0.0)
+    library._duration = fake
+    assert await library.dvd_titles(tmp_path) == lengths
