@@ -150,6 +150,123 @@ so the player never buffers enough. That is a Wi-Fi problem on the box
 (reboot it, move it, or try 5 GHz; a Mi Box 4 has no Ethernet, but a USB
 Ethernet adapter works).
 
+## The Android build that was running when this session ended
+
+`./gradlew -q testReleaseUnitTest assembleRelease` for **2026.12.10** was still
+running (it takes 13-45 min on this machine; it was in the `lintVital` step).
+It was started from the old scratchpad work tree:
+
+```
+/tmp/claude-1000/-home-twan/205278f3-9d32-4e0e-9c13-1483d5a10506/scratchpad/work/android
+```
+with `JAVA_HOME=~/Android/jdk17 ANDROID_HOME=~/Android/sdk`, log in
+`../build12.log`. **If it is still running, let it finish** and publish the
+result (the recipe is above); if the scratchpad is gone, build it again in
+`/home/twan/tvproxy-work/android` — same commands, and the sources there are
+the same (the commit `7f33a32`).
+
+Before publishing, check:
+- `aapt2 dump badging app-release.apk` → `versionName='2026.12.10'`, `versionCode='10'`, `minSdkVersion:'28'`
+- `apksigner verify --print-certs` → the certificate digest must still be
+  `d424fa0b52970c872fed452541a93e4de12d9fed3aa212f0cfcd321a371d70b6`
+- `sha256sum` → put it in `latest.json` and verify the download afterwards with
+  `curl -s https://tv.berrie.uk/dl | sha256sum`
+
+## The Windows and Ubuntu build, after the Android one
+
+The installers on the pi are **2026.12.8 and they are stale**: the sign-in fix
+(the shared `Api.kt` and `DesktopState.kt`) came after them, and the desktop app
+uses the same `Api.kt` as the Android app. So they have to be rebuilt and
+republished, otherwise the desktop apps keep the bug that broke the Android app
+after choosing a viewer.
+
+```bash
+cd /home/twan/tvproxy-work/desktop
+export JAVA_HOME=~/Android/jdk17
+# 1. bump the version in desktop/build.gradle.kts (2026.12.8 -> 2026.12.10),
+#    so the app's own update check offers it
+# 2. the .deb
+./gradlew --no-daemon packageDeb
+./packaging/finish-deb.sh \
+    build/compose/binaries/main/deb/tvproxy_2026.12.10-1_amd64.deb \
+    build/release/tvproxy_2026.12.10_amd64.deb
+# 3. the .exe (downloads mpv, needs the Windows JDK, 7z and makensis)
+./packaging/windows/build-windows.sh
+# 4. publish: uploads the files and writes latest-linux.json / latest-windows.json
+./packaging/publish.sh twan@raspberrypi "TVProxy for Windows and Ubuntu: …"
+# 5. install them on the pi (the script prints the command):
+ssh twan@raspberrypi 'S(){ echo spareribszijnlekker | sudo -S -p "" "$@"; };
+  cd /tmp && S install -d -o tvproxy -g tvproxy /var/lib/tv-proxy/app/desktop &&
+  S install -o tvproxy -g tvproxy -m 644 TVProxy-Setup-2026.12.10.exe \
+     latest-linux.json latest-windows.json tvproxy_2026.12.10_amd64.deb \
+     /var/lib/tv-proxy/app/desktop/ && rm -f TVProxy-Setup-2026.12.10.exe …'
+```
+Check afterwards: the sha256 in `latest-*.json` must match the file, and
+`GET /api/app/v1/desktop/latest?platform=windows` (with a device token) must
+answer 200.
+
+## The next feature: an LG webOS app
+
+The user wants **the same app for LG webOS TVs** (the TVs with the webOS
+interface). That is a different kind of programme than the rest of this
+repository, so read this before starting.
+
+**What webOS means for the build**
+
+- A webOS TV app is **not** Kotlin: it is an HTML5/JavaScript app (a "web
+  app"), with the app logic in JavaScript and the interface in HTML/CSS. The
+  shared Kotlin code cannot be reused for the app itself — but almost
+  everything on the *server* can be, and the webOS app talks to the same API.
+- It ships as an **.ipk** (a zip with `appinfo.json`), signed with a
+  certificate. For sideloading on a TV a self-signed certificate is enough
+  (`openssl` + the webOS packaging tools); for the LG content store a partner
+  account and LG's certification are needed — the store route is a separate
+  piece of work, and it is the part that cannot be done from here.
+- The developer mode on the TV has to be switched on (the secret menu; the
+  shortcut differs per model, usually reached from Settings → General → TV
+  Settings by pressing the Magic Remote's M button five times). Then the .ipk
+  is installed with the `LG Developer` tool or over the network (devkit
+  connection / `webOS` "Device Manager").
+- Video: the TVProxy streams are HLS (`.m3u8`), so the app plays them with
+  **MSE** and a player library such as **hls.js** in a `<video>` element
+  (native HLS is not available on webOS). `videoplayer`/`media` limitations of
+  the TV decide the bitrate the app should ask for.
+- The remote control: the app is driven by the directional pad, so the
+  interface needs real focus handling (arrow keys move the focus, the back
+  button leaves a screen) — that is the biggest difference from the phone app.
+- Downloads to a USB stick are possible on webOS through the **Storage Daemon**
+  (`com.webos.service.storage`), which is the equivalent of the USB feature
+  planned for the Android app.
+
+**What can be reused as it is**
+
+- The whole server API: `/api/app/v1/…` — sign in (`POST /login`, with the
+  `CHOOSE_VIEWER` answer when there is more than one viewer), the channels,
+  the guide, the recordings, the status, the events stream. The webOS app is
+  just another client of it.
+- The sign-in fix from this session applies to the webOS app too: fetch the
+  answer, then close it; never leave a promise pending when the view goes
+  away.
+- The error reports: the opt-in works the same way (`POST /api/app/v1/errors`
+  with the kind, the message, the app version, the platform and the OS), and
+  the browser can send them just as well.
+- The update check: the app can ask `/api/app/v1/app/latest`, but it cannot
+  install itself — it can only show the notes and point the user at the .ipk
+  (which has to be signed and sideloaded).
+
+**The first things to decide**
+
+1. Which webOS versions to support: webOS 6 and newer (the ones from 2021)
+   take a web app; older TVs (webOS 3/4) need the older webOS app format and
+   a different build. The Mi Box is Android, so this is for the LG TVs
+   separately.
+2. Where the code lives: a new folder next to `android/` and `desktop/` (for
+   example `webos/`), with its own build script that packs the .ipk and signs
+   it.
+3. The first milestone: sign in, the channel list and the guide, and live TV
+   in a `<video>` element — the rest (recordings, downloads to USB, the error
+   reports) after that.
+
 ## Still open
 
 1. **Install 2026.12.10 on the Mi Box** — it is still on 12.7/12.9 and the
