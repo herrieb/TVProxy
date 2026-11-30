@@ -50,11 +50,10 @@ def test_subtitle_packets_follow_the_video_clock_and_stop():
     assert all(extra[i] == 0x47 and ((extra[i + 1] & 0x1F) << 8 | extra[i + 2]) == 0x1FF0 for i in range(0, len(extra), 188))
     assert extra[4:10] == b"\x00\x00\x01\xbd" + extra[8:10]           # private stream 1 PES
     assert inj.feed(_video_pes(900000)) == _video_pes(900000)          # not again before the refresh
-    t[0] = 5.0
-    assert len(inj.feed(_video_pes(990000))) > 188                     # refreshed
+    assert inj.feed(_video_pes(990000)) == _video_pes(990000)          # 1 s of video later: not yet
+    assert len(inj.feed(_video_pes(900000 + 5 * 90000))) > 188         # 5 s of video later: refreshed
     inj.text = None
-    t[0] = 10.0
-    assert inj.feed(_video_pes(990000)) == _video_pes(990000)
+    assert inj.feed(_video_pes(900000 + 20 * 90000)) == _video_pes(900000 + 20 * 90000)
 
 
 def test_chunks_of_any_size_pass_through_intact():

@@ -268,11 +268,11 @@ class Injector:
         self.sub_pid = SUB_PID_DEFAULT
         self.pmt_cache: dict[bytes, bytes | None] = {}
         self.last_pts: int | None = None
-        self.next_at = 0.0
         self.cc = 0
         self.version = 0
         self.shown: str | None = None
         self.segments = b""
+        self.sent_pts: int | None = None
         self.ready = False          # PMT rewritten at least once
 
     def feed(self, chunk: bytes) -> bytes:
@@ -371,13 +371,15 @@ class Injector:
     def _maybe_subtitle(self) -> bytes:
         if self.text is None or not self.ready or self.last_pts is None:
             return b""
-        now = self.clock()
-        if self.text == self.shown and now < self.next_at:
-            return b""
+        # refresh by stream time, not wall time: the relay sends its start buffer in one burst
+        if self.text == self.shown and self.sent_pts is not None:
+            elapsed = (self.last_pts - self.sent_pts) % (1 << 33)
+            if elapsed < REFRESH_S * 90000:
+                return b""
         if self.text != self.shown:
             self.version += 1
             self.shown = self.text
             self.segments = display_set(self.text, self.version)   # rendered once per text (~40 ms)
-        self.next_at = now + REFRESH_S
+        self.sent_pts = self.last_pts
         data, self.cc = packets(self.sub_pid, pes(self.segments, self.last_pts), self.cc)
         return data
