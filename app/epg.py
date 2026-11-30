@@ -11,6 +11,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import ssl
 import sqlite3
 import time
 from urllib.parse import quote
@@ -25,6 +26,31 @@ GUIDE_FILE = EPG_ROOT / "guide.xml"
 GUIDE_GZIP_FILE = EPG_ROOT / "guide.xml.gz"
 USER_AGENT = "TVProxy/1.0 EPG importer"
 logger = logging.getLogger("tvproxy.epg")
+
+ISTANBUL = ZoneInfo("Europe/Istanbul")
+
+# The Turkish letters, so the Turkish channel names match the ones of the guides.
+TURKISH_LETTERS = str.maketrans({
+    "İ": "i", "I": "i", "ı": "i", "Ş": "s", "ş": "s", "Ğ": "g", "ğ": "g",
+    "Ü": "u", "ü": "u", "Ö": "o", "ö": "o", "Ç": "c", "ç": "c",
+})
+
+# Turkish guides. All of them are public; some need a session cookie first.
+TVPLUS_HOST = "https://izmaottvsc14.tvplus.com.tr:33207/EPG/JSON"
+TVPLUS_AUTH = f"{TVPLUS_HOST}/Authenticate"
+TVPLUS_LIST = f"{TVPLUS_HOST}/ChannelList"
+TVPLUS_PLAYBILL = f"{TVPLUS_HOST}/PlayBillList"
+TVPLUS_BODY = {
+    "terminaltype": "webtv",
+    "terminalvendor": ("5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                       "(KHTML, like Gecko) Chrome/103.0.0.0 Safari/537.36"),
+    "osversion": "Win32", "userType": "3", "utcEnable": "1", "timezone": "Europe/Istanbul",
+}
+# The Turkish satellite operator publishes a day's guide as JSON (its certificate
+# chain is incomplete, so the check is off for this host only).
+TURKSAT_EPG = "https://www.turksatkablo.com.tr/userUpload/EPG/{day}.json"
+TIVIBU_CHANNELS = "https://www.tivibu.com.tr/kanallar"
+TIVIBU_CHANNEL = "https://www.tivibu.com.tr/kanallar/{slug}"
 
 TVGIDS_IDS = {
     "npo 1": "npo1", "npo 2": "npo2", "npo 3": "npo3",
@@ -46,6 +72,9 @@ def _clean(value: str) -> str:
 
 
 def _normal(value: str) -> str:
+    # The Turkish letters first: the dotted I would otherwise casefold into an
+    # i with a dot above, which then splits the word in two.
+    value = value.translate(TURKISH_LETTERS)
     value = value.casefold().replace("&", " and ")
     value = re.sub(r"^(nl|tr|turkey|türkiye)\s*[:.-]\s*", "", value)
     value = re.sub(r"(?<![a-z])(fhd|uhd|4k|1080p|hevc|h264|h265|sd|hd)\b", " ", value)
@@ -166,8 +195,124 @@ def parse_digiturk(content: str, source_id: str, day: datetime) -> list[dict]:
     return result
 
 
-def _schema(db: sqlite3.Connection) -> None:
-    db.executescript("""
+def _parse_offset_time(value: str) -> float | None:
+    """'2026-11-30 17:00:00 UTC+03:00' -> a UTC timestamp."""
+    match = re.match(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC([+-])(\d{2}):(\d{2})", value or "")
+    if not match:
+        return None
+    base = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S")
+    offset = timedelta(hours=int(match.group(3)), minutes=int(match.group(4)))
+    if match.group(2) == "-":
+        offset = -offset
+    return (base - offset).replace(tzinfo=timezone.utc).timestamp()
+
+
+def _parse_istanbul(day: datetime, value: str) -> float | None:
+    """'20:15' on the given day, Istanbul time -> a UTC timestamp."""
+    if not re.fullmatch(r"[0-9]{1,2}:[0-9]{2}", value or ""):
+        return None
+    hour, minute = (int(x) for x in value.split(":", 1))
+    local = day.replace(hour=hour, minute=minute, second=0, microsecond=0).replace(tzinfo=ISTANBUL)
+    return local.timestamp()
+
+
+def parse_tvplus(content: str, source_id: str, day: datetime) -> list[dict]:
+    """TRT TV (tvplus): the playbill of one channel, in Istanbul time."""
+    try:
+        data = json.loads(content)
+    except ValueError:
+        return []
+    result = []
+    for item in data.get("playbilllist", []) or []:
+        start = _parse_offset_time(str(item.get("starttime", "")))
+        stop = _parse_offset_time(str(item.get("endtime", "")))
+        if start is None or stop is None or stop <= start:
+            continue
+        result.append({"start": start, "stop": stop,
+                       "title": _clean(str(item.get("name", ""))),
+                       "description": _clean(str(item.get("introduce", "")))})
+    return result
+
+
+def parse_turksatkablo(content: str, source_id: str, day: datetime) -> list[dict]:
+    """The Turkish satellite operator's guide for one channel and day."""
+    try:
+        data = json.loads(content)
+    except ValueError:
+        return []
+    channel = next((c for c in data.get("k", []) if str(c.get("i")) == str(source_id)), None)
+    if not channel:
+        return []
+    result = []
+    for item in channel.get("p", []) or []:
+        title = _clean(str(item.get("b", "")))
+        if not title or title == "-":
+            continue
+        start = _parse_istanbul(day, str(item.get("c", "")))
+        stop = _parse_istanbul(day, str(item.get("d", "")))
+        if start is None:
+            continue
+        if stop is None or stop <= start:
+            stop = start + 1800
+        result.append({"start": start, "stop": stop, "title": title, "description": ""})
+    return result
+
+
+def parse_tivibu(content: str, source_id: str, day: datetime) -> list[dict]:
+    """TiviBu: today's programme of one channel, as 'HH:MM - HH:MM' with the title."""
+    result = []
+    for match in re.finditer(
+            r'class="videoTextBox">(.*?)</span>.*?class="begintime">\s*([0-9]{1,2}:[0-9]{2})\s*-\s*([0-9]{1,2}:[0-9]{2})',
+            content, re.S | re.I):
+        title = _clean(match.group(1))
+        start = _parse_istanbul(day, match.group(2))
+        stop = _parse_istanbul(day, match.group(3))
+        if not title or start is None:
+            continue
+        if stop is None or stop <= start:
+            stop = start + 1800
+        result.append({"start": start, "stop": stop, "title": title, "description": ""})
+    return result
+
+
+def _digiturk_channels(content: str) -> list[tuple[str, str]]:
+    """The channel ids and names in the Digiturk guide page."""
+    result = []
+    parts = re.split(r'<input[^>]+id="channelID"[^>]+value="([^"]+)"', content)
+    for index in range(1, len(parts), 2):
+        match = re.search(r'tvguide-channel-name[^>]*>(.*?)</h3>', parts[index + 1], re.S | re.I)
+        result.append((_clean(parts[index]), _clean(match.group(1)) if match else ""))
+    return result
+
+
+def _tivibu_channels(content: str) -> list[tuple[str, str]]:
+    """The channel slugs and names on the TiviBu channel list."""
+    result = []
+    seen = set()
+    for match in re.finditer(r'href="/kanallar/([a-z0-9-]+)"[^>]*title="([^"]*)"', content):
+        slug = match.group(1)
+        if slug in seen:
+            continue
+        seen.add(slug)
+        result.append((slug, _clean(match.group(2))))
+    return result
+
+
+def _same_day(timestamp: float, day: datetime) -> bool:
+    """True when the timestamp falls on the Istanbul day of [day]."""
+    return datetime.fromtimestamp(timestamp, ISTANBUL).date() == day.date()
+
+
+def _sport(value: str) -> str:
+    """The same word for sports: "SPORTS", "SPOR" and "Sport" are all the same.
+
+    "TabiiSpor" is one word in the channel list and "tabii spor" two in the
+    guide, so the Turkish spelling is also fixed inside a word."""
+    value = re.sub(r"\bsports\b|\bspor\b|spor(?!t)", "sport", value)
+    return value.replace("tv 8", "tv8")
+
+
+def _schema(db: sqlite3.Connection) -> None:    db.executescript("""
     CREATE TABLE IF NOT EXISTS epg_mappings (
       channel_id INTEGER PRIMARY KEY, source TEXT NOT NULL, source_id TEXT NOT NULL,
       guide_channel_id TEXT NOT NULL, guide_name TEXT NOT NULL, confidence REAL NOT NULL,
@@ -265,6 +410,9 @@ class EpgRefresher:
         # provider channel catalog is available; they remain visible as unmapped otherwise.
         result = {"mapped": 0, "unmapped": len(channels), "errors": []}
         digiturk_pages = {}
+        turksat_pages = {}
+        tvplus_pages = {}
+        tivibu_pages = {}
         async with aiohttp.ClientSession(headers={"User-Agent": USER_AGENT}) as client:
             for mapping in mappings:
                 programs = []
@@ -289,6 +437,20 @@ class EpgRefresher:
                                 async with client.get(url, timeout=aiohttp.ClientTimeout(total=30)) as response:
                                     digiturk_pages[key] = await response.text() if response.status == 200 else ""
                             programs.extend(parse_digiturk(digiturk_pages[key], mapping["source_id"], day))
+                        elif mapping["source"] == "tvplus.com.tr":
+                            # One request covers the next days; keep it per channel.
+                            if mapping["source_id"] not in tvplus_pages:
+                                tvplus_pages[mapping["source_id"]] = await self._tvplus_playbill(client, mapping["source_id"], local_day)
+                            programs.extend(p for p in tvplus_pages[mapping["source_id"]] if _same_day(p["start"], day))
+                        elif mapping["source"] == "turksatkablo.com.tr":
+                            key = day.strftime("%Y-%m-%d")
+                            if key not in turksat_pages:
+                                turksat_pages[key] = await self._turksatkablo_day(client, day)
+                            programs.extend(parse_turksatkablo(turksat_pages[key], mapping["source_id"], day))
+                        elif mapping["source"] == "tivibu.com.tr":
+                            if mapping["source_id"] not in tivibu_pages:
+                                tivibu_pages[mapping["source_id"]] = await self._tivibu_day(client, mapping["source_id"], local_day)
+                            programs.extend(tivibu_pages[mapping["source_id"]])
                     if mapping["channel"]["id"] in (3620, 3623):
                         match_programs = [p for p in programs if "sjachtar" in p["title"].casefold()]
                         if match_programs:
@@ -326,23 +488,104 @@ class EpgRefresher:
             async with client.get(url, timeout=aiohttp.ClientTimeout(total=30)) as response:
                 if response.status == 200:
                     content = await response.text()
-                    result.extend({"source": "digiturk.com.tr", "id": _clean(m.group(1)), "name": _clean(m.group(1))}
-                                  for m in re.finditer(r'<input[^>]+id="channelID"[^>]+value="([^"]+)"', content, re.I))
+                    # The guide page has the channel names; without them nothing matched.
+                    result.extend({"source": "digiturk.com.tr", "id": channel_id, "name": name}
+                                  for channel_id, name in _digiturk_channels(content) if name)
+        except Exception:
+            pass
+        # TRT TV (tvplus): the sports channels of the Turkish platform.
+        try:
+            if await self._tvplus_auth(client):
+                async with client.post(TVPLUS_LIST, json={}, timeout=aiohttp.ClientTimeout(total=45)) as response:
+                    if response.status == 200:
+                        data = await response.json()
+                        result.extend({"source": "tvplus.com.tr", "id": str(c.get("id", "")), "name": _clean(str(c.get("name", "")))}
+                                      for c in data.get("channellist", []) if c.get("id"))
+        except Exception:
+            pass
+        # The Turkish satellite operator: a public guide for the day.
+        try:
+            content = await self._turksatkablo_day(client, datetime.now())
+            data = json.loads(content) if content else {}
+            result.extend({"source": "turksatkablo.com.tr", "id": str(c.get("i")), "name": _clean(str(c.get("n", "")))}
+                          for c in data.get("k", []) if c.get("i") is not None and c.get("n"))
+        except Exception:
+            pass
+        # TiviBu: the channel list with the sport channels.
+        try:
+            async with client.get(TIVIBU_CHANNELS, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                if response.status == 200:
+                    result.extend({"source": "tivibu.com.tr", "id": slug, "name": name}
+                                  for slug, name in _tivibu_channels(await response.text()) if name)
         except Exception:
             pass
         return result
 
     @staticmethod
+    async def _tvplus_auth(client: aiohttp.ClientSession) -> bool:
+        """A session with TRT TV; the cookie is kept by the client."""
+        try:
+            async with client.post(TVPLUS_AUTH, json=TVPLUS_BODY, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                return response.status == 200
+        except Exception:
+            return False
+
+    @staticmethod
+    async def _tvplus_playbill(client: aiohttp.ClientSession, source_id: str, local_day: datetime) -> list[dict]:
+        """The programmes of one TRT TV channel for the next days."""
+        try:
+            if not await EpgRefresher._tvplus_auth(client):
+                return []
+            start = local_day.astimezone(ISTANBUL).replace(hour=0, minute=0, second=0, microsecond=0)
+            payload = {"type": "2", "channelid": source_id,
+                       "begintime": start.strftime("%Y%m%d%H%M%S"),
+                       "endtime": (start + timedelta(days=4)).strftime("%Y%m%d%H%M%S"),
+                       "isFillProgram": 1}
+            async with client.post(TVPLUS_PLAYBILL, json=payload, timeout=aiohttp.ClientTimeout(total=45)) as response:
+                if response.status != 200:
+                    return []
+                return parse_tvplus(await response.text(), source_id, start)
+        except Exception:
+            return []
+
+    @staticmethod
+    async def _turksatkablo_day(client: aiohttp.ClientSession, day: datetime) -> str:
+        """The satellite operator's guide for one day (its certificate chain is incomplete)."""
+        try:
+            async with client.get(TURKSAT_EPG.format(day=day.strftime("%d")), ssl=False,
+                                  timeout=aiohttp.ClientTimeout(total=60)) as response:
+                return await response.text() if response.status == 200 else ""
+        except Exception:
+            return ""
+
+    @staticmethod
+    async def _tivibu_day(client: aiohttp.ClientSession, slug: str, local_day: datetime) -> list[dict]:
+        """TiviBu: today's programme of one channel."""
+        try:
+            async with client.get(TIVIBU_CHANNEL.format(slug=slug), timeout=aiohttp.ClientTimeout(total=30)) as response:
+                if response.status != 200:
+                    return []
+                day = local_day.replace(hour=0, minute=0, second=0, microsecond=0)
+                return parse_tivibu(await response.text(), slug, day)
+        except Exception:
+            return []
+
+    @staticmethod
     def _best_match(name: str, catalog: list[dict]) -> dict | None:
-        wanted = _normal(name)
-        wanted = wanted.replace("sports", "sport").replace("tv 8", "tv8")
-        exact = [c for c in catalog if _normal(c["name"]).replace("sports", "sport").replace("tv 8", "tv8") == wanted]
+        def plain(value: str) -> str:
+            return _sport(_normal(value)).replace(" ", "")
+
+        wanted = _sport(_normal(name))
+        exact = [c for c in catalog if _sport(_normal(c["name"])) == wanted]
         if exact:
             return {**exact[0], "score": 1.0}
         for item in catalog:
-            candidate = _normal(item["name"]).replace("sports", "sport").replace("tv 8", "tv8")
-            if candidate and (candidate.replace(" ", "") == wanted.replace(" ", "") or
-                              (len(candidate) >= 6 and (candidate in wanted or wanted in candidate))):
+            candidate = _sport(_normal(item["name"]))
+            if not candidate:
+                continue
+            # Without the spaces: "TabiiSpor 1" is the same channel as "tabii spor".
+            tight = plain(item["name"])
+            if tight == plain(name) or (len(tight) >= 6 and (tight in plain(name) or plain(name) in tight)):
                 return {**item, "score": 0.8}
         return None
 
