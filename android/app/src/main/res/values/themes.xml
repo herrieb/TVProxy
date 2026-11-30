@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#FF0B1220</color>
-    <color name="accent">#FF22D3EE</color>
-    <style name="Theme.TVProxy" parent="android:Theme.Material.NoActionBar">
+    <!-- window colours before Compose draws (light; values-night has the dark ones) -->
+    <color name="bg">#FFF5FAFB</color>
+    <color name="accent">#FF006874</color>
+    <style name="Theme.TVProxy" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>
-    <style name="Theme.TVProxy.Player">
+    <style name="Theme.TVProxy.Player" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>

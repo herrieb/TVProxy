@@ -27,6 +27,11 @@ class TvApp : Application(), ImageLoaderFactory {
             previous?.uncaughtException(thread, e)
         }
         state = AppState(this)
+        uk.berrie.tv.notify.Notify.channels(this)
+        if (!AppState.isTv(this)) {
+            uk.berrie.tv.notify.Notify.schedule(this)
+            state.launch { runCatching { uk.berrie.tv.notify.Reminders.rescheduleAll(this@TvApp) } }
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = state.onForeground()
             override fun onStop(owner: LifecycleOwner) = state.onBackground()

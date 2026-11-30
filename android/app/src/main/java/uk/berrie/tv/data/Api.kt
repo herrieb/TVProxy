@@ -153,7 +153,9 @@ class Api(
     suspend fun setFavorites(ids: List<Long>): Favorites = send("PUT", "/favorites", Favorites(ids))
     suspend fun guide(from: Double, to: Double, channelIds: List<Long>? = null): GuidePage {
         val ids = channelIds?.joinToString(",")?.let { "&channel_ids=$it" } ?: ""
-        val name = "guide_" + (channelIds?.joinToString("_")?.take(60) ?: "all") + "_${from.toLong() / 3600}"
+        // one cache file per channel set and time window (ids hashed: a prefix of the list could collide)
+        val set = channelIds?.sorted()?.let { "${it.size}x" + Integer.toHexString(it.joinToString(",").hashCode()) } ?: "all"
+        val name = "guide_${set}_${from.toLong() / 60}_${to.toLong() / 60}"
         return getCached("/guide?from=${from.toLong()}&to=${to.toLong()}$ids", name, serializer())
     }
     suspend fun guideNow(): NowNextPage = get("/guide/now")

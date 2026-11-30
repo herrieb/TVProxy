@@ -29,7 +29,28 @@ data class Settings(
     val tvStartOnLive: Boolean = false,
     val lastChannelKey: String = "",
     val hiddenGroups: Set<String> = emptySet(),
+    val themeMode: String = "system",          // system | light | dark
+    val dynamicColor: Boolean = false,         // wallpaper colours (Android 12+)
+    val notifyRecordings: Boolean = true,      // started / finished / failed
+    val notifyStream: Boolean = true,          // "a recording wants the stream you are watching"
+    val notifySystem: Boolean = true,          // owner: disk full, services down
+    val audioByChannel: Map<String, String> = emptyMap(),   // channel key -> audio language
+    val guideGrid: Boolean = true,
+    val bufferSeconds: Int = 2,                // live: seconds buffered before playing / after a stall
 )
+
+/** Choices for [Settings.bufferSeconds]. */
+val BUFFER_CHOICES = listOf(2, 5, 10, 20, 30, 60)
+
+/** A "remind me" for a guide programme (G5). */
+data class Reminder(val programmeId: Long, val channelKey: String, val start: Double, val title: String, val channel: String) {
+    fun encode() = listOf(programmeId, channelKey, start.toLong(), title.replace('\t', ' '), channel.replace('\t', ' ')).joinToString("\t")
+    companion object {
+        fun decode(s: String): Reminder? = s.split('\t').takeIf { it.size == 5 }?.let {
+            Reminder(it[0].toLongOrNull() ?: return null, it[1], it[2].toDoubleOrNull() ?: return null, it[3], it[4])
+        }
+    }
+}
 
 class SessionStore(private val context: Context) {
     private val kServer = stringPreferencesKey("server")
@@ -42,6 +63,16 @@ class SessionStore(private val context: Context) {
     private val kLastChannel = stringPreferencesKey("last_channel")
     private val kHidden = stringPreferencesKey("hidden_groups")
     private val kUpdateCheck = longPreferencesKey("update_checked")
+    private val kTheme = stringPreferencesKey("theme_mode")
+    private val kDynamic = booleanPreferencesKey("dynamic_color")
+    private val kNotifyRec = booleanPreferencesKey("notify_recordings")
+    private val kNotifyStream = booleanPreferencesKey("notify_stream")
+    private val kNotifySystem = booleanPreferencesKey("notify_system")
+    private val kAudio = stringPreferencesKey("audio_by_channel")
+    private val kGrid = booleanPreferencesKey("guide_grid")
+    private val kBuffer = androidx.datastore.preferences.core.intPreferencesKey("buffer_seconds")
+    private val kReminders = stringPreferencesKey("reminders")
+    private val kNotifyState = stringPreferencesKey("notify_state")
 
     // Tink AEAD; its keyset is wrapped by a key in the Android Keystore.
     private val aead: Aead by lazy {
@@ -90,6 +121,14 @@ class SessionStore(private val context: Context) {
         tvStartOnLive = this[kTvLive] ?: false,
         lastChannelKey = this[kLastChannel] ?: "",
         hiddenGroups = (this[kHidden] ?: "").split('\n').filter { it.isNotBlank() }.toSet(),
+        themeMode = this[kTheme] ?: "system",
+        dynamicColor = this[kDynamic] ?: false,
+        notifyRecordings = this[kNotifyRec] ?: true,
+        notifyStream = this[kNotifyStream] ?: true,
+        notifySystem = this[kNotifySystem] ?: true,
+        audioByChannel = (this[kAudio] ?: "").split('\n').mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap(),
+        guideGrid = this[kGrid] ?: true,
+        bufferSeconds = this[kBuffer] ?: 2,
     )
 
     suspend fun update(f: (Settings) -> Settings) {
@@ -101,9 +140,24 @@ class SessionStore(private val context: Context) {
             p[kTvLive] = s.tvStartOnLive
             p[kLastChannel] = s.lastChannelKey
             p[kHidden] = s.hiddenGroups.joinToString("\n")
+            p[kTheme] = s.themeMode
+            p[kDynamic] = s.dynamicColor
+            p[kNotifyRec] = s.notifyRecordings
+            p[kNotifyStream] = s.notifyStream
+            p[kNotifySystem] = s.notifySystem
+            p[kAudio] = s.audioByChannel.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+            p[kGrid] = s.guideGrid
+            p[kBuffer] = s.bufferSeconds
         }
     }
 
     suspend fun updateCheckedAt(): Long = context.store.data.first()[kUpdateCheck] ?: 0L
     suspend fun setUpdateCheckedAt(t: Long) = context.store.edit { it[kUpdateCheck] = t }
+
+    val reminders = context.store.data.map { p -> (p[kReminders] ?: "").split('\n').mapNotNull { Reminder.decode(it) } }
+    suspend fun setReminders(list: List<Reminder>) = context.store.edit { it[kReminders] = list.joinToString("\n") { r -> r.encode() } }
+
+    /** What the background check already notified about (ids and flags), as text. */
+    suspend fun notifyState(): String = context.store.data.first()[kNotifyState] ?: ""
+    suspend fun setNotifyState(s: String) = context.store.edit { it[kNotifyState] = s }
 }

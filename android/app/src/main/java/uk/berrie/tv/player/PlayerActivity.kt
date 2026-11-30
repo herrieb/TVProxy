@@ -114,6 +114,9 @@ class PlayerActivity : ComponentActivity() {
 
         private const val VARIANT = "variant_id"
 
+        /** Show "who gets the stream?" this long before a recording starts. */
+        private const val STREAM_WARNING_S = 10 * 60.0
+
         /** [variantId]: play this quality instead of the default choice. */
         fun live(ctx: Context, key: String, variantId: Long = -1) = ctx.startActivity(
             Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "live").putExtra(KEY, key).putExtra(VARIANT, variantId))
@@ -151,6 +154,8 @@ class PlayerActivity : ComponentActivity() {
     private var inPip by mutableStateOf(false)
     private var sleepAt by mutableStateOf<Long?>(null)
     private var buffering by mutableStateOf(false)
+    private var letRecord by mutableStateOf(setOf<Long>())
+    private var nowS by mutableStateOf(Fmt.now())
 
     private var triedDirect = false
     private var sources: List<Source> = emptyList()
@@ -161,11 +166,12 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { AppTheme { Screen() } }
+        setContent { AppTheme(forceDark = true) { Screen() } }
         handle(intent)
         lifecycleScope.launch { app.status.collect { onStatus(it) } }
         lifecycleScope.launch { progressLoop() }
         lifecycleScope.launch { sleepLoop() }
+        lifecycleScope.launch { while (true) { nowS = Fmt.now(); delay(10_000) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -192,12 +198,14 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun ensurePlayer(live: Boolean): ExoPlayer {
+        val buffer = app.settings.value.bufferSeconds
+        val tag = (if (live) "live" else "vod") + buffer
         player?.let { p ->
-            if ((p.getTag() == "live") == live) return p
+            if (p.getTag() == tag) return p
             p.release(); session?.release()
         }
-        return Players.create(this, live).also { p ->
-            p.setTag(if (live) "live" else "vod")
+        return Players.create(this, live, buffer).also { p ->
+            p.setTag(tag)
             p.addListener(listener)
             player = p
             session = MediaSession.Builder(this, p).setId("tvproxy-${System.nanoTime()}").build()
@@ -223,6 +231,11 @@ class PlayerActivity : ComponentActivity() {
         busyRec = null
         val url = chosen.streams.ts.ifBlank { chosen.streams.direct }
         val p = ensurePlayer(live = true)
+        // L12: the audio language chosen earlier on this channel, else the device default
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setPreferredAudioLanguage(app.settings.value.audioByChannel[g.key])
+            .build()
         p.setMediaSource(Players.source(app.api, url, live = true))
         p.prepare(); p.play()
     }
@@ -489,8 +502,8 @@ class PlayerActivity : ComponentActivity() {
                 TopBar(g, nn?.now?.title, nn?.next)
             }
             if (mode == "recording" && controllerVisible && !isTv) recording?.let { r -> JumpRow(r, Modifier.align(Alignment.BottomCenter)) }
-            if (mode == "live" && status.startingSoon && busyRec == null) status.nextRecording?.let { n ->
-                Banner("Recording “${n.title}” starts at ${Fmt.time(n.start)} and will take the stream", Modifier.align(Alignment.BottomCenter))
+            if (mode == "live" && busyRec == null) status.nextRecording?.let { n ->
+                if (n.id !in letRecord && n.start - nowS in -30.0..STREAM_WARNING_S) StreamChoice(n, Modifier.align(Alignment.BottomCenter))
             }
             if (digits.isNotEmpty()) Text(digits, color = Palette.cyan, fontSize = 48.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopEnd).padding(32.dp))
@@ -541,11 +554,38 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * #4 "Who gets the stream?": a recording is about to take the provider stream.
+     * Keep watching cancels that recording (auto-record will not add it again);
+     * Let it record hides this card and the busy screen follows at the start.
+     */
     @Composable
-    private fun Banner(text: String, modifier: Modifier) {
-        Surface(modifier.padding(24.dp), color = Palette.amber.copy(alpha = 0.92f), shape = RoundedCornerShape(10.dp)) {
-            Text(text, color = Color.Black, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), fontWeight = FontWeight.SemiBold)
+    private fun StreamChoice(n: RecordingRef, modifier: Modifier) {
+        val upcoming by app.upcoming.collectAsState()
+        val item = upcoming?.firstOrNull { it.id == n.id }
+        var busy by remember(n.id) { mutableStateOf(false) }
+        val focus = remember { FocusRequester() }
+        Surface(modifier.padding(24.dp).safeDrawingPadding(), color = Palette.surface.copy(alpha = 0.96f), shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp).width(if (isTv) 620.dp else 460.dp)) {
+                Text("● Recording at ${Fmt.time(n.start)}", color = Palette.red, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text("“${n.title}” will take the stream" + (n.channel?.let { " ($it)" } ?: ""), color = Color.White,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                Text(if (item?.canCancel == true) "Keep watching cancels this recording." else "Only an admin can cancel this recording.",
+                    color = Palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
+                    if (item?.canCancel == true) Button(enabled = !busy, modifier = Modifier.focusRequester(focus), onClick = {
+                        busy = true
+                        lifecycleScope.launch {
+                            val ok = runCatching { app.api!!.cancel(n.id) }.isSuccess
+                            app.refreshStatus(); app.refreshUpcoming()
+                            if (!ok) { busy = false; error = "Could not cancel “${n.title}”" }
+                        }
+                    }) { Text("Keep watching") }
+                    OutlinedButton(onClick = { letRecord = letRecord + n.id }) { Text("Let it record", color = Color.White) }
+                }
+            }
         }
+        LaunchedEffect(n.id) { if (isTv) runCatching { focus.requestFocus() } }
     }
 
     @Composable
@@ -664,6 +704,7 @@ class PlayerActivity : ComponentActivity() {
                                     Opt((if (tg.isTrackSelected(j)) "● " else "   ") + label) {
                                         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                                             .setOverrideForType(TrackSelectionOverride(tg.mediaTrackGroup, j)).build()
+                                        if (mode == "live") group?.let { g -> app.rememberAudio(g.key, f.language) }
                                         showOptions = false
                                     }
                                 }

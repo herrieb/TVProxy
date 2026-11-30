@@ -1,11 +1,11 @@
 package uk.berrie.tv.ui.phone
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,14 +19,25 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,14 +49,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.ChannelGroup
@@ -54,7 +60,7 @@ import uk.berrie.tv.data.search
 import uk.berrie.tv.player.PlayerActivity
 import uk.berrie.tv.ui.common.Actions
 import uk.berrie.tv.ui.common.Fmt
-import uk.berrie.tv.ui.common.Palette
+import uk.berrie.tv.ui.common.Tone
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -76,23 +82,22 @@ fun LiveScreen(state: AppState, openGuideFor: (ChannelGroup) -> Unit = {}) {
     val byGroup = remember(visible) { visible.groupBy { it.group } }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { StatusChip(status) { statusInfo = true } }
-        }
-        OutlinedTextField(
-            query, { query = it }, singleLine = true, placeholder = { Text("Search channel, number or group") },
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        )
+        AppBar("Live TV", subtitle = if (groups.isEmpty()) null else "${groups.size} channels")
+        StatusCard(status) { statusInfo = true }
+        SearchField(query, { query = it }, "Search channel, number or group", Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         if (groups.isEmpty()) {
-            Text("Loading channels…", color = Palette.muted, modifier = Modifier.padding(24.dp))
+            EmptyState(Icons.Filled.LiveTv, "Loading channels…")
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize()) {
+        if (visible.isEmpty()) {
+            EmptyState(Icons.Filled.SearchOff, "No channel matches “$query”")
+            return@Column
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
             if (query.isBlank() && favourites.isNotEmpty()) {
-                item { SectionHeader("★ Favourites", favourites.size) }
+                item { SectionTitle("Favourites", trailing = "${favourites.size}") }
                 item {
-                    LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(favourites, key = { "fav" + it.key }) { g ->
                             FavouriteCard(g, state.nowFor(g), onClick = { PlayerActivity.live(ctx, g.key) }, onLong = { menuFor = g })
                         }
@@ -111,108 +116,127 @@ fun LiveScreen(state: AppState, openGuideFor: (ChannelGroup) -> Unit = {}) {
 
     menuFor?.let { g ->
         ModalBottomSheet(onDismissRequest = { menuFor = null }) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                Text("${g.number}  ${g.name}", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                Text(g.group, color = Palette.muted, fontSize = 13.sp)
-                state.nowFor(g)?.now?.let { Text("Now: ${it.title} (until ${Fmt.time(it.end)})", modifier = Modifier.padding(top = 6.dp)) }
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                TextButton(onClick = { state.toggleFavorite(g); menuFor = null }) { Text(if (g.favorite) "Remove from favourites" else "Add to favourites") }
-                TextButton(onClick = { menuFor = null; openGuideFor(g) }) { Text("Open in guide") }
-                TextButton(onClick = { menuFor = null; scope.launch { state.say(Actions.recordNow(state, g)) } }) {
-                    Text("Record now (until the end of this programme)")
-                }
-                if (g.variants.size > 1) {
-                    Text("Play in quality", color = Palette.cyan, modifier = Modifier.padding(top = 8.dp))
-                    g.variants.forEach { v ->
-                        TextButton(onClick = { menuFor = null; PlayerActivity.live(ctx, g.key, v.id) }) {
-                            Text(v.name)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
+            ListItem(
+                headlineContent = { Text(g.name, style = MaterialTheme.typography.titleMedium) },
+                supportingContent = { Text("${g.number} · ${g.group}") },
+                leadingContent = { Logo(g.logo, 48) },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            )
+            state.nowFor(g)?.now?.let { now ->
+                Text("Now: ${now.title} · until ${Fmt.time(now.end)}", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
             }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SheetAction(Icons.Filled.PlayArrow, "Watch") { menuFor = null; PlayerActivity.live(ctx, g.key) }
+            SheetAction(if (g.favorite) Icons.Filled.Star else Icons.Filled.StarBorder, if (g.favorite) "Remove from favourites" else "Add to favourites") {
+                state.toggleFavorite(g); menuFor = null
+            }
+            SheetAction(Icons.Filled.CalendarMonth, "Open in guide") { menuFor = null; openGuideFor(g) }
+            SheetAction(Icons.Filled.FiberManualRecord, "Record now", "Until the end of this programme", tint = Tone.live) {
+                menuFor = null; scope.launch { state.say(Actions.recordNow(state, g)) }
+            }
+            if (g.variants.size > 1) {
+                SectionTitle("Play in quality")
+                g.variants.forEach { v ->
+                    SheetAction(Icons.Filled.HighQuality, v.quality.ifBlank { "SD" }, v.name) { menuFor = null; PlayerActivity.live(ctx, g.key, v.id) }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
 
     if (statusInfo) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { statusInfo = false },
+            icon = { Icon(Icons.Outlined.Info, null) },
             title = { Text("Stream status") },
             text = {
-                Column {
-                    Text(statusText(status).second)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(statusText(status).second, style = MaterialTheme.typography.bodyLarge)
                     status.streams.forEach { s ->
                         Text("• ${if (s.kind == "recorder") "Recorder" else "Viewer"}: ${s.channel} since ${Fmt.time(s.since)}" +
-                            (if (s.mine) " (you)" else ""), color = Palette.muted, fontSize = 13.sp)
+                            (if (s.mine) " (you)" else ""), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
-                    status.nextRecording?.let { Text("Next recording: ${it.title}, ${Fmt.range(it.start, it.end)}", modifier = Modifier.padding(top = 8.dp)) }
-                    Text("The provider allows one stream at a time; recordings have priority.", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
-                    status.recording?.let { r ->
-                        TextButton(onClick = { statusInfo = false; PlayerActivity.recordingLive(ctx, r.id, r.title) }) { Text("Watch the recording live") }
-                    }
+                    status.nextRecording?.let { Text("Next recording: ${it.title}, ${Fmt.range(it.start, it.end)}") }
+                    Text("The provider allows one stream at a time; recordings have priority.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             },
-            confirmButton = { TextButton(onClick = { statusInfo = false }) { Text("OK") } },
+            confirmButton = {
+                status.recording?.let { r ->
+                    TextButton(onClick = { statusInfo = false; PlayerActivity.recordingLive(ctx, r.id, r.title) }) { Text("Watch the recording") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { statusInfo = false }) { Text("Close") } },
         )
     }
 }
 
 @Composable
-fun SectionHeader(title: String, count: Int) {
-    Row(Modifier.fillMaxWidth().background(androidx.compose.material3.MaterialTheme.colorScheme.background).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(title, color = Palette.cyan, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text("$count", color = Palette.muted, fontSize = 12.sp)
-    }
-}
-
-@Composable
-fun Logo(url: String, size: Int = 40) {
-    Box(Modifier.size(size.dp).clip(RoundedCornerShape(6.dp)).background(Palette.surface2), contentAlignment = Alignment.Center) {
-        if (url.isNotBlank()) AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(3.dp))
-    }
-}
-
-fun progressOf(nn: NowNext?): Float? = nn?.now?.let {
-    ((Fmt.now() - it.start) / (it.end - it.start)).toFloat().coerceIn(0f, 1f)
+fun SheetAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, sub: String? = null,
+                tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(label) },
+        supportingContent = sub?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        leadingContent = { Icon(icon, null, tint = tint) },
+        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+        modifier = Modifier.clickable(onClick = onClick),
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelRow(g: ChannelGroup, nn: NowNext?, onClick: () -> Unit, onLong: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("${g.number}", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
-        Logo(g.logo)
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+    ListItem(
+        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLong),
+        leadingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${g.number}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(34.dp))
+                Logo(g.logo)
+            }
+        },
+        headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (g.favorite) Icon(Icons.Filled.Star, null, tint = Palette.amber, modifier = Modifier.size(14.dp).padding(start = 4.dp))
-                if (g.variants.size > 1) Text("  " + g.variants.joinToString("/") { it.quality.ifBlank { "SD" } }, color = Palette.muted, fontSize = 11.sp)
+                if (g.favorite) Icon(Icons.Filled.Star, "Favourite", tint = Tone.warn, modifier = Modifier.padding(start = 4.dp).size(16.dp))
             }
-            nn?.now?.let {
-                Text(it.title, color = Palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                LinearProgressIndicator(progress = { progressOf(nn) ?: 0f }, modifier = Modifier.fillMaxWidth().padding(top = 3.dp).height(2.dp),
-                    color = Palette.cyan, trackColor = Palette.surface2, drawStopIndicator = {})
+        },
+        supportingContent = nn?.now?.let { now ->
+            {
+                Column {
+                    Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    LinearProgressIndicator(
+                        progress = { progressOf(nn) ?: 0f },
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp),
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest, drawStopIndicator = {}, gapSize = 0.dp,
+                    )
+                }
             }
-        }
-    }
+        },
+        trailingContent = if (g.variants.size > 1) {
+            { Text(g.variants.joinToString(" ") { it.quality.ifBlank { "SD" } }, style = MaterialTheme.typography.labelSmall) }
+        } else null,
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FavouriteCard(g: ChannelGroup, nn: NowNext?, onClick: () -> Unit, onLong: () -> Unit) {
-    Column(
-        Modifier.width(150.dp).clip(RoundedCornerShape(12.dp)).background(Palette.surface)
-            .combinedClickable(onClick = onClick, onLongClick = onLong).padding(10.dp),
+    ElevatedCard(
+        Modifier.width(168.dp).combinedClickable(onClick = onClick, onLongClick = onLong),
+        shape = RoundedCornerShape(16.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Logo(g.logo, 32)
-            Text(g.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Logo(g.logo, 36)
+                Text(g.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(start = 10.dp))
+            }
+            Text(nn?.now?.title ?: "No guide", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
+            LinearProgressIndicator(progress = { progressOf(nn) ?: 0f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest, drawStopIndicator = {}, gapSize = 0.dp)
         }
-        Text(nn?.now?.title ?: " ", color = Palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-        LinearProgressIndicator(progress = { progressOf(nn) ?: 0f }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(2.dp),
-            color = Palette.cyan, trackColor = Palette.surface2, drawStopIndicator = {})
     }
 }

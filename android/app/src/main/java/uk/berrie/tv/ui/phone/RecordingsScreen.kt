@@ -1,18 +1,22 @@
 package uk.berrie.tv.ui.phone
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -20,19 +24,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RemoveDone
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -47,12 +61,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.PatchRecording
@@ -64,9 +75,10 @@ import uk.berrie.tv.player.Players
 import uk.berrie.tv.ui.common.Actions
 import uk.berrie.tv.ui.common.Badge
 import uk.berrie.tv.ui.common.Fmt
-import uk.berrie.tv.ui.common.Palette
+import uk.berrie.tv.ui.common.Tone
 import uk.berrie.tv.ui.common.badgeColor
 import uk.berrie.tv.ui.common.badgeLabel
+import java.time.Instant
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,11 +86,13 @@ fun RecordingsScreen(state: AppState, startUpcoming: Boolean) {
     var tab by remember(startUpcoming) { mutableIntStateOf(if (startUpcoming) 1 else 0) }
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val upcoming by state.upcoming.collectAsState()
+    val active = upcoming?.count { it.state == "recording" } ?: 0
     Column(Modifier.fillMaxSize()) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(12.dp)) {
-            listOf("Library", "Upcoming").forEachIndexed { i, label ->
-                SegmentedButton(selected = tab == i, onClick = { tab = i }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label) }
-            }
+        AppBar("Recordings")
+        PrimaryTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surface) {
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Library") })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(if (active > 0) "Upcoming  ●" else "Upcoming") })
         }
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
             refreshing = true
@@ -89,7 +103,6 @@ fun RecordingsScreen(state: AppState, startUpcoming: Boolean) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryList(state: AppState) {
     val library by state.library.collectAsState()
@@ -97,52 +110,77 @@ private fun LibraryList(state: AppState) {
     var kind by remember { mutableStateOf(Actions.Kind.ALL) }
     var open by remember { mutableStateOf<Recording?>(null) }
     val list = remember(library, kind) { Actions.filter(library ?: emptyList(), kind) }
+    val resume = remember(library) { (library ?: emptyList()).filter { it.resumeAt != null }.sortedByDescending { it.progress?.updatedAt ?: 0.0 }.take(10) }
+    val home = homeOk.values.any { it }
 
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        if (resume.isNotEmpty()) {
+            item { SectionTitle("Continue watching") }
+            item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(resume, key = { "r${it.id}" }) { r -> ContinueCard(r) { open = r } }
+                }
+            }
+        }
         item {
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(Actions.Kind.entries.toList()) { k -> FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.label) }) }
             }
         }
-        if (library == null) item { Text("Loading…", color = Palette.muted, modifier = Modifier.padding(24.dp)) }
-        else if (list.isEmpty()) item { Text("No recordings", color = Palette.muted, modifier = Modifier.padding(24.dp)) }
+        if (library == null) item { EmptyState(Icons.Filled.VideoLibrary, "Loading…") }
+        else if (list.isEmpty()) item { EmptyState(Icons.Filled.VideoLibrary, "No recordings here yet") }
         items(list, key = { it.id }) { r ->
-            RecordingCard(r, home = r.sources.any { it.where == "home" && homeOk.values.any { ok -> ok } }) { open = r }
+            RecordingCard(r, home = home && r.sources.any { it.where == "home" }) { open = r }
         }
     }
     open?.let { r -> RecordingSheet(state, r) { open = null } }
 }
 
 @Composable
-private fun RecordingCard(r: Recording, home: Boolean, onClick: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).clip(RoundedCornerShape(12.dp))
-            .background(Palette.surface).clickable(onClick = onClick).padding(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(r.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (r.watched) Icon(Icons.Filled.CheckCircle, "Watched", tint = Palette.green, modifier = Modifier.size(18.dp))
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-            Text("${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)} · ${r.channel}", color = Palette.muted, fontSize = 12.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            if (r.sources.any { it.where == "server" }) Icon(Icons.Filled.Cloud, "On the server", tint = Palette.muted, modifier = Modifier.size(14.dp))
-            if (home) Icon(Icons.Filled.Home, "At home (srv01)", tint = Palette.green, modifier = Modifier.size(14.dp))
-        }
-        if (r.badges.isNotEmpty() || r.markers.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
-                r.badges.forEach { Badge(badgeLabel(it), badgeColor(it)) }
-                r.markers.forEach { Badge("▶ ${it.label}", Palette.cyan) }
-            }
-        }
-        r.resumeAt?.let { pos ->
-            LinearProgressIndicator(progress = { (pos / r.durationS.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(3.dp), color = Palette.cyan, trackColor = Palette.surface2, drawStopIndicator = {})
+private fun ContinueCard(r: Recording, onClick: () -> Unit) {
+    ElevatedCard(onClick = onClick, modifier = Modifier.width(220.dp), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(40.dp))
+            Text("${Fmt.duration(r.resumeAt ?: 0.0)} of ${Fmt.duration(r.durationS)}", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+            LinearProgressIndicator(progress = { ((r.resumeAt ?: 0.0) / r.durationS.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp), drawStopIndicator = {}, gapSize = 0.dp,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecordingCard(r: Recording, home: Boolean, onClick: () -> Unit) {
+    OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Text(r.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (r.watched) Icon(Icons.Filled.CheckCircle, "Watched", tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                Text("${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)} · ${r.channel}", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (r.sources.any { it.where == "server" }) Icon(Icons.Filled.Cloud, "On the server", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                if (home) Icon(Icons.Filled.Home, "At home (srv01)", tint = Tone.ok, modifier = Modifier.size(14.dp))
+            }
+            if (r.badges.isNotEmpty() || r.markers.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 10.dp)) {
+                    r.badges.forEach { Badge(badgeLabel(it), badgeColor(it)) }
+                    r.markers.forEach { Badge("▶ ${it.label}", MaterialTheme.colorScheme.primary) }
+                }
+            }
+            r.resumeAt?.let { pos ->
+                LinearProgressIndicator(progress = { (pos / r.durationS.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(4.dp), drawStopIndicator = {}, gapSize = 0.dp,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RecordingSheet(state: AppState, r: Recording, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
@@ -150,42 +188,47 @@ fun RecordingSheet(state: AppState, r: Recording, onDismiss: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     val playable = state.orderedSources(r).isNotEmpty()
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 20.dp)) {
-            Text(r.title, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-            Text("${r.channel}\n${Fmt.dayTime(r.start)}–${Fmt.time(r.end)} · ${Fmt.duration(r.durationS)}", color = Palette.muted, fontSize = 13.sp)
-            if (!playable) Text("Only at home: this copy is on srv01, which is not reachable from here.", color = Palette.amber, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-            Spacer(Modifier.height(12.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(horizontal = 24.dp)) {
+            Text(r.title, style = MaterialTheme.typography.headlineSmall)
+            Text("${r.channel} · ${Fmt.dayTime(r.start)}–${Fmt.time(r.end)} · ${Fmt.duration(r.durationS)}",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            if (!playable) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 12.dp)) {
+                Text("Only at home: this copy is on srv01, which is not reachable from here.", modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
                 r.resumeAt?.let { pos ->
-                    Button(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id, resume = true) }) { Text("Resume at ${Fmt.duration(pos)}") }
+                    Button(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id, resume = true) }) {
+                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Resume at ${Fmt.duration(pos)}")
+                    }
                 }
-                OutlinedButton(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id) }) { Text("▶ From the start") }
+                if (r.resumeAt == null) Button(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id) }) {
+                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Play")
+                } else OutlinedButton(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id) }) { Text("From the start") }
                 r.markers.forEach { m ->
-                    Button(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id, m.byte, Players.offsetOf(r, m)) }) { Text("▶ ${m.label}") }
+                    FilledTonalButton(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id, m.byte, Players.offsetOf(r, m)) }) { Text("▶ ${m.label}") }
                 }
             }
             if (r.note.isNotBlank()) {
-                Text("Recorder notes", color = Palette.cyan, modifier = Modifier.padding(top = 12.dp))
-                Text(r.note, color = Palette.muted, fontSize = 12.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                Text("Recorder notes", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 16.dp))
+                Text(r.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 6, overflow = TextOverflow.Ellipsis)
             }
-            HorizontalDivider(Modifier.padding(vertical = 10.dp))
-            Row {
-                TextButton(onClick = {
-                    scope.launch {
-                        state.guard { it.saveProgress(r.id, ProgressBody(if (r.watched) 0.0 else r.durationS, 0, r.durationS, !r.watched)) }
-                        state.refreshLibrary(); onDismiss()
-                    }
-                }) { Text(if (r.watched) "Mark as not watched" else "Mark as watched") }
-                if (r.sources.any { it.where == "server" }) TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = Palette.red) }
-            }
-            Spacer(Modifier.height(24.dp))
         }
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+        SheetAction(if (r.watched) Icons.Filled.RemoveDone else Icons.Filled.DoneAll, if (r.watched) "Mark as not watched" else "Mark as watched") {
+            scope.launch {
+                state.guard { it.saveProgress(r.id, ProgressBody(if (r.watched) 0.0 else r.durationS, 0, r.durationS, !r.watched)) }
+                state.refreshLibrary(); onDismiss()
+            }
+        }
+        if (r.sources.any { it.where == "server" }) SheetAction(Icons.Filled.Delete, "Delete from the server", tint = MaterialTheme.colorScheme.error) { confirmDelete = true }
+        Spacer(Modifier.height(24.dp))
     }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
+        icon = { Icon(Icons.Filled.Delete, null) },
         title = { Text("Delete recording?") },
         text = { Text("“${r.title}” is deleted from the server. A copy on srv01 (home) stays.") },
-        confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { state.say(Actions.delete(state, r)); onDismiss() } }) { Text("Delete", color = Palette.red) } },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { state.say(Actions.delete(state, r)); onDismiss() } }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep") } },
     )
 }
@@ -198,33 +241,44 @@ private fun UpcomingList(state: AppState) {
     var cancelItem by remember { mutableStateOf<Upcoming?>(null) }
     var editItem by remember { mutableStateOf<Upcoming?>(null) }
     val manager = state.me?.account?.isManager == true
-    LazyColumn(Modifier.fillMaxSize()) {
-        val list = upcoming
-        if (list == null) item { Text("Loading…", color = Palette.muted, modifier = Modifier.padding(24.dp)) }
-        else if (list.isEmpty()) item { Text("Nothing planned", color = Palette.muted, modifier = Modifier.padding(24.dp)) }
-        items(list ?: emptyList(), key = { "${it.kind}_${it.id}_${it.rule?.key}_${it.start}" }) { u ->
-            val color = badgeColor(if (u.state == "recording now") "recording" else u.state)
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).clip(RoundedCornerShape(12.dp))
-                    .background(Palette.surface).padding(12.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Badge(Actions.stateText(u), color)
-                    u.badges.forEach { Badge(badgeLabel(it), badgeColor(it)) }
-                    if (manager && u.viewer.isNotBlank()) Text(u.viewer, color = Palette.muted, fontSize = 11.sp)
-                }
-                Text(u.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
-                Text("${Fmt.range(u.start, u.end)} · ${u.channel}", color = Palette.muted, fontSize = 12.sp)
-                u.rule?.let { Text("Auto-record: ${it.name}", color = Palette.muted, fontSize = 12.sp) }
-                if (u.note.isNotBlank() && u.state != "scheduled") Text(u.note, color = Palette.muted, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Row {
-                    if (u.state == "recording" && u.id != null) TextButton(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title) }) { Text("Watch live") }
-                    if (u.state == "recording" && u.id != null) TextButton(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true) }) { Text("From the start") }
-                    if (u.canEdit) TextButton(onClick = { editItem = u }) { Text("Edit") }
-                    if (u.canCancel) TextButton(onClick = { cancelItem = u }) { Text("Cancel", color = Palette.red) }
-                    if (u.kind == "autorecord" && u.rule != null) {
-                        if (u.state == "skipped") TextButton(onClick = { scope.launch { state.say(Actions.skip(state, u, undo = true)) } }) { Text("Un-skip") }
-                        else TextButton(onClick = { scope.launch { state.say(Actions.skip(state, u)) } }) { Text("Skip this one") }
+    val byDay = remember(upcoming) {
+        (upcoming ?: emptyList()).groupBy { u -> u.start?.let { Instant.ofEpochSecond(it.toLong()).atZone(Fmt.zone()).toLocalDate() } }
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        if (upcoming == null) item { EmptyState(Icons.Filled.EventBusy, "Loading…") }
+        else if (upcoming!!.isEmpty()) item { EmptyState(Icons.Filled.EventBusy, "Nothing planned") }
+        byDay.forEach { (date, list) ->
+            item(key = "d_$date") { SectionTitle(list.first().start?.let { Fmt.dayTime(it).substringBeforeLast(' ') } ?: "Later", trailing = "${list.size}") }
+            items(list, key = { "${it.kind}_${it.id}_${it.rule?.key}_${it.start}" }) { u ->
+                val color = badgeColor(if (u.state == "recording now") "recording" else u.state)
+                OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), shape = RoundedCornerShape(16.dp)) {
+                    Row(Modifier.height(IntrinsicSize.Min)) {
+                        Box(Modifier.width(6.dp).fillMaxHeight().background(color))
+                        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Badge(Actions.stateText(u), color)
+                                u.badges.forEach { Badge(badgeLabel(it), badgeColor(it)) }
+                                if (manager && u.viewer.isNotBlank()) Text(u.viewer, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(u.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+                            Text("${Fmt.time(u.start ?: 0.0)}–${u.end?.let { Fmt.time(it) } ?: ""} · ${u.channel}",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            u.rule?.let { Text("Auto-record: ${it.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            if (u.note.isNotBlank() && u.state != "scheduled") Text(u.note, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                if (u.state == "recording" && u.id != null) {
+                                    TextButton(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true) }) { Text("From the start") }
+                                    TextButton(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title) }) { Text("Watch live") }
+                                }
+                                if (u.canEdit) TextButton(onClick = { editItem = u }) { Text("Edit") }
+                                if (u.kind == "autorecord" && u.rule != null) {
+                                    if (u.state == "skipped") TextButton(onClick = { scope.launch { state.say(Actions.skip(state, u, undo = true)) } }) { Text("Un-skip") }
+                                    else TextButton(onClick = { scope.launch { state.say(Actions.skip(state, u)) } }) { Text("Skip") }
+                                }
+                                if (u.canCancel) TextButton(onClick = { cancelItem = u }) { Text(if (u.state == "recording") "Stop" else "Cancel", color = MaterialTheme.colorScheme.error) }
+                            }
+                        }
                     }
                 }
             }
@@ -240,7 +294,7 @@ private fun UpcomingList(state: AppState) {
                         (if (u.rule != null) " Auto-record will not add it again." else ""),
                 )
             },
-            confirmButton = { TextButton(onClick = { cancelItem = null; scope.launch { state.say(Actions.cancel(state, u)) } }) { Text("Yes, cancel", color = Palette.red) } },
+            confirmButton = { TextButton(onClick = { cancelItem = null; scope.launch { state.say(Actions.cancel(state, u)) } }) { Text("Yes, cancel", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { cancelItem = null }) { Text("No") } },
         )
     }
@@ -256,8 +310,10 @@ private fun EditDialog(state: AppState, u: Upcoming, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     @Composable
     fun Shift(label: String, value: Double, set: (Double) -> Unit) {
-        Text("$label ${Fmt.dayTime(value)}", modifier = Modifier.padding(top = 8.dp))
-        Row { listOf(-15, -5, 5, 15).forEach { m -> TextButton(onClick = { set(value + m * 60) }) { Text(if (m > 0) "+$m" else "$m") } } }
+        Text("$label  ${Fmt.dayTime(value)}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(-15, -5, 5, 15).forEach { m -> FilterChip(selected = false, onClick = { set(value + m * 60) }, label = { Text(if (m > 0) "+$m" else "$m") }) }
+        }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -266,7 +322,7 @@ private fun EditDialog(state: AppState, u: Upcoming, onDismiss: () -> Unit) {
             Column {
                 Shift("Start", start) { start = it }
                 Shift("End", end) { end = it }
-                msg?.let { Text(it, color = Palette.amber, modifier = Modifier.padding(top = 8.dp)) }
+                msg?.let { Text(it, color = Tone.warn, modifier = Modifier.padding(top = 12.dp)) }
             }
         },
         confirmButton = {

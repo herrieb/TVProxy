@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -73,6 +74,31 @@ class AppState(private val context: Context) {
     val settings: StateFlow<Settings> = sessions.settings.stateIn(scope, SharingStarted.Eagerly, Settings())
 
     val me get() = (session.value as? SessionState.SignedIn)?.me
+
+    val reminders: StateFlow<List<Reminder>> = sessions.reminders.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** Remind me 5 minutes before [p] (G5); a second call removes the reminder. Returns the message to show. */
+    suspend fun toggleReminder(p: Programme): String {
+        val g = groupOf(p.channelId)
+        val list = sessions.reminders.first()
+        val existing = list.firstOrNull { it.programmeId == p.id }
+        return if (existing != null) {
+            sessions.setReminders(list - existing)
+            uk.berrie.tv.notify.Reminders.unschedule(context, existing)
+            "Reminder removed"
+        } else {
+            val r = Reminder(p.id, g?.key ?: "", p.start, p.title, g?.name ?: "")
+            sessions.setReminders(list + r)
+            uk.berrie.tv.notify.Reminders.schedule(context, r)
+            if (uk.berrie.tv.notify.Notify.allowed(context)) "You get a notification 5 minutes before the start"
+            else "Reminder saved, but notifications are off for TVProxy in the phone settings"
+        }
+    }
+
+    /** L12: the audio language chosen on a channel is used again next time. */
+    fun rememberAudio(channelKey: String, language: String?) = scope.launch {
+        sessions.update { s -> s.copy(audioByChannel = if (language.isNullOrBlank()) s.audioByChannel - channelKey else s.audioByChannel + (channelKey to language)) }
+    }
 
     init {
         scope.launch { restore() }

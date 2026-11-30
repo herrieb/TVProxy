@@ -3,6 +3,7 @@ package uk.berrie.tv
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import uk.berrie.tv.data.Channel
+import uk.berrie.tv.data.Reminder
 import uk.berrie.tv.data.Source
 import uk.berrie.tv.data.groupChannels
 import uk.berrie.tv.data.search
@@ -29,5 +30,26 @@ class LogicTest {
         assertEquals("http://192.168.1.35:8090/T/skip/99/thuis/a.ts",
             Players.skipUrl(Source("home", "http://192.168.1.35:8090/T/files/thuis/a.ts"), 99))
         assertEquals("http://h/T/files/thuis/a.ts", Players.skipUrl(Source("home", "http://h/T/files/thuis/a.ts"), 0))
+    }
+
+    @Test
+    fun reminderSurvivesStorage() {
+        val r = Reminder(42, "nl-espn-1", 1796000000.0, "PSV\t– AZ", "ESPN 1")
+        val back = Reminder.decode(r.encode())!!
+        assertEquals(42L, back.programmeId)
+        assertEquals("nl-espn-1", back.channelKey)
+        assertEquals(1796000000.0, back.start, 0.0)
+        assertEquals("PSV – AZ", back.title.replace("  ", " "))
+        assertEquals(null, Reminder.decode("garbage"))
+    }
+
+    @Test
+    fun bufferSettingGivesValidLoadControl() {
+        for (live in listOf(true, false)) for (b in uk.berrie.tv.data.BUFFER_CHOICES) {
+            val (min, max, play, rebuf) = Players.bufferDurations(live, b).toList()
+            assert(play <= min && rebuf <= min && min <= max) { "live=$live b=$b: $min $max $play $rebuf" }
+        }
+        assertEquals(listOf(10_000, 30_000, 2_000, 2_000), Players.bufferDurations(true, 2).toList())
+        assertEquals(listOf(30_000, 90_000, 30_000, 30_000), Players.bufferDurations(true, 30).toList())
     }
 }

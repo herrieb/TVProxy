@@ -21,9 +21,13 @@ Design: `docs/ANDROID_APP.md`; server API: `docs/APP_API.md`.
 - **One-stream rule**: status chip everywhere; when a recording holds the
   stream the player shows its own busy screen with "watch the recording live"
   (`/recordings/{id}/live`, no provider stream) and returns to the channel by
-  itself when the recording ends; a banner when a recording starts within 2 min.
-- **Guide**: per channel per day (7 days), search, details, record (with the
-  server's overlap check and its message), "planned" marks.
+  itself when the recording ends. Ten minutes before a recording takes the
+  stream the player asks "who gets the stream?": **Keep watching** cancels the
+  recording, **Let it record** hides the question.
+- **Guide**: grid (channels × time, favourites or a group, loaded in batches
+  as rows scroll into view), per channel per day (7 days), search; details
+  sheet with Watch, Record (with the server's overlap check) and **Remind me**
+  (local notification 5 min before, with a Watch button); "planned" marks.
 - **Recordings**: library from the Pi and srv01 (srv01 first when reachable at
   home or over Tailscale), filters (not watched, football, F1, other), jump
   points (▶ Aftrap, ▶ 2e helft) via the byte `skip` endpoints, resume across
@@ -31,6 +35,14 @@ Design: `docs/ANDROID_APP.md`; server API: `docs/APP_API.md`.
 - **Upcoming**: scheduled / recording / waiting / conflict / skipped; cancel
   (auto-record will not re-add it), edit times, skip / un-skip automatic ones,
   watch a running recording live or from its start.
+- **Look**: Material 3 on phones, light / dark / follow the system, optional
+  wallpaper colours (Android 12+). The player and the TV interface stay dark.
+- **Notifications** (no Google services): a WorkManager check every 15 min for
+  recording started / finished / partly recorded / conflicts, "who gets the
+  stream?" with a Keep watching button when a recording is due within 20 min
+  while someone watches, and (owner) no space left. Texts never contain scores.
+  Each type can be switched off. Quick Settings tile with the stream status.
+- **Audio track** chosen on a channel is used again next time (per channel).
 - **More**: auto-record rules (on/off and "plan now" for owner/admin), storage,
   system and provider status (owner/admin), signed-in devices with sign-out,
   settings, in-app update.

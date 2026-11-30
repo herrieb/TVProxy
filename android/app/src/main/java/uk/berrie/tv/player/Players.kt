@@ -28,14 +28,26 @@ import java.util.concurrent.TimeUnit
 @OptIn(UnstableApi::class)
 object Players {
 
-    fun create(context: Context, live: Boolean): ExoPlayer {
+    /**
+     * [bufferS] (setting "Buffer"): seconds of video collected before playback
+     * starts and after a stall. A live stream arrives at real-time speed (after
+     * the relay's ~5 s start burst), so a bigger buffer means a later start and
+     * that much behind live, but it rides out longer hiccups of the provider.
+     */
+    fun bufferDurations(live: Boolean, bufferS: Int): IntArray {
+        val b = bufferS.coerceIn(1, 120) * 1000
+        return if (live) intArrayOf(maxOf(b, 10_000), maxOf(b * 3, 30_000), b, b)
+        else intArrayOf(maxOf(b, 15_000), maxOf(b * 2, 50_000), minOf(b, 1_500), minOf(b, 3_000))
+    }
+
+    fun create(context: Context, live: Boolean, bufferS: Int = 2): ExoPlayer {
         val renderers = DefaultRenderersFactory(context)
             // FFmpeg audio (AC-3, E-AC-3, MP2) only where the device has no decoder
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val load = DefaultLoadControl.Builder().apply {
-            if (live) setBufferDurationsMs(10_000, 30_000, 2_000, 4_000)
-            else setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+            val d = bufferDurations(live, bufferS)
+            setBufferDurationsMs(d[0], d[1], d[2], d[3])
         }.build()
         return ExoPlayer.Builder(context, renderers)
             .setLoadControl(load)

@@ -104,7 +104,7 @@ class TvActivity : ComponentActivity() {
             }
         }
         setContent {
-            AppTheme {
+            AppTheme(forceDark = true) {
                 MaterialTheme(colorScheme = tvColors) {
                     Box(Modifier.fillMaxSize().background(Palette.bg)) {
                         val session by state.session.collectAsState()
@@ -400,6 +400,15 @@ private fun SettingsTab(state: AppState) {
                 listOf("auto" to "Automatic", "home" to "srv01 (home)", "server" to "Server").forEach { (k, label) ->
                     val click = { state.launch { state.sessions.update { it.copy(homeMode = k) } }; Unit }
                     if (settings.homeMode == k) Button(onClick = click) { Text(label) } else OutlinedButton(onClick = click) { Text(label) }
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Buffer (live TV)", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                uk.berrie.tv.data.BUFFER_CHOICES.forEach { v ->
+                    val click = { state.launch { state.sessions.update { it.copy(bufferSeconds = v) } }; Unit }
+                    if (settings.bufferSeconds == v) Button(onClick = click) { Text("$v s") } else OutlinedButton(onClick = click) { Text("$v s") }
                 }
             }
         }

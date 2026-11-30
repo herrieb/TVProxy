@@ -15,6 +15,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
@@ -70,8 +74,13 @@ fun LoginScreen(state: AppState, signedOut: SessionState.SignedOut) {
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
-            Text("TVProxy", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Palette.cyan)
-            Text("Sign in with your TVProxy account", color = Palette.muted)
+            androidx.compose.foundation.layout.Box(
+                Modifier.size(64.dp).background(MaterialTheme.colorScheme.primaryContainer, androidx.compose.foundation.shape.RoundedCornerShape(20.dp)),
+                contentAlignment = Alignment.Center,
+            ) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(34.dp)) }
+            Spacer(Modifier.height(16.dp))
+            Text("TVProxy", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onSurface)
+            Text("Sign in with your TVProxy account", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
             if (choose.isNotEmpty()) {
                 Text("Which viewer does this device watch as?", fontWeight = FontWeight.SemiBold)
@@ -81,7 +90,7 @@ fun LoginScreen(state: AppState, signedOut: SessionState.SignedOut) {
                 }
                 TextButton(onClick = { choose = emptyList() }) { Text("Back") }
             } else {
-                Text("Server", color = Palette.muted, fontSize = 13.sp)
+                Text("Server", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     KNOWN_SERVERS.forEach { (url, label) ->
                         FilterChip(selected = server == url, onClick = { server = url }, label = { Text(label) })
@@ -105,10 +114,10 @@ fun LoginScreen(state: AppState, signedOut: SessionState.SignedOut) {
                 }
                 Text(
                     "The Pi and srv01 each have their own accounts and recordings.",
-                    color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp),
                 )
             }
-            error?.let { Text(it, color = Palette.red, modifier = Modifier.padding(top = 12.dp)) }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp)) }
         }
     }
 }

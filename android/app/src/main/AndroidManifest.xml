@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- reminders are set again after a restart -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- one APK for phones and Android TV -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
@@ -41,6 +43,7 @@
         <activity
             android:name=".ui.tv.TvActivity"
             android:exported="true"
+            android:theme="@style/Theme.TVProxy.Player"
             android:screenOrientation="landscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -56,6 +59,28 @@
             android:resizeableActivity="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.TVProxy.Player" />
+
+        <receiver android:name=".notify.ActionReceiver" android:exported="false" />
+        <receiver android:name=".notify.ReminderReceiver" android:exported="false" />
+        <receiver android:name=".notify.BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Quick Settings tile: stream status -->
+        <service
+            android:name=".notify.StreamTile"
+            android:exported="true"
+            android:icon="@drawable/ic_notify"
+            android:label="TV stream"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="false" />
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"
