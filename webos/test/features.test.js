@@ -330,3 +330,23 @@ test('seeking stays inside the recording', () => {
   assert.strictEqual(L.seekByte(100, 0, 188 * 2000000), 0);              // no length: no byte
   assert.strictEqual(L.recSize({ sources: [{ where: 'home' }, { where: 'server', size: 5 }] }), 5);
 });
+
+test('back in a recording also restarts the file at the right byte (the TV cannot seek in TS)', async () => {
+  const size = 8400 * 1000000;
+  const lib = fixture('library');
+  lib.items[0].sources[0].size = size;
+  const { w, d, calls } = boot({ routes: { '/library': () => lib } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-recordings"]').click(); await settle();
+  d.querySelector('[data-id^="r-"]').click();
+  button(d, /Aftrap/).click(); await settle(); await settle();
+  const video = d.getElementById('video');
+  Object.defineProperty(video, 'seekable', { value: { length: 1, start: () => 0, end: () => 600 }, configurable: true });
+  Object.defineProperty(video, 'currentTime', { value: 300, writable: true, configurable: true });
+  key(w, 37); key(w, 412);                                              // -2 min: 1000 + 300 - 120
+  assert.match(overlayText(d), /⏪ to 19:40/);
+  await settle(900);
+  const last = calls.filter((c) => c.url.includes('/media-link')).pop();
+  const want = Math.floor(1180 / 8400 * size / 188) * 188;
+  assert.ok(decodeURIComponent(last.url).includes('?skip=' + want), last.url);
+});

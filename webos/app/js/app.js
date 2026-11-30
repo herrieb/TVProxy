@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.2.0';
+  var VERSION = '1.2.1';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -756,12 +756,9 @@
   function applySeek() {
     var p = S.playing; if (!p || p.mode !== 'recording' || p.seekTo === undefined) return;
     var t = p.seekTo; delete p.seekTo;
-    // inside what the TV already has: just move
-    var local = t - p.offset, r = video.seekable;
-    for (var i = 0; r && i < r.length; i++) {
-      if (local >= r.start(i) && local <= r.end(i)) { try { video.currentTime = local; renderOsd(true, true); return; } catch (e) { break; } }
-    }
-    // otherwise start the file again at the matching byte
+    // Start the file again at the matching byte. The TV's own seek (currentTime)
+    // does nothing on a TS stream on webOS 6 (found on the 75UP7700: back did not move).
+    var local = t - p.offset;
     var byte = Logic.seekByte(t, p.rec.duration_s || 0, Logic.recSize(p.rec));
     if (byte > 0) { playRecording(p.rec, byte, t, 0); return; }
     if (t < 1) { playRecording(p.rec, 0, 0, 0); return; }
