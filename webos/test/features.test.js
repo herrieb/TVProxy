@@ -1,0 +1,298 @@
+'use strict';
+// The features of the webOS app one by one, in jsdom (see helpers.js).
+const test = require('node:test');
+const assert = require('node:assert');
+const { boot, closeAll, settle, key, overlayText, button, fixture } = require('./helpers');
+
+test.afterEach(closeAll);
+const now = () => Date.now() / 1000;
+const RED = 403, BACK = 461, OK = 13, CH_UP = 33;
+
+// --- remote navigation (nav.js), with a layout given to the elements -------------------
+
+function layout(w, rects) {
+  // jsdom lays nothing out: give each element its rectangle and a parent
+  Object.defineProperty(w.HTMLElement.prototype, 'offsetParent', { get() { return this.ownerDocument.body; } });
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    const r = rects[this.getAttribute('data-id')] || [0, 0, 0, 0];
+    return { left: r[0], top: r[1], width: r[2], height: r[3], right: r[0] + r[2], bottom: r[1] + r[3] };
+  };
+}
+
+test('arrows move the focus to the nearest element in that direction; OK presses it', () => {
+  const { w, d } = boot({ scripts: ['nav.js'] });
+  //   a  b  c
+  //   d     e
+  const rects = { a: [0, 0, 100, 50], b: [200, 0, 100, 50], c: [400, 0, 100, 50], d: [0, 100, 100, 50], e: [400, 100, 100, 50] };
+  layout(w, rects);
+  const app = d.getElementById('app');
+  const clicked = [];
+  for (const id of Object.keys(rects)) {
+    const el = d.createElement('div'); el.className = 'f'; el.setAttribute('data-id', id);
+    el.addEventListener('click', () => clicked.push(id)); app.appendChild(el);
+  }
+  d.querySelector('[data-id="b"]').setAttribute('data-autofocus', '');
+  w.Nav.refresh();
+  assert.strictEqual(w.Nav.currentId(), 'b');
+  const press = (code) => w.Nav.handle({ keyCode: code });
+  press(39); assert.strictEqual(w.Nav.currentId(), 'c');
+  press(40); assert.strictEqual(w.Nav.currentId(), 'e');
+  press(37); assert.strictEqual(w.Nav.currentId(), 'd');      // left from e: d (b is up, not left)
+  press(38); assert.strictEqual(w.Nav.currentId(), 'a');
+  assert.strictEqual(press(38), false);                       // nothing above: not handled
+  press(13); assert.deepStrictEqual(clicked, ['a']);
+  // an open dialog is the only layer that can get the focus
+  const scrim = d.createElement('div'); scrim.className = 'scrim';
+  const inDialog = d.createElement('div'); inDialog.className = 'f'; inDialog.setAttribute('data-id', 'x');
+  rects.x = [800, 800, 100, 50]; scrim.appendChild(inDialog); d.getElementById('overlay').appendChild(scrim);
+  w.Nav.refresh();
+  assert.strictEqual(w.Nav.currentId(), 'x');
+  press(37); assert.strictEqual(w.Nav.currentId(), 'x');      // nothing else in the dialog
+});
+
+// --- the 5-minute warning and watch & record --------------------------------------------------
+
+function soonItem(startIn) {
+  const u = fixture('upcoming').items[0];
+  return Object.assign({}, u, { id: 2, start: now() + startIn, end: now() + startIn + 3600, channel_id: 3, channel: 'NL: NPO 1', state: 'scheduled', can_cancel: true });
+}
+
+test('5 minutes before a recording: a choice; watch & record switches to the recording when it starts', async () => {
+  let status = fixture('status');
+  const { w, d, calls, errors, app } = boot({ routes: { '/upcoming': () => ({ items: [soonItem(240)] }), '/status': () => status } });
+  await settle(); await settle();
+  assert.match(overlayText(d), /Recording at/);
+  assert.ok(button(d, /Cancel recording/));
+  button(d, /Watch & record/).click(); await settle();
+  assert.ok(d.body.classList.contains('playing'));
+  assert.match(app.state.playing.title, /NPO 1/);
+  // the recording starts on another channel (the provider stream goes there): follow it
+  status = Object.assign({}, status, { state: 'recording', recording: { id: 2, title: 'Late film', channel: 'NL: ESPN 1 FHD', start: now(), end: now() + 3600 } });
+  await app.tick(); await settle(); await settle();
+  assert.strictEqual(app.state.playing.mode, 'reclive');
+  assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/recordings/2/live'))));
+  assert.deepStrictEqual(errors, []);
+});
+
+test('watch & record on the same channel: keeps playing (the stream is shared)', async () => {
+  let status = fixture('status');
+  const item = Object.assign(soonItem(240), { channel_id: 1, channel: 'NL: ESPN 1 FHD' });
+  const { app, d } = boot({ routes: { '/upcoming': () => ({ items: [item] }), '/status': () => status } });
+  await settle(); await settle();
+  button(d, /Watch & record/).click(); await settle();
+  status = Object.assign({}, status, { state: 'recording', recording: { id: 2, title: 'Late film', channel: 'NL: ESPN 1 FHD', start: now(), end: now() + 3600 } });
+  await app.tick(); await settle();
+  assert.strictEqual(app.state.playing.mode, 'live');
+});
+
+test('the warning comes once, and cancel sends the cancel', async () => {
+  const { app, d, calls } = boot({ routes: { '/upcoming': () => ({ items: [soonItem(240)] }) } });
+  await settle(); await settle();
+  button(d, /Cancel recording/).click(); await settle();
+  assert.ok(calls.some((c) => c.method === 'POST' && c.url.endsWith('/recordings/2/cancel')));
+  app.tick(); await settle();
+  assert.doesNotMatch(overlayText(d), /Recording at/);        // not again
+});
+
+test('no warning for a recording more than 5 minutes away', async () => {
+  const { d } = boot({ routes: { '/upcoming': () => ({ items: [soonItem(1200)] }) } });
+  await settle(); await settle();
+  assert.doesNotMatch(overlayText(d), /Recording at/);
+});
+
+// --- reminders ------------------------------------------------------------------------------------
+
+test('a reminder shows when the programme starts, with Watch', async () => {
+  const { app, d } = boot();
+  await settle(); await settle();
+  const g = app.state.groups.find((x) => x.name === 'NL: NPO 1');
+  app.state.reminders = [{ id: 99, title: 'Journaal', start: now() + 30, key: g.key, channel: g.name },
+                         { id: 98, title: 'Later', start: now() + 3600, key: g.key, channel: g.name }];
+  app.tick(); await settle();
+  assert.match(overlayText(d), /Starting now: Journaal/);
+  assert.doesNotMatch(overlayText(d), /Later/);
+  assert.deepStrictEqual(app.state.reminders.map((r) => r.id), [98]);
+  button(d, /^Watch$/).click(); await settle();
+  assert.match(app.state.playing.title, /NPO 1/);
+});
+
+test('remind me from the guide is saved, and can be removed', async () => {
+  const { app, d } = boot();
+  await settle(); await settle();
+  const g = app.state.groups[0];
+  const p = { id: 77, channel_id: g.ids[0], start: now() + 7200, end: now() + 9000, title: 'Derby', description: '' };
+  d.querySelector('[data-id="menu-guide"]').click(); await settle();
+  app.state.guideItems = [p];
+  // open the programme from the list
+  app.state.guideLoaded = g.key + '|' + (new Date().setHours(0, 0, 0, 0) / 1000);
+  d.querySelector('[data-id="menu-guide"]').click(); await settle();
+  const row = d.querySelector('[data-id="p-77"]');
+  assert.ok(row, 'the programme is listed');
+  row.click();
+  button(d, /Remind me/).click();
+  assert.deepStrictEqual(JSON.parse(d.defaultView.localStorage.getItem('tvproxy.reminders')).map((r) => r.id), [77]);
+  d.querySelector('[data-id="p-77"]').click();
+  button(d, /Remove reminder/).click();
+  assert.deepStrictEqual(JSON.parse(d.defaultView.localStorage.getItem('tvproxy.reminders')), []);
+});
+
+// --- error reports (opt-in) -----------------------------------------------------------------------
+
+test('error reports: asked once; with consent an error is sent, without it nothing', async () => {
+  const a = boot({ store: { errorReports: '' } });          // not asked yet
+  await settle(); await settle();
+  assert.match(overlayText(a.d), /Send error reports\?/);
+  button(a.d, /Send reports/).click();
+  assert.strictEqual(JSON.parse(a.w.localStorage.getItem('tvproxy.errorReports')), 'yes');
+  a.w.dispatchEvent(new a.w.ErrorEvent('error', { message: 'boom', error: new a.w.Error('boom') }));
+  await settle();
+  const sent = a.calls.find((c) => c.url.endsWith('/errors'));
+  assert.ok(sent, 'the report went out');
+  assert.strictEqual(sent.body.items[0].kind, 'crash');
+  assert.strictEqual(sent.body.items[0].platform, 'webos');
+  assert.match(sent.body.items[0].message, /boom/);
+  assert.deepStrictEqual(JSON.parse(a.w.localStorage.getItem('tvproxy.pendingReports')), []);
+
+  const b = boot({ store: { errorReports: 'no' } });
+  await settle(); await settle();
+  assert.doesNotMatch(overlayText(b.d), /Send error reports/);
+  b.w.dispatchEvent(new b.w.ErrorEvent('error', { message: 'boom', error: new b.w.Error('boom') }));
+  await settle();
+  assert.ok(!b.calls.some((c) => c.url.endsWith('/errors')));
+});
+
+// --- channel options -------------------------------------------------------------------------------
+
+test('red button: favourite and record now send the right requests', async () => {
+  const { w, d, calls, app } = boot();
+  await settle(); await settle();
+  const npo = d.querySelector('[data-id^="ch-"][data-id*="npo"]');
+  w.Nav.focus(npo); key(w, RED);
+  button(d, /Favourite/).click(); await settle();
+  const fav = calls.find((c) => c.url.endsWith('/favorites'));
+  assert.ok(fav.body.channel_ids.includes(3));
+  // record now on ESPN 1: the best variant, until the end of what is on + 5 min
+  const espn = d.querySelector('[data-id^="ch-"][data-id*="espn"]');
+  w.Nav.focus(espn); key(w, RED);
+  button(d, /Record now/).click(); await settle();
+  const rec = calls.find((c) => c.method === 'POST' && c.url.endsWith('/recordings'));
+  const nowEnd = fixture('guide_now').items.find((n) => n.channel_id === 1).now.end;
+  assert.strictEqual(rec.body.channel_id, 1);
+  assert.ok(Math.abs(rec.body.end - (nowEnd + 300)) < 2);
+  assert.strictEqual(rec.body.title, 'Studio Sport');
+  assert.ok(app.state);
+});
+
+// --- the player ---------------------------------------------------------------------------------------
+
+test('number keys jump to that channel', async () => {
+  const { w, d, app } = boot();
+  await settle(); await settle();
+  d.querySelector('[data-id^="ch-"]').click(); await settle();
+  key(w, 48 + 3);
+  assert.match(d.querySelector('.digits').textContent, /3/);
+  await settle(1700);
+  assert.match(app.state.playing.title, /^3 /);
+});
+
+test('a playback error while a recording has the stream: the busy screen with "watch the recording"', async () => {
+  const status = Object.assign({}, fixture('status'), { state: 'recording', recording: { id: 2, title: 'Late film', channel: 'NL: NPO 1', start: now(), end: now() + 3600 } });
+  const { d, calls } = boot({ routes: { '/status': () => status } });
+  await settle(); await settle();
+  d.querySelector('[data-id^="ch-"]').click(); await settle();
+  d.getElementById('video').dispatchEvent(new d.defaultView.Event('error'));
+  await settle(); await settle();
+  assert.match(overlayText(d), /Watch the recording/);
+  button(d, /Watch the recording/).click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.includes(encodeURIComponent('/recordings/2/live'))));
+});
+
+test('the position in a recording is saved when you stop (from a jump point: offset + time)', async () => {
+  const { w, d, calls } = boot();
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-recordings"]').click(); await settle();
+  d.querySelector('[data-id^="r-"]').click();
+  button(d, /Aftrap/).click(); await settle(); await settle();
+  const video = d.getElementById('video');
+  Object.defineProperty(video, 'currentTime', { value: 600, configurable: true });
+  key(w, BACK); await settle();
+  const put = calls.find((c) => c.method === 'PUT' && c.url.includes('/progress/1'));
+  assert.ok(put, 'progress saved');
+  const rec = fixture('library').items[0];
+  const offset = rec.markers[0].at - rec.start;
+  assert.ok(Math.abs(put.body.position_s - (offset + 600)) < 1);
+  assert.strictEqual(put.body.position_byte, rec.markers[0].byte);
+  assert.ok(!d.body.classList.contains('playing'));
+});
+
+test('channel up and down go through the channels in order, and around', async () => {
+  const { w, d, app } = boot();
+  await settle(); await settle();
+  const names = app.state.groups.map((g) => g.name);
+  d.querySelector('[data-id^="ch-"]').click(); await settle();
+  const first = app.state.playing.group.name;
+  key(w, CH_UP); await settle();
+  assert.strictEqual(app.state.playing.group.name, names[(names.indexOf(first) + 1) % names.length]);
+  key(w, 34); key(w, 34); await settle();
+  assert.strictEqual(app.state.playing.group.name, names[(names.indexOf(first) - 1 + names.length) % names.length]);
+});
+
+// --- settings -----------------------------------------------------------------------------------------
+
+test('start on the last channel', async () => {
+  const probe = boot(); await settle(); await settle();
+  const npo = probe.app.state.groups.find((g) => g.name === 'NL: NPO 1').key;
+  closeAll();
+  const { d, app } = boot({ store: { startLast: true, lastChannel: npo } });
+  await settle(); await settle(); await settle();
+  assert.ok(d.body.classList.contains('playing'));
+  assert.match(app.state.playing.title, /NPO 1/);
+});
+
+test('hidden groups are left out of the live list', async () => {
+  const { d } = boot({ store: { hiddenGroups: ['Netherland - Sport'] } });
+  await settle(); await settle();
+  const sections = [...d.querySelectorAll('#app .section')].map((s) => s.textContent);
+  assert.ok(!sections.includes('Netherland - Sport'));
+});
+
+// --- guide grid -----------------------------------------------------------------------------------------
+
+test('the grid puts each programme at its time', async () => {
+  const { w, d, app } = boot();
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-guide"]').click(); await settle();
+  d.querySelector('[data-id="gt-grid"]').click(); await settle(); await settle();
+  const cell = d.querySelector('[data-id^="gp-"]');
+  assert.ok(cell, 'a programme in the grid');
+  const id = Number(cell.getAttribute('data-id').slice(3));
+  const p = fixture('guide').items.find((x) => x.id === id);
+  const t = Date.now() / 1000, from = Math.floor((t - 1800) / 1800) * 1800;
+  const left = 260 + (Math.max(p.start, from) - from) / 60 * 7;
+  assert.ok(Math.abs(parseFloat(cell.style.left) - left) < 2, `left ${cell.style.left} vs ${left}`);
+  assert.ok(app.state && w);
+});
+
+// --- upcoming ---------------------------------------------------------------------------------------------
+
+test('upcoming: cancel a recording', async () => {
+  const { d, calls } = boot();
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-recordings"]').click(); await settle();
+  d.querySelector('[data-id="tab-up"]').click(); await settle();
+  d.querySelector('[data-id^="u-"]').click();
+  button(d, /Cancel recording/).click(); await settle();
+  assert.ok(calls.some((c) => c.method === 'POST' && c.url.endsWith('/recordings/2/cancel')));
+});
+
+test('a 401 (device signed out on the server) brings back the sign-in screen', async () => {
+  const { d, w, app } = boot();
+  await settle(); await settle();
+  w.fetch = async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ error: { code: 'INVALID_TOKEN', message: 'This device is not signed in' } }) });
+  d.querySelector('[data-id="menu-guide"]').click();          // the guide asks the server: 401
+  await settle(); await settle();
+  assert.strictEqual(app.state.token, null);
+  assert.strictEqual(JSON.parse(w.localStorage.getItem('tvproxy.token')), null);
+  assert.match(d.getElementById('app').textContent, /Sign in with your TVProxy account/);
+  assert.match(d.getElementById('toast').textContent, /Signed out/);
+});

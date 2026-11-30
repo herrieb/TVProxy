@@ -861,5 +861,8 @@
     if (document.hidden) { saveProgress(false); if (S.playing && S.playing.mode !== 'recording') stopVideo(); else video.pause(); }
   });
 
+  // for the tests (node + jsdom): run the timer work now instead of waiting for it
+  window.TVProxyApp = { state: S, tick: function () { checkReminders(); checkSoon(); return loadStatus(); } };
+
   start();
 })();
