@@ -935,6 +935,11 @@ def _extract_token(request: web.Request) -> Optional[str]:
     return None
 
 
+async def handle_app_shortlink(request: web.Request) -> web.Response:
+    """tv.berrie.uk/dl -> the Android app download (the admin login asks for the account first)."""
+    raise web.HTTPFound("/admin/app/download")
+
+
 async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
     """Serve an HLS playlist by looking up the viewer's allowed channels."""
     viewers = request.app["viewers"]
@@ -1341,6 +1346,9 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
 
     app.router.add_get("/", handle_root)
     app.router.add_get("/health", handle_health)
+    # short link for typing on a TV (Downloader app): the APK, after signing in if needed
+    app.router.add_get("/dl", handle_app_shortlink)
+    app.router.add_get("/dl/", handle_app_shortlink)
     app.router.add_get("/guide", handle_guide_calendar5)
     app.router.add_get("/guide/data", handle_guide_data)
     app.router.add_post("/guide/record", handle_guide_record)
