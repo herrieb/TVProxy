@@ -64,6 +64,9 @@ class AppState(private val context: Context) {
     val library = _library.asStateFlow()
     private val _upcoming = MutableStateFlow<List<Upcoming>?>(null)
     val upcoming = _upcoming.asStateFlow()
+    /** Films and the recordings archive on the home server (null until loaded). */
+    private val _films = MutableStateFlow<FilmList?>(null)
+    val films = _films.asStateFlow()
     private val _homeOk = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val homeOk = _homeOk.asStateFlow()
     private val _online = MutableStateFlow(true)
@@ -155,7 +158,7 @@ class AppState(private val context: Context) {
         sessions.clearToken()
         api?.clearCache()
         api = null
-        _library.value = null; _upcoming.value = null; _channels.value = emptyList(); _groups.value = emptyList()
+        _library.value = null; _upcoming.value = null; _films.value = null; _channels.value = emptyList(); _groups.value = emptyList()
         _session.value = SessionState.SignedOut(server, email)
         why?.let { say(it) }
     }
@@ -267,7 +270,7 @@ class AppState(private val context: Context) {
         launch { sendReports() }
         listOf(
             async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },
-            async { refreshLibrary() }, async { refreshUpcoming() },
+            async { refreshLibrary() }, async { refreshUpcoming() }, async { refreshFilms() },
         ).awaitAll()
         probeHome()
     }
@@ -285,6 +288,19 @@ class AppState(private val context: Context) {
 
     suspend fun refreshStatus() { guard { it.status() }?.let { _status.value = it } }
     suspend fun refreshLibrary() { guard { it.library() }?.let { _library.value = it.items } }
+    suspend fun refreshFilms() { guard { it.films() }?.let { _films.value = it } }
+
+    /** Remembers the progress of a film here too, so "Resume" is offered at once (no reload). */
+    fun rememberFilmProgress(id: String, p: FilmProgress) {
+        _films.value?.let { _films.value = Films.withProgress(it, id, p) }
+    }
+
+    /** Saves where the user is in film [f] (PUT /films/{id}/progress). */
+    fun saveFilmProgress(f: Film, positionS: Double, durationS: Double, watched: Boolean) {
+        rememberFilmProgress(f.id, FilmProgress(positionS, durationS, if (watched) 1 else 0, System.currentTimeMillis() / 1000.0))
+        launch { guard { it.putFilmProgress(f.id, positionS, durationS, watched) } }
+    }
+
     suspend fun refreshUpcoming() {
         guard { it.upcoming(all = me?.account?.isManager == true) }?.let {
             _upcoming.value = it.items
@@ -315,8 +331,8 @@ class AppState(private val context: Context) {
 
     /** Probes srv01's media service (LAN, then Tailscale) with a 1 s timeout. */
     suspend fun probeHome() {
-        val origins = (_library.value ?: emptyList()).flatMap { r -> r.sources.filter { it.where == "home" }.map { origin(it.url) } }
-            .filterNotNull().distinct()
+        val sources = (_library.value ?: emptyList()).flatMap { it.sources } + (_films.value?.items ?: emptyList()).flatMap { it.sources }
+        val origins = sources.filter { it.where == "home" }.mapNotNull { origin(it.url) }.distinct()
         if (origins.isEmpty()) return
         val quick = Api.defaultHttp.newBuilder().connectTimeout(1, TimeUnit.SECONDS).readTimeout(1, TimeUnit.SECONDS).build()
         val result = withContext(Dispatchers.IO) {
@@ -338,6 +354,12 @@ class AppState(private val context: Context) {
             "server" -> server.ifEmpty { home }
             else -> home + server
         }
+    }
+
+    /** A film's sources to try: the home ones that answered the probe (or all, with "always home"). */
+    fun orderedSources(f: Film): List<Source> {
+        val mode = settings.value.homeMode
+        return f.sources.filter { it.where == "home" && (mode == "home" || _homeOk.value[origin(it.url)] == true) }
     }
 
     // --- live updates (/events) ---------------------------------------------

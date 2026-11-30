@@ -1,0 +1,106 @@
+{
+ "available": true,
+ "items": [
+  {
+   "container": "mp4",
+   "duration_s": 7620.0,
+   "dvd": false,
+   "group": "Films",
+   "id": "a1b2c3d4e5f6",
+   "kind": "films",
+   "progress": {
+    "duration_s": 7620.0,
+    "position_s": 1830.5,
+    "updated_at": 1795992823.3,
+    "watched": 0
+   },
+   "progress_convert": 1.0,
+   "sources": [
+    {
+     "auth": false,
+     "size": 2013265920,
+     "url": "http://192.168.1.35:8090/TOKEN/files/films/Hidden%20Figures%20(2016).mp4",
+     "where": "home"
+    }
+   ],
+   "start": null,
+   "state": "ready",
+   "title": "Hidden Figures (2016)"
+  },
+  {
+   "container": "",
+   "duration_s": 7500.0,
+   "dvd": true,
+   "group": "Films",
+   "id": "0f1e2d3c4b5a",
+   "kind": "films",
+   "progress": null,
+   "progress_convert": 0.42,
+   "sources": [],
+   "start": null,
+   "state": "converting",
+   "title": "The Upside (2019)"
+  },
+  {
+   "container": "",
+   "duration_s": 0.0,
+   "dvd": false,
+   "group": "Series",
+   "id": "112233445566",
+   "kind": "films",
+   "progress": null,
+   "progress_convert": 0.0,
+   "sources": [],
+   "start": null,
+   "state": "queued",
+   "title": "Planet Earth II"
+  },
+  {
+   "container": "mkv",
+   "duration_s": 6960.0,
+   "dvd": false,
+   "group": "Films",
+   "id": "abcdefabcdef",
+   "kind": "films",
+   "progress": {
+    "duration_s": 6960.0,
+    "position_s": 6960.0,
+    "updated_at": 1795900000.0,
+    "watched": 1
+   },
+   "progress_convert": 1.0,
+   "sources": [
+    {
+     "auth": false,
+     "size": 4294967296,
+     "url": "http://192.168.1.35:8090/TOKEN/files/films/Arrival%20(2016).mkv",
+     "where": "home"
+    }
+   ],
+   "start": null,
+   "state": "ready",
+   "title": "Arrival (2016)"
+  },
+  {
+   "container": "ts",
+   "duration_s": 7200.0,
+   "dvd": false,
+   "group": "Archive",
+   "id": "cccccccccccc",
+   "kind": "recordings",
+   "progress": null,
+   "progress_convert": 1.0,
+   "sources": [
+    {
+     "auth": false,
+     "size": 7200000000,
+     "url": "http://192.168.1.35:8090/TOKEN/files/archive/x-110.ts",
+     "where": "home"
+    }
+   ],
+   "start": 1794000000.0,
+   "state": "ready",
+   "title": "Eredivisie SC Cambuur – PSV"
+  }
+ ]
+}

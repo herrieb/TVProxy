@@ -21,6 +21,8 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -118,6 +120,7 @@ class PhoneActivity : ComponentActivity() {
             "guide" -> startTab = 1
             "recordings" -> { startTab = 2; startUpcoming = false }
             "upcoming" -> { startTab = 2; startUpcoming = true }
+            "films" -> startTab = 3
             "soon" -> {
                 fun q(k: String) = uri.getQueryParameter(k) ?: ""
                 soon = Soon(q("id").toLongOrNull() ?: -1, q("title"), q("channel"), q("channel_id").toLongOrNull() ?: -1,
@@ -182,6 +185,7 @@ class PhoneActivity : ComponentActivity() {
         Dest("Live", Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
         Dest("Guide", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
         Dest("Recordings", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
+        Dest("Films", Icons.Filled.Movie, Icons.Outlined.Movie),
         Dest("More", Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz),
     )
 
@@ -251,6 +255,7 @@ class PhoneActivity : ComponentActivity() {
                     0 -> LiveScreen(state) { g -> guideKey = g.key; tab = 1 }
                     1 -> GuideScreen(state, guideKey)
                     2 -> RecordingsScreen(state, startUpcoming)
+                    3 -> FilmsScreen(state)
                     else -> MoreScreen(state)
                 }
             }

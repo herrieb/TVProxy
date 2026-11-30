@@ -1,0 +1,195 @@
+package uk.berrie.tv.ui.phone
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RemoveDone
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import uk.berrie.tv.data.AppState
+import uk.berrie.tv.data.Film
+import uk.berrie.tv.data.FilmTab
+import uk.berrie.tv.data.Films
+import uk.berrie.tv.player.PlayerActivity
+import uk.berrie.tv.ui.common.Badge
+import uk.berrie.tv.ui.common.Fmt
+import uk.berrie.tv.ui.common.Tone
+import uk.berrie.tv.ui.common.glass
+import uk.berrie.tv.ui.common.glassBar
+import uk.berrie.tv.ui.common.selectedFill
+
+/** Films and the recordings archive on the home server (srv01). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FilmsScreen(state: AppState) {
+    val films by state.films.collectAsState()
+    val homeOk by state.homeOk.collectAsState()
+    var requested by rememberSaveable { mutableStateOf(FilmTab.FILMS) }
+    var refreshing by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf<Film?>(null) }
+    val scope = rememberCoroutineScope()
+    val items = films?.items ?: emptyList()
+    val tab = Films.tabFor(requested, items)
+    val groups = remember(films, tab) { Films.grouped(items, tab) }
+    // fresh on every visit (conversions move on; the list is not pushed by /events)
+    LaunchedEffect(Unit) { state.refreshFilms(); state.probeHome() }
+
+    Column(Modifier.fillMaxSize()) {
+        AppBar("Films", subtitle = if (homeOk.values.any { it }) "From srv01 (home)" else null)
+        if (Films.hasArchive(items)) {
+            PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = Color.Transparent, modifier = Modifier.glassBar(edgeAtTop = false),
+                indicator = {
+                    Box(Modifier.tabIndicatorOffset(tab.ordinal, matchContentSize = true).padding(horizontal = 8.dp).height(3.dp).fillMaxWidth()
+                        .selectedFill(true, 2.dp))
+                }) {
+                FilmTab.entries.forEach { t -> Tab(selected = tab == t, onClick = { requested = t }, text = { Text(t.label) }) }
+            }
+        }
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
+            refreshing = true
+            scope.launch { state.refreshFilms(); state.probeHome(); refreshing = false }
+        }, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                val f = films
+                when {
+                    f == null -> item { EmptyState(Icons.Filled.Movie, "Loading…") }
+                    !f.available -> item { EmptyState(Icons.Filled.CloudOff, Films.unavailableText(f.reason)) }
+                    groups.isEmpty() -> item {
+                        EmptyState(Icons.Filled.Movie, if (tab == FilmTab.ARCHIVE) "No archived recordings" else "No films yet. Add a folder on the website: Admin → Media.")
+                    }
+                }
+                groups.forEach { (name, list) ->
+                    item(key = "g_$name") { SectionTitle(name, trailing = "${list.size}") }
+                    items(list, key = { it.id }) { film ->
+                        FilmCard(film, home = state.orderedSources(film).isNotEmpty()) {
+                            if (film.ready) open = film else state.say(Films.notReadyMessage(film))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    open?.let { f -> FilmSheet(state, items.firstOrNull { it.id == f.id } ?: f) { open = null } }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FilmCard(f: Film, home: Boolean, onClick: () -> Unit) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).glass(RoundedCornerShape(16.dp)),
+        shape = RoundedCornerShape(16.dp), colors = glassCardColors()) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Text(f.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    color = if (f.ready) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (Films.watched(f)) Icon(Icons.Filled.CheckCircle, "Watched", tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
+            }
+            val meta = listOfNotNull(f.start?.let { Fmt.dayTime(it) }, f.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) }, if (f.dvd) "DVD" else null)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (home && f.ready) Icon(Icons.Filled.Home, "At home (srv01)", tint = Tone.ok, modifier = Modifier.size(14.dp))
+            }
+            val label = Films.stateLabel(f)
+            if (label != null || Films.watched(f)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 10.dp)) {
+                    if (Films.watched(f)) Badge("✓ watched", Tone.ok)
+                    label?.let { Badge(it, if (f.state == "converting") Tone.warn else Tone.muted) }
+                }
+            }
+            if (f.state == "converting") {
+                LinearProgressIndicator(progress = { f.convertProgress.toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(3.dp), drawStopIndicator = {}, gapSize = 0.dp,
+                    color = Tone.warn, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+            }
+            if (Films.resumeAt(f) != null) {
+                LinearProgressIndicator(progress = { Films.fraction(f) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(4.dp), drawStopIndicator = {}, gapSize = 0.dp,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun FilmSheet(state: AppState, f: Film, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val playable = state.orderedSources(f).isNotEmpty()
+    val resume = Films.resumeAt(f)
+    val watched = Films.watched(f)
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 24.dp)) {
+            Text(f.title, style = MaterialTheme.typography.headlineSmall)
+            val sub = listOfNotNull(f.group.takeIf { it.isNotBlank() }, f.start?.let { Fmt.dayTime(it) }, f.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) })
+            if (sub.isNotEmpty()) Text(sub.joinToString(" · "), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            if (!playable) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 12.dp)) {
+                Text("Only at home: this film is on srv01, which is not reachable from here.", modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
+                if (resume != null) {
+                    Button(enabled = playable, onClick = { onDismiss(); PlayerActivity.film(ctx, f.id, resume) }) {
+                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Resume at ${Fmt.duration(resume)}")
+                    }
+                    OutlinedButton(enabled = playable, onClick = { onDismiss(); PlayerActivity.film(ctx, f.id) }) { Text("From the start") }
+                } else Button(enabled = playable, onClick = { onDismiss(); PlayerActivity.film(ctx, f.id) }) {
+                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Play")
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        SheetAction(if (watched) Icons.Filled.RemoveDone else Icons.Filled.DoneAll, if (watched) "Mark as not watched" else "Mark as watched") {
+            state.saveFilmProgress(f, if (watched) 0.0 else f.durationS, f.durationS, !watched)
+            onDismiss()
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}

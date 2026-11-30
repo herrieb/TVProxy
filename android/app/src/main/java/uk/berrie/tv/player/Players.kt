@@ -82,6 +82,16 @@ object Players {
             .createMediaSource(MediaItem.Builder().setUri(url).setMimeType("video/mp2t").build())
     }
 
+    /**
+     * A film file (MP4, MKV, WebM): the container is detected from the file and
+     * ExoPlayer seeks in it with the file's own index.
+     */
+    fun file(api: Api?, url: String): MediaSource {
+        val ds = OkHttpDataSource.Factory(httpFor(api, live = false)).setUserAgent("TVProxy-Android")
+        return ProgressiveMediaSource.Factory(ds, DefaultExtractorsFactory())
+            .createMediaSource(MediaItem.fromUri(url))
+    }
+
     /** A (partly) downloaded recording: the device first, the network for the rest; [startByte] = jump point. */
     fun cached(uri: String, key: String, startByte: Long): MediaSource {
         val extractors = DefaultExtractorsFactory()

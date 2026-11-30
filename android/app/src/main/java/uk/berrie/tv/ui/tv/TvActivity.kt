@@ -86,6 +86,9 @@ import uk.berrie.tv.BuildConfig
 import uk.berrie.tv.appState
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.ChannelGroup
+import uk.berrie.tv.data.Film
+import uk.berrie.tv.data.FilmTab
+import uk.berrie.tv.data.Films
 import uk.berrie.tv.data.Programme
 import uk.berrie.tv.data.Recording
 import uk.berrie.tv.data.SessionState
@@ -222,6 +225,7 @@ private sealed interface TvPage {
     data class Rec(val r: Recording) : TvPage
     data class Up(val u: Upcoming) : TvPage
     data class Prog(val p: Programme) : TvPage
+    data class FilmP(val f: Film) : TvPage
 }
 
 class TvActivity : ComponentActivity() {
@@ -273,7 +277,7 @@ private fun TvMain(state: AppState) {
                             .selectedFill(true))
                     }
                 }) {
-                    listOf("Home", "Channels", "Guide", "Recordings", "Upcoming", "Settings").forEachIndexed { i, t ->
+                    listOf("Home", "Channels", "Guide", "Recordings", "Upcoming", "Films", "Settings").forEachIndexed { i, t ->
                         Tab(selected = tab == i, onFocus = { tab = i },
                             colors = TabDefaults.pillIndicatorTabColors(
                                 contentColor = Palette.muted, selectedContentColor = Color.White,
@@ -287,12 +291,14 @@ private fun TvMain(state: AppState) {
                     2 -> GuideTab(state) { page = it }
                     3 -> RecordingsTab(state) { page = it }
                     4 -> UpcomingTab(state) { page = it }
+                    5 -> FilmsTab(state) { page = it }
                     else -> SettingsTab(state)
                 }
             }
             is TvPage.Rec -> RecordingPage(state, p.r) { page = TvPage.Main }
             is TvPage.Up -> UpcomingPage(state, p.u) { page = TvPage.Main }
             is TvPage.Prog -> ProgrammePage(state, p.p) { page = TvPage.Main }
+            is TvPage.FilmP -> FilmPage(state, p.f) { page = TvPage.Main }
         }
         message?.let {
             Text(it, color = Color.Black, modifier = Modifier.align(Alignment.BottomCenter).background(Palette.cyan, RoundedCornerShape(8.dp)).padding(12.dp))
@@ -464,6 +470,64 @@ private fun UpcomingTab(state: AppState, open: (TvPage) -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text(u.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${Fmt.range(u.start, u.end)} · ${u.channel}" + (u.rule?.let { " · ${it.name}" } ?: ""), color = Palette.muted, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilmCard(f: Film, onClick: () -> Unit) {
+    TvCard(onClick = onClick, modifier = Modifier.width(260.dp).height(118.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text(f.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
+                color = if (f.ready) Palette.text else Palette.muted)
+            Text(listOfNotNull(f.start?.let { Fmt.dayTime(it) }, f.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) }).joinToString(" · "),
+                color = Palette.muted, fontSize = 12.sp, maxLines = 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                if (Films.watched(f)) Text("✓ watched", color = Palette.green, fontSize = 11.sp)
+                Films.stateLabel(f)?.let { Text(it, color = if (f.state == "converting") badgeColor("waiting") else Palette.muted, fontSize = 11.sp) }
+            }
+            if (Films.resumeAt(f) != null) {
+                Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(3.dp).background(Palette.surface2)) {
+                    Box(Modifier.fillMaxWidth(Films.fraction(f)).height(3.dp).background(Palette.cyan))
+                }
+            }
+        }
+    }
+}
+
+/** Films and the recordings archive on the home server: a row of cards per group. */
+@Composable
+private fun FilmsTab(state: AppState, open: (TvPage) -> Unit) {
+    val films by state.films.collectAsState()
+    var requested by remember { mutableStateOf(FilmTab.FILMS) }
+    LaunchedEffect(Unit) { state.refreshFilms(); state.probeHome() }
+    val f = films ?: return Text("Loading…", color = Palette.muted)
+    if (!f.available) return Column {
+        Text(Films.unavailableText(f.reason), color = Palette.muted, modifier = Modifier.padding(vertical = 12.dp))
+        TvButton(TvStyle.Secondary, onClick = { state.launch { state.refreshFilms(); state.probeHome() } }) { Text("Try again") }
+    }
+    val tab = Films.tabFor(requested, f.items)
+    val groups = remember(f, tab) { Films.grouped(f.items, tab) }
+    LazyColumn {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                if (Films.hasArchive(f.items)) FilmTab.entries.forEach { t -> TvChoice(tab == t, t.label) { requested = t } }
+                TvButton(TvStyle.Secondary, onClick = { state.launch { state.refreshFilms(); state.probeHome() } }) { Text("Reload") }
+            }
+        }
+        if (groups.isEmpty()) item {
+            Text(if (tab == FilmTab.ARCHIVE) "No archived recordings" else "No films yet. Add a folder on the website: Admin → Media.",
+                color = Palette.muted, modifier = Modifier.padding(vertical = 12.dp))
+        }
+        items(groups, key = { it.first }) { (name, list) ->
+            Column {
+                RowTitle("$name (${list.size})")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) {
+                    items(list, key = { it.id }) { film ->
+                        FilmCard(film) { if (film.ready) open(TvPage.FilmP(film)) else state.say(Films.notReadyMessage(film)) }
                     }
                 }
             }
@@ -661,6 +725,29 @@ private fun UpcomingPage(state: AppState, u: Upcoming, back: () -> Unit) {
         if (u.kind == "autorecord" && u.rule != null) {
             if (u.state == "skipped") TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(Actions.skip(state, u, undo = true)); back() } }) { Text("Un-skip") }
             else TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(Actions.skip(state, u)); back() } }) { Text("Skip this one") }
+        }
+        TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
+    }
+}
+
+@Composable
+private fun FilmPage(state: AppState, film: Film, back: () -> Unit) {
+    val ctx = LocalContext.current
+    val films by state.films.collectAsState()
+    val f = films?.items?.firstOrNull { it.id == film.id } ?: film
+    val playable = state.orderedSources(f).isNotEmpty()
+    val resume = Films.resumeAt(f)
+    val watched = Films.watched(f)
+    DetailFrame(f.title,
+        listOfNotNull(f.group.takeIf { it.isNotBlank() }, f.start?.let { Fmt.dayTime(it) }, f.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) },
+            if (watched) "✓ watched" else null).joinToString(" · "),
+        if (!playable) "Only at home: this film is on srv01, which is not reachable from here." else "") {
+        if (resume != null) {
+            TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id, resume) }, enabled = playable) { Text("Resume at ${Fmt.duration(resume)}") }
+            TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id) }, enabled = playable) { Text("▶ From the start") }
+        } else TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id) }, enabled = playable) { Text("▶ Play") }
+        TvButton(TvStyle.Secondary, onClick = { state.saveFilmProgress(f, if (watched) 0.0 else f.durationS, f.durationS, !watched) }) {
+            Text(if (watched) "Mark as not watched" else "Mark as watched")
         }
         TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
     }

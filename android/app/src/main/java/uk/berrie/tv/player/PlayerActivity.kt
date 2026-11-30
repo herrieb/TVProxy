@@ -111,6 +111,8 @@ class PlayerActivity : ComponentActivity() {
         private const val RESUME = "resume"
         private const val FROM_START = "from_start"
         private const val TITLE = "title"
+        private const val FILM = "film_id"
+        private const val AT = "start_s"
 
         private const val VARIANT = "variant_id"
         private const val FOLLOW = "follow_recording"
@@ -127,6 +129,10 @@ class PlayerActivity : ComponentActivity() {
         fun recording(ctx: Context, id: Long, byte: Long = 0, offset: Double = 0.0, resume: Boolean = false) =
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "recording")
                 .putExtra(REC, id).putExtra(BYTE, byte).putExtra(OFFSET, offset).putExtra(RESUME, resume))
+
+        /** A film (or archived recording) from the home server, from second [startS]. */
+        fun film(ctx: Context, id: String, startS: Double = 0.0) =
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "film").putExtra(FILM, id).putExtra(AT, startS))
 
         /** A running recording, a few seconds behind live (no provider stream needed). */
         fun recordingLive(ctx: Context, id: Long, title: String, fromStart: Boolean = false) =
@@ -145,6 +151,9 @@ class PlayerActivity : ComponentActivity() {
     private var variant by mutableStateOf<Channel?>(null)
     private var previousKey: String? = null
     private var recording by mutableStateOf<Recording?>(null)
+    private var film by mutableStateOf<uk.berrie.tv.data.Film?>(null)
+    /** Finished recordings and films: seekable, with progress. */
+    private val vod get() = mode == "recording" || mode == "film"
     private var liveRec by mutableStateOf<RecordingRef?>(null)
     private var title by mutableStateOf("")
     private var error by mutableStateOf<String?>(null)
@@ -215,6 +224,10 @@ class PlayerActivity : ComponentActivity() {
                 baseOffset = if (startByte > 0) i.getDoubleExtra(OFFSET, 0.0) else 0.0
                 playRecording(r, resume = i.getBooleanExtra(RESUME, false))
             }
+            "film" -> {
+                val f = app.films.value?.items?.firstOrNull { it.id == i.getStringExtra(FILM) } ?: return finish()
+                playFilm(f, i.getDoubleExtra(AT, 0.0))
+            }
             "reclive" -> playRecordingLive(
                 RecordingRef(i.getLongExtra(REC, -1), i.getStringExtra(TITLE) ?: ""), i.getBooleanExtra(FROM_START, false))
             else -> app.groupByKey(i.getStringExtra(KEY) ?: "")?.let { g ->
@@ -248,7 +261,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun playLive(g: ChannelGroup, v: Channel? = null) {
         if (group?.key != g.key) previousKey = group?.key
-        mode = "live"; group = g; recording = null; liveRec = null; error = null; triedDirect = false
+        mode = "live"; group = g; recording = null; film = null; liveRec = null; error = null; triedDirect = false
         val chosen = v ?: g.pick(app.settings.value.preferQuality, app.isMetered())
         variant = chosen
         title = g.name
@@ -313,7 +326,7 @@ class PlayerActivity : ComponentActivity() {
     // --- recordings ---------------------------------------------------------------
 
     private fun playRecording(r: Recording, resume: Boolean) {
-        mode = "recording"; recording = r; liveRec = null; group = null; busyRec = null; error = null
+        mode = "recording"; recording = r; film = null; liveRec = null; group = null; busyRec = null; error = null
         title = r.title
         sources = app.orderedSources(r)
         sourceIndex = 0
@@ -322,7 +335,28 @@ class PlayerActivity : ComponentActivity() {
         startSource(at)
     }
 
+    /**
+     * A film from the home server. MP4/MKV/WebM: ExoPlayer seeks in the file
+     * itself; TS (archived recordings): as recordings, by constant bitrate.
+     */
+    private fun playFilm(f: uk.berrie.tv.data.Film, startS: Double) {
+        mode = "film"; film = f; recording = null; liveRec = null; group = null; busyRec = null; error = null
+        title = f.title
+        startByte = 0; baseOffset = 0.0
+        sources = app.orderedSources(f)
+        sourceIndex = 0
+        if (sources.isEmpty()) { error = "Only at home: this film is on srv01, which is not reachable from here"; return }
+        startSource((startS * 1000).toLong())
+    }
+
     private fun startSource(positionMs: Long) {
+        film?.let { f ->
+            val src = sources.getOrNull(sourceIndex) ?: return
+            val p = ensurePlayer(live = false)
+            p.setMediaSource(if (f.nativeSeek) Players.file(app.api, src.url) else Players.source(app.api, src.url, live = false), positionMs)
+            p.prepare(); p.play()
+            return
+        }
         val r = recording
         val dl = r?.let { uk.berrie.tv.download.Downloads.of(app, it) }?.takeIf { !it.failed && sourceIndex == 0 }
         if (dl != null) {             // downloaded (or downloading): from the device, the network only for the rest
@@ -347,7 +381,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun playRecordingLive(r: RecordingRef, fromStart: Boolean) {
-        mode = "reclive"; liveRec = r; recording = null; group = null; busyRec = null; error = null
+        mode = "reclive"; liveRec = r; recording = null; film = null; group = null; busyRec = null; error = null
         title = r.title.ifBlank { "Recording" } + " · live"
         val api = app.api ?: return
         val dl = uk.berrie.tv.download.Downloads.ofId(app, r.id)?.takeIf { !it.failed }
@@ -365,6 +399,15 @@ class PlayerActivity : ComponentActivity() {
     private fun positionS(): Double = baseOffset + (player?.currentPosition ?: 0L) / 1000.0
 
     private fun saveProgress(ended: Boolean = false) {
+        if (mode == "film") {
+            val f = film ?: return
+            val pos = positionS()
+            val dur = f.durationS.takeIf { it > 0 } ?: ((player?.duration?.takeIf { it > 0 } ?: 0L) / 1000.0)
+            val watched = ended || (dur > 0 && pos >= dur * 0.95)
+            if (pos < 5 && !watched) return
+            app.saveFilmProgress(f, pos, dur, watched)
+            return
+        }
         val r = recording ?: return
         if (mode != "recording") return
         val pos = positionS()
@@ -401,7 +444,7 @@ class PlayerActivity : ComponentActivity() {
             if (state == Player.STATE_ENDED) {
                 if (mode != "live") offerDelete()
                 when (mode) {
-                    "recording" -> saveProgress(ended = true)
+                    "recording", "film" -> saveProgress(ended = true)
                     "reclive" -> error = "The recording has ended"
                     "live" -> group?.let { playLive(it, variant) }      // stream closed: reconnect
                 }
@@ -432,14 +475,15 @@ class PlayerActivity : ComponentActivity() {
                     }
                     lifecycleScope.launch { app.refreshStatus() }
                 }
-                "recording" -> {
+                "recording", "film" -> {
                     if (sourceIndex + 1 < sources.size) {
                         val pos = player?.currentPosition ?: 0L
                         sourceIndex++
                         startSource(pos)
                     } else {
-                        app.reportError("player", "Cannot play this recording (${code ?: e.errorCodeName})", e.toString(), recording?.title ?: "")
-                        error = "Cannot play this recording (${code ?: e.errorCodeName})"
+                        val what = if (mode == "film") "film" else "recording"
+                        app.reportError("player", "Cannot play this $what (${code ?: e.errorCodeName})", e.toString(), recording?.title ?: film?.title ?: "")
+                        error = "Cannot play this $what (${code ?: e.errorCodeName})"
                     }
                 }
                 else -> {
@@ -462,9 +506,9 @@ class PlayerActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_DPAD_DOWN -> if (live && !controllerVisible) { zap(-1); return true }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     if (live && !controllerVisible) { showList = true; return true }
-                    if (mode == "recording" && !controllerVisible) { player?.seekBack(); return true }
+                    if (vod && !controllerVisible) { player?.seekBack(); return true }
                 }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> if (mode == "recording" && !controllerVisible) { player?.seekForward(); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> if (vod && !controllerVisible) { player?.seekForward(); return true }
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_INFO -> { showOptions = true; return true }
                 KeyEvent.KEYCODE_LAST_CHANNEL -> if (live) { lastChannel(); return true }
                 KeyEvent.KEYCODE_GUIDE -> if (live) { showList = true; return true }
@@ -495,7 +539,7 @@ class PlayerActivity : ComponentActivity() {
         if (!inPip) player?.pause()
         if (isFinishing || !inPip) {
             // live streams hold the provider connection: let it go when not visible
-            if (mode != "recording" && !inPip) player?.stop()
+            if (!vod && !inPip) player?.stop()
         }
     }
 
@@ -508,7 +552,7 @@ class PlayerActivity : ComponentActivity() {
                 "reclive" -> liveRec?.let { playRecordingLive(it, false) }
                 else -> { p.prepare(); p.play() }
             }
-        } else if (mode == "recording") p.play()
+        } else if (vod) p.play()
     }
 
     override fun onDestroy() {
@@ -539,7 +583,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                 },
                 update = { v ->
-                    v.setShowRewindButton(mode == "recording"); v.setShowFastForwardButton(mode == "recording")
+                    v.setShowRewindButton(vod); v.setShowFastForwardButton(vod)
                 },
                 modifier = Modifier.fillMaxSize().pointerInput(mode) {
                     if (mode != "live") return@pointerInput
@@ -593,6 +637,7 @@ class PlayerActivity : ComponentActivity() {
                 val sub = when (mode) {
                     "live" -> listOfNotNull(now, next?.let { "Next ${Fmt.time(it.start)} ${it.title}" }).joinToString("   ·   ")
                     "recording" -> recording?.let { "${it.channel} · ${Fmt.dayTime(it.start)} · ${Fmt.duration(it.durationS)}" } ?: ""
+                    "film" -> film?.let { f -> listOf(f.group, f.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) } ?: "").filter { it.isNotBlank() }.joinToString(" · ") } ?: ""
                     else -> "A few seconds behind live · no extra provider stream"
                 }
                 if (sub.isNotBlank()) Text(sub, color = Palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -713,6 +758,10 @@ class PlayerActivity : ComponentActivity() {
                     when (mode) {
                         "live" -> group?.let { playLive(it, variant) }
                         "reclive" -> liveRec?.let { playRecordingLive(it, false) }
+                        "film" -> film?.let { f ->
+                            val at = positionS()
+                            lifecycleScope.launch { app.probeHome(); playFilm(f, at) }   // home reachable again?
+                        }
                         else -> { sourceIndex = 0; startSource(player?.currentPosition ?: 0) }
                     }
                 }, modifier = Modifier.focusRequester(focus)) { Text("Try again") }
@@ -764,6 +813,10 @@ class PlayerActivity : ComponentActivity() {
                         Opt("▶ From the start") { showOptions = false; jump(0, 0.0) }
                         r.markers.forEach { m -> Opt("▶ ${m.label}  (${Fmt.time(m.at)})") { showOptions = false; jump(m.byte, Players.offsetOf(r, m)) } }
                     }
+                    if (mode == "film") {
+                        Section("Jump to")
+                        Opt("▶ From the start") { showOptions = false; player?.seekTo(0) }
+                    }
                     if (mode == "live") group?.let { g ->
                         if (g.variants.size > 1) {
                             Section("Quality")
@@ -811,7 +864,7 @@ class PlayerActivity : ComponentActivity() {
                                 af?.let { "audio ${it.sampleMimeType?.substringAfter('/')} ${it.channelCount} ch" },
                                 "buffer ${(p.totalBufferedDuration / 1000)} s",
                                 variant?.takeIf { mode == "live" }?.let { if (triedDirect || it.streams.ts.isBlank()) "via tv-proxy (direct)" else "via media relay" },
-                                recording?.let { sources.getOrNull(sourceIndex)?.where?.let { w -> if (w == "home") "from srv01 (home)" else "from the server" } },
+                                (recording ?: film)?.let { sources.getOrNull(sourceIndex)?.where?.let { w -> if (w == "home") "from srv01 (home)" else "from the server" } },
                             ).joinToString("\n"),
                             color = Palette.muted, fontSize = 13.sp,
                         )
