@@ -21,8 +21,8 @@ android {
         applicationId = "uk.berrie.tv"
         minSdk = 29                 // Galaxy S9 ends at Android 10
         targetSdk = 35
-        versionCode = 1
-        versionName = "2026.12.1"
+        versionCode = 2
+        versionName = "2026.12.2"
     }
 
     signingConfigs {

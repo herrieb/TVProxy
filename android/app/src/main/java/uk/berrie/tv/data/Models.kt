@@ -310,6 +310,9 @@ data class AppRelease(
 )
 
 @Serializable
+data class CrashReport(val report: String)
+
+@Serializable
 data class ApiErrorBody(val error: ApiErrorDetail)
 
 @Serializable

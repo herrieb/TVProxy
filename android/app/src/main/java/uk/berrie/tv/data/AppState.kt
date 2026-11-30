@@ -189,7 +189,16 @@ class AppState(private val context: Context) {
         }
     }
 
+    /** A crash saved by TvApp goes to the server log once, then is deleted. */
+    private suspend fun sendCrashReport() {
+        val f = context.filesDir.resolve(uk.berrie.tv.CRASH_FILE)
+        if (!f.exists()) return
+        val a = api ?: return
+        runCatching { a.reportCrash(f.readText()) }.onSuccess { f.delete() }
+    }
+
     fun refreshAll() = scope.launch {
+        launch { sendCrashReport() }
         listOf(
             async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },
             async { refreshLibrary() }, async { refreshUpcoming() },

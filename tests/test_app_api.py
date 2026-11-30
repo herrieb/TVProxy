@@ -390,3 +390,12 @@ async def test_site_offers_the_apk_to_admins_and_app_only_accounts(app, tmp_path
     # a bad file name in latest.json is never served
     (tmp_path / "latest.json").write_text(json.dumps({"version": "x", "code": 2, "file": "../secret.apk"}))
     assert (await client.get("/admin/app/download")).status == 404
+
+
+async def test_crash_report_goes_to_the_log(app, caplog):
+    client, stores, data, token = app
+    r = await client.post(f"{API}/crash", headers=H(token), json={"report": "java.lang.SecurityException: WAKE_LOCK"})
+    assert r.status == 200
+    assert any("WAKE_LOCK" in rec.getMessage() and "Galaxy S21" in rec.getMessage() for rec in caplog.records)
+    assert (await client.post(f"{API}/crash", json={"report": "x"})).status == 401
+    assert (await client.post(f"{API}/crash", headers=H(token), data="nope")).status == 400

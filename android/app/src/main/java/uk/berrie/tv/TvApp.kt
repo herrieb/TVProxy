@@ -16,6 +16,16 @@ class TvApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // keep the stack trace of a crash; it is sent to the server on the next start
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            runCatching {
+                filesDir.resolve(CRASH_FILE).writeText(
+                    "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} " +
+                        "Android ${android.os.Build.VERSION.RELEASE}, thread ${thread.name}\n" + e.stackTraceToString().take(12_000))
+            }
+            previous?.uncaughtException(thread, e)
+        }
         state = AppState(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = state.onForeground()
@@ -30,5 +40,7 @@ class TvApp : Application(), ImageLoaderFactory {
         .crossfade(false)
         .build()
 }
+
+const val CRASH_FILE = "last-crash.txt"
 
 val android.content.Context.appState: AppState get() = (applicationContext as TvApp).state

@@ -1129,6 +1129,18 @@ async def app_download(request: web.Request) -> web.StreamResponse:
 # sub-application
 # ---------------------------------------------------------------------------
 
+async def app_crash(request: web.Request) -> web.Response:
+    """A crash report from the app (stack trace), written to the service log."""
+    try:
+        report = str((await request.json()).get("report", ""))[:12000]
+    except (ValueError, AttributeError):
+        return _error("BAD_REQUEST", "JSON body with report expected", 400)
+    dev = request["device"]
+    logger.warning("app crash on device %s (%s, %s):\n%s", dev["id"], dev.get("name", ""),
+                   dev.get("app_version") or "?", report)
+    return web.json_response({"ok": True})
+
+
 async def app_info(request: web.Request) -> web.Response:
     return web.json_response({"name": "TVProxy App API", "version": API_VERSION,
                               "login": "/api/app/v1/login", "docs": "docs/APP_API.md"})
@@ -1182,6 +1194,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_post("/autorecord/unskip", app_skip)
     r.add_post("/autorecord/run", app_autorecord_run)
     r.add_get("/system", app_system)
+    r.add_post("/crash", app_crash)
     r.add_get("/app/latest", app_latest)
     r.add_get("/app/download/{file}", app_download)
     return app
