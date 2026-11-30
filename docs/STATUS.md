@@ -14,13 +14,14 @@ apps, deploying the server, the webOS plans) are in `HANDOVER.md`.
 - **srv01 (tv2.berrie.uk)** has **not** been updated today: its tv-proxy has run
   since 29 Nov 15:11 UTC, so stream sharing, downloads, desktop updates and
   error reports do not exist there yet.
-- **Android app 2026.12.9** is published (phone, Android TV, Mi Box 4). After
-  choosing a viewer the Mi Box got no channels (`NetworkOnMainThreadException`);
-  the fix is commit `7f33a32` (2026.12.10), being built, not yet published.
+- **Android app 2026.12.10** is published (phone, Android TV, Mi Box 4, at
+  `tv.berrie.uk/dl`): it fixes that, after choosing a viewer, the Mi Box got no
+  channels (`NetworkOnMainThreadException`, commit `7f33a32`). The Mi Box has
+  to get it by hand once.
 - **The Mi Box's Wi-Fi** loses ~95-100 % of its packets to the home server:
   recordings keep loading there. Not an app problem (see below).
-- **Desktop app 2026.12.8** (Windows installer, Ubuntu .deb) is published, but
-  has **never run on a real PC** yet.
+- **Desktop app 2026.12.10** (Windows installer, Ubuntu .deb) is published with
+  the same fix, but has **never run on a real PC** yet.
 - **Error reports** work: two crashes from the Mi Box have come in.
 
 ## Where things run
@@ -31,8 +32,8 @@ apps, deploying the server, the webOS plans) are in `HANDOVER.md`.
 | tv-proxy | restarted 30 Nov 15:48 CET (all of today) | running since 29 Nov 15:11 UTC (16:11 CET) |
 | tv-proxy-media (relay) | restarted 30 Nov 11:28 (stream sharing) | not updated |
 | tv-proxy-recorder | running since 29 Nov 16:07 (no recorder changes since) | not updated |
-| Android APK | 2026.12.9 (`/var/lib/tv-proxy/app`) | none |
-| Desktop | 2026.12.8 exe and deb (`/var/lib/tv-proxy/app/desktop`) | none |
+| Android APK | 2026.12.10 (`/var/lib/tv-proxy/app`) | none |
+| Desktop | 2026.12.10 exe and deb (`/var/lib/tv-proxy/app/desktop`) | none |
 
 Repository: `/home/twan/tvproxy-work`, branch `feature/media-relay-autorecord`.
 The Pi gets the same commits (git bundle, fast-forward).
@@ -55,7 +56,7 @@ The Pi gets the same commits (git bundle, fast-forward).
 
 ## Android app
 
-Published: **2026.12.9** (code 9). Minimum Android 9 (the Mi Box 4), target 35.
+Published: **2026.12.10** (code 10, sha256 `54e7fef5…`). Minimum Android 9 (the Mi Box 4), target 35.
 Contains the 32-bit (armeabi-v7a) audio decoder for AC-3/MP2, so the Mi Box has
 sound on those channels.
 
@@ -88,9 +89,8 @@ thread. Fixed in commit `7f33a32`, version 2026.12.10:
 - `AppState.kt` and the desktop `DesktopState.kt`: the work after signing in
   can no longer be cancelled.
 
-To do: publish 2026.12.10 once its build is done, and install it on the Mi Box
-by hand (`tv.berrie.uk/dl`): the version on the box cannot update itself past
-the crash.
+Published 30 Nov 17:20 UTC. Install it on the Mi Box by hand
+(`tv.berrie.uk/dl`): the version on the box cannot update itself past the crash.
 
 **The Mi Box and recordings that keep loading:** measured ~95-100 % packet loss
 between the box (192.168.1.28) and the home server (192.168.1.35), while the
@@ -100,17 +100,17 @@ USB Ethernet adapter (the Mi Box 4 has no Ethernet port).
 
 ## Desktop app (Windows and Ubuntu)
 
-Published: **2026.12.8**, which still has the sign-in problem above (it uses
-the same `Api.kt`): 2026.12.10 for Windows and Ubuntu follows the Android build.
+Published: **2026.12.10** (30 Nov 17:19 UTC) with the sign-in fix above (the
+same `Api.kt`); 2026.12.8 had the problem and offers this version as an update.
 A native Kotlin Compose app (not a web app), the same
 Material 3 design as the Android app; the API client, models and channel
 grouping are shared with Android. mpv plays inside the window (`--wid`), full
 screen and windowed (F11, button, setting), the window is remembered.
 
-- **Windows**: `TVProxy-Setup-2026.12.8.exe` (139 MB) built on srv01 with jlink
+- **Windows**: `TVProxy-Setup-2026.12.10.exe` (139 MB) built on srv01 with jlink
   (Windows JDK 17.0.21.1+2), jpackage's Windows launcher and NSIS; installs per
   user without administrator; mpv included.
-- **Ubuntu**: `tvproxy_2026.12.8_amd64.deb` (92 MB) with its own Java runtime;
+- **Ubuntu**: `tvproxy_2026.12.10_amd64.deb` (92 MB) with its own Java runtime;
   22.04 and newer; installs mpv.
 - Updates itself from the server; error reports with the same opt-in.
 
@@ -123,16 +123,14 @@ Windows PC and an Ubuntu machine.
 | Kind | Times | Last | Error | Version | Status |
 |---|---|---|---|---|---|
 | crash | 1 | 30 Nov 14:42 | `SuperNotCalledException` (PhoneActivity on a TV) | 2026.12.7, tv | fixed in 2026.12.9 |
-| crash | 1 | 30 Nov 16:32 | `NetworkOnMainThreadException` | 2026.12.9, tv Android 9 | fix written (2026.12.10), not published |
+| crash | 1 | 30 Nov 16:32 | `NetworkOnMainThreadException` | 2026.12.9, tv Android 9 | fixed in 2026.12.10 (published) |
 
 Mark them "Solved" in Admin → Errors once the fixed version is out.
 
 ## Open items
 
-1. **Android 2026.12.10**: publish when the build is done (checks in
-   `HANDOVER.md`), then install it on the Mi Box by hand.
-1a. **Desktop 2026.12.10** (Windows and Ubuntu, with the same fix): build and
-   publish after the Android build (they would compete for srv01's memory).
+1. **Install Android 2026.12.10 on the Mi Box by hand** (`tv.berrie.uk/dl`),
+   then mark both crashes "Solved" in Admin → Errors.
 2. **Update srv01** (`deploy/update-srv01.sh`): today's server changes are only
    on the Pi.
 3. **USB stick as download location** (asked for the Mi Box, which has 8 GB):
