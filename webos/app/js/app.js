@@ -526,12 +526,12 @@
     function row(title, sub, controls) {
       return h('div', { class: 'card', style: { width: '100%', marginRight: '0' } }, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { text: title }), sub ? h('div', { class: 'sub', text: sub }) : null)), h('div', { style: { marginTop: '16px' } }, controls));
     }
-    var q = ['auto', 'FHD', 'HD', 'SD'].map(function (k) { return btn(k === 'auto' ? 'Auto' : k, function () { S.quality = k; store.set('quality', k); render(); }, S.quality === k ? 'on primary' : '', 'q-' + k); });
+    var q = ['auto', '4K', 'FHD', 'HD', 'SD'].map(function (k) { return btn(k === 'auto' ? 'Auto' : k, function () { S.quality = k; store.set('quality', k); render(); }, S.quality === k ? 'on primary' : '', 'q-' + k); });
     var rep = store.get('errorReports', '');
     return [h('div', { class: 'title', text: 'Settings' }),
       h('div', { class: 'scroll', style: { top: '140px' } },
         row(me.account.name || me.account.email || '', (me.account.role || '') + ' · watching as ' + (me.viewer.name || '') + ' · ' + S.server, null),
-        row('Quality', 'Which version of a channel to play', q),
+        row('Quality', 'Which version of a channel to play. Auto: the best regular version (FHD). 4K: the 4K version where a channel has one; the TV shows it in 4K', q),
         row('Start on the last channel', 'Open TVProxy straight into the channel you watched last, like a TV box',
           [btn('On', function () { S.startLast = true; store.set('startLast', true); render(); }, S.startLast ? 'on primary' : '', 'sl-on'),
            btn('Off', function () { S.startLast = false; store.set('startLast', false); render(); }, !S.startLast ? 'on primary' : '', 'sl-off')]),

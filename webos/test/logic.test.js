@@ -15,6 +15,7 @@ test('qualities of one channel are one entry, the best first', () => {
   assert.strictEqual(L.pick(g[0], 'HD').id, 2);
   assert.strictEqual(L.pick(g[0], 'auto').id, 1);
   assert.strictEqual(L.pick(g[0], 'SD').id, 1);            // no SD: the best one
+  assert.strictEqual(L.pick(g[0], '4K').id, 3);            // the 4K TV setting
 });
 
 test('search by number, name or group', () => {
