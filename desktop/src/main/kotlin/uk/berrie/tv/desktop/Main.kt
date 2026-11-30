@@ -1,0 +1,313 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package uk.berrie.tv.desktop
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Notification
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.isTraySupported
+import androidx.compose.ui.window.rememberTrayState
+import androidx.compose.ui.window.rememberWindowState
+import coil3.ImageLoader
+import coil3.compose.setSingletonImageLoaderFactory
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.sun.jna.Native
+import kotlinx.coroutines.launch
+import uk.berrie.tv.ui.common.Fmt
+import java.awt.Canvas
+import javax.swing.SwingUtilities
+
+private val VERSION: String = runCatching {
+    DesktopState::class.java.getResource("/tvproxy-version.txt")!!.readText().trim()
+}.getOrDefault("dev")
+
+fun main() {
+    val store = Store(Store.defaultDir())
+    application {
+        val trayState = rememberTrayState()
+        val notifier: (String, String) -> Unit = { title, body -> desktopNotify(title, body) { trayState.sendNotification(Notification(title, body)) } }
+        val state = remember { DesktopState(store, VERSION, notifier).also { it.start() } }
+        val saved = state.settings.window
+        val windowState = rememberWindowState(
+            size = DpSize(saved.width.dp, saved.height.dp),
+            position = if (saved.x >= 0) WindowPosition(saved.x.dp, saved.y.dp) else WindowPosition(Alignment.Center),
+            placement = when { saved.fullscreen -> WindowPlacement.Fullscreen; saved.maximized -> WindowPlacement.Maximized; else -> WindowPlacement.Floating },
+        )
+        fun saveWindow() {
+            val p = windowState.placement
+            state.updateSettings { s ->
+                val w = s.window
+                s.copy(window = if (p == WindowPlacement.Floating) WindowSave(windowState.position.x.value.toInt(), windowState.position.y.value.toInt(),
+                    windowState.size.width.value.toInt(), windowState.size.height.value.toInt(), false, false)
+                    else w.copy(maximized = p == WindowPlacement.Maximized, fullscreen = p == WindowPlacement.Fullscreen))
+            }
+        }
+        if (isTraySupported && Mpv.isWindows) Tray(painterResource("icon.png"), state = trayState, tooltip = "TVProxy")
+        Window(
+            onCloseRequest = { saveWindow(); state.shutdown(); exitApplication() },
+            state = windowState, title = "TVProxy", icon = painterResource("icon.png"),
+            onPreviewKeyEvent = { e ->
+                if (e.type != KeyEventType.KeyDown) return@Window false
+                when (e.key) {
+                    Key.F11 -> { windowState.placement = if (windowState.placement == WindowPlacement.Fullscreen) WindowPlacement.Floating else WindowPlacement.Fullscreen; true }
+                    Key.Escape -> if (windowState.placement == WindowPlacement.Fullscreen) { windowState.placement = WindowPlacement.Floating; true } else false
+                    Key.PageUp -> { state.zap(1); state.playing != null }
+                    Key.PageDown -> { state.zap(-1); state.playing != null }
+                    else -> false
+                }
+            },
+        ) {
+            window.minimumSize = java.awt.Dimension(960, 600)
+            LaunchedEffect(windowState.placement, windowState.size, windowState.position) { saveWindow() }
+            setSingletonImageLoaderFactory { ctx -> ImageLoader.Builder(ctx).components { add(OkHttpNetworkFetcherFactory()) }.build() }
+            AppTheme(state.settings.theme) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    App(state, fullscreen = windowState.placement == WindowPlacement.Fullscreen) { on ->
+                        windowState.placement = if (on) WindowPlacement.Fullscreen else WindowPlacement.Floating
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Ubuntu: the desktop's own notifications (notify-send); Windows: the tray. */
+private fun desktopNotify(title: String, body: String, fallback: () -> Unit) {
+    if (!Mpv.isWindows) {
+        val ok = runCatching {
+            ProcessBuilder("notify-send", "-a", "TVProxy", "-i", "tvproxy", title, body).start().waitFor() == 0
+        }.getOrDefault(false)
+        if (ok) return
+    }
+    fallback()
+}
+
+private data class Dest(val label: String, val on: ImageVector, val off: ImageVector)
+
+private val DESTS = listOf(
+    Dest("Live", Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
+    Dest("Guide", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
+    Dest("Recordings", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
+    Dest("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
+)
+
+@Composable
+fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Unit) {
+    var tab by remember { mutableIntStateOf(0) }
+    var guideFor by remember { mutableStateOf<uk.berrie.tv.data.ChannelGroup?>(null) }
+    var expanded by remember { mutableStateOf(false) }      // the player fills the content area
+    val snack = remember { SnackbarHostState() }
+    val playing = state.playing
+    LaunchedEffect(state.message) { state.message?.let { snack.showSnackbar(it); state.message = null } }
+    // a new channel or recording: show the picture (and go full screen when that is the setting)
+    LaunchedEffect(playing?.title, playing?.mode) {
+        if (playing != null) { expanded = true; if (state.settings.playerFullscreen) setFullscreen(true) } else expanded = false
+    }
+    LaunchedEffect(state.fullscreenToggle) { if (state.fullscreenToggle > 0) setFullscreen(!fullscreen) }
+    LaunchedEffect(state.fullscreenExit) { if (state.fullscreenExit > 0) setFullscreen(false) }
+
+    if (state.loading) { Box(Modifier.fillMaxSize()) ; return }
+    if (state.api == null) { LoginScreen(state); return }
+
+    val videoOnly = expanded && playing != null && fullscreen
+    Box(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize()) {
+            if (!videoOnly) NavigationRail(containerColor = MaterialTheme.colorScheme.surface, header = {
+                Box(Modifier.padding(vertical = 12.dp).size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }) {
+                DESTS.forEachIndexed { i, d ->
+                    if (i == DESTS.lastIndex) {
+                        Spacer(Modifier.weight(1f))
+                        NavigationRailItem(selected = false, onClick = { setFullscreen(!fullscreen) },
+                            icon = { Icon(if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, null) },
+                            label = { Text(if (fullscreen) "Window" else "Full screen") })
+                    }
+                    NavigationRailItem(selected = tab == i && !expanded, onClick = { tab = i; expanded = false },
+                        icon = { Icon(if (tab == i) d.on else d.off, d.label) }, label = { Text(d.label) })
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (!(expanded && playing != null)) when (tab) {
+                        0 -> LiveScreen(state) { g -> guideFor = g; tab = 1 }
+                        1 -> GuideScreen(state, guideFor)
+                        2 -> RecordingsScreen(state)
+                        else -> SettingsScreen(state, fullscreen, setFullscreen)
+                    }
+                    // the video: always in the same place in the tree, so its native window (and mpv) stays
+                    VideoSurface(state, if (expanded && playing != null) Modifier.fillMaxSize() else Modifier.size(1.dp))
+                    state.mpvError?.let { err ->
+                        if (expanded && playing != null) Text(err, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color.Black).padding(24.dp))
+                    }
+                }
+                if (playing != null && !videoOnly) PlayerBar(state, playing, expanded, fullscreen, { expanded = it }, setFullscreen)
+            }
+        }
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp))
+    }
+    state.soon?.let { u -> SoonDialog(state, u) { state.soon = null } }
+    state.update?.let { rel -> UpdateDialog(state, rel) { state.update = null } }
+}
+
+@Composable
+private fun VideoSurface(state: DesktopState, modifier: Modifier) {
+    SwingPanel(
+        background = Color.Black, modifier = modifier,
+        factory = {
+            object : Canvas() {
+                override fun addNotify() {
+                    super.addNotify()
+                    val canvas = this
+                    SwingUtilities.invokeLater { runCatching { state.attachVideo(Native.getComponentID(canvas)) } }
+                }
+            }.apply { background = java.awt.Color.BLACK }
+        },
+    )
+}
+
+@Composable
+private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullscreen: Boolean, setExpanded: (Boolean) -> Unit, setFullscreen: (Boolean) -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 2.dp) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(p.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val pos = p.offset + p.pos
+                Text(listOfNotNull(
+                    when (p.mode) { "live" -> "Live" + (p.sub.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""); "reclive" -> p.sub; else -> "${Fmt.duration(pos)} of ${Fmt.duration(p.recording?.durationS ?: p.duration)}" },
+                    if (p.buffering) "buffering…" else if (p.cacheS > 1) "buffer ${p.cacheS.toInt()} s" else null,
+                ).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            if (p.mode == "live") {
+                IconButton(onClick = { state.zap(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, "Previous channel") }
+                IconButton(onClick = { state.zap(1) }) { Icon(Icons.Filled.KeyboardArrowUp, "Next channel") }
+            }
+            if (p.mode == "recording") {
+                p.recording?.markers?.forEach { m -> FilledTonalButton(onClick = { state.playRecording(p.recording, m.byte, m.at - p.recording.start) }) { Text("▶ ${m.label}") } }
+                IconButton(onClick = { state.seek(-10) }) { Icon(Icons.Filled.Replay10, "10 s back") }
+                IconButton(onClick = { state.seek(30) }) { Icon(Icons.Filled.Forward30, "30 s forward") }
+            }
+            IconButton(onClick = { state.pause() }) { Icon(if (p.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, "Pause") }
+            IconButton(onClick = { state.audioTrack() }) { Icon(Icons.AutoMirrored.Filled.VolumeUp, "Audio track") }
+            IconButton(onClick = { setExpanded(!expanded) }) { Icon(Icons.Filled.PictureInPictureAlt, if (expanded) "Hide the picture (keeps playing)" else "Show the picture") }
+            IconButton(onClick = { if (!expanded) setExpanded(true); setFullscreen(!fullscreen) }) { Icon(if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, "Full screen") }
+            IconButton(onClick = { state.stop() }) { Icon(Icons.Filled.Close, "Stop") }
+        }
+    }
+}
+
+@Composable
+private fun SoonDialog(state: DesktopState, u: uk.berrie.tv.data.Upcoming, onDismiss: () -> Unit) {
+    val g = u.channelId?.let { state.groupOf(it) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Recording at ${u.start?.let { Fmt.time(it) } ?: ""}") },
+        text = {
+            Column(Modifier.width(460.dp)) {
+                Text(u.title, style = MaterialTheme.typography.titleMedium)
+                if (u.channel.isNotBlank()) Text(u.channel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("The recording takes the stream when it starts. A recording on the channel you are watching shares it; with Watch & record the player switches to the recording if it is on another channel.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
+                    if (g != null) Button(onClick = { onDismiss(); state.playLive(g); u.id?.let { state.follow(it) } }) { Text("Watch & record") }
+                    if (u.canCancel || (u.id == null && u.rule != null)) OutlinedButton(onClick = { onDismiss(); state.cancel(u) }) { Text("Cancel recording", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Let it record") } },
+    )
+}
+
+@Composable
+private fun UpdateDialog(state: DesktopState, rel: DesktopRelease, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Update ${rel.version}") },
+        text = { Text(rel.notes.ifBlank { "A newer version of TVProxy is available." }) },
+        confirmButton = {
+            Button(enabled = !busy, onClick = {
+                busy = true
+                scope.launch { state.say(runCatching { Updater.install(state, rel) }.getOrElse { it.message ?: "Update failed" }); busy = false; onDismiss() }
+            }) { Text(if (busy) "Downloading…" else "Install") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Later") } },
+    )
+}
+
+
