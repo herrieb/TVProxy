@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.4.0';
+  var VERSION = '1.5.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -161,7 +161,8 @@
       S.filmsAvailable = r.available !== false; S.filmsReason = r.reason || '';
       S.films = (r.items || []).map(function (f) {
         return { id: f.id, film: true, kind: f.kind, title: f.title, group: f.group, state: f.state, convert: f.progress_convert || 0,
-          container: f.container, duration_s: f.duration_s || 0, start: f.start, sources: f.sources || [], progress: f.progress, markers: [] };
+          container: f.container, duration_s: f.duration_s || 0, start: f.start, sources: f.sources || [], progress: f.progress, markers: [],
+          posters: f.posters || [], overview: f.overview || '', year: f.year || '', rating: f.rating || null };
       });
       probeHome(); render();
     }, function () { S.films = []; });
@@ -494,6 +495,22 @@
     }
     return [h('div', { class: 'title', text: 'Recordings' }), tabs, list];
   }
+  /** The poster from a home address that answers (the same as the film's source). */
+  function posterOf(f) {
+    var ok = (f.posters || []).filter(function (u) { return S.homeOk[origin(u)] === true; });
+    return ok[0] || null;
+  }
+  function filmCard(f) {
+    var pos = resumeAt(f), ready = f.state === 'ready', poster = posterOf(f);
+    return h('div', { class: 'poster-card f', 'data-id': 'f-' + f.id, onclick: function () { if (ready) recordingDialog(f); else toast(f.title + ' is still being converted'); } },
+      h('div', { class: 'poster' }, poster ? h('img', { src: poster, alt: '' }) : h('div', { class: 'poster-none', text: f.title }),
+        f.state === 'converting' ? h('div', { class: 'poster-badge', text: 'converting ' + Math.round(f.convert * 100) + '%' })
+          : f.state === 'queued' ? h('div', { class: 'poster-badge', text: 'waiting to convert' })
+          : f.progress && f.progress.watched ? h('div', { class: 'poster-badge ok', text: '✓ watched' }) : null,
+        pos ? h('div', { class: 'poster-bar' }, h('i', { style: { width: Math.min(100, pos / Math.max(1, f.duration_s) * 100) + '%' } })) : null),
+      h('div', { class: 'poster-title ellipsis', text: f.title }),
+      h('div', { class: 'sub', text: [f.year, f.duration_s ? fmtDur(f.duration_s) : '', f.rating ? '★ ' + f.rating : ''].filter(Boolean).join(' · ') }));
+  }
   function filmsView() {
     var archive = (S.films || []).filter(function (f) { return f.kind === 'recordings'; });
     var tab = S.filmTab === 'archive' && archive.length ? 'archive' : 'films';
@@ -510,8 +527,9 @@
       shown.forEach(function (f) { if (!byGroup[f.group]) { byGroup[f.group] = []; groups.push(f.group); } byGroup[f.group].push(f); });
       groups.forEach(function (g) {
         if (groups.length > 1) list.appendChild(h('div', { class: 'section', text: g }));
-        var cards = h('div', { class: 'cards' });
+        var cards = h('div', { class: tab === 'films' ? 'posters' : 'cards' });
         byGroup[g].forEach(function (f) {
+          if (tab === 'films') { cards.appendChild(filmCard(f)); return; }
           var pos = resumeAt(f), ready = f.state === 'ready';
           cards.appendChild(h('div', { class: 'card f', 'data-id': 'f-' + f.id, onclick: function () { if (ready) recordingDialog(f); else toast(f.title + ' is still being converted'); } },
             h('div', { class: 't', text: f.title }),
@@ -534,7 +552,10 @@
     actions.push(btn(pos ? 'From the start' : 'Play', function () { closeDialog(); playRecording(r, 0, 0, 0); }, pos ? null : 'primary', null, !pos));
     (r.markers || []).forEach(function (m) { actions.push(btn('▶ ' + m.label, function () { closeDialog(); playRecording(r, m.byte, Math.max(0, m.at - r.start), 0); })); });
     actions.push(btn('Close', closeDialog));
-    dialog(r.title, [h('div', { class: 'sub', text: r.film ? (r.group || '') + (r.duration_s ? ' · ' + fmtDur(r.duration_s) : '') : r.channel + ' · ' + fmtDay(r.start) + ' ' + fmtTime(r.start) + '–' + fmtTime(r.end) + ' · ' + fmtDur(r.duration_s) }),
+    var poster = r.film ? posterOf(r) : null;
+    dialog(r.title, [poster ? h('img', { class: 'dialog-poster', src: poster, alt: '' }) : null,
+      h('div', { class: 'sub', text: r.film ? [r.year, r.duration_s ? fmtDur(r.duration_s) : '', r.rating ? '★ ' + r.rating : '', r.group].filter(Boolean).join(' · ') : r.channel + ' · ' + fmtDay(r.start) + ' ' + fmtTime(r.start) + '–' + fmtTime(r.end) + ' · ' + fmtDur(r.duration_s) }),
+      r.film && r.overview ? h('p', { class: 'overview', text: r.overview }) : null,
       orderedSources(r).length ? null : h('p', { style: { color: 'var(--warn)' }, text: 'Only at home: this copy is on srv01, which is not reachable from here.' })], actions);
   }
   function upcomingDialog(u) {

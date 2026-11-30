@@ -118,3 +118,18 @@ body.playing #app { display: none; }
 
 #toast { position: absolute; left: 50%; bottom: 80px; transform: translateX(-50%); background: #dee3e5; color: #2b3133; padding: 22px 40px; border-radius: 16px; font-size: 28px; opacity: 0; transition: opacity .2s; max-width: 1400px; }
 #toast.show { opacity: 1; }
+
+/* films: a poster grid (2:3 posters, glass under the title) */
+.posters { display: flex; flex-wrap: wrap; }
+.poster-card { width: 236px; margin: 0 22px 26px 0; padding: 10px; border-radius: 22px; background: var(--glass); border-color: var(--glass-edge); }
+.poster { position: relative; width: 210px; height: 315px; border-radius: 14px; overflow: hidden; background: linear-gradient(160deg, rgba(229,37,33,.35), rgba(4,156,216,.35)); }
+.poster img { width: 210px; height: 315px; object-fit: cover; display: block; }
+.poster-none { padding: 24px 18px; font-size: 26px; font-weight: 600; line-height: 1.25; }
+.poster-badge { position: absolute; left: 10px; top: 10px; padding: 4px 12px; border-radius: 10px; font-size: 18px; font-weight: 700; background: rgba(13,18,32,.85); color: var(--warn); }
+.poster-badge.ok { color: var(--ok); }
+.poster-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; background: rgba(0,0,0,.5); }
+.poster-bar i { display: block; height: 8px; background: var(--red); }
+.poster-title { font-size: 24px; font-weight: 600; margin-top: 12px; }
+.poster-card.focused { transform: scale(1.06); }
+.dialog-poster { float: right; width: 200px; height: 300px; object-fit: cover; border-radius: 14px; margin: 0 0 16px 28px; }
+.overview { font-size: 24px; line-height: 1.4; color: var(--on-surface); max-height: 240px; overflow: hidden; }

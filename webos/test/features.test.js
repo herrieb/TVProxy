@@ -374,7 +374,8 @@ test('resume: the position is remembered after stopping, and Resume starts the f
 
 const FILMS = () => ({ available: true, items: [
   { id: 'aaaaaaaaaaaa', kind: 'films', title: 'Hidden Figures (2016)', group: 'Films', state: 'ready', container: 'mp4', duration_s: 7620,
-    sources: [{ where: 'home', url: 'http://192.168.1.35:8090/T/files/films/hf.mp4', auth: false, size: 2e9 }], progress: null },
+    sources: [{ where: 'home', url: 'http://192.168.1.35:8090/T/files/films/hf.mp4', auth: false, size: 2e9 }], progress: null,
+    posters: ['http://192.168.1.35:8090/T/posters/aaaaaaaaaaaa.jpg'], year: '2016', rating: 8.1, overview: 'Three women at NASA.' },
   { id: 'bbbbbbbbbbbb', kind: 'films', title: 'The Upside (2019)', group: 'Films', state: 'converting', progress_convert: 0.42, container: '', duration_s: 7500, sources: [], progress: null },
   { id: 'cccccccccccc', kind: 'recordings', title: 'Eredivisie SC Cambuur – PSV', group: 'Archive', state: 'ready', container: 'ts', duration_s: 7200, start: 1794000000,
     sources: [{ where: 'home', url: 'http://192.168.1.35:8090/T/files/archive/x-110.ts', auth: false, size: 7200 * 1e6 }], progress: null },
@@ -414,4 +415,17 @@ test('films: the recordings archive tab, and a message when the home server is a
   await settle(); await settle();
   r.d.querySelector('[data-id="menu-films"]').click(); await settle();
   assert.match(r.d.getElementById('app').textContent, /cannot be reached/);
+});
+
+test('films: posters, year and rating on the card; the description in the window', async () => {
+  const { d } = boot({ routes: { '/films': FILMS }, homeReachable: true });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  const card = d.querySelector('[data-id="f-aaaaaaaaaaaa"]');
+  assert.strictEqual(card.querySelector('img').getAttribute('src'), 'http://192.168.1.35:8090/T/posters/aaaaaaaaaaaa.jpg');
+  assert.match(card.textContent, /2016 · 2 h 7 min · ★ 8.1/);
+  assert.ok(d.querySelector('[data-id="f-bbbbbbbbbbbb"] .poster-none'), 'no poster: the title on a coloured card');
+  card.click();
+  assert.match(overlayText(d), /Three women at NASA/);
+  assert.ok(d.querySelector('#overlay .dialog-poster'));
 });
