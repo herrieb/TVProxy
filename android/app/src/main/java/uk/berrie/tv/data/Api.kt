@@ -179,6 +179,11 @@ class Api(
     suspend fun saveProgress(id: Long, body: ProgressBody) {
         callNoBody(request("/progress/$id").put(bodyOf(body)).build())
     }
+    /** Films and the recordings archive on the home server. */
+    suspend fun films(): FilmList = get("/films")
+    suspend fun putFilmProgress(id: String, positionS: Double, durationS: Double, watched: Boolean) {
+        callNoBody(request("/films/$id/progress").put(bodyOf(FilmProgressBody(positionS, durationS, watched))).build())
+    }
 
     suspend fun rules(): RuleList = get("/autorecord/rules")
     suspend fun patchRule(id: Long, body: RulePatch) {

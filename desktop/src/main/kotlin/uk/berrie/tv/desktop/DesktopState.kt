@@ -21,6 +21,9 @@ import uk.berrie.tv.data.Api
 import uk.berrie.tv.data.ApiException
 import uk.berrie.tv.data.ChannelGroup
 import uk.berrie.tv.data.CreateRecording
+import uk.berrie.tv.data.Film
+import uk.berrie.tv.data.FilmList
+import uk.berrie.tv.data.FilmProgress
 import uk.berrie.tv.data.LoginRequest
 import uk.berrie.tv.data.Me
 import uk.berrie.tv.data.NowNext
@@ -38,12 +41,13 @@ import java.util.concurrent.TimeUnit
 
 /** What the player shows (null: nothing). */
 data class Playing(
-    val mode: String,                 // live | recording | reclive
+    val mode: String,                 // live | recording | reclive | film
     val title: String,
     val sub: String = "",
     val group: ChannelGroup? = null,
     val variantId: Long = 0,
     val recording: Recording? = null,
+    val film: Film? = null,           // mode "film": a film or archived recording on the home server
     val recordingId: Long = 0,
     val startByte: Long = 0,
     val offset: Double = 0.0,
@@ -74,6 +78,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     var status by mutableStateOf(StreamStatus()); private set
     var library by mutableStateOf<List<Recording>?>(null); private set
     var upcoming by mutableStateOf<List<Upcoming>?>(null); private set
+    /** Films and archived recordings on the home server (null: not loaded yet). */
+    var films by mutableStateOf<FilmList?>(null); private set
     var homeOk by mutableStateOf<Map<String, Boolean>>(emptyMap()); private set
     var message by mutableStateOf<String?>(null)
     var soon by mutableStateOf<Upcoming?>(null)
@@ -191,7 +197,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         runCatching { api?.logout() }
         store.token = null
         api?.clearCache()
-        api = null; me = null; groups = emptyList(); library = null; upcoming = null
+        api = null; me = null; groups = emptyList(); library = null; upcoming = null; films = null
     }
 
     /** Runs [block]; a 401 signs out, other errors become a message. */
@@ -213,7 +219,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     fun refreshAll() = scope.launch {
         listOf(async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },
-            async { refreshLibrary() }, async { refreshUpcoming() }).awaitAll()
+            async { refreshLibrary() }, async { refreshUpcoming() }, async { refreshFilms() }).awaitAll()
     }
 
     suspend fun refreshChannels() {
@@ -223,6 +229,9 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     suspend fun refreshStatus() { guard { it.status() }?.let { status = it } }
     suspend fun refreshLibrary() {
         guard { it.library() }?.let { library = it.items; probeHome() }
+    }
+    suspend fun refreshFilms() {
+        guard { it.films() }?.let { films = it; probeHome() }
     }
     suspend fun refreshUpcoming() { guard { it.upcoming(all = isManager) }?.let { upcoming = it.items } }
 
@@ -252,7 +261,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     private fun origin(url: String) = url.toHttpUrlOrNull()?.let { "${it.scheme}://${it.host}:${it.port}" }
 
     private suspend fun probeHome() {
-        val origins = (library ?: emptyList()).flatMap { r -> r.sources.filter { it.where == "home" }.mapNotNull { origin(it.url) } }.distinct()
+        val sources = (library ?: emptyList()).flatMap { it.sources } + (films?.items ?: emptyList()).flatMap { it.sources }
+        val origins = sources.filter { it.where == "home" }.mapNotNull { origin(it.url) }.distinct()
         if (origins.isEmpty()) return
         val quick = Api.defaultHttp.newBuilder().connectTimeout(1500, TimeUnit.MILLISECONDS).readTimeout(1500, TimeUnit.MILLISECONDS).build()
         homeOk = withContext(Dispatchers.IO) {
@@ -266,6 +276,10 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val server = r.sources.filter { it.where == "server" }
         return if (mode == "server") server.ifEmpty { home } else home + server
     }
+
+    /** A film's sources: only home (srv01), and only when it answers (or the setting says "srv01"). */
+    fun filmSources(f: Film): List<Source> =
+        f.sources.filter { it.where == "home" && (settings.homeMode == "home" || homeOk[origin(it.url)] == true) }
 
     // --- actions -------------------------------------------------------------------------------------
 
@@ -362,7 +376,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                 "end-file" -> {
                     val reason = (o["reason"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                     if (p != null && reason == "eof") {
-                        if (p.mode == "recording") saveProgress(ended = true)
+                        if (p.mode == "recording" || p.mode == "film") saveProgress(ended = true)
                         if (p.mode == "live") p.group?.let { g -> delay(2000); if (playing?.group?.key == g.key) playLive(g) }   // stream ended: reconnect
                     }
                     if (p != null && reason == "error") {
@@ -379,7 +393,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     private fun headersFor(url: String): List<String> = api?.takeIf { it.ownsUrl(url) }?.token?.let { listOf("Authorization: Bearer $it") } ?: emptyList()
 
     fun playLive(g: ChannelGroup, variant: uk.berrie.tv.data.Channel? = null) = scope.launch {
-        if (playing?.mode == "recording") saveProgress()
+        saveProgress()
         val v = variant ?: g.pick(settings.quality)
         val url = v.streams.ts.ifBlank { v.streams.direct }
         if (playing?.group != null && playing?.group?.key != g.key) lastKey = playing?.group?.key
@@ -400,7 +414,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun lastChannel() { lastKey?.let { k -> groups.firstOrNull { it.key == k }?.let { playLive(it) } } }
 
     fun playRecording(r: Recording, startByte: Long = 0, offset: Double = 0.0, resume: Boolean = false) = scope.launch {
-        if (playing?.mode == "recording") saveProgress()
+        saveProgress()
         val src = orderedSources(r).firstOrNull()
         if (src == null) { say("This recording is not reachable from here (only on srv01 at home)"); return@launch }
         val url = skipUrl(src, startByte)
@@ -408,6 +422,16 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         playing = Playing("recording", r.title, r.channel, recording = r, recordingId = r.id, startByte = startByte,
             offset = if (startByte > 0) offset else 0.0, duration = r.durationS)
         withMpv { it.load(url, headersFor(url), startS, live = false, bufferS = settings.bufferS) }
+    }
+
+    /** A film from the home server, from [startS] seconds (mpv seeks itself in every container). */
+    fun playFilm(f: Film, startS: Double = 0.0) = scope.launch {
+        if (!f.ready) { say("${f.title} is still being converted"); return@launch }
+        val src = filmSources(f).firstOrNull()
+        if (src == null) { say("${f.title} is only available at home (srv01 is not reachable from here)"); return@launch }
+        saveProgress()
+        playing = Playing("film", f.title, f.group, film = f, duration = f.durationS)
+        withMpv { it.load(src.url, headersFor(src.url), startS, live = false, bufferS = settings.bufferS) }
     }
 
     fun playRecordingLive(id: Long, title: String, fromStart: Boolean = false) = scope.launch {
@@ -434,15 +458,17 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun seek(seconds: Int) = scope.launch { runCatching { mpv?.command("seek", seconds, "relative") } }
 
     fun stop() {
-        scope.launch { saveProgress() }
+        val p = playing      // the coroutine runs after playing is cleared below
+        scope.launch { saveProgress(current = p) }
         mpv?.stopPlayback()
         playing = null
     }
 
     fun shutdown() { mpv?.stop() }
 
-    suspend fun saveProgress(ended: Boolean = false) {
-        val p = playing ?: return
+    suspend fun saveProgress(ended: Boolean = false, current: Playing? = playing) {
+        val p = current ?: return
+        if (p.mode == "film") return saveFilmProgress(p, ended)
         if (p.mode != "recording") return
         val pos = p.offset + p.pos
         val dur = p.recording?.durationS?.takeIf { it > 0 } ?: p.duration
@@ -451,8 +477,19 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         guard { it.saveProgress(p.recordingId, ProgressBody(pos, p.startByte, dur, watched)) }
     }
 
+    private suspend fun saveFilmProgress(p: Playing, ended: Boolean) {
+        val f = p.film ?: return
+        val dur = f.durationS.takeIf { it > 0 } ?: p.duration
+        val pos = p.pos
+        val watched = ended || (dur > 0 && pos >= dur * 0.95)
+        if (pos < 5 && !watched) return
+        // remembered here too, so "Resume" is offered straight away (the list is not loaded again)
+        films = films?.let { fl -> fl.copy(items = Films.withProgress(fl.items, f.id, FilmProgress(pos, dur, if (watched) 1 else 0, System.currentTimeMillis() / 1000.0))) }
+        guard { it.putFilmProgress(f.id, pos, dur, watched) }
+    }
+
     init {
-        scope.launch { while (isActive) { delay(15_000); if (playing?.mode == "recording" && playing?.paused == false) saveProgress() } }
+        scope.launch { while (isActive) { delay(15_000); if ((playing?.mode == "recording" || playing?.mode == "film") && playing?.paused == false) saveProgress() } }
     }
 
     // --- "recording in 5 minutes" ------------------------------------------------------------------------

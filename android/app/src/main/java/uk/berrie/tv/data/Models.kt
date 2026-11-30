@@ -186,6 +186,46 @@ data class Recording(
 @Serializable
 data class Library(val items: List<Recording>)
 
+/** A film or archived recording on the home server (GET /films, Media locations on the website). */
+@Serializable
+data class Film(
+    val id: String,
+    val kind: String = "films",                 // "films" | "recordings" (the recordings archive)
+    val title: String,
+    val group: String = "",
+    val state: String = "ready",                // "ready" | "queued" | "converting"
+    @SerialName("progress_convert") val convertProgress: Double = 0.0,
+    @SerialName("duration_s") val durationS: Double = 0.0,
+    val container: String = "",                 // "mp4" | "mkv" | "webm" | "ts" | "" (not converted yet)
+    val start: Double? = null,
+    val dvd: Boolean = false,
+    val sources: List<Source> = emptyList(),    // only "home": srv01 on the LAN or Tailscale
+    val progress: FilmProgress? = null,
+) {
+    val ready: Boolean get() = state == "ready"
+    val archive: Boolean get() = kind == "recordings"
+    /** MP4/MKV/WebM: the player seeks itself; TS (archived recordings) like recordings. */
+    val nativeSeek: Boolean get() = container.isNotEmpty() && container != "ts"
+}
+
+@Serializable
+data class FilmProgress(
+    @SerialName("position_s") val positionS: Double = 0.0,
+    @SerialName("duration_s") val durationS: Double = 0.0,
+    val watched: Int = 0,
+    @SerialName("updated_at") val updatedAt: Double = 0.0,
+)
+
+@Serializable
+data class FilmList(val items: List<Film> = emptyList(), val available: Boolean = true, val reason: String = "")
+
+@Serializable
+data class FilmProgressBody(
+    @SerialName("position_s") val positionS: Double,
+    @SerialName("duration_s") val durationS: Double,
+    val watched: Boolean,
+)
+
 @Serializable
 data class RuleRef(val id: Long, val name: String = "", val key: String = "")
 

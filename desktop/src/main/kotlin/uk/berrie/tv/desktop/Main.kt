@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
@@ -166,6 +168,7 @@ private val DESTS = listOf(
     Dest("Live", Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
     Dest("Guide", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
     Dest("Recordings", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
+    Dest("Films", Icons.Filled.Movie, Icons.Outlined.Movie),
     Dest("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 )
 
@@ -224,6 +227,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                         0 -> LiveScreen(state) { g -> guideFor = g; tab = 1 }
                         1 -> GuideScreen(state, guideFor)
                         2 -> RecordingsScreen(state)
+                        3 -> FilmsScreen(state)
                         else -> SettingsScreen(state, fullscreen, setFullscreen)
                     }
                     // the video: always in the same place in the tree, so its native window (and mpv) stays
@@ -312,6 +316,10 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
             if (p.mode == "live") {
                 IconButton(onClick = { state.zap(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, "Previous channel") }
                 IconButton(onClick = { state.zap(1) }) { Icon(Icons.Filled.KeyboardArrowUp, "Next channel") }
+            }
+            if (p.mode == "film") {
+                IconButton(onClick = { state.seek(-10) }) { Icon(Icons.Filled.Replay10, "10 s back") }
+                IconButton(onClick = { state.seek(30) }) { Icon(Icons.Filled.Forward30, "30 s forward") }
             }
             if (p.mode == "recording") {
                 p.recording?.markers?.forEach { m -> FilledTonalButton(onClick = { state.playRecording(p.recording, m.byte, m.at - p.recording.start) }) { Text("▶ ${m.label}") } }
