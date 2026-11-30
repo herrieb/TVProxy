@@ -103,7 +103,7 @@ from urllib.parse import quote, urlsplit
 import aiohttp
 from aiohttp import web
 
-from app import markers
+from app import dvbsub, markers
 from app.security import constant_time_eq, redact_token
 
 logger = logging.getLogger("tvproxy.media")
@@ -179,6 +179,9 @@ class Config:
     force_busy: str = "/var/lib/tv-proxy/force-busy"
     upstream: str = "http://127.0.0.1:8081"
     db_path: str = "/var/lib/tv-proxy/mappings.db"
+    sub_warnings: bool = False          # DVB subtitle "recording X starts in N min" in live .ts streams
+    sub_warn_minutes: int = 10
+    sub_test: tuple = ()                # channel slugs with a "Subtitle test" copy in the playlist
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> "Config":
@@ -204,6 +207,9 @@ class Config:
             ts_test=tuple(v.strip() for v in env.get("MEDIA_TS_TEST", "").split(",") if v.strip()),
             upstream=env.get("MEDIA_UPSTREAM", "http://127.0.0.1:8081").rstrip("/"),
             db_path=env.get("MEDIA_DB", "/var/lib/tv-proxy/mappings.db"),
+            sub_warnings=env.get("MEDIA_SUBTITLE_WARNINGS", "") in ("1", "true", "yes"),
+            sub_warn_minutes=int(env.get("MEDIA_SUBTITLE_MINUTES", "10")),
+            sub_test=tuple(v.strip() for v in env.get("MEDIA_SUBTITLE_TEST", "").split(",") if v.strip()),
         )
 
 
@@ -480,6 +486,43 @@ def recording_has_priority(db_path: str, lead: int, now: float | None = None) ->
     return rows[0] if rows else None
 
 
+def recording_warning(db_path: str, window: int, now: float | None = None) -> str | None:
+    """Subtitle text when a recording will take the stream within `window` seconds."""
+    now = time.time() if now is None else now
+    rows = _recordings_query(
+        db_path,
+        "SELECT COALESCE(NULLIF(r.title, ''), 'a recording') AS title, r.start_at, r.status,"
+        " COALESCE(c.display_name, '') AS channel FROM recordings r LEFT JOIN channels c ON c.id = r.channel_id"
+        " WHERE r.status = 'recording' OR (r.status = 'scheduled' AND r.start_at <= ? AND r.end_at > ?)"
+        " ORDER BY r.start_at LIMIT 1",
+        (now + window, now))
+    if not rows or rows[0]["status"] == "recording":
+        return None                     # nothing soon, or the recorder already has the stream
+    r = rows[0]
+    minutes = max(0, int((r["start_at"] - now + 59) // 60))
+    channel = re.sub(r"^[A-Z]{2,3}\s*[:|-]\s*", "", r["channel"]).strip()
+    when = "starts in 1 min" if minutes == 1 else f"starts in {minutes} min" if minutes > 1 else "is starting"
+    return f"● Recording {r['title']}" + (f" on {channel}" if channel else "") + f" {when}"
+
+
+def add_subtitle_tests(live: str, slugs: tuple) -> str:
+    """Append "Subtitle test" copies of channels whose stream always shows a test line."""
+    if not slugs:
+        return live
+    lines = live.splitlines()
+    extra = []
+    for i, line in enumerate(lines[:-1]):
+        url = lines[i + 1]
+        if not line.startswith("#EXTINF") or "/tv/" not in url:
+            continue
+        slug = url.rsplit("/", 1)[-1].split("?")[0].rsplit(".", 1)[0]
+        if slug in slugs:
+            head, name = line.rsplit(",", 1)
+            head = re.sub(r'group-title="[^"]*"', 'group-title="Test"', head)
+            extra += [f"{head},Subtitle test: {name}", url.rsplit(".", 1)[0] + ".ts?subtest=1"]
+    return live if not extra else live.rstrip("\n") + "\n" + "\n".join(extra) + "\n"
+
+
 _TV_M3U8_RE = re.compile(r"^(https?://[^\s]*/tv/[^/\s]+/[^/\s]+)\.m3u8$")
 
 
@@ -678,6 +721,7 @@ def create_app(config: Config) -> web.Application:
             return await proxy_playlist(request, code)
         live, viewer_id = result
         live = use_ts_urls(live) if config.ts_urls else add_ts_copies(live, config.ts_test)
+        live = add_subtitle_tests(live, config.sub_test)
         body = live
         try:  # never break live TV because of the media part
             if viewer_id is None:
@@ -739,6 +783,10 @@ def create_app(config: Config) -> web.Application:
                                                   "Cache-Control": "no-store"})
                 await out.prepare(request)
                 buf = ChunkBuffer(config.relay_buffer_mb * 1024 * 1024)
+                # DVB subtitle "recording X starts in N min" (players without our app)
+                test = request.query.get("subtest") == "1"
+                subs = dvbsub.Injector() if (config.sub_warnings or test) else None
+                next_sub_check = 0.0
 
                 async def read_provider():
                     try:
@@ -759,6 +807,12 @@ def create_app(config: Config) -> web.Application:
                            and not buf.eof):
                         await asyncio.sleep(0.2)
                     while (chunk := await buf.get()) is not None:
+                        if subs is not None:
+                            if time.monotonic() >= next_sub_check:
+                                next_sub_check = time.monotonic() + 15
+                                subs.text = ("● Test: recording PSV – AZ on ESPN 1 starts in 7 min" if test else
+                                             await asyncio.to_thread(subtitle_text))
+                            chunk = subs.feed(chunk)
                         await out.write(chunk)
                         if time.monotonic() >= next_check:
                             next_check = time.monotonic() + PRIORITY_CHECK_SECONDS
@@ -831,6 +885,13 @@ def create_app(config: Config) -> web.Application:
         except (ConnectionError, asyncio.CancelledError):
             pass
         return out
+
+    def subtitle_text() -> str | None:
+        try:
+            return recording_warning(config.db_path, config.sub_warn_minutes * 60)
+        except Exception:   # never break TV because of the warning
+            logger.exception("subtitle warning check failed")
+            return None
 
     async def priority_check() -> dict | None:
         try:

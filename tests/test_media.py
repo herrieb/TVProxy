@@ -33,7 +33,8 @@ def _db(tmp_path, twan_channels=(1, 3), recordings=()):
         description TEXT, logo_url TEXT, enabled INTEGER);
       CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE recordings (id INTEGER PRIMARY KEY, viewer_id INTEGER, title TEXT,
-        start_at REAL, status TEXT, local_path TEXT NOT NULL DEFAULT '', end_at REAL);
+        start_at REAL, status TEXT, local_path TEXT NOT NULL DEFAULT '', end_at REAL,
+        channel_id INTEGER);
     """)
     conn.executemany("INSERT INTO viewers VALUES (?,?,?,?,?,?,?,?)", [
         (3, "twan", "tok-twan", "ab12", 1, _json.dumps(list(twan_channels)), 0, None),
@@ -882,3 +883,26 @@ async def test_icons_are_public_and_safe(tmp_path, client_factory):
     assert (await client.get("/icons/missing.png")).status == 404
     assert (await client.get("/icons/..%2F..%2Fetc%2Fpasswd.png")).status in (403, 404)
     assert (await client.get("/icons/Sport.png")).status == 404       # strict names only
+
+
+class TestSubtitleWarning:
+    def test_text_only_before_a_recording(self, tmp_path):
+        from app.media import recording_warning
+        db = _db(tmp_path)
+        now = 1_000_000.0
+        assert recording_warning(db, 600, now) is None
+        _add_recording(db, 1, "scheduled", now + 420, now + 3600, "PSV – AZ")
+        conn = _sqlite3.connect(db); conn.execute("UPDATE recordings SET channel_id = 3"); conn.commit(); conn.close()
+        assert recording_warning(db, 600, now) == "● Recording PSV – AZ on ESPN starts in 7 min"
+        assert recording_warning(db, 600, now + 400) == "● Recording PSV – AZ on ESPN starts in 1 min"
+        assert recording_warning(db, 300, now) is None                      # outside the window
+        _add_recording(db, 2, "recording", now - 60, now + 60, "Running")
+        assert recording_warning(db, 600, now) is None                      # recorder already has it
+
+    def test_playlist_gets_test_entries(self):
+        from app.media import add_subtitle_tests
+        live = '#EXTM3U\n#EXTINF:-1 group-title="NL",NPO 1\nhttps://tv.example/tv/ab12/npo-1.ts\n'
+        out = add_subtitle_tests(live, ("npo-1",))
+        assert 'group-title="Test",Subtitle test: NPO 1' in out
+        assert out.rstrip().endswith("https://tv.example/tv/ab12/npo-1.ts?subtest=1")
+        assert add_subtitle_tests(live, ()) == live

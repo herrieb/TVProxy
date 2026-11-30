@@ -503,7 +503,10 @@ class PlayerActivity : ComponentActivity() {
             }
             if (mode == "recording" && controllerVisible && !isTv) recording?.let { r -> JumpRow(r, Modifier.align(Alignment.BottomCenter)) }
             if (mode == "live" && busyRec == null) status.nextRecording?.let { n ->
-                if (n.id !in letRecord && n.start - nowS in -30.0..STREAM_WARNING_S) StreamChoice(n, Modifier.align(Alignment.BottomCenter))
+                if (n.start - nowS in -30.0..STREAM_WARNING_S) {
+                    if (n.id !in letRecord) StreamChoice(n, Modifier.align(Alignment.BottomCenter))
+                    else SubtitleLine(warningText(n), Modifier.align(Alignment.BottomCenter))
+                }
             }
             if (digits.isNotEmpty()) Text(digits, color = Palette.cyan, fontSize = 48.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopEnd).padding(32.dp))
@@ -554,6 +557,23 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** "● Recording PSV – AZ on ESPN 1 starts in 7 min" (the same text the Pi puts in the stream for other players). */
+    private fun warningText(n: RecordingRef): String {
+        val min = kotlin.math.ceil((n.start - nowS) / 60).toInt()
+        val whenText = if (min <= 0) "is starting" else "starts in $min min"
+        return "● Recording “${n.title}”" + (n.channel?.let { " on $it" } ?: "") + " $whenText"
+    }
+
+    /** Subtitle-style line at the bottom of the picture. */
+    @Composable
+    private fun SubtitleLine(text: String, modifier: Modifier) {
+        Surface(modifier.padding(bottom = if (isTv) 48.dp else 32.dp, start = 24.dp, end = 24.dp).safeDrawingPadding(),
+            color = Color.Black.copy(alpha = 0.72f), shape = RoundedCornerShape(6.dp)) {
+            Text(text, color = Color.White, fontSize = if (isTv) 22.sp else 16.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
     /**
      * #4 "Who gets the stream?": a recording is about to take the provider stream.
      * Keep watching cancels that recording (auto-record will not add it again);
@@ -567,9 +587,9 @@ class PlayerActivity : ComponentActivity() {
         val focus = remember { FocusRequester() }
         Surface(modifier.padding(24.dp).safeDrawingPadding(), color = Palette.surface.copy(alpha = 0.96f), shape = RoundedCornerShape(20.dp)) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp).width(if (isTv) 620.dp else 460.dp)) {
-                Text("● Recording at ${Fmt.time(n.start)}", color = Palette.red, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Text("“${n.title}” will take the stream" + (n.channel?.let { " ($it)" } ?: ""), color = Color.White,
-                    fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                Text(warningText(n), color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("It takes the stream at ${Fmt.time(n.start)}; this channel stops then.", color = Palette.muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 2.dp))
                 Text(if (item?.canCancel == true) "Keep watching cancels this recording." else "Only an admin can cancel this recording.",
                     color = Palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
