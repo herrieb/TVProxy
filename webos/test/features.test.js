@@ -86,7 +86,8 @@ test('watch & record on the same channel: keeps playing (the stream is shared)',
 });
 
 test('the warning comes once, and cancel sends the cancel', async () => {
-  const { app, d, calls } = boot({ routes: { '/upcoming': () => ({ items: [soonItem(240)] }) } });
+  const item = soonItem(240);                                   // one planned recording: the same start on every load
+  const { app, d, calls } = boot({ routes: { '/upcoming': () => ({ items: [item] }) } });
   await settle(); await settle();
   button(d, /Cancel recording/).click(); await settle();
   assert.ok(calls.some((c) => c.method === 'POST' && c.url.endsWith('/recordings/2/cancel')));
@@ -428,4 +429,11 @@ test('films: posters, year and rating on the card; the description in the window
   card.click();
   assert.match(overlayText(d), /Three women at NASA/);
   assert.ok(d.querySelector('#overlay .dialog-poster'));
+});
+
+test('pop-ups are drawn above the menu and the page (stacking order)', () => {
+  const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'app', 'css', 'app.css'), 'utf8');
+  const z = (sel) => { const m = css.match(new RegExp(sel.replace(/[#.]/g, '\\$&') + ' \\{[^}]*z-index: (\\d+)')); return m ? +m[1] : null; };
+  assert.strictEqual(z('#app'), 0, '#app makes its own layer');
+  assert.ok(z('#overlay') > z('.shell'), 'the overlay is above the menu and page');
 });

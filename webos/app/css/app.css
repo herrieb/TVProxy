@@ -18,7 +18,8 @@ body.playing, body.playing html { background: transparent; }
 #video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #000; display: none; }
 body.playing #video { display: block; }
 body.playing #app { display: none; }
-#app { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: var(--bg); }
+/* z-index 0: #app is its own layer, so nothing in it (the menu and page at z-index 1) can cover the pop-ups in #overlay */
+#app { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: var(--bg); z-index: 0; }
 #app { overflow: hidden; }
 /* the light: red and blue clouds, blurred once and then only moved (cheap on the TV) */
 #app::before { content: ''; position: absolute; left: -300px; top: -260px; width: 2520px; height: 1600px; z-index: 0;
@@ -34,7 +35,7 @@ body.playing #app { display: none; }
   background: repeating-linear-gradient(135deg, rgba(255,255,255,.035) 0, rgba(255,255,255,.035) 2px, rgba(255,255,255,0) 2px, rgba(255,255,255,0) 26px); }
 @-webkit-keyframes drift { 0% { -webkit-transform: translate(0, 0) rotate(0deg); } 50% { -webkit-transform: translate(-140px, 50px) rotate(3deg); } 100% { -webkit-transform: translate(80px, -40px) rotate(-2deg); } }
 @keyframes drift { 0% { transform: translate(0, 0) rotate(0deg); } 50% { transform: translate(-140px, 50px) rotate(3deg); } 100% { transform: translate(80px, -40px) rotate(-2deg); } }
-#overlay { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; }
+#overlay { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; z-index: 10; }
 #overlay > * { pointer-events: auto; }
 
 /* focus: one clear ring for the remote */
