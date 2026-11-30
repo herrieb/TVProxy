@@ -85,6 +85,10 @@ import uk.berrie.tv.ui.common.Actions
 import uk.berrie.tv.ui.common.Badge
 import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.common.Tone
+import uk.berrie.tv.ui.common.LocalLook
+import uk.berrie.tv.ui.common.selectedFill
+import uk.berrie.tv.ui.common.glass
+import androidx.compose.ui.draw.clip
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -252,11 +256,12 @@ private fun GridRow(
                         Surface(
                             onClick = { onProgramme(p) },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (onAir) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            color = if (onAir) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                             contentColor = if (onAir) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.offset(x = ((s - from) / 60 * DP_PER_MIN).dp)
                                 .width((((e - s) / 60 * DP_PER_MIN).dp - 3.dp).coerceAtLeast(4.dp))
-                                .fillMaxHeight().padding(vertical = 4.dp),
+                                .fillMaxHeight().padding(vertical = 4.dp)
+                                .let { if (onAir) it else it.glass(RoundedCornerShape(10.dp)) },
                         ) {
                             Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -295,7 +300,7 @@ private fun ChannelDay(
             headlineContent = { Text(selected?.name ?: "Choose a channel", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             supportingContent = { Text("Tap to choose another channel") },
             leadingContent = { selected?.let { Logo(it.logo) } },
-            trailingContent = { selected?.let { g -> FilledTonalButton(onClick = { PlayerActivity.live(ctx, g.key) }) { Text("Watch") } } },
+            trailingContent = { selected?.let { g -> FilledTonalButton(onClick = { PlayerActivity.live(ctx, g.key) }, colors = tonalColors()) { Text("Watch") } } },
             modifier = Modifier.clickable { pick = true },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         )
@@ -337,11 +342,15 @@ private fun ProgrammeList(
                     val planned = Actions.plannedFor(upcoming, g?.ids ?: listOf(p.channelId), p)
                     val onAir = p.start <= now && p.end > now
                     ListItem(
-                        modifier = Modifier.clickable { onClick(p) },
-                        colors = ListItemDefaults.colors(containerColor = if (onAir) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
+                        modifier = Modifier.padding(horizontal = 8.dp).selectedFill(onAir, 18.dp).clip(RoundedCornerShape(18.dp)).clickable { onClick(p) },
+                        // on air: the selected red, with white text
+                        colors = if (onAir) ListItemDefaults.colors(
+                            containerColor = Color.Transparent,
+                            headlineColor = LocalLook.current.onSelected, supportingColor = LocalLook.current.onSelected.copy(alpha = 0.85f),
+                        ) else ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = {
                             Text(if (showChannel) Fmt.dayTime(p.start) else Fmt.time(p.start), style = MaterialTheme.typography.labelLarge,
-                                color = if (onAir) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (onAir) LocalLook.current.onSelected else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.width(if (showChannel) 92.dp else 48.dp))
                         },
                         headlineContent = {
@@ -409,7 +418,7 @@ fun ProgrammeSheet(state: AppState, p: Programme, onDismiss: () -> Unit) {
             }
             if (p.description.isNotBlank()) Text(p.description, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 16.dp))
             result?.let {
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 16.dp).fillMaxWidth()) {
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 16.dp).fillMaxWidth()) {
                     Text(it, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -417,7 +426,7 @@ fun ProgrammeSheet(state: AppState, p: Programme, onDismiss: () -> Unit) {
                 if (p.start <= now && p.end > now && g != null) Button(onClick = { onDismiss(); PlayerActivity.live(ctx, g.key) }) {
                     Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Watch")
                 }
-                if (p.end > now) FilledTonalButton(enabled = !busy && result == null, onClick = {
+                if (p.end > now) FilledTonalButton(enabled = !busy && result == null, colors = tonalColors(), onClick = {
                     busy = true
                     scope.launch { result = Actions.record(state, p); busy = false }
                 }) { Icon(Icons.Filled.FiberManualRecord, null, Modifier.size(18.dp), tint = Tone.live); Spacer(Modifier.width(6.dp)); Text("Record") }

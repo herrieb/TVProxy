@@ -44,6 +44,20 @@ import uk.berrie.tv.data.NowNext
 import uk.berrie.tv.data.StreamStatus
 import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.common.LocalStatus
+import uk.berrie.tv.ui.common.glass
+import uk.berrie.tv.ui.common.glassBar
+
+/** Cards over the aurora: transparent container, the glass is drawn by [glass]. */
+@Composable
+fun glassCardColors() = androidx.compose.material3.CardDefaults.cardColors(
+    containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
+)
+
+/** Tonal buttons in the light blue container (the red tonal container is kept for "selected"). */
+@Composable
+fun tonalColors() = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+    containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+)
 
 /** Top app bar inside a tab (the outer Scaffold already handles the status bar inset). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -58,7 +72,8 @@ fun AppBar(title: String, subtitle: String? = null, actions: @Composable RowScop
         },
         actions = actions,
         windowInsets = WindowInsets(0),
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.glassBar(edgeAtTop = false),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
     )
 }
 
@@ -72,11 +87,11 @@ fun SearchField(query: String, onChange: (String) -> Unit, placeholder: String, 
         trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, "Clear") } },
         shape = RoundedCornerShape(28.dp),
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedContainerColor = Color.Transparent,
+            unfocusedContainerColor = Color.Transparent,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
         ),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().glass(RoundedCornerShape(28.dp)),
     )
 }
 
@@ -92,7 +107,8 @@ fun SectionTitle(title: String, modifier: Modifier = Modifier, trailing: String?
 /** Sticky header for grouped lists. */
 @Composable
 fun SectionHeader(title: String, count: Int) {
-    Surface(color = MaterialTheme.colorScheme.surface) {
+    // the rows scroll under it: the background colour, nearly opaque, keeps the title readable
+    Surface(color = MaterialTheme.colorScheme.background.copy(alpha = 0.88f)) {
         SectionTitle(title, trailing = "$count", modifier = Modifier.padding(top = 0.dp))
     }
 }
@@ -101,8 +117,8 @@ fun SectionHeader(title: String, count: Int) {
 @Composable
 fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Surface(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier.fillMaxWidth().padding(horizontal = 16.dp).glass(RoundedCornerShape(20.dp)),
+        shape = RoundedCornerShape(20.dp), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
     ) { Column(Modifier.padding(vertical = 4.dp), content = content) }
 }
 
@@ -150,8 +166,8 @@ fun statusText(s: StreamStatus): Pair<Color, String> {
 fun StatusCard(status: StreamStatus, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val (color, text) = statusText(status)
     Surface(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(16.dp),
+        modifier.fillMaxWidth().padding(horizontal = 16.dp).glass(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
+        color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, shape = RoundedCornerShape(16.dp),
     ) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(10.dp).background(color, CircleShape))

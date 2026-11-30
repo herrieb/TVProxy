@@ -73,13 +73,14 @@ fun LoginScreen(state: AppState, signedOut: SessionState.SignedOut) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
+        // the sign-in form on a glass panel over the aurora
+        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().glass(androidx.compose.foundation.shape.RoundedCornerShape(28.dp)).padding(24.dp)) {
             androidx.compose.foundation.layout.Box(
                 Modifier.size(64.dp).background(MaterialTheme.colorScheme.primaryContainer, androidx.compose.foundation.shape.RoundedCornerShape(20.dp)),
                 contentAlignment = Alignment.Center,
             ) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(34.dp)) }
             Spacer(Modifier.height(16.dp))
-            Text("TVProxy", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onSurface)
+            Text("TVProxy", style = MaterialTheme.typography.displaySmall.merge(logoStyle))
             Text("Sign in with your TVProxy account", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
             if (choose.isNotEmpty()) {

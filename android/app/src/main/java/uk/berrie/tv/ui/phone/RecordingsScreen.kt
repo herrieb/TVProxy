@@ -38,7 +38,7 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -48,7 +48,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -81,6 +80,10 @@ import uk.berrie.tv.ui.common.Actions
 import uk.berrie.tv.ui.common.Badge
 import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.common.Tone
+import uk.berrie.tv.ui.common.glass
+import androidx.compose.ui.graphics.Color
+import uk.berrie.tv.ui.common.glassBar
+import uk.berrie.tv.ui.common.selectedFill
 import uk.berrie.tv.ui.common.badgeColor
 import uk.berrie.tv.ui.common.badgeLabel
 import java.time.Instant
@@ -95,7 +98,12 @@ fun RecordingsScreen(state: AppState, startUpcoming: Boolean) {
     val active = upcoming?.count { it.state == "recording" } ?: 0
     Column(Modifier.fillMaxSize()) {
         AppBar("Recordings")
-        PrimaryTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surface) {
+        PrimaryTabRow(selectedTabIndex = tab, containerColor = Color.Transparent, modifier = Modifier.glassBar(edgeAtTop = false),
+            indicator = {
+                // the selected tab: a short red gradient bar with a glow
+                Box(Modifier.tabIndicatorOffset(tab, matchContentSize = true).padding(horizontal = 8.dp).height(3.dp).fillMaxWidth()
+                    .selectedFill(true, 2.dp))
+            }) {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Library") })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(if (active > 0) "Upcoming  ●" else "Upcoming") })
         }
@@ -145,7 +153,7 @@ private fun LibraryList(state: AppState) {
 
 @Composable
 private fun ContinueCard(r: Recording, onClick: () -> Unit) {
-    ElevatedCard(onClick = onClick, modifier = Modifier.width(220.dp), shape = RoundedCornerShape(16.dp)) {
+    Card(onClick = onClick, modifier = Modifier.width(220.dp).glass(RoundedCornerShape(16.dp)), shape = RoundedCornerShape(16.dp), colors = glassCardColors()) {
         Column(Modifier.padding(14.dp)) {
             Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(40.dp))
             Text("${Fmt.duration(r.resumeAt ?: 0.0)} of ${Fmt.duration(r.durationS)}", style = MaterialTheme.typography.bodySmall,
@@ -160,7 +168,8 @@ private fun ContinueCard(r: Recording, onClick: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecordingCard(r: Recording, home: Boolean, dl: Downloads.Info? = null, onClick: () -> Unit) {
-    OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), shape = RoundedCornerShape(16.dp)) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).glass(RoundedCornerShape(16.dp)),
+        shape = RoundedCornerShape(16.dp), colors = glassCardColors()) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Text(r.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -218,7 +227,7 @@ fun RecordingSheet(state: AppState, r: Recording, onDismiss: () -> Unit) {
                     Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Play")
                 } else OutlinedButton(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id) }) { Text("From the start") }
                 r.markers.forEach { m ->
-                    FilledTonalButton(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id, m.byte, Players.offsetOf(r, m)) }) { Text("▶ ${m.label}") }
+                    FilledTonalButton(enabled = playable, colors = tonalColors(), onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id, m.byte, Players.offsetOf(r, m)) }) { Text("▶ ${m.label}") }
                 }
             }
             if (r.note.isNotBlank()) {
@@ -265,7 +274,8 @@ private fun UpcomingList(state: AppState) {
             item(key = "d_$date") { SectionTitle(list.first().start?.let { Fmt.dayTime(it).substringBeforeLast(' ') } ?: "Later", trailing = "${list.size}") }
             items(list, key = { "${it.kind}_${it.id}_${it.rule?.key}_${it.start}" }) { u ->
                 val color = badgeColor(if (u.state == "recording now") "recording" else u.state)
-                OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), shape = RoundedCornerShape(16.dp)) {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).glass(RoundedCornerShape(16.dp)),
+                    shape = RoundedCornerShape(16.dp), colors = glassCardColors()) {
                     Row(Modifier.height(IntrinsicSize.Min)) {
                         Box(Modifier.width(6.dp).fillMaxHeight().background(color))
                         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp)) {

@@ -66,6 +66,16 @@ import uk.berrie.tv.data.SessionState
 import uk.berrie.tv.player.PlayerActivity
 import uk.berrie.tv.ui.common.Actions
 import uk.berrie.tv.ui.common.AppTheme
+import uk.berrie.tv.ui.common.AuroraBackground
+import uk.berrie.tv.ui.common.LocalLook
+import uk.berrie.tv.ui.common.drawPill
+import uk.berrie.tv.ui.common.glassBar
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
 import uk.berrie.tv.ui.common.LoginScreen
 import uk.berrie.tv.ui.tv.TvActivity
 
@@ -157,10 +167,12 @@ class PhoneActivity : ComponentActivity() {
     @Composable
     private fun Root(state: AppState) {
         val session by state.session.collectAsState()
-        when (val s = session) {
-            SessionState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            is SessionState.SignedOut -> Scaffold { pad -> Box(Modifier.padding(pad)) { LoginScreen(state, s) } }
-            is SessionState.SignedIn -> Main(state)
+        AuroraBackground {
+            when (val s = session) {
+                SessionState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                is SessionState.SignedOut -> Scaffold(containerColor = Color.Transparent) { pad -> Box(Modifier.padding(pad)) { LoginScreen(state, s) } }
+                is SessionState.SignedIn -> Main(state)
+            }
         }
     }
 
@@ -195,14 +207,34 @@ class PhoneActivity : ComponentActivity() {
             }
         }
         Scaffold(
+            containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snack) },
             bottomBar = {
-                NavigationBar {
+                val look = LocalLook.current
+                NavigationBar(Modifier.glassBar(edgeAtTop = true), containerColor = Color.Transparent, tonalElevation = 0.dp) {
                     dests.forEachIndexed { i, d ->
+                        // the selected item: the red gradient pill with a glow, drawn behind the icon
+                        // (in place of the flat indicator) so the layout stays the same
+                        val shown by animateFloatAsState(if (tab == i) 1f else 0f, label = "nav")
                         NavigationBarItem(
                             selected = tab == i, onClick = { tab = i },
-                            icon = { Icon(if (tab == i) d.selected else d.unselected, d.label) },
+                            icon = {
+                                Icon(if (tab == i) d.selected else d.unselected, d.label,
+                                    Modifier.drawBehind {
+                                        val w = 64.dp.toPx(); val h = 32.dp.toPx()
+                                        translate((size.width - w) / 2, (size.height - h) / 2) {
+                                            drawPill(look, Size(w, h), shown)
+                                        }
+                                    })
+                            },
                             label = { Text(d.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                indicatorColor = Color.Transparent,
+                                selectedIconColor = look.onSelected,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
                         )
                     }
                 }

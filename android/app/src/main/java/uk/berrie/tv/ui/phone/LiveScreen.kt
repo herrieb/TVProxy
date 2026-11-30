@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,6 +60,8 @@ import uk.berrie.tv.player.PlayerActivity
 import uk.berrie.tv.ui.common.Actions
 import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.common.Tone
+import uk.berrie.tv.ui.common.glass
+import androidx.compose.ui.draw.clip
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -189,6 +190,7 @@ fun SheetAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: St
 private fun ChannelRow(g: ChannelGroup, nn: NowNext?, onClick: () -> Unit, onLong: () -> Unit) {
     ListItem(
         modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLong),
+        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
         leadingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${g.number}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -223,9 +225,10 @@ private fun ChannelRow(g: ChannelGroup, nn: NowNext?, onClick: () -> Unit, onLon
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FavouriteCard(g: ChannelGroup, nn: NowNext?, onClick: () -> Unit, onLong: () -> Unit) {
-    ElevatedCard(
-        Modifier.width(168.dp).combinedClickable(onClick = onClick, onLongClick = onLong),
-        shape = RoundedCornerShape(16.dp),
+    androidx.compose.material3.Card(
+        Modifier.width(168.dp).glass(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLong),
+        shape = RoundedCornerShape(16.dp), colors = glassCardColors(),
     ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

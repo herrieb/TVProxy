@@ -44,11 +44,37 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
 import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.TabDefaults
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.height as rectHeight
+import androidx.compose.ui.unit.width as rectWidth
+import uk.berrie.tv.ui.common.AuroraBackground
+import uk.berrie.tv.ui.common.Brand
+import uk.berrie.tv.ui.common.animationsEnabled
+import uk.berrie.tv.ui.common.glass
+import uk.berrie.tv.ui.common.logoStyle
+import uk.berrie.tv.ui.common.selectedFill
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabRow
 import androidx.tv.material3.Text
@@ -78,10 +104,117 @@ import uk.berrie.tv.ui.phone.progressOf
 import uk.berrie.tv.ui.phone.statusText
 
 private val tvColors = darkColorScheme(
-    primary = Palette.cyan, onPrimary = Palette.bg, background = Palette.bg, onBackground = Palette.text,
+    primary = Palette.cyan, onPrimary = Palette.onCyan, primaryContainer = Palette.primaryContainer, onPrimaryContainer = Palette.onPrimaryContainer,
+    background = Palette.bg, onBackground = Palette.text,
     surface = Palette.surface, onSurface = Palette.text, surfaceVariant = Palette.surface2, onSurfaceVariant = Palette.muted,
-    secondary = Palette.green, border = Palette.cyan,
+    secondary = Palette.green, secondaryContainer = Brand.red, onSecondaryContainer = Color.White, border = Palette.cyan,
 )
+
+// --- the look: glass cards over the aurora, a light blue ring and a pulsing glow on focus ----
+
+private val CardShape = RoundedCornerShape(16.dp)
+private val GlassFill = Color.White.copy(alpha = .06f)
+private val GlassEdge = Color.White.copy(alpha = .10f)
+/** behind a focused card: nearly opaque, so the text stays sharp over the moving light */
+private val FocusFill = Color(0xEB10182C)
+
+/**
+ * The pulsing glow around the focused element (2.4 s): a light blue ring that
+ * widens and fades, and a soft blue light under it. Only the focused element runs
+ * the animation, and it is read in the draw phase (nothing recomposes per frame).
+ * [scale] is the element's focused scale, so the glow hugs the scaled outline.
+ */
+private fun Modifier.focusGlow(corner: Dp, scale: Float): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    val pulse = remember { Animatable(0f) }
+    val moving = remember { animationsEnabled() }
+    LaunchedEffect(focused) {
+        if (focused && moving) {
+            while (true) {
+                pulse.animateTo(1f, tween(1200, easing = FastOutSlowInEasing))
+                pulse.animateTo(0f, tween(1200, easing = FastOutSlowInEasing))
+            }
+        } else pulse.snapTo(0f)
+    }
+    onFocusChanged { focused = it.hasFocus || it.isFocused }.drawBehind {
+        if (!focused) return@drawBehind
+        val p = pulse.value
+        val gx = size.width * (scale - 1f) / 2
+        val gy = size.height * (scale - 1f) / 2
+        val w = size.width + 2 * gx
+        val h = size.height + 2 * gy
+        val r = corner.toPx() * scale
+        // the soft blue light under it (box-shadow 0 12px 36..44px rgba(4,156,216,.35..5))
+        val blur = (18f + 4f * p).dp.toPx()
+        val dy = 6.dp.toPx()
+        for (i in 1..5) {
+            val g = blur * i / 5
+            drawRoundRect(Brand.blue, topLeft = Offset(-gx - g, -gy - g + dy), size = Size(w + 2 * g, h + 2 * g),
+                cornerRadius = CornerRadius(r + g), alpha = (.35f + .15f * p) / 5)
+        }
+        // the ring (0 0 0 6..10px rgba(127,211,255,.18..08))
+        val spread = (3f + 2f * p).dp.toPx()
+        drawRoundRect(Palette.cyan, topLeft = Offset(-gx - spread, -gy - spread), size = Size(w + 2 * spread, h + 2 * spread),
+            cornerRadius = CornerRadius(r + spread), alpha = .18f - .10f * p)
+    }
+}
+
+/** A glass card: light blue border, 1.04 scale and the pulsing glow when focused. */
+@Composable
+private fun TvCard(
+    onClick: () -> Unit, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, focusedScale: Float = 1.04f,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        onClick = onClick, onLongClick = onLongClick,
+        modifier = modifier.focusGlow(16.dp, focusedScale),
+        shape = CardDefaults.shape(CardShape),
+        colors = CardDefaults.colors(
+            containerColor = GlassFill, contentColor = Palette.text,
+            focusedContainerColor = FocusFill, focusedContentColor = Palette.text,
+            pressedContainerColor = FocusFill, pressedContentColor = Palette.text,
+        ),
+        border = CardDefaults.border(
+            border = Border(BorderStroke(1.dp, GlassEdge), shape = CardShape),
+            focusedBorder = Border(BorderStroke(3.dp, Palette.cyan), shape = CardShape),
+            pressedBorder = Border(BorderStroke(3.dp, Palette.cyan), shape = CardShape),
+        ),
+        scale = CardDefaults.scale(focusedScale = focusedScale),
+        content = content,
+    )
+}
+
+private enum class TvStyle { Primary, Secondary, Selected }
+
+/**
+ * Buttons: primary actions in the blue container, the others on glass, a selected
+ * choice in red; focused, every button turns light blue with the glow.
+ */
+@Composable
+private fun TvButton(style: TvStyle, onClick: () -> Unit, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+    val (bg, fg) = when (style) {
+        TvStyle.Primary -> Palette.primaryContainer to Palette.onPrimaryContainer
+        TvStyle.Secondary -> Color.White.copy(alpha = .12f) to Palette.text
+        TvStyle.Selected -> Brand.red to Color.White
+    }
+    Button(
+        onClick = onClick, enabled = enabled,
+        modifier = Modifier.focusGlow(24.dp, 1.04f),
+        scale = ButtonDefaults.scale(focusedScale = 1.04f),
+        colors = ButtonDefaults.colors(
+            containerColor = bg, contentColor = fg,
+            focusedContainerColor = Palette.cyan, focusedContentColor = Palette.onCyan,
+            pressedContainerColor = Palette.cyan, pressedContentColor = Palette.onCyan,
+            disabledContainerColor = Color.White.copy(alpha = .06f), disabledContentColor = Palette.muted.copy(alpha = .5f),
+        ),
+        content = content,
+    )
+}
+
+/** One option of a choice row: red when chosen. */
+@Composable
+private fun TvChoice(selected: Boolean, label: String, onClick: () -> Unit) =
+    TvButton(if (selected) TvStyle.Selected else TvStyle.Secondary, onClick) { Text(label) }
 
 /** Detail pages are full screens on TV (no dialogs). */
 private sealed interface TvPage {
@@ -106,10 +239,10 @@ class TvActivity : ComponentActivity() {
         setContent {
             AppTheme(forceDark = true) {
                 MaterialTheme(colorScheme = tvColors) {
-                    Box(Modifier.fillMaxSize().background(Palette.bg)) {
+                    AuroraBackground {
                         val session by state.session.collectAsState()
                         when (val s = session) {
-                            SessionState.Loading -> Text("TVProxy", color = Palette.cyan, fontSize = 32.sp, modifier = Modifier.align(Alignment.Center))
+                            SessionState.Loading -> Text("TVProxy", style = logoStyle, fontSize = 32.sp, modifier = Modifier.align(Alignment.Center))
                             is SessionState.SignedOut -> LoginScreen(state, s)
                             is SessionState.SignedIn -> TvMain(state)
                         }
@@ -131,9 +264,21 @@ private fun TvMain(state: AppState) {
         when (val p = page) {
             TvPage.Main -> Column {
                 StatusStrip(state)
-                TabRow(selectedTabIndex = tab, modifier = Modifier.padding(vertical = 8.dp)) {
+                TabRow(selectedTabIndex = tab, modifier = Modifier.padding(vertical = 8.dp), indicator = { positions, _ ->
+                    // the selected tab: the red gradient pill with its glow
+                    positions.getOrNull(tab)?.let { pos ->
+                        val left by animateDpAsState(pos.left, label = "tabLeft")
+                        val width by animateDpAsState(pos.rectWidth, label = "tabWidth")
+                        Box(Modifier.fillMaxWidth().wrapContentSize(Alignment.BottomStart).offset(x = left).width(width).height(pos.rectHeight)
+                            .selectedFill(true))
+                    }
+                }) {
                     listOf("Home", "Channels", "Guide", "Recordings", "Upcoming", "Settings").forEachIndexed { i, t ->
-                        Tab(selected = tab == i, onFocus = { tab = i }) { Text(t, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) }
+                        Tab(selected = tab == i, onFocus = { tab = i },
+                            colors = TabDefaults.pillIndicatorTabColors(
+                                contentColor = Palette.muted, selectedContentColor = Color.White,
+                                focusedContentColor = Color.White, focusedSelectedContentColor = Color.White,
+                            )) { Text(t, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) }
                     }
                 }
                 when (tab) {
@@ -164,8 +309,9 @@ private fun StatusStrip(state: AppState) {
     var clock by remember { mutableStateOf("") }
     LaunchedEffect(serverTz) { while (true) { clock = Fmt.withServerTime(Fmt.now(), serverTz); delay(15_000) } }
     val (color, text) = statusText(status)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("TVProxy", color = Palette.cyan, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("TVProxy", style = logoStyle, fontSize = 20.sp)
         Spacer(Modifier.width(24.dp))
         Box(Modifier.size(10.dp).background(color, CircleShape))
         Text(text, modifier = Modifier.padding(start = 8.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -182,11 +328,10 @@ private fun RowTitle(t: String) = Text(t, color = Palette.cyan, fontWeight = Fon
 private fun ChannelCard(state: AppState, g: ChannelGroup, focus: FocusRequester? = null) {
     val ctx = LocalContext.current
     val nn = state.nowFor(g)
-    Card(
+    TvCard(
         onClick = { PlayerActivity.live(ctx, g.key) },
         onLongClick = { state.toggleFavorite(g); state.say(if (g.favorite) "Removed from favourites" else "Added to favourites") },
         modifier = Modifier.width(210.dp).height(118.dp).let { if (focus != null) it.focusRequester(focus) else it },
-        scale = CardDefaults.scale(focusedScale = 1.06f),
     ) {
         Column(Modifier.padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -207,7 +352,7 @@ private fun ChannelCard(state: AppState, g: ChannelGroup, focus: FocusRequester?
 
 @Composable
 private fun RecordingCard(r: Recording, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.width(260.dp).height(118.dp), scale = CardDefaults.scale(focusedScale = 1.06f)) {
+    TvCard(onClick = onClick, modifier = Modifier.width(260.dp).height(118.dp)) {
         Column(Modifier.padding(12.dp)) {
             Text(r.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
             Text("${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)}", color = Palette.muted, fontSize = 12.sp)
@@ -227,7 +372,7 @@ private fun RecordingCard(r: Recording, onClick: () -> Unit) {
 
 @Composable
 private fun UpcomingCard(u: Upcoming, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.width(260.dp).height(118.dp), scale = CardDefaults.scale(focusedScale = 1.06f)) {
+    TvCard(onClick = onClick, modifier = Modifier.width(260.dp).height(118.dp)) {
         Column(Modifier.padding(12.dp)) {
             Text(Actions.stateText(u), color = badgeColor(if (u.state == "recording now") "recording" else u.state), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(u.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
@@ -313,7 +458,7 @@ private fun UpcomingTab(state: AppState, open: (TvPage) -> Unit) {
     if (list.isEmpty()) return Text("Nothing planned", color = Palette.muted)
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
         items(list) { u ->
-            Card(onClick = { open(TvPage.Up(u)) }, modifier = Modifier.fillMaxWidth(), scale = CardDefaults.scale(focusedScale = 1.02f)) {
+            TvCard(onClick = { open(TvPage.Up(u)) }, modifier = Modifier.fillMaxWidth(), focusedScale = 1.02f) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(Actions.stateText(u), color = badgeColor(if (u.state == "recording now") "recording" else u.state), modifier = Modifier.width(220.dp))
                     Column(Modifier.weight(1f)) {
@@ -343,16 +488,17 @@ private fun GuideTab(state: AppState, open: (TvPage) -> Unit) {
     Row(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(6.dp)) {
             items(choices, key = { it.key }) { g ->
-                Card(onClick = { selected = g }, modifier = Modifier.fillMaxWidth(), scale = CardDefaults.scale(focusedScale = 1.03f)) {
-                    Text("${g.number} ${g.name}", color = if (g.key == selected?.key) Palette.cyan else Palette.text,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(10.dp))
+                TvCard(onClick = { selected = g }, modifier = Modifier.fillMaxWidth(), focusedScale = 1.03f) {
+                    val on = g.key == selected?.key
+                    Text("${g.number} ${g.name}", color = if (on) Color.White else Palette.text,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().selectedFill(on, 16.dp).padding(10.dp))
                 }
             }
         }
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
                 itemsIndexed(days) { i, d ->
-                    if (i == day) Button(onClick = { day = i }) { Text(d.first) } else OutlinedButton(onClick = { day = i }) { Text(d.first) }
+                    TvChoice(i == day, d.first) { day = i }
                 }
             }
             val list = items
@@ -363,9 +509,11 @@ private fun GuideTab(state: AppState, open: (TvPage) -> Unit) {
                     items(list, key = { it.id }) { p ->
                         val now = Fmt.now()
                         val planned = Actions.plannedFor(upcoming, selected?.ids ?: emptyList(), p)
-                        Card(onClick = { open(TvPage.Prog(p)) }, modifier = Modifier.fillMaxWidth(), scale = CardDefaults.scale(focusedScale = 1.02f)) {
-                            Row(Modifier.padding(10.dp)) {
-                                Text(Fmt.time(p.start), color = if (p.start <= now && p.end > now) Palette.cyan else Palette.muted, modifier = Modifier.width(70.dp))
+                        val onAir = p.start <= now && p.end > now
+                        TvCard(onClick = { open(TvPage.Prog(p)) }, modifier = Modifier.fillMaxWidth(), focusedScale = 1.02f) {
+                            // on air: the red of the webOS guide
+                            Row(Modifier.fillMaxWidth().selectedFill(onAir, 16.dp).padding(10.dp)) {
+                                Text(Fmt.time(p.start), color = if (onAir) Palette.cyan else Palette.muted, modifier = Modifier.width(70.dp))
                                 Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 if (planned != null) Text("● planned", color = Palette.red, fontSize = 12.sp)
                             }
@@ -391,7 +539,7 @@ private fun SettingsTab(state: AppState) {
                 listOf("auto", "FHD", "HD", "SD").forEach { q ->
                     val on = settings.preferQuality == q
                     val click = { state.launch { state.sessions.update { it.copy(preferQuality = q) } }; Unit }
-                    if (on) Button(onClick = click) { Text(if (q == "auto") "Auto" else q) } else OutlinedButton(onClick = click) { Text(if (q == "auto") "Auto" else q) }
+                    TvChoice(on, if (q == "auto") "Auto" else q, click)
                 }
             }
         }
@@ -400,7 +548,7 @@ private fun SettingsTab(state: AppState) {
                 Text("Recordings from", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
                 listOf("auto" to "Automatic", "home" to "srv01 (home)", "server" to "Server").forEach { (k, label) ->
                     val click = { state.launch { state.sessions.update { it.copy(homeMode = k) } }; Unit }
-                    if (settings.homeMode == k) Button(onClick = click) { Text(label) } else OutlinedButton(onClick = click) { Text(label) }
+                    TvChoice(settings.homeMode == k, label, click)
                 }
             }
         }
@@ -409,7 +557,7 @@ private fun SettingsTab(state: AppState) {
                 Text("Buffer (live TV)", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
                 uk.berrie.tv.data.BUFFER_CHOICES.forEach { v ->
                     val click = { state.launch { state.sessions.update { it.copy(bufferSeconds = v) } }; Unit }
-                    if (settings.bufferSeconds == v) Button(onClick = click) { Text("$v s") } else OutlinedButton(onClick = click) { Text("$v s") }
+                    TvChoice(settings.bufferSeconds == v, "$v s", click)
                 }
             }
         }
@@ -418,7 +566,7 @@ private fun SettingsTab(state: AppState) {
                 Text("When the app starts", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
                 listOf(false to "Home screen", true to "Last channel").forEach { (v, label) ->
                     val click = { state.launch { state.sessions.update { it.copy(tvStartOnLive = v) } }; Unit }
-                    if (settings.tvStartOnLive == v) Button(onClick = click) { Text(label) } else OutlinedButton(onClick = click) { Text(label) }
+                    TvChoice(settings.tvStartOnLive == v, label, click)
                 }
             }
         }
@@ -428,21 +576,21 @@ private fun SettingsTab(state: AppState) {
                 val on = settings.errorReports == "yes"
                 val yes = { state.launch { state.sessions.update { it.copy(errorReports = "yes") } }; Unit }
                 val no = { state.launch { state.sessions.update { it.copy(errorReports = "no") } }; Unit }
-                if (on) Button(onClick = yes) { Text("Sending") } else OutlinedButton(onClick = yes) { Text("Send them") }
-                if (!on) Button(onClick = no) { Text("Don't send") } else OutlinedButton(onClick = no) { Text("Don't send") }
+                TvChoice(on, if (on) "Sending" else "Send them", yes)
+                TvChoice(!on, "Don't send", no)
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
+                TvButton(TvStyle.Secondary, onClick = {
                     scope.launch {
                         val rel = Actions.checkUpdate(state)
                         if (rel == null) state.say("The app is up to date (${BuildConfig.VERSION_NAME})")
                         else state.api?.let { api -> state.say(runCatching { Actions.installUpdate(ctx, api, rel) }.getOrElse { it.message }) }
                     }
                 }) { Text("Check for updates") }
-                OutlinedButton(onClick = { state.refreshAll() }) { Text("Reload") }
-                OutlinedButton(onClick = { state.logout() }) { Text("Sign out") }
+                TvButton(TvStyle.Secondary, onClick = { state.refreshAll() }) { Text("Reload") }
+                TvButton(TvStyle.Secondary, onClick = { state.logout() }) { Text("Sign out") }
             }
         }
     }
@@ -477,17 +625,17 @@ private fun RecordingPage(state: AppState, r: Recording, back: () -> Unit) {
     }
     DetailFrame(r.title, "${r.channel} · ${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)}",
         listOf(if (!playable) "Only at home: this copy is on srv01, which is not reachable from here." else "", dlText).filter { it.isNotBlank() }.joinToString("\n")) {
-        r.resumeAt?.let { pos -> Button(onClick = { back(); PlayerActivity.recording(ctx, r.id, resume = true) }, enabled = playable) { Text("Resume at ${Fmt.duration(pos)}") } }
-        Button(onClick = { back(); PlayerActivity.recording(ctx, r.id) }, enabled = playable) { Text("▶ From the start") }
+        r.resumeAt?.let { pos -> TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.recording(ctx, r.id, resume = true) }, enabled = playable) { Text("Resume at ${Fmt.duration(pos)}") } }
+        TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.recording(ctx, r.id) }, enabled = playable) { Text("▶ From the start") }
         r.markers.forEach { m ->
-            Button(onClick = { back(); PlayerActivity.recording(ctx, r.id, m.byte, Players.offsetOf(r, m)) }, enabled = playable) { Text("▶ ${m.label}") }
+            TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.recording(ctx, r.id, m.byte, Players.offsetOf(r, m)) }, enabled = playable) { Text("▶ ${m.label}") }
         }
         when {
-            dl == null -> OutlinedButton(onClick = { state.say(uk.berrie.tv.download.Downloads.start(ctx, state, r)) }) { Text("Download") }
-            dl.failed -> OutlinedButton(onClick = { uk.berrie.tv.download.Downloads.remove(ctx, dl.id); state.say(uk.berrie.tv.download.Downloads.start(ctx, state, r)) }) { Text("Retry download") }
-            else -> OutlinedButton(onClick = { uk.berrie.tv.download.Downloads.remove(ctx, dl.id) }) { Text(if (dl.done) "Delete download" else "Stop download") }
+            dl == null -> TvButton(TvStyle.Secondary, onClick = { state.say(uk.berrie.tv.download.Downloads.start(ctx, state, r)) }) { Text("Download") }
+            dl.failed -> TvButton(TvStyle.Secondary, onClick = { uk.berrie.tv.download.Downloads.remove(ctx, dl.id); state.say(uk.berrie.tv.download.Downloads.start(ctx, state, r)) }) { Text("Retry download") }
+            else -> TvButton(TvStyle.Secondary, onClick = { uk.berrie.tv.download.Downloads.remove(ctx, dl.id) }) { Text(if (dl.done) "Delete download" else "Stop download") }
         }
-        OutlinedButton(onClick = back) { Text("Back") }
+        TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
     }
 }
 
@@ -498,23 +646,23 @@ private fun UpcomingPage(state: AppState, u: Upcoming, back: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     DetailFrame(u.title, "${Actions.stateText(u)} · ${Fmt.range(u.start, u.end)} · ${u.channel}", u.note.takeIf { u.state != "scheduled" } ?: "") {
         if (u.state == "recording" && u.id != null) {
-            Button(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title) }) { Text("Watch live") }
-            Button(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true) }) { Text("From the start") }
-            Button(onClick = {
+            TvButton(TvStyle.Primary, onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title) }) { Text("Watch live") }
+            TvButton(TvStyle.Primary, onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true) }) { Text("From the start") }
+            TvButton(TvStyle.Primary, onClick = {
                 if (uk.berrie.tv.download.Downloads.ofId(state, u.id) == null)
                     state.say(uk.berrie.tv.download.Downloads.startLive(ctx, state, u.id, u.title, u.channel, u.start ?: 0.0))
                 PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true)
             }) { Text("Download & watch (big buffer)") }
         }
         if (u.canCancel) {
-            if (!confirm) OutlinedButton(onClick = { confirm = true }) { Text(if (u.state == "recording") "Stop recording" else "Cancel recording") }
-            else Button(onClick = { scope.launch { state.say(Actions.cancel(state, u)); back() } }) { Text("Yes, cancel it (auto-record won't re-add it)") }
+            if (!confirm) TvButton(TvStyle.Secondary, onClick = { confirm = true }) { Text(if (u.state == "recording") "Stop recording" else "Cancel recording") }
+            else TvButton(TvStyle.Primary, onClick = { scope.launch { state.say(Actions.cancel(state, u)); back() } }) { Text("Yes, cancel it (auto-record won't re-add it)") }
         }
         if (u.kind == "autorecord" && u.rule != null) {
-            if (u.state == "skipped") OutlinedButton(onClick = { scope.launch { state.say(Actions.skip(state, u, undo = true)); back() } }) { Text("Un-skip") }
-            else OutlinedButton(onClick = { scope.launch { state.say(Actions.skip(state, u)); back() } }) { Text("Skip this one") }
+            if (u.state == "skipped") TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(Actions.skip(state, u, undo = true)); back() } }) { Text("Un-skip") }
+            else TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(Actions.skip(state, u)); back() } }) { Text("Skip this one") }
         }
-        OutlinedButton(onClick = back) { Text("Back") }
+        TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
     }
 }
 
@@ -526,8 +674,8 @@ private fun ProgrammePage(state: AppState, p: Programme, back: () -> Unit) {
     val now = Fmt.now()
     var done by remember { mutableStateOf(false) }
     DetailFrame(p.title, "${g?.name ?: ""} · ${Fmt.day(p.start)} ${Fmt.withServerTime(p.start, state.me?.server?.timeZone)}–${Fmt.time(p.end)}", p.description) {
-        if (p.start <= now && p.end > now && g != null) Button(onClick = { PlayerActivity.live(ctx, g.key) }) { Text("Watch") }
-        if (p.end > now && !done) Button(onClick = { scope.launch { state.say(Actions.record(state, p)); done = true } }) { Text("Record") }
-        OutlinedButton(onClick = back) { Text("Back") }
+        if (p.start <= now && p.end > now && g != null) TvButton(TvStyle.Primary, onClick = { PlayerActivity.live(ctx, g.key) }) { Text("Watch") }
+        if (p.end > now && !done) TvButton(TvStyle.Primary, onClick = { scope.launch { state.say(Actions.record(state, p)); done = true } }) { Text("Record") }
+        TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
     }
 }
