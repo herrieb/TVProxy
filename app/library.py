@@ -373,6 +373,7 @@ class Library:
     async def run(self) -> None:
         """Scan every 10 minutes (or when woken), probe, then convert the queue one by one."""
         while True:
+            self.wake.clear()            # before the work: a change made during it wakes the next round
             try:
                 await asyncio.to_thread(self.scan)
                 await self._probe_missing()
@@ -386,7 +387,6 @@ class Library:
                 raise
             except Exception:
                 logger.exception("library run failed")
-            self.wake.clear()
             try:
                 await asyncio.wait_for(self.wake.wait(), 600)
             except asyncio.TimeoutError:
