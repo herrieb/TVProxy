@@ -227,6 +227,7 @@ NAV_ITEMS = [
     ("Admins",      "/admin/admins"),
     ("App",         "/admin/app"),
     ("Media",       "/admin/media"),
+    ("Radio",       "/admin/radio"),
 ]
 
 # Pages an app-only (viewer role) account may open on the site.
@@ -579,6 +580,10 @@ def make_admin_subapp(stores: dict) -> web.Application:
     sub.router.add_get("/app/download", admin_app_download)
     sub.router.add_get("/app/download/{platform}", admin_desktop_download)
 
+    sub.router.add_get("/radio", admin_radio_get)
+    sub.router.add_post("/radio", admin_radio_add)
+    sub.router.add_post("/radio/{id}/edit", admin_radio_edit)
+    sub.router.add_post("/radio/{id}/{action}", admin_radio_action)
     sub.router.add_get("/media", admin_media_get)
     sub.router.add_post("/media/locations", admin_media_add)
     sub.router.add_post("/media/locations/{key}/delete", admin_media_delete)
@@ -2803,3 +2808,129 @@ async def admin_media_tmdb(request: web.Request) -> web.Response:
                if ok else "The home server does not answer; the key was not saved.")
     home_media.forget()
     raise web.HTTPFound("/admin/media")
+
+
+# ---------------------------------------------------------------------------
+# radio stations (app/radio.py): the list the apps show
+# ---------------------------------------------------------------------------
+
+def _radio_db(request):
+    import sqlite3
+    db = sqlite3.connect(request.app["admin_users"].path, timeout=10)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+async def admin_radio_get(request: web.Request) -> web.Response:
+    from . import radio as radio_mod
+    csrf = await _emit_csrf_field(request)
+    flash = _flash_consume(request.app)
+    edit = request.query.get("edit", "")
+
+    def load():
+        db = _radio_db(request)
+        try:
+            return radio_mod.stations(db, only_enabled=False)
+        finally:
+            db.close()
+    rows = await asyncio.to_thread(load)
+    test = request.query.get("test", "")
+    now_html = ""
+    if test.isdigit():
+        st = next((r for r in rows if r["id"] == int(test)), None)
+        if st:
+            try:
+                title = await radio_mod.read_now(st["stream_url"])
+                now_html = (f'<div class="msg ok">{_html_escape(st["name"])} answers. Now playing: '
+                            f'<b>{_html_escape(title) if title else "(the station sends no song titles)"}</b></div>')
+            except Exception as exc:
+                now_html = f'<div class="msg err">{_html_escape(st["name"])} does not answer: {_html_escape(type(exc).__name__)} {_html_escape(str(exc))[:200]}</div>'
+
+    def field(name, label, value, ph=""):
+        return (f'<div><label>{label}</label><input type="text" name="{name}" value="{_html_escape(value)}" '
+                f'placeholder="{_html_escape(ph)}"></div>')
+
+    def form(action, st=None, button="Add station"):
+        st = st or {}
+        return (f'<form method="post" action="{action}">{csrf}<div class="grid">'
+                + field("name", "Name", st.get("name", ""), "Radio 538")
+                + field("country", "Group (country)", st.get("country", ""), "Nederland")
+                + field("stream_url", "Stream address", st.get("stream_url", ""), "https://…/stream.mp3 (or .m3u8)")
+                + field("logo_url", "Logo (optional)", st.get("logo_url", ""), "https://…/logo.png")
+                + field("homepage", "Website (optional)", st.get("homepage", ""), "https://…")
+                + f'</div><p><button class="primary" type="submit">{button}</button></p></form>')
+
+    trs = []
+    for i, r in enumerate(rows):
+        sid = r["id"]
+        btn = lambda action, label, cls="": (f'<form class="inline" method="post" action="/admin/radio/{sid}/{action}">{csrf}'
+                                             f'<button type="submit" class="{cls}">{label}</button></form>')
+        state = '<span class="pill ok">on</span>' if r["enabled"] else '<span class="pill">off</span>'
+        trs.append(
+            f'<tr><td>{state}</td><td><b>{_html_escape(r["name"])}</b><div class="muted">{_html_escape(r["country"])}'
+            + (' · HLS' if r["hls"] else '') + '</div></td>'
+            f'<td style="max-width:420px;word-break:break-all"><code>{_html_escape(r["stream_url"])}</code></td>'
+            '<td style="white-space:nowrap">'
+            + (btn("up", "▲") if i else "") + (btn("down", "▼") if i < len(rows) - 1 else "")
+            + f' <a href="/admin/radio?test={sid}">test</a> · <a href="/admin/radio?edit={sid}#edit">edit</a> '
+            + btn("toggle", "turn off" if r["enabled"] else "turn on")
+            + btn("delete", "delete", "danger")
+            + '</td></tr>')
+    editing = next((r for r in rows if str(r["id"]) == edit), None)
+    body = flash + now_html + (
+        '<p class="muted">The stations in the apps (Radio). The apps play the station directly; "now playing" '
+        '(artist – title) is read here from the stream when the station sends it. "test" checks a station now.</p>'
+        '<table><tr><th></th><th>Station</th><th>Stream</th><th></th></tr>' + "".join(trs) + "</table>"
+        + (f'<h2 id="edit">Edit {_html_escape(editing["name"])}</h2>' + form(f'/admin/radio/{editing["id"]}/edit', editing, "Save")
+           if editing else "")
+        + '<h2>Add a station</h2><p class="muted">Tip: radio-browser.info lists the stream addresses of most stations.</p>'
+        + form("/admin/radio"))
+    return _render(request, "Radio", "/admin/radio", body)
+
+
+async def _radio_change(request, fn, ok_text):
+    from . import radio as radio_mod  # noqa: F401
+    def work():
+        db = _radio_db(request)
+        try:
+            return fn(db)
+        finally:
+            db.close()
+    try:
+        await asyncio.to_thread(work)
+        if ok_text:
+            _flash_set(request.app, "ok", ok_text)
+    except ValueError as exc:
+        _flash_set(request.app, "err", str(exc))
+    raise web.HTTPFound("/admin/radio")
+
+
+async def admin_radio_add(request: web.Request) -> web.Response:
+    from . import radio as radio_mod
+    data = dict(await request.post())
+    return await _radio_change(request, lambda db: radio_mod.add(db, data), f'Added {data.get("name", "")}.')
+
+
+async def admin_radio_edit(request: web.Request) -> web.Response:
+    from . import radio as radio_mod
+    sid = int(request.match_info["id"])
+    data = dict(await request.post())
+    return await _radio_change(request, lambda db: radio_mod.update(db, sid, data), "Saved.")
+
+
+async def admin_radio_action(request: web.Request) -> web.Response:
+    from . import radio as radio_mod
+    sid, action = int(request.match_info["id"]), request.match_info["action"]
+    if action == "up":
+        return await _radio_change(request, lambda db: radio_mod.move(db, sid, -1), "")
+    if action == "down":
+        return await _radio_change(request, lambda db: radio_mod.move(db, sid, 1), "")
+    if action == "delete":
+        return await _radio_change(request, lambda db: radio_mod.delete(db, sid), "Station deleted.")
+    if action == "toggle":
+        def toggle(db):
+            st = radio_mod.get(db, sid)
+            if st:
+                radio_mod.set_enabled(db, sid, not st["enabled"])
+        return await _radio_change(request, toggle, "")
+    raise web.HTTPNotFound()

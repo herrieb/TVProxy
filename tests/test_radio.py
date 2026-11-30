@@ -1,0 +1,108 @@
+"""Radio: the list on the website, the App API, now playing from the stream (ICY)."""
+import asyncio
+import re
+import sqlite3
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+from app import admin as admin_mod
+from app import radio
+
+API = "/api/app/v1"
+
+
+def test_the_song_title_from_the_metadata_block():
+    assert radio.parse_title(b"StreamTitle='Calum Scott - Dancing';StreamUrl='';\0\0\0") == "Calum Scott - Dancing"
+    assert radio.parse_title("StreamTitle='Güneş - NKBİ';".encode()) == "Güneş - NKBİ"
+    assert radio.parse_title("StreamTitle='Café';".encode("latin-1")) == "Café"
+    assert radio.parse_title(b"\0\0") == ""
+
+
+def test_the_list_seeded_once_kept_in_order_and_checked():
+    db = sqlite3.connect(":memory:")
+    first = radio.stations(db)
+    assert [s["name"] for s in first][:3] == ["NPO Radio 1", "NPO Radio 2", "NPO 3FM"]
+    assert {"Kempen FM", "Power FM", "Radio 538", "Radio Veronica"} <= {s["name"] for s in first}
+    assert next(s for s in first if s["name"] == "Kral FM")["hls"] is True
+    for s in first:
+        radio.delete(db, s["id"])
+    assert radio.stations(db) == []                                 # not seeded again
+    a = radio.add(db, {"name": "A", "country": "NL", "stream_url": "https://a/x.mp3"})
+    b = radio.add(db, {"name": "B", "stream_url": "http://b/y"})
+    radio.move(db, b, -1)
+    assert [s["name"] for s in radio.stations(db)] == ["B", "A"]
+    radio.set_enabled(db, a, False)
+    assert [s["name"] for s in radio.stations(db)] == ["B"]
+    assert len(radio.stations(db, only_enabled=False)) == 2
+    with pytest.raises(ValueError):
+        radio.add(db, {"name": "C", "stream_url": "ftp://x"})
+    with pytest.raises(ValueError):
+        radio.update(db, a, {"name": "", "stream_url": "https://x"})
+
+
+@pytest.fixture
+async def icy_station():
+    """A station sending 'StreamTitle' every 64 bytes, like Icecast does."""
+    async def stream(request):
+        r = web.StreamResponse(headers={"icy-metaint": "64", "Content-Type": "audio/mpeg"})
+        await r.prepare(request)
+        meta = b"StreamTitle='Kempen Artist - Song';"
+        meta += b"\0" * (-len(meta) % 16)
+        if request.headers.get("Icy-MetaData") == "1":
+            await r.write(b"A" * 64 + bytes([len(meta) // 16]) + meta + b"A" * 64)
+        else:
+            await r.write(b"A" * 200)
+        return r
+    app = web.Application()
+    app.router.add_get("/stream", stream)
+    server = TestServer(app)
+    await server.start_server()
+    radio._NOW.clear()
+    yield f"http://127.0.0.1:{server.port}/stream"
+    await server.close()
+
+
+async def test_now_playing_is_read_from_the_stream_and_kept_briefly(icy_station):
+    assert await radio.read_now(icy_station) == "Kempen Artist - Song"
+    assert await radio.now_playing(icy_station) == "Kempen Artist - Song"
+    radio._NOW[icy_station] = (radio._NOW[icy_station][0], "cached")
+    assert await radio.now_playing(icy_station) == "cached"               # within 20 s: no new read
+    assert await radio.now_playing("http://127.0.0.1:9/none") == ""        # unreachable: empty, no error
+
+
+@pytest.fixture
+async def admin(full_app):
+    client, stores, seed = full_app
+    data = await seed()
+    await stores["admin_users"].create("twan@x.nl", "Twan", "geheim1", "owner")
+    admin_mod.LOGIN_FAILURES.clear()
+    r = await client.post("/admin/login", data={"email": "twan@x.nl", "password": "geheim1"}, allow_redirects=False)
+    assert r.status == 302
+    return client, stores
+
+
+async def test_the_website_list_is_what_the_apps_get(admin, icy_station):
+    client, stores = admin
+    page = await (await client.get("/admin/radio")).text()
+    assert "Kempen FM" in page and "Power FM" in page
+    token = re.search(r'name="_csrf" value="([^"]+)"', page).group(1)
+    r = await client.post("/admin/radio", data={"_csrf": token, "name": "Test FM", "country": "Nederland",
+                                                "stream_url": icy_station})
+    assert r.status == 200 and "Added Test FM" in await r.text()
+    bad = await client.post("/admin/radio", data={"_csrf": token, "name": "X", "stream_url": "nope"})
+    assert "must start with http" in await bad.text()
+    r = await client.post(f"{API}/login", json={"email": "twan@x.nl", "password": "geheim1", "device_name": "TV"})
+    auth = {"Authorization": "Bearer " + (await r.json())["token"]}
+    items = (await (await client.get(f"{API}/radio", headers=auth)).json())["items"]
+    test_fm = next(i for i in items if i["name"] == "Test FM")
+    assert test_fm["stream_url"] == icy_station and items[0]["name"] == "NPO Radio 1"
+    now = await (await client.get(f"{API}/radio/{test_fm['id']}/now", headers=auth)).json()
+    assert now["title"] == "Kempen Artist - Song"
+    page = await (await client.get(f"/admin/radio?test={test_fm['id']}")).text()
+    assert "Now playing: <b>Kempen Artist - Song</b>" in page
+    await client.post(f"/admin/radio/{test_fm['id']}/toggle", data={"_csrf": token})
+    items = (await (await client.get(f"{API}/radio", headers=auth)).json())["items"]
+    assert "Test FM" not in {i["name"] for i in items}
+    assert (await client.get(f"{API}/radio/{test_fm['id']}/now", headers=auth)).status == 404

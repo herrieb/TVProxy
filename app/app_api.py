@@ -35,6 +35,7 @@ from aiohttp import web
 from . import autorecord as ar
 from . import errors as errors_mod
 from . import home_media
+from . import radio as radio_mod
 from . import markers as markers_mod
 
 logger = logging.getLogger("tvproxy.app_api")
@@ -1064,6 +1065,28 @@ async def app_film_progress_put(request: web.Request) -> web.Response:
 
 
 # ---------------------------------------------------------------------------
+# radio (app/radio.py): the list from the website, now playing read here
+# ---------------------------------------------------------------------------
+
+async def app_radio(request: web.Request) -> web.Response:
+    items = await _run(_db_path(request), radio_mod.stations)
+    for it in items:
+        it.pop("sort", None)
+        it.pop("enabled", None)
+    etag = hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:20]
+    return _etag_response(request, {"items": items}, etag)
+
+
+async def app_radio_now(request: web.Request) -> web.Response:
+    sid = _int(request.match_info["id"], 0)
+    st = await _run(_db_path(request), radio_mod.get, sid)
+    if not st or not st["enabled"]:
+        return _error("NOT_FOUND", "Unknown station", 404)
+    title = await radio_mod.now_playing(st["stream_url"])
+    return web.json_response({"id": sid, "title": title, "at": time.time()})
+
+
+# ---------------------------------------------------------------------------
 # auto-record
 # ---------------------------------------------------------------------------
 
@@ -1411,6 +1434,8 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_put("/progress/{id}", app_progress_put)
     r.add_get("/progress", app_progress_get)
     r.add_get("/films", app_films)
+    r.add_get("/radio", app_radio)
+    r.add_get("/radio/{id}/now", app_radio_now)
     r.add_put("/films/{id}/progress", app_film_progress_put)
     r.add_get("/autorecord/rules", app_rules)
     r.add_patch("/autorecord/rules/{id}", app_rule_patch)
