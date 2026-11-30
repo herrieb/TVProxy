@@ -24,7 +24,8 @@ EPG_ROOT = Path(os.environ.get("TVPROXY_EPG_DIR", "/var/lib/tv-proxy/epg"))
 MAPPING_FILE = EPG_ROOT / "mappings.json"
 GUIDE_FILE = EPG_ROOT / "guide.xml"
 GUIDE_GZIP_FILE = EPG_ROOT / "guide.xml.gz"
-USER_AGENT = "TVProxy/1.0 EPG importer"
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 logger = logging.getLogger("tvproxy.epg")
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
