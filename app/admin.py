@@ -221,6 +221,7 @@ NAV_ITEMS = [
     ("Auto-record", "/admin/autorecord"),
     ("Sessions",    "/admin/sessions"),
     ("Logs",        "/admin/logs"),
+    ("Errors",      "/admin/errors"),
     ("System",      "/admin/system"),
     ("Settings",    "/admin/settings"),
     ("Admins",      "/admin/admins"),
@@ -228,7 +229,7 @@ NAV_ITEMS = [
 ]
 
 # Pages an app-only (viewer role) account may open on the site.
-VIEWER_PATHS = ("/admin/app", "/admin/app/download", "/admin/logout")
+VIEWER_PATHS = ("/admin/app", "/admin/app/download", "/admin/app/download/windows", "/admin/app/download/linux", "/admin/logout")
 
 
 def _nav(request: web.Request, current: str) -> str:
@@ -237,8 +238,8 @@ def _nav(request: web.Request, current: str) -> str:
         return ""
     groups = {
         "Operate": NAV_ITEMS[:6],
-        "Monitor": NAV_ITEMS[6:9],
-        "Configure": NAV_ITEMS[9:],
+        "Monitor": NAV_ITEMS[6:10],
+        "Configure": NAV_ITEMS[10:],
     }
     if user.get("role") == "viewer":
         groups = {"App": [("App", "/admin/app")]}
@@ -457,18 +458,25 @@ async def csrf_token(request: web.Request) -> str:
 async def check_csrf(request: web.Request) -> bool:
     if request.method != "POST":
         return True
+    # The verdict is remembered: the CSRF middleware checks first and the
+    # handler may check again, but the form body can only be read once.
+    cached = request.get("_csrf_ok")
+    if cached is not None:
+        return cached
     expected = await csrf_token(request)
     # In an htmx-less setup, accept form token OR a header.
     form_tok = (await request.post()).get("_csrf") if request.can_read_body else None
     if form_tok and constant_time_eq(str(form_tok), expected):
-        return True
-    header_tok = request.headers.get("X-CSRF-Token", "")
-    if constant_time_eq(header_tok, expected):
-        return True
-    # Also accept if no cookie was set (first-admin bootstrap)
-    if not request.cookies.get(SESSION_COOKIE):
-        return True
-    return False
+        ok = True
+    elif constant_time_eq(request.headers.get("X-CSRF-Token", ""), expected):
+        ok = True
+    elif not request.cookies.get(SESSION_COOKIE):
+        # Also accept if no cookie was set (first-admin bootstrap)
+        ok = True
+    else:
+        ok = False
+    request["_csrf_ok"] = ok
+    return ok
 
 
 @web.middleware
@@ -568,6 +576,11 @@ def make_admin_subapp(stores: dict) -> web.Application:
 
     sub.router.add_get("/app", admin_app_get)
     sub.router.add_get("/app/download", admin_app_download)
+    sub.router.add_get("/app/download/{platform}", admin_desktop_download)
+
+    sub.router.add_get("/errors", admin_errors_get)
+    sub.router.add_post("/errors/{id}/delete", admin_errors_delete)
+    sub.router.add_post("/errors/clear", admin_errors_clear)
 
     sub.router.add_get("/system", admin_system_get)
     sub.router.add_post("/system/restart", admin_system_restart)
@@ -2407,7 +2420,7 @@ async def admin_app_get(request: web.Request) -> web.Response:
     if not info or not path:
         body = ('<div class="msg err">No app has been published on this server yet.</div>'
                 '<p class="muted">Publish one with <code>android/publish-apk.sh &lt;apk&gt; &lt;host&gt;</code>.</p>')
-        return _render(request, "Android app", "/admin/app", body)
+        return _render(request, "Apps", "/admin/app", body + _desktop_section())
     size_mb = os.path.getsize(path) / 1e6
     notes = _html_escape(info.get("notes") or "")
     body = (
@@ -2428,7 +2441,35 @@ async def admin_app_get(request: web.Request) -> web.Response:
         f'<p class="muted">Version {_html_escape(info.get("version"))} (build {_html_escape(info.get("code"))}) · '
         f'SHA-256 <code>{_html_escape(info.get("sha256"))}</code></p>'
     )
-    return _render(request, "Android app", "/admin/app", body)
+    return _render(request, "Apps", "/admin/app", body + _desktop_section())
+
+
+def _desktop_section() -> str:
+    from .app_api import desktop_release
+    rows = []
+    for platform, label, how in (
+        ("windows", "Windows", "Run the installer. It installs for your Windows user only (no administrator needed) and adds TVProxy to the Start menu and the desktop."),
+        ("linux", "Ubuntu", "Open the .deb with the software installer, or run <code>sudo apt install ./tvproxy_*.deb</code>; mpv (the player) is installed with it."),
+    ):
+        info, path = desktop_release(platform)
+        if info and path:
+            size_mb = path.stat().st_size / 1e6
+            rows.append(f'<p><a href="/admin/app/download/{platform}"><button class="primary" type="button">'
+                        f'Download for {label} · {_html_escape(info.get("version"))} ({size_mb:.0f} MB)</button></a></p>'
+                        f'<p class="muted">{how}</p>')
+        else:
+            rows.append(f'<p class="muted">{label}: no version published yet.</p>')
+    return '<h2>TVProxy for Windows and Ubuntu</h2><p>The desktop app: live TV, guide and recordings in its own window, full screen or windowed. ' \
+           'It updates itself (Settings → Check for updates).</p>' + "".join(rows)
+
+
+async def admin_desktop_download(request: web.Request) -> web.StreamResponse:
+    from .app_api import desktop_release
+    info, path = desktop_release(request.match_info["platform"])
+    if not path:
+        raise web.HTTPNotFound(text="No version published for this platform yet.")
+    return web.FileResponse(path, headers={"Content-Type": "application/octet-stream",
+                                           "Content-Disposition": f'attachment; filename="{path.name}"'})
 
 
 async def admin_app_download(request: web.Request) -> web.StreamResponse:
@@ -2438,6 +2479,71 @@ async def admin_app_download(request: web.Request) -> web.StreamResponse:
     name = os.path.basename(path)
     return web.FileResponse(path, headers={"Content-Type": "application/vnd.android.package-archive",
                                            "Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ---- Errors from the apps (opt-in reports) ----
+
+
+def _ago(t: float) -> str:
+    s = time.time() - t
+    if s < 3600:
+        return f"{int(s // 60)} min ago"
+    if s < 86400:
+        return f"{int(s // 3600)} h ago"
+    return datetime.fromtimestamp(t).strftime("%d-%m %H:%M")
+
+
+async def admin_errors_get(request: web.Request) -> web.Response:
+    from . import errors as errors_mod
+    rows = await asyncio.to_thread(errors_mod.list_errors, request.app["admin_users"].path)
+    csrf = await _emit_csrf_field(request)
+    flash = _flash_consume(request.app)
+    colors = {"crash": "#ee7777", "player": "#f0b45a", "network": "#8fb2cf", "server": "#f0b45a", "app": "#b9dff3"}
+    if not rows:
+        body = flash + '<p class="muted">No error reports. The apps only send them when the user agreed to it ' \
+                       '(asked once after signing in; Settings in the app).</p>'
+        return _render(request, "Errors", "/admin/errors", body)
+    trs = []
+    for r in rows:
+        color = colors.get(r["kind"], "#b9dff3")
+        details = _html_escape(r["details"] or "(no details)")
+        trs.append(
+            "<tr>"
+            f'<td><span class="pill" style="border-color:{color};color:{color}">{_html_escape(r["kind"])}</span></td>'
+            f'<td><b>{_html_escape(r["message"])}</b>'
+            + (f'<div class="muted">{_html_escape(r["context"])}</div>' if r["context"] else "")
+            + f'<details><summary class="muted">details</summary><pre style="white-space:pre-wrap;font-size:.8em">{details}</pre></details></td>'
+            f'<td style="text-align:right"><b>{r["count"]}×</b></td>'
+            f'<td>{_ago(r["last_at"])}<div class="muted">first {_ago(r["first_at"])}</div></td>'
+            f'<td class="muted">{_html_escape(", ".join(r["platforms"]))}<br>{_html_escape(", ".join(r["versions"]))}</td>'
+            f'<td class="muted">{"<br>".join(_html_escape(d) for d in r["devices"])}</td>'
+            f'<td><form class="inline" method="post" action="/admin/errors/{r["id"]}/delete">{csrf}'
+            '<button type="submit">Solved</button></form></td>'
+            "</tr>")
+    body = flash + (
+        f'<p class="muted">{len(rows)} kinds of error, grouped; newest first. Reports only come from apps whose user agreed to share them.</p>'
+        f'<form class="inline" method="post" action="/admin/errors/clear">{csrf}<button class="danger" type="submit">Clear the list</button></form>'
+        "<table><tr><th>Kind</th><th>Error</th><th>Times</th><th>Last</th><th>Where</th><th>Devices</th><th></th></tr>"
+        + "".join(trs) + "</table>")
+    return _render(request, "Errors", "/admin/errors", body)
+
+
+async def admin_errors_delete(request: web.Request) -> web.Response:
+    from . import errors as errors_mod
+    if not await check_csrf(request):
+        raise web.HTTPForbidden(text="CSRF check failed")
+    await asyncio.to_thread(errors_mod.delete, request.app["admin_users"].path, int(request.match_info["id"]))
+    _flash_set(request.app, "ok", "Marked as solved.")
+    raise web.HTTPFound("/admin/errors")
+
+
+async def admin_errors_clear(request: web.Request) -> web.Response:
+    from . import errors as errors_mod
+    if not await check_csrf(request):
+        raise web.HTTPForbidden(text="CSRF check failed")
+    await asyncio.to_thread(errors_mod.delete, request.app["admin_users"].path, None)
+    _flash_set(request.app, "ok", "Error list cleared.")
+    raise web.HTTPFound("/admin/errors")
 
 
 # ---- System ----

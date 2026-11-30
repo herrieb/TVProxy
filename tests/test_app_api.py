@@ -437,3 +437,57 @@ async def test_dl_shortlink_gives_the_apk_without_login(app, tmp_path, monkeypat
     assert r.headers["Content-Type"] == "application/vnd.android.package-archive"
     assert 'filename="tvproxy-2026.12.5.apk"' in r.headers["Content-Disposition"]
     assert (await client.get("/dl/")).status == 200
+
+
+async def test_desktop_releases_on_the_site_and_for_the_updater(app, tmp_path, monkeypatch):
+    client, stores, data, token = app
+    monkeypatch.setenv("TVPROXY_APP_DIR", str(tmp_path))
+    assert (await client.get(f"{API}/desktop/latest?platform=windows", headers=H(token))).status == 404
+    d = tmp_path / "desktop"; d.mkdir()
+    (d / "TVProxy-Setup-2026.12.1.exe").write_bytes(b"MZ setup")
+    (d / "latest-windows.json").write_text(json.dumps({"version": "2026.12.1", "file": "TVProxy-Setup-2026.12.1.exe", "sha256": "ab"}))
+    info = await (await client.get(f"{API}/desktop/latest?platform=windows", headers=H(token))).json()
+    assert info["version"] == "2026.12.1" and info["url"].endswith("/api/app/v1/desktop/download/TVProxy-Setup-2026.12.1.exe")
+    r = await client.get(f"{API}/desktop/download/TVProxy-Setup-2026.12.1.exe", headers=H(token))
+    assert r.status == 200 and await r.read() == b"MZ setup"
+    assert (await client.get(f"{API}/desktop/download/TVProxy-Setup-2026.12.1.exe")).status == 401     # app route: device token
+    assert (await client.get(f"{API}/desktop/latest?platform=mac", headers=H(token))).status == 404
+    # the site, behind the login
+    assert (await client.get("/admin/app/download/windows", allow_redirects=False)).status in (302, 401)
+    await client.post("/admin/login", data={"email": "twan@x.nl", "password": "geheim1", "next": "/admin/app"}, allow_redirects=False)
+    html = await (await client.get("/admin/app")).text()
+    assert "Download for Windows · 2026.12.1" in html and "Ubuntu: no version published yet." in html
+    r = await client.get("/admin/app/download/windows")
+    assert r.status == 200 and await r.read() == b"MZ setup"
+    assert (await client.get("/admin/app/download/linux")).status == 404
+
+
+async def test_error_reports_are_grouped_and_listed_for_the_admin(app):
+    client, stores, data, token = app
+    stack = "java.lang.IllegalStateException: boom 42\n\tat uk.berrie.tv.player.PlayerActivity.play(PlayerActivity.kt:120)"
+    items = [{"kind": "player", "message": "Cannot play NL: ESPN 1 (source error 404)", "details": "", "context": "live nl-espn-1",
+              "platform": "phone", "os": "Android 14", "app_version": "2026.12.7"},
+             {"kind": "crash", "message": "IllegalStateException: boom 42", "details": stack, "app_version": "2026.12.7"},
+             {"kind": "crash", "message": "IllegalStateException: boom 43", "details": stack, "app_version": "2026.12.8"},
+             {"kind": "weird", "message": "x" * 2000}]
+    r = await client.post(f"{API}/errors", headers=H(token), json={"items": items})
+    assert r.status == 200 and (await r.json())["accepted"] == 4
+    assert (await client.post(f"{API}/errors", json={"items": items})).status == 401
+    assert (await client.post(f"{API}/errors", headers=H(token), json={"nope": 1})).status == 400
+    # the old crash endpoint lands in the same list
+    await client.post(f"{API}/crash", headers=H(token), json={"report": "2026.12.6 (6) Samsung SM-G991B Android 14, thread main\n" + stack})
+    from app import errors as errors_mod
+    rows = errors_mod.list_errors(stores["recordings"].path)
+    crash = [x for x in rows if x["kind"] == "crash"]
+    assert len(crash) == 1 and crash[0]["count"] == 3                       # "boom 42/43" and the old endpoint: one group
+    assert set(crash[0]["versions"]) >= {"2026.12.7", "2026.12.8"}
+    assert any(x["kind"] == "app" and len(x["message"]) == 500 for x in rows)  # unknown kind, long message cut
+    # the admin page
+    await client.post("/admin/login", data={"email": "twan@x.nl", "password": "geheim1", "next": "/admin/errors"}, allow_redirects=False)
+    html = await (await client.get("/admin/errors")).text()
+    assert "Cannot play NL: ESPN 1" in html and "3×" in html and "Galaxy S21" in html
+    import re
+    csrf = re.search(r'name="_csrf" value="([^"]+)"', html).group(1)
+    r = await client.post(f"/admin/errors/{crash[0]['id']}/delete", data={"_csrf": csrf}, allow_redirects=False)
+    assert r.status == 302
+    assert not [x for x in errors_mod.list_errors(stores["recordings"].path) if x["kind"] == "crash"]

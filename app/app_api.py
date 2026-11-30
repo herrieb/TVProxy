@@ -32,6 +32,7 @@ from urllib.parse import quote, urlsplit, parse_qs
 from aiohttp import web
 
 from . import autorecord as ar
+from . import errors as errors_mod
 from . import markers as markers_mod
 
 logger = logging.getLogger("tvproxy.app_api")
@@ -1150,11 +1151,52 @@ async def app_download(request: web.Request) -> web.StreamResponse:
 
 
 # ---------------------------------------------------------------------------
+# desktop apps (Windows installer, Ubuntu .deb), published with android/../desktop/packaging/publish.sh
+# ---------------------------------------------------------------------------
+
+DESKTOP_PLATFORMS = ("windows", "linux")
+
+
+def desktop_release(platform: str) -> tuple[dict | None, Path | None]:
+    """latest-<platform>.json in TVPROXY_APP_DIR/desktop and the file it names."""
+    if platform not in DESKTOP_PLATFORMS:
+        return None, None
+    base = _app_dir() / "desktop"
+    try:
+        info = json.loads((base / f"latest-{platform}.json").read_text())
+    except (OSError, ValueError):
+        return None, None
+    name = str(info.get("file", ""))
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.(exe|deb)", name) or not (base / name).is_file():
+        return info, None
+    return info, base / name
+
+
+async def desktop_latest(request: web.Request) -> web.Response:
+    info, path = desktop_release(request.query.get("platform", ""))
+    if not info or not path:
+        return _error("NO_RELEASE", "No desktop release for this platform", 404)
+    info = dict(info)
+    info["url"] = f"{await _public_url(request)}/api/app/v1/desktop/download/{quote(path.name)}"
+    return web.json_response(info)
+
+
+async def desktop_download(request: web.Request) -> web.StreamResponse:
+    name = request.match_info["file"]
+    for platform in DESKTOP_PLATFORMS:
+        info, path = desktop_release(platform)
+        if path is not None and path.name == name:
+            ctype = "application/vnd.microsoft.portable-executable" if name.endswith(".exe") else "application/vnd.debian.binary-package"
+            return web.FileResponse(path, headers={"Content-Type": ctype, "Content-Disposition": f'attachment; filename="{name}"'})
+    raise web.HTTPNotFound()
+
+
+# ---------------------------------------------------------------------------
 # sub-application
 # ---------------------------------------------------------------------------
 
 async def app_crash(request: web.Request) -> web.Response:
-    """A crash report from the app (stack trace), written to the service log."""
+    """A crash report from the app (stack trace): service log and the error list."""
     try:
         report = str((await request.json()).get("report", ""))[:12000]
     except (ValueError, AttributeError):
@@ -1162,7 +1204,27 @@ async def app_crash(request: web.Request) -> web.Response:
     dev = request["device"]
     logger.warning("app crash on device %s (%s, %s):\n%s", dev["id"], dev.get("name", ""),
                    dev.get("app_version") or "?", report)
+    lines = report.splitlines()
+    head = lines[0] if lines else ""
+    message = next((l for l in lines[1:] if l.strip()), "crash")
+    await asyncio.to_thread(errors_mod.record, _db_path(request), [{"kind": "crash", "message": message, "details": "\n".join(lines[1:]), "context": head}],
+               dev, request["account"].get("email", ""))
     return web.json_response({"ok": True})
+
+
+async def app_errors(request: web.Request) -> web.Response:
+    """Error reports the user agreed to share (opt-in in the apps); see app/errors.py.
+
+    {"items": [{"kind": "crash|player|network|server|app", "message", "details", "context",
+                "at", "platform", "os", "app_version"}]}"""
+    try:
+        items = (await request.json()).get("items")
+        if not isinstance(items, list):
+            raise ValueError
+    except (ValueError, AttributeError):
+        return _error("BAD_REQUEST", "JSON body with items expected", 400)
+    n = await asyncio.to_thread(errors_mod.record, _db_path(request), items, request["device"], request["account"].get("email", ""))
+    return web.json_response({"ok": True, "accepted": n})
 
 
 async def app_info(request: web.Request) -> web.Response:
@@ -1176,6 +1238,7 @@ def init_schema(db_path: str) -> None:
     try:
         db.executescript(SCHEMA)
         db.execute(markers_mod.DB_SCHEMA)
+        db.executescript(errors_mod.SCHEMA)
         db.commit()
     finally:
         db.close()
@@ -1219,6 +1282,9 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_post("/autorecord/run", app_autorecord_run)
     r.add_get("/system", app_system)
     r.add_post("/crash", app_crash)
+    r.add_post("/errors", app_errors)
     r.add_get("/app/latest", app_latest)
     r.add_get("/app/download/{file}", app_download)
+    r.add_get("/desktop/latest", desktop_latest)
+    r.add_get("/desktop/download/{file}", desktop_download)
     return app
