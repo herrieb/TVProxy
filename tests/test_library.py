@@ -259,3 +259,60 @@ class _lines:
 class _reader:
     async def read(self):
         return b""
+
+
+def test_poster_helpers(tmp_path):
+    film = tmp_path / "Hidden.Figures.2016" / "Hidden.Figures.2016.mp4"
+    big(film, 100)
+    assert lib.local_poster(film) is None
+    (film.parent / "Folder.JPG").write_bytes(b"x" * 2000)
+    assert lib.local_poster(film).name == "Folder.JPG"
+    dvd = tmp_path / "Brazil (1985)" / "VIDEO_TS"
+    dvd.mkdir(parents=True)
+    (dvd.parent / "cover.jpg").write_bytes(b"x" * 2000)
+    assert lib.local_poster(dvd).name == "cover.jpg"
+    assert lib.search_terms("Weird The Al Yankovic Story (2022)") == ("Weird The Al Yankovic Story", "2022")
+    assert lib.search_terms("Fawlty Towers – episode 3") == ("Fawlty Towers", "")
+    assert lib.tmdb_headers("eyJabc") == ({"Authorization": "Bearer eyJabc"}, {})
+    assert lib.tmdb_headers("0123abc") == ({}, {"api_key": "0123abc"})
+
+
+async def test_posters_from_the_folder_then_tmdb_then_a_still(tmp_path, monkeypatch):
+    films = tmp_path / "films"
+    big(films / "Hidden.Figures.2016" / "Hidden.Figures.2016.mp4")
+    (films / "Hidden.Figures.2016" / "poster.jpg").write_bytes(b"P" * 2000)
+    big(films / "Weird.2022.mp4")
+    big(films / "Unknown.Thing.mp4")
+    locs = lib.Locations(tmp_path / "l.json")
+    locs.add("Films", str(films), "films")
+    library = lib.Library(locs, tmp_path / "cache")
+    library.scan()
+    looked_up = []
+
+    async def fake_tmdb(it, key, token, meta):
+        looked_up.append(it.title)
+        meta["tmdb_tried"] = True
+        if it.title.startswith("Weird"):
+            library._store_poster(key, b"T" * 2000)
+            meta.update(year="2022", rating=7.0, overview="A film.")
+            return True
+        return False
+
+    async def fake_frame(it, key):
+        library._store_poster(key, b"F" * 2000)
+        return True
+    monkeypatch.setattr(library, "_tmdb", fake_tmdb)
+    monkeypatch.setattr(library, "_frame", fake_frame)
+    await library._posters()                                    # no key yet: folder poster, stills
+    by = {d["title"]: d for d in library.as_list()}
+    assert by["Hidden Figures (2016)"]["poster"] and library.meta[lib.poster_key(library.items[by["Hidden Figures (2016)"]["id"]])]["source"] == "folder"
+    assert by["Weird (2022)"]["poster"] and looked_up == []
+    library.set_tmdb("eyJtoken")                                 # key set: stills try TMDB once
+    assert library.settings()["tmdb"] == "eyJtoken"
+    assert oct((tmp_path / "cache" / "settings.json").stat().st_mode)[-3:] == "600"
+    await library._posters()
+    assert sorted(looked_up) == ["Unknown Thing", "Weird (2022)"]
+    by = {d["title"]: d for d in library.as_list()}
+    assert by["Weird (2022)"]["year"] == "2022" and by["Weird (2022)"]["overview"] == "A film."
+    await library._posters()                                    # not again
+    assert len(looked_up) == 2

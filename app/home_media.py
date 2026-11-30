@@ -104,12 +104,14 @@ def app_items(data: dict, known_recordings: set[int], progress: dict[str, dict])
             path = "/".join(quote(p) for p in it["file"].split("/"))
             sources = [{"where": "home", "url": f"{b}/files/{path}", "auth": False, "size": it.get("size", 0)}
                        for b in bases]
+        posters = [f"{b}/{it['poster']}" for b in bases] if it.get("poster") else []
         p = progress.get(it["id"])
         out.append({
             "id": it["id"], "kind": it.get("kind", "films"), "title": it.get("title", ""), "group": it.get("group", ""),
             "state": it.get("state"), "progress_convert": it.get("progress", 0), "duration_s": it.get("duration_s", 0),
             "container": it.get("container", ""), "start": it.get("start"), "dvd": bool(it.get("dvd")),
-            "sources": sources,
+            "sources": sources, "posters": posters,
+            "overview": it.get("overview", ""), "year": it.get("year", ""), "rating": it.get("rating"),
             "progress": None if not p else {k: p[k] for k in ("position_s", "duration_s", "watched", "updated_at")},
         })
     return out

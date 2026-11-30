@@ -583,6 +583,7 @@ def make_admin_subapp(stores: dict) -> web.Application:
     sub.router.add_post("/media/locations", admin_media_add)
     sub.router.add_post("/media/locations/{key}/delete", admin_media_delete)
     sub.router.add_post("/media/scan", admin_media_scan)
+    sub.router.add_post("/media/tmdb", admin_media_tmdb)
     sub.router.add_get("/errors", admin_errors_get)
     sub.router.add_post("/errors/{id}/delete", admin_errors_delete)
     sub.router.add_post("/errors/clear", admin_errors_clear)
@@ -2712,9 +2713,26 @@ async def admin_media_get(request: web.Request) -> web.Response:
                  '(H.264, AAC) so every app and the TV can play them; one at a time, at low priority. The originals are '
                  'not changed.</p><table><tr><th>Film</th><th>What</th><th>State</th></tr>' + "".join(wrows) + "</table>") if wrows else ""
 
+    try:
+        _, st = await home_media.call("GET", "/settings")
+    except home_media.HomeUnreachable:
+        st = {}
+    films = [it for it in items if it["kind"] == "films"]
+    with_poster = sum(1 for it in films if it.get("poster"))
+    tmdb_html = (
+        '<h2>Posters</h2><p class="muted">Films get a poster from their folder (poster.jpg, folder.jpg, cover.jpg), '
+        'else from TMDB (themoviedb.org: only the title and year are sent) when a key is set, else a still from the film. '
+        f'{with_poster} of {len(films)} films have one.</p>'
+        f'<form method="post" action="/admin/media/tmdb">{csrf}<div class="grid">'
+        '<div><label>TMDB key (API read access token or API key)</label>'
+        f'<input type="password" name="tmdb" autocomplete="off" placeholder="{"set (leave empty to keep it)" if st.get("tmdb_set") else "not set"}"></div>'
+        '<div style="align-self:end"><button class="primary" type="submit">Save</button> '
+        + ('<button type="submit" name="clear" value="1" class="danger">Remove the key</button>' if st.get("tmdb_set") else "")
+        + '</div></div></form>')
     ready = [it for it in items if it["state"] == "ready"]
     lib_rows = "".join(
-        f'<tr><td>{_html_escape(it["title"])}</td><td class="muted">{_html_escape(it["group"])}</td>'
+        f'<tr><td>{_html_escape(it["title"])}' + (f' <span class="muted">({_html_escape(str(it["year"]))})</span>' if it.get("year") else "")
+        + ('' if not it.get("poster") or it["kind"] != "films" else ' <span class="pill ok">poster</span>') + f'</td><td class="muted">{_html_escape(it["group"])}</td>'
         f'<td>{_dur(it.get("duration_s"))}</td><td class="muted">{_gb(it.get("size"))}</td></tr>' for it in ready[:300])
     lib_html = (f'<h2>In the apps ({len(ready)})</h2><table><tr><th>Title</th><th>Group</th><th>Length</th><th>Size</th></tr>'
                 + lib_rows + "</table>") if ready else ""
@@ -2722,7 +2740,7 @@ async def admin_media_get(request: web.Request) -> web.Response:
         '<p class="muted">Folders on the home server with films and recordings. They appear in the apps under Films '
         '(at home, or away over Tailscale). Changes are picked up within a few minutes; '
         f'<form class="inline" method="post" action="/admin/media/scan">{csrf}<button type="submit">look again now</button></form></p>'
-        + table + work_html + add + lib_html)
+        + table + work_html + add + tmdb_html + lib_html)
     return _render(request, "Media locations", "/admin/media", body)
 
 
@@ -2764,5 +2782,24 @@ async def admin_media_scan(request: web.Request) -> web.Response:
         _flash_set(request.app, "ok", "The home server is looking again; refresh in a minute.")
     except home_media.HomeUnreachable as exc:
         _flash_set(request.app, "err", f"The home server does not answer ({exc})")
+    home_media.forget()
+    raise web.HTTPFound("/admin/media")
+
+
+async def admin_media_tmdb(request: web.Request) -> web.Response:
+    from . import home_media
+    data = await request.post()
+    key = "" if data.get("clear") else str(data.get("tmdb", "")).strip()
+    if not key and not data.get("clear"):
+        _flash_set(request.app, "ok", "Nothing changed (no key entered).")
+        raise web.HTTPFound("/admin/media")
+    try:
+        status, out = await home_media.call("PUT", "/settings", json_body={"tmdb": key})
+        ok = status == 200
+    except home_media.HomeUnreachable:
+        ok = False
+    _flash_set(request.app, "ok" if ok else "err",
+               ("TMDB key saved on the home server; posters are being fetched." if key else "TMDB key removed.")
+               if ok else "The home server does not answer; the key was not saved.")
     home_media.forget()
     raise web.HTTPFound("/admin/media")

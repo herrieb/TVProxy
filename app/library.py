@@ -16,6 +16,11 @@ What plays as it is: .mp4/.m4v/.mkv/.mov/.webm/.ts/.m2ts. What is converted once
 AAC in the cache folder: .avi/.mpg/.mpeg/.wmv/.vob/.flv, DVD images (.iso) and
 DVD folders (VIDEO_TS). The originals are never changed.
 
+Posters (films only): a poster in the film's folder (poster.jpg, folder.jpg,
+cover.jpg, <name>.jpg), else TMDB (themoviedb.org) by title and year when a
+TMDB key is set on the website (with the year, rating and a short description),
+else a still from the film itself. Kept in <cache>/posters, fetched once.
+
 Settings (environment):
     MEDIA_LOCATIONS     the folders, default /var/lib/tv-media/locations.json
     MEDIA_CACHE         converted films and probe data, default /var/lib/tv-media/cache
@@ -276,6 +281,44 @@ def ffmpeg_args(src: Path, dst: Path, dvd: bool, title: int = 0) -> list[str]:
             "-movflags", "+faststart", "-progress", "pipe:1", "-f", "mp4", str(dst)]
 
 
+POSTER_NAMES = ("poster", "folder", "cover", "movie")
+POSTER_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+TMDB_API = "https://api.themoviedb.org/3"
+TMDB_IMAGES = "https://image.tmdb.org/t/p/w342"
+
+
+def poster_key(it: Item) -> str:
+    """One poster per film (a DVD's titles share the disc's)."""
+    return item_id(it.location, it.rel)
+
+
+def local_poster(path: Path) -> Path | None:
+    """A poster next to the film: poster.jpg / folder.jpg / cover.jpg / <film name>.jpg."""
+    folder = path.parent
+    names = [*POSTER_NAMES, path.stem, f"{path.stem}-poster"]
+    try:
+        files = {f.name.lower(): f for f in folder.iterdir() if f.is_file()}
+    except OSError:
+        return None
+    for n in names:
+        for ext in POSTER_EXTS:
+            f = files.get(f"{n}{ext}".lower())
+            if f and f.stat().st_size > 1000:
+                return f
+    return None
+
+
+def search_terms(title: str) -> tuple[str, str]:
+    """'Weird The Al Yankovic Story (2022)' -> ('Weird The Al Yankovic Story', '2022')."""
+    m = re.match(r"^(.*?)\s*\((\d{4})\)\s*$", title)
+    return (m.group(1), m.group(2)) if m else (re.sub(r"\s+–\s+(episode|extra)\s+\d+$", "", title), "")
+
+
+def tmdb_headers(key: str) -> tuple[dict, dict]:
+    """The read access token (eyJ...) as a Bearer header, the short API key as ?api_key=."""
+    return ({"Authorization": f"Bearer {key}"}, {}) if key.startswith("eyJ") else ({}, {"api_key": key})
+
+
 class Library:
     """Scans the locations, keeps probe data, converts what needs it."""
 
@@ -284,6 +327,7 @@ class Library:
         self.items: dict[str, Item] = {}
         self.failed: dict[str, str] = self._load("failed.json")
         self.probe: dict[str, dict] = self._load("probe.json")
+        self.meta: dict[str, dict] = self._load("posters.json")
         self.current: str | None = None
         self.wake = asyncio.Event()
         self.scanned_at = 0.0
@@ -300,6 +344,32 @@ class Library:
         tmp = self.cache / (name + ".tmp")
         tmp.write_text(json.dumps(data))
         os.replace(tmp, self.cache / name)
+
+    # -- settings set on the website (the TMDB key); never sent back out
+    def settings(self) -> dict:
+        return self._load("settings.json")
+
+    def set_tmdb(self, key: str) -> None:
+        data = self.settings()
+        key = (key or "").strip()
+        if key:
+            data["tmdb"] = key
+        else:
+            data.pop("tmdb", None)
+        self.cache.mkdir(parents=True, exist_ok=True)
+        tmp = self.cache / "settings.json.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, self.cache / "settings.json")
+        # films that only got a still or nothing try TMDB again
+        for m in self.meta.values():
+            m.pop("tmdb_tried", None)
+        self._save("posters.json", self.meta)
+        self.wake.set()
+
+    def poster_file(self, key: str) -> Path:
+        return self.cache / "posters" / f"{key}.jpg"
 
     def converted(self, item: Item) -> Path:
         return self.cache / "converted" / f"{item.id}.{'mkv' if item.dvd else 'mp4'}"
@@ -356,7 +426,15 @@ class Library:
             d = {"id": it.id, "kind": it.kind, "title": it.title, "group": it.group, "location": it.location,
                  "original": it.rel, "size": it.size, "state": it.state, "progress": round(it.progress, 3),
                  "error": it.error, "duration_s": it.duration_s, "container": it.container, "start": it.start,
-                 "dvd": it.dvd, "file": None}
+                 "dvd": it.dvd, "file": None, "poster": None}
+            if it.kind == "films":
+                key = poster_key(it)
+                m = self.meta.get(key, {})
+                if self.poster_file(key).is_file():
+                    d["poster"] = f"posters/{key}.jpg"
+                for k in ("overview", "year", "rating", "tmdb_title"):
+                    if m.get(k):
+                        d[k] = m[k]
             if it.serve:
                 d["file"] = f"{it.serve[0]}/{it.serve[1]}"
             out.append(d)
@@ -413,6 +491,104 @@ class Library:
         if changed:
             self._save("probe.json", self.probe)
 
+    async def _posters(self) -> None:
+        """Find posters for films that have none yet (once each; TMDB again after a key is set)."""
+        key_tmdb = self.settings().get("tmdb", "")
+        done: set[str] = set()
+        changed = False
+        for it in list(self.items.values()):
+            if it.kind != "films":
+                continue
+            key = poster_key(it)
+            if key in done:
+                continue
+            done.add(key)
+            m = self.meta.setdefault(key, {})
+            have = self.poster_file(key).is_file()
+            if have and m.get("source") in ("folder", "tmdb"):
+                continue
+            if have and m.get("source") == "frame" and (not key_tmdb or m.get("tmdb_tried")):
+                continue
+            src = Path(self.source_root(it.location) or "/") / it.rel
+            try:
+                if (local := await asyncio.to_thread(local_poster, src)) is not None:
+                    await asyncio.to_thread(self._store_poster, key, local.read_bytes())
+                    m.update(source="folder")
+                elif key_tmdb and not m.get("tmdb_tried") and await self._tmdb(it, key, key_tmdb, m):
+                    m.update(source="tmdb")
+                elif not have and await self._frame(it, key):
+                    m.update(source="frame")
+            except Exception:
+                logger.exception("poster for %s failed", it.title)
+            changed = True
+        if changed:
+            self._save("posters.json", self.meta)
+
+    def _store_poster(self, key: str, data: bytes) -> None:
+        out = self.poster_file(key)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, out)
+
+    async def _tmdb(self, it: Item, key: str, token: str, meta: dict) -> bool:
+        """Look the film up on TMDB (title + year) and keep its poster and details."""
+        import aiohttp
+        meta["tmdb_tried"] = True
+        query, year = search_terms(it.title)
+        headers, auth = tmdb_headers(token)
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as s:
+            hit = None
+            for kind, ykey in (("movie", "year"), ("tv", "first_air_date_year")):
+                params = {"query": query, "include_adult": "false", **auth, **({ykey: year} if year else {})}
+                async with s.get(f"{TMDB_API}/search/{kind}", params=params, headers=headers) as r:
+                    if r.status == 401:
+                        logger.warning("TMDB refused the key (401)")
+                        meta.pop("tmdb_tried", None)
+                        return False
+                    if r.status != 200:
+                        return False
+                    results = [x for x in (await r.json()).get("results", []) if x.get("poster_path")]
+                if results:
+                    hit = results[0]
+                    break
+            if not hit:
+                return False
+            async with s.get(TMDB_IMAGES + hit["poster_path"]) as r:
+                if r.status != 200:
+                    return False
+                data = await r.read()
+        await asyncio.to_thread(self._store_poster, key, data)
+        date = hit.get("release_date") or hit.get("first_air_date") or ""
+        meta.update(tmdb_id=hit.get("id"), tmdb_title=hit.get("title") or hit.get("name") or "",
+                    overview=(hit.get("overview") or "")[:600], year=date[:4],
+                    rating=round(float(hit.get("vote_average") or 0), 1) or None)
+        return True
+
+    async def _frame(self, it: Item, key: str) -> bool:
+        """A still from 10 % into the film (from the converted copy when there is one)."""
+        if it.needs_convert and not self.converted(it).is_file():
+            return False                 # not playable yet: after the conversion
+        path = self.converted(it) if it.needs_convert else Path(self.source_root(it.location) or "/") / it.rel
+        at = max(5.0, (it.duration_s or 600) * 0.1)
+        out = self.poster_file(key)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix(".frame.jpg")
+        p = await asyncio.create_subprocess_exec(
+            "nice", "-n", "15", "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-ss", f"{at:.0f}",
+            "-i", str(path), "-frames:v", "1", "-vf", "scale=342:-2", "-q:v", "4", str(tmp),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        try:
+            await asyncio.wait_for(p.wait(), 120)
+        except asyncio.TimeoutError:
+            p.kill()
+            return False
+        if p.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0:
+            os.replace(tmp, out)
+            return True
+        tmp.unlink(missing_ok=True)
+        return False
+
     async def _convert_one(self, it: Item) -> None:
         src = Path(self.source_root(it.location) or "/") / it.rel
         out = self.converted(it)
@@ -465,6 +641,7 @@ class Library:
                 await self._probe_missing()
                 if any(i.dvd and not i.dvd_title for i in self.items.values()):
                     await asyncio.to_thread(self.scan)          # DVDs just read: split into their titles
+                await self._posters()
                 while self.convert:
                     todo = next((i for i in self.items.values()
                                  if i.needs_convert and not self.converted(i).is_file() and i.id not in self.failed
@@ -472,6 +649,7 @@ class Library:
                     if not todo:
                         break
                     await self._convert_one(todo)
+                    await self._posters()                     # a still from the newly converted film
             except asyncio.CancelledError:
                 raise
             except Exception:

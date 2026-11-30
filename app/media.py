@@ -1010,6 +1010,27 @@ def create_app(config: Config) -> web.Application:
         library.wake.set()
         return web.json_response({"ok": True})
 
+    async def poster(request: web.Request):
+        key = request.match_info["key"]
+        if not re.fullmatch(r"[0-9a-f]{12}", key):
+            raise web.HTTPNotFound()
+        path = library.poster_file(key)
+        if not path.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400"})
+
+    async def settings_get(request: web.Request):
+        return web.json_response({"tmdb_set": bool(library.settings().get("tmdb"))})
+
+    async def settings_put(request: web.Request):
+        try:
+            data = await request.json()
+        except ValueError:
+            return web.json_response({"error": "JSON expected"}, status=400)
+        if "tmdb" in data:
+            library.set_tmdb(str(data.get("tmdb") or ""))
+        return web.json_response({"tmdb_set": bool(library.settings().get("tmdb"))})
+
     async def library_task(app):
         task = asyncio.create_task(library.run())
         yield
@@ -1035,6 +1056,9 @@ def create_app(config: Config) -> web.Application:
     app.router.add_post("/{token}/locations", locations_add)
     app.router.add_delete("/{token}/locations/{key}", locations_delete)
     app.router.add_get("/{token}/browse", browse_get)
+    app.router.add_get("/{token}/posters/{key}.jpg", poster)
+    app.router.add_get("/{token}/settings", settings_get)
+    app.router.add_put("/{token}/settings", settings_put)
     return app
 
 
