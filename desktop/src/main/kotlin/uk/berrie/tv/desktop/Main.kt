@@ -2,7 +2,16 @@
 
 package uk.berrie.tv.desktop
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +52,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -133,10 +141,8 @@ fun main() {
             LaunchedEffect(windowState.placement, windowState.size, windowState.position) { saveWindow() }
             setSingletonImageLoaderFactory { ctx -> ImageLoader.Builder(ctx).components { add(OkHttpNetworkFetcherFactory()) }.build() }
             AppTheme(state.settings.theme) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    App(state, fullscreen = windowState.placement == WindowPlacement.Fullscreen) { on ->
-                        windowState.placement = if (on) WindowPlacement.Fullscreen else WindowPlacement.Floating
-                    }
+                App(state, fullscreen = windowState.placement == WindowPlacement.Fullscreen) { on ->
+                    windowState.placement = if (on) WindowPlacement.Fullscreen else WindowPlacement.Floating
                 }
             }
         }
@@ -178,31 +184,42 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
     LaunchedEffect(state.fullscreenToggle) { if (state.fullscreenToggle > 0) setFullscreen(!fullscreen) }
     LaunchedEffect(state.fullscreenExit) { if (state.fullscreenExit > 0) setFullscreen(false) }
 
-    if (state.loading) { Box(Modifier.fillMaxSize()) ; return }
-    if (state.api == null) { LoginScreen(state); return }
+    val videoShown = expanded && playing != null
+    val videoOnly = videoShown && fullscreen
+    // the aurora behind everything; it holds still while the picture is shown, and the video area itself is plain black
+    AuroraBackground(Modifier.fillMaxSize(), animate = !videoShown) {
+    if (state.loading) return@AuroraBackground
+    if (state.api == null) { LoginScreen(state); return@AuroraBackground }
 
-    val videoOnly = expanded && playing != null && fullscreen
+    val look = LocalLook.current
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
-            if (!videoOnly) NavigationRail(containerColor = MaterialTheme.colorScheme.surface, header = {
-                Box(Modifier.padding(vertical = 12.dp).size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-            }) {
+            if (!videoOnly) NavigationRail(
+                containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.background(look.glass).edgeLine(look.glassEdge, right = true),
+                header = {
+                    Column(Modifier.padding(top = 12.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                        BrandTitle(MaterialTheme.typography.labelLarge, Modifier.padding(top = 6.dp))
+                    }
+                },
+            ) {
                 DESTS.forEachIndexed { i, d ->
                     if (i == DESTS.lastIndex) {
                         Spacer(Modifier.weight(1f))
-                        NavigationRailItem(selected = false, onClick = { setFullscreen(!fullscreen) },
-                            icon = { Icon(if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, null) },
-                            label = { Text(if (fullscreen) "Window" else "Full screen") })
+                        RailItem(selected = false, onClick = { setFullscreen(!fullscreen) },
+                            icon = if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, description = null,
+                            label = if (fullscreen) "Window" else "Full screen")
                     }
-                    NavigationRailItem(selected = tab == i && !expanded, onClick = { tab = i; expanded = false },
-                        icon = { Icon(if (tab == i) d.on else d.off, d.label) }, label = { Text(d.label) })
+                    RailItem(selected = tab == i && !expanded, onClick = { tab = i; expanded = false },
+                        icon = if (tab == i) d.on else d.off, description = d.label, label = d.label)
                 }
                 Spacer(Modifier.height(12.dp))
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth().then(if (videoShown) Modifier.background(Color.Black) else Modifier)) {
                     if (!(expanded && playing != null)) when (tab) {
                         0 -> LiveScreen(state) { g -> guideFor = g; tab = 1 }
                         1 -> GuideScreen(state, guideFor)
@@ -220,6 +237,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp))
     }
+    }
     state.soon?.let { u -> SoonDialog(state, u) { state.soon = null } }
     state.update?.let { rel -> UpdateDialog(state, rel) { state.update = null } }
     if (state.askErrorReports) AlertDialog(
@@ -233,6 +251,31 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
         confirmButton = { Button(onClick = { state.setErrorReports(true) }) { Text("Yes, send them") } },
         dismissButton = { TextButton(onClick = { state.setErrorReports(false) }) { Text("No thanks") } },
     )
+}
+
+/** A navigation rail item: a pill with the icon (the red gradient with a glow when selected) and the label. */
+@Composable
+private fun RailItem(selected: Boolean, onClick: () -> Unit, icon: ImageVector, description: String?, label: String) {
+    val look = LocalLook.current
+    val src = remember { MutableInteractionSource() }
+    val pill = CircleShape
+    Column(
+        Modifier.width(80.dp).padding(vertical = 4.dp)
+            .selectable(selected, src, indication = null, role = Role.Tab, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(56.dp, 32.dp).focusRing(src, pill)
+                .then(if (selected) Modifier.softGlow(look.selectedGlow, 16.dp, pill, 4.dp).background(SelectedBrush, pill) else Modifier)
+                .clip(pill).indication(src, LocalIndication.current),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, description, tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.padding(top = 4.dp),
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+    }
 }
 
 @Composable
@@ -253,7 +296,10 @@ private fun VideoSurface(state: DesktopState, modifier: Modifier) {
 
 @Composable
 private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullscreen: Boolean, setExpanded: (Boolean) -> Unit, setFullscreen: (Boolean) -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 2.dp) {
+    val look = LocalLook.current
+    Surface(color = look.glass, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.drawBehind {
+        drawLine(look.glassEdge, androidx.compose.ui.geometry.Offset(0f, 0.5f), androidx.compose.ui.geometry.Offset(size.width, 0.5f), 1.dp.toPx())
+    }) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(p.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

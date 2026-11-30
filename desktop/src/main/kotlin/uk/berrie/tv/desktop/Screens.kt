@@ -3,6 +3,7 @@
 package uk.berrie.tv.desktop
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
@@ -57,9 +58,7 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -67,15 +66,9 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -127,10 +120,12 @@ import java.util.Locale
 
 @Composable
 fun TopBar(title: String, actions: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val look = LocalLook.current
+    Row(Modifier.fillMaxWidth().background(look.glass).edgeLine(look.glassEdge, right = false).padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
         actions()
     }
+    Spacer(Modifier.height(12.dp))
 }
 
 @Composable
@@ -142,11 +137,10 @@ fun SearchField(query: String, onChange: (String) -> Unit, placeholder: String, 
         trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, "Clear") } },
         shape = RoundedCornerShape(28.dp),
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
         ),
-        modifier = modifier,
+        modifier = modifier.glass(RoundedCornerShape(28.dp)),
     )
 }
 
@@ -217,11 +211,11 @@ fun LoginScreen(state: DesktopState) {
         }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(Modifier.width(420.dp)) {
+        Column(Modifier.width(484.dp).glass(RoundedCornerShape(28.dp), strong = true).padding(32.dp)) {
             Box(Modifier.size(64.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(34.dp))
             }
-            Text("TVProxy", style = MaterialTheme.typography.displaySmall, modifier = Modifier.padding(top = 16.dp))
+            BrandTitle(MaterialTheme.typography.displaySmall, Modifier.padding(top = 16.dp))
             Text("Sign in with your TVProxy account", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
             if (choose.isNotEmpty()) {
@@ -229,8 +223,8 @@ fun LoginScreen(state: DesktopState) {
                 choose.forEach { v -> Button(onClick = { submit(v.id) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), enabled = !busy) { Text(v.name) } }
                 TextButton(onClick = { choose = emptyList() }) { Text("Back") }
             } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SERVERS.forEach { (url, label) -> FilterChip(selected = server == url, onClick = { server = url }, label = { Text(label) }) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                    SERVERS.forEach { (url, label) -> Pill(server == url, { server = url }) { Text(label) } }
                 }
                 OutlinedTextField(server, { server = it }, label = { Text("Server address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -267,8 +261,7 @@ fun LiveScreen(state: DesktopState, openGuide: (ChannelGroup) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         TopBar("Live TV") { SearchField(query, { query = it }, "Search channel, number or group", Modifier.width(360.dp)) }
         val (color, text) = statusText(state.status)
-        Surface(Modifier.fillMaxWidth().padding(horizontal = 24.dp).clip(RoundedCornerShape(16.dp)).clickable { statusInfo = true },
-            color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(16.dp)) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp).tappable(RoundedCornerShape(16.dp)) { statusInfo = true }.glass(RoundedCornerShape(16.dp))) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(10.dp).background(color, CircleShape))
                 Text(text, modifier = Modifier.padding(start = 12.dp), fontWeight = FontWeight.Medium)
@@ -280,9 +273,9 @@ fun LiveScreen(state: DesktopState, openGuide: (ChannelGroup) -> Unit) {
                 if (query.isBlank() && favourites.isNotEmpty()) {
                     item { SectionTitle("Favourites", "${favourites.size}") }
                     item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
                             items(favourites, key = { "f" + it.key }) { g ->
-                                ElevatedCard(Modifier.width(200.dp).clickable { state.playLive(g) }.onRightClick { menu = g }, shape = RoundedCornerShape(16.dp)) {
+                                Box(Modifier.width(200.dp).tappable(RoundedCornerShape(16.dp)) { state.playLive(g) }.onRightClick { menu = g }.glass(RoundedCornerShape(16.dp))) {
                                     Column(Modifier.padding(12.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Logo(g.logo, 36.dp)
@@ -300,12 +293,15 @@ fun LiveScreen(state: DesktopState, openGuide: (ChannelGroup) -> Unit) {
                 }
                 byGroup.forEach { (name, list) ->
                     stickyHeader(key = "h$name") {
-                        Surface(color = MaterialTheme.colorScheme.background) { SectionTitle(name, "${list.size}") }
+                        // opaque enough that the rows scrolling under it stay out of the way; a little of the aurora shows
+                        Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = 0.86f), RoundedCornerShape(12.dp)).padding(horizontal = 8.dp)) {
+                            SectionTitle(name, "${list.size}")
+                        }
                     }
                     items(list, key = { it.key }) { g ->
                         val nn = state.nowFor(g)
                         ListItem(
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { state.playLive(g) }.onRightClick { menu = g },
+                            modifier = Modifier.tappable(RoundedCornerShape(12.dp)) { state.playLive(g) }.onRightClick { menu = g },
                             leadingContent = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("${g.number}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(36.dp))
@@ -413,14 +409,10 @@ fun GuideScreen(state: DesktopState, initial: ChannelGroup?) {
     val days = remember { guideDays() }
     Column(Modifier.fillMaxSize()) {
         TopBar("Guide") {
-            SingleChoiceSegmentedButtonRow {
-                listOf("Grid", "Channel", "Search").forEachIndexed { i, l ->
-                    SegmentedButton(selected = tab == i, onClick = { tab = i }, shape = SegmentedButtonDefaults.itemShape(i, 3)) { Text(l) }
-                }
-            }
+            Segmented(listOf("Grid", "Channel", "Search"), tab, { tab = it })
         }
-        if (tab != 2) LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(days.size) { i -> FilterChip(selected = day == i, onClick = { day = i }, label = { Text(days[i].first) }) }
+        if (tab != 2) LazyRow(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(days.size) { i -> Pill(day == i, { day = i }) { Text(days[i].first) } }
         }
         when (tab) {
             0 -> GuideGrid(state, days[day]) { details = it }
@@ -463,12 +455,12 @@ private fun GuideGrid(state: DesktopState, day: Triple<String, Double, Double>, 
     }
     val total = ((to - from) / 60 * DP_PER_MIN).dp
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-            if (favourites.isNotEmpty()) item { FilterChip(selected = filter == "★", onClick = { filter = "★" }, label = { Text("★ Favourites") }) }
-            item { FilterChip(selected = filter == "", onClick = { filter = "" }, label = { Text("All") }) }
-            items(names) { n -> FilterChip(selected = filter == n, onClick = { filter = n }, label = { Text(n) }) }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp), modifier = Modifier.padding(vertical = 2.dp)) {
+            if (favourites.isNotEmpty()) item { Pill(filter == "★", { filter = "★" }) { Text("★ Favourites") } }
+            item { Pill(filter == "", { filter = "" }) { Text("All") } }
+            items(names) { n -> Pill(filter == n, { filter = n }) { Text(n) } }
         }
-        Surface(Modifier.fillMaxSize().padding(bottom = 16.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+        Box(Modifier.fillMaxSize().padding(bottom = 16.dp).glass(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))) {
             Column {
                 Row(Modifier.fillMaxWidth().height(28.dp)) {
                     Spacer(Modifier.width(170.dp))
@@ -499,7 +491,9 @@ private fun GuideGrid(state: DesktopState, day: Triple<String, Double, Double>, 
                                                 val planned = state.upcoming?.any { u -> u.start != null && (u.channelId == null || u.channelId in g.ids) && u.start!! < p.end && (u.end ?: (u.start!! + 3600)) > p.start } == true
                                                 Surface(
                                                     onClick = { onProgramme(p) }, shape = RoundedCornerShape(10.dp),
-                                                    color = if (onAir) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                    color = if (onAir) MaterialTheme.colorScheme.primaryContainer else LocalLook.current.glass,
+                                                    contentColor = if (onAir) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                                    border = if (onAir) null else BorderStroke(1.dp, LocalLook.current.glassEdge),
                                                     modifier = Modifier.offset(x = ((s - from) / 60 * DP_PER_MIN).dp).width((((e - s) / 60 * DP_PER_MIN).dp - 3.dp).coerceAtLeast(4.dp)).fillMaxHeight().padding(vertical = 4.dp),
                                                 ) {
                                                     Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -574,11 +568,14 @@ private fun ProgrammeList(state: DesktopState, items: List<Programme>?, group: C
                 items(items, key = { it.id }) { p ->
                     val g = group ?: state.groupOf(p.channelId)
                     val onAir = p.start <= now && p.end > now
+                    // on air: the red "active" gradient, like .prog.onair on the TV
                     ListItem(
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onClick(p) },
-                        colors = ListItemDefaults.colors(containerColor = if (onAir) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
+                        modifier = Modifier.padding(vertical = 2.dp).tappable(RoundedCornerShape(12.dp)) { onClick(p) }
+                            .then(if (onAir) Modifier.background(SelectedBrush) else Modifier),
+                        colors = if (onAir) ListItemDefaults.colors(containerColor = Color.Transparent, headlineColor = Color.White, supportingColor = Color.White.copy(alpha = 0.85f))
+                            else ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Text(if (showChannel) Fmt.dayTime(p.start) else Fmt.time(p.start), style = MaterialTheme.typography.labelLarge,
-                            color = if (onAir) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(if (showChannel) 130.dp else 52.dp)) },
+                            color = if (onAir) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(if (showChannel) 130.dp else 52.dp)) },
                         headlineContent = { Text(p.title, fontWeight = if (onAir) FontWeight.SemiBold else FontWeight.Normal) },
                         supportingContent = if (showChannel) { { Text(g?.name ?: "") } } else null,
                     )
@@ -653,10 +650,7 @@ fun RecordingsScreen(state: DesktopState) {
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
         TopBar("Recordings") { IconButton(onClick = { scope.launch { state.refreshLibrary(); state.refreshUpcoming() } }) { Icon(Icons.Filled.Refresh, "Refresh") } }
-        PrimaryTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background, modifier = Modifier.padding(horizontal = 24.dp)) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Library") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Upcoming") })
-        }
+        Segmented(listOf("Library", "Upcoming"), tab, { tab = it }, Modifier.padding(horizontal = 24.dp))
         if (tab == 0) Library(state) else UpcomingList(state)
     }
 }
@@ -674,7 +668,7 @@ private fun Library(state: DesktopState) {
         if (resume.isNotEmpty()) {
             item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { SectionTitle("Continue watching") }
             items(resume, key = { "r${it.id}" }) { r ->
-                ElevatedCard(Modifier.clickable { state.playRecording(r, resume = true) }, shape = RoundedCornerShape(16.dp)) {
+                Box(Modifier.tappable(RoundedCornerShape(16.dp)) { state.playRecording(r, resume = true) }.glass(RoundedCornerShape(16.dp))) {
                     Column(Modifier.padding(16.dp)) {
                         Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${Fmt.duration(r.resumeAt ?: 0.0)} of ${Fmt.duration(r.durationS)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -685,12 +679,12 @@ private fun Library(state: DesktopState) {
         }
         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                listOf("All", "Not watched", "Football", "F1", "Other").forEach { k -> FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k) }) }
+                listOf("All", "Not watched", "Football", "F1", "Other").forEach { k -> Pill(kind == k, { kind = k }) { Text(k) } }
             }
         }
         if (list.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Empty(Icons.Filled.VideoLibrary, "No recordings here") }
         items(list, key = { it.id }) { r ->
-            OutlinedCard(Modifier.clickable { open = r }, shape = RoundedCornerShape(16.dp)) {
+            Box(Modifier.tappable(RoundedCornerShape(16.dp)) { open = r }.glass(RoundedCornerShape(16.dp))) {
                 Column(Modifier.padding(16.dp)) {
                     Row {
                         Text(r.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -764,7 +758,7 @@ private fun UpcomingList(state: DesktopState) {
             item { SectionTitle(items.first().start?.let { Fmt.dayTime(it).substringBeforeLast(' ') } ?: "Later", "${items.size}") }
             items(items, key = { "${it.kind}_${it.id}_${it.rule?.key}_${it.start}" }) { u ->
                 val color = badgeColor(u.state)
-                OutlinedCard(Modifier.fillMaxWidth().padding(vertical = 4.dp), shape = RoundedCornerShape(16.dp)) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))) {
                     Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
                         Box(Modifier.width(6.dp).fillMaxHeight().background(color))
                         Column(Modifier.padding(16.dp).weight(1f)) {
@@ -825,13 +819,11 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
     }
     @Composable
     fun <T> Seg(options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {
-        SingleChoiceSegmentedButtonRow {
-            options.forEachIndexed { i, (k, l) -> SegmentedButton(selected = value == k, onClick = { onPick(k) }, shape = SegmentedButtonDefaults.itemShape(i, options.size)) { Text(l) } }
-        }
+        Segmented(options.map { it.second }, options.indexOfFirst { it.first == value }, { onPick(options[it].first) })
     }
     @Composable
     fun Card(content: @Composable () -> Unit) {
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) { Column(Modifier.padding(vertical = 4.dp)) { content() } }
+        Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).padding(vertical = 4.dp)) { content() }
     }
     Column(Modifier.fillMaxSize()) {
         TopBar("Settings")
