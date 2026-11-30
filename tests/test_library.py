@@ -160,9 +160,12 @@ def test_a_dvd_converts_its_longest_title_the_film_not_the_trailers():
     titles = {1: 95.0, 2: 6120.0, 3: 180.0, 4: 6120.0}          # intro, film, trailer, same film (other angle)
     assert lib.main_title(titles) == 2
     assert lib.main_title({}) == 0
-    args = lib.ffmpeg_args(lib.Path("/films/Brazil/VIDEO_TS"), lib.Path("/c/x.mp4"), True, 2)
+    args = lib.ffmpeg_args(lib.Path("/films/Brazil/VIDEO_TS"), lib.Path("/c/x.mkv"), True, 2)
     assert args[args.index("-f") + 1] == "dvdvideo" and args[args.index("-title") + 1] == "2"
-    assert "-title" not in lib.ffmpeg_args(lib.Path("/a.avi"), lib.Path("/c/x.mp4"), False)
+    assert "0:s?" in args and args[args.index("-c:s") + 1] == "copy"          # DVD subtitles kept
+    assert args[-3:-1] == ["-f", "matroska"]
+    avi = lib.ffmpeg_args(lib.Path("/a.avi"), lib.Path("/c/x.mp4"), False)
+    assert "-title" not in avi and avi[-3:-1] == ["-f", "mp4"] and "-sn" in avi
 
 
 async def test_dvd_titles_are_read_one_by_one_until_there_are_no_more(tmp_path):
@@ -173,3 +176,86 @@ async def test_dvd_titles_are_read_one_by_one_until_there_are_no_more(tmp_path):
         return lengths.get(title, 0.0)
     library._duration = fake
     assert await library.dvd_titles(tmp_path) == lengths
+
+
+def disc():
+    return lib.Item("d" * 12, "films", "films", "Brazil (1985)", "Films", "Brazil (1985)/VIDEO_TS", 7_000_000_000, 1.0,
+                    True, dvd=True)
+
+
+def test_a_film_dvd_gives_the_film_and_its_extras():
+    titles = {1: 12.0, 2: 8520.0, 3: 8520.0, 4: 180.0, 5: 1500.0}       # logo, film, film (angle 2), trailer, making-of
+    items = lib.split_dvd(disc(), titles)
+    assert [(i.title, i.group, i.dvd_title) for i in items] == [
+        ("Brazil (1985)", "Films", 2),
+        ("Brazil (1985) – extra 1", "Films / Brazil (1985) – extras", 4),
+        ("Brazil (1985) – extra 2", "Films / Brazil (1985) – extras", 5)]
+    assert items[0].duration_s == 8520 and len({i.id for i in items}) == 3
+
+
+def test_a_series_dvd_gives_every_episode():
+    titles = {1: 2640.0, 2: 2700.0, 3: 2580.0, 4: 2655.0, 5: 300.0}
+    items = lib.split_dvd(lib.Item("s" * 12, "films", "films", "Fawlty Towers", "Series", "FT/VIDEO_TS", 1, 1.0, True, dvd=True),
+                          titles)
+    assert [i.title for i in items] == ["Fawlty Towers – episode 1", "Fawlty Towers – episode 2", "Fawlty Towers – episode 3",
+                                        "Fawlty Towers – episode 4", "Fawlty Towers – extra 1"]
+    assert {i.group for i in items} == {"Series / Fawlty Towers"}
+
+
+async def test_a_dvd_is_read_then_split_and_each_title_converts_to_its_own_mkv(tmp_path, monkeypatch):
+    films = tmp_path / "films"
+    big(films / "Brazil (1985)" / "VIDEO_TS" / "VTS_01_1.VOB")
+    locs = lib.Locations(tmp_path / "l.json")
+    locs.add("Films", str(films), "films")
+    library = lib.Library(locs, tmp_path / "cache")
+    lengths = {1: 10.0, 2: 6000.0, 3: 400.0}
+
+    async def fake_duration(path, dvd=False, title=0):
+        return lengths.get(title, 0.0)
+    ran = []
+
+    async def fake_exec(*args, **kw):
+        ran.append(args)
+        out = lib.Path(args[-1]); out.write_bytes(b"x")
+
+        class P:
+            returncode = 0
+            stdout = _lines([b"out_time_us=3000000000\n"])
+            stderr = _reader()
+
+            async def wait(self):
+                return 0
+        return P()
+    library._duration = fake_duration
+    monkeypatch.setattr(lib.asyncio, "create_subprocess_exec", fake_exec)
+    library.scan()
+    assert [i.title for i in library.items.values()] == ["Brazil (1985)"]          # not read yet: one item
+    await library._probe_missing()
+    library.scan()
+    by = {i.title: i for i in library.items.values()}
+    assert set(by) == {"Brazil (1985)", "Brazil (1985) – extra 1"}
+    film = by["Brazil (1985)"]
+    assert film.dvd_title == 2 and library.as_list()[0]["duration_s"] == 6000
+    await library._convert_one(film)
+    args = ran[-1]
+    assert args[args.index("-title") + 1] == "2" and args[-1].endswith(".part.mkv")
+    out = {d["title"]: d for d in library.as_list()}["Brazil (1985)"]
+    assert out["state"] == "ready" and out["container"] == "mkv" and out["file"] == f"converted/{film.id}.mkv"
+
+
+class _lines:
+    def __init__(self, items):
+        self.items = list(items)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if not self.items:
+            raise StopAsyncIteration
+        return self.items.pop(0)
+
+
+class _reader:
+    async def read(self):
+        return b""

@@ -161,6 +161,7 @@ class Item:
     error: str = ""
     duration_s: float = 0.0
     container: str = ""
+    dvd_title: int = 0           # a DVD split into its titles: which one (0 = the whole disc, not read yet)
 
 
 def _group(label: str, rel_dir: Path) -> str:
@@ -218,6 +219,42 @@ def scan_location(loc: Location, min_bytes: int = 20 * 1024 * 1024) -> list[Item
     return out
 
 
+MIN_TITLE = 60                   # DVD titles shorter than this are logos and intros
+EPISODE_MIN = 15 * 60
+
+
+def split_dvd(disc: Item, titles: dict[int, float]) -> list[Item]:
+    """One DVD -> its titles as items: the film (the longest title) in the disc's
+    group and its extras in "<group> / <disc> – extras"; a disc with several long
+    titles (a series) -> "<disc> – episode N" in "<group> / <disc>". Titles under
+    a minute and exact duplicates (another angle of the same film) are left out."""
+    keep: dict[int, float] = {}
+    for t in sorted(titles):
+        d = titles[t]
+        if d >= MIN_TITLE and all(abs(d - x) >= 1 for x in keep.values()):
+            keep[t] = d
+    if not keep:
+        return []
+    longest = max(keep.values())
+    long = [t for t in keep if keep[t] >= max(EPISODE_MIN, longest * 0.5)]
+    series = len(long) > 1
+    out = []
+    ep = ex = 0
+    for t in sorted(keep):
+        if t in long and not series:
+            title, group = disc.title, disc.group
+        elif t in long:
+            ep += 1
+            title, group = f"{disc.title} – episode {ep}", f"{disc.group} / {disc.title}"
+        else:
+            ex += 1
+            title = f"{disc.title} – extra {ex}"
+            group = f"{disc.group} / {disc.title}" if series else f"{disc.group} / {disc.title} – extras"
+        out.append(Item(item_id(disc.location, f"{disc.rel}#title={t}"), disc.location, disc.kind, title, group, disc.rel,
+                        disc.size, disc.mtime, True, dvd=True, duration_s=keep[t], dvd_title=t))
+    return out
+
+
 def main_title(titles: dict[int, float]) -> int:
     """The DVD title with the film: the longest one (menus are not titles; the
     others are trailers, extras, intros). 0 = let ffmpeg choose (title 1)."""
@@ -225,14 +262,17 @@ def main_title(titles: dict[int, float]) -> int:
 
 
 def ffmpeg_args(src: Path, dst: Path, dvd: bool, title: int = 0) -> list[str]:
-    """One conversion: H.264 (deinterlaced where needed) + AAC stereo, all audio tracks, MP4 that starts at once."""
-    inp = (["-f", "dvdvideo", "-preindex", "0", *(["-title", str(title)] if title else []), "-i", str(src)]
-           if dvd else ["-i", str(src)])
-    return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *inp,
-            "-map", "0:v:0", "-map", "0:a?", "-sn", "-dn",
-            "-vf", "bwdif=mode=send_frame:deint=interlaced,format=yuv420p",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-            "-c:a", "aac", "-b:a", "192k", "-ac", "2",
+    """One conversion: H.264 (deinterlaced where needed) + AAC stereo, all audio tracks.
+    Videos -> MP4 that starts at once; DVDs -> MKV, which also keeps the DVD subtitles
+    (pictures, which MP4 cannot hold) in every language."""
+    video = ["-vf", "bwdif=mode=send_frame:deint=interlaced,format=yuv420p",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-b:a", "192k", "-ac", "2"]
+    head = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
+    if dvd:
+        inp = ["-f", "dvdvideo", "-preindex", "0", *(["-title", str(title)] if title else []), "-i", str(src)]
+        return [*head, *inp, "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?", "-dn", *video, "-c:s", "copy",
+                "-progress", "pipe:1", "-f", "matroska", str(dst)]
+    return [*head, "-i", str(src), "-map", "0:v:0", "-map", "0:a?", "-sn", "-dn", *video,
             "-movflags", "+faststart", "-progress", "pipe:1", "-f", "mp4", str(dst)]
 
 
@@ -262,7 +302,7 @@ class Library:
         os.replace(tmp, self.cache / name)
 
     def converted(self, item: Item) -> Path:
-        return self.cache / "converted" / f"{item.id}.mp4"
+        return self.cache / "converted" / f"{item.id}.{'mkv' if item.dvd else 'mp4'}"
 
     def source_root(self, key: str) -> Path | None:
         """For serving files: a location key, or 'converted'."""
@@ -275,23 +315,34 @@ class Library:
         items: dict[str, Item] = {}
         for loc in self.locations.all():
             for it in scan_location(loc):
-                items[it.id] = it
+                titles = self._titles(it) if it.dvd else None
+                for part in (split_dvd(it, titles) or [it]) if titles is not None else [it]:
+                    items[part.id] = part
         for it in items.values():
             self._state(it)
         self.items, self.scanned_at = items, time.time()
         return list(items.values())
 
+    def _titles(self, disc: Item) -> dict[int, float] | None:
+        """A DVD's titles from the probe data (None: not read yet)."""
+        p = self.probe.get(disc.id)
+        if not p or p.get("mtime") != disc.mtime or not isinstance(p.get("titles"), dict):
+            return None
+        return {int(k): float(v) for k, v in p["titles"].items()}
+
     def _state(self, it: Item) -> None:
         if it.needs_convert:
             out = self.converted(it)
             if out.is_file():
-                it.state, it.serve, it.container = "ready", ("converted", out.name), "mp4"
+                it.state, it.serve, it.container = "ready", ("converted", out.name), out.suffix[1:]
             elif it.id == self.current:
                 it.state = "converting"
             elif it.id in self.failed:
                 it.state, it.error = "failed", self.failed[it.id]
             else:
                 it.state = "queued" if self.convert else "unsupported"
+            if it.dvd and it.dvd_title:
+                return                   # the length comes from the DVD's title list
         else:
             it.state, it.serve = "ready", (it.location, it.rel)
         p = self.probe.get(it.id)
@@ -343,11 +394,13 @@ class Library:
             p = self.probe.get(it.id)
             if p and p.get("mtime") == it.mtime:
                 continue
-            if it.dvd and not self.converted(it).is_file():
+            if it.dvd and not it.dvd_title:
+                # a disc not read yet: its titles (then the next scan splits it)
                 titles = await self.dvd_titles(Path(self.source_root(it.location) or "/") / it.rel)
-                self.probe[it.id] = {"mtime": it.mtime, "duration": titles.get(main_title(titles), 0.0),
-                                     "title": main_title(titles), "titles": len(titles)}
+                self.probe[it.id] = {"mtime": it.mtime, "titles": {str(k): v for k, v in titles.items()}}
                 changed = True
+                continue
+            if it.dvd and not self.converted(it).is_file():
                 continue
             if it.needs_convert and not self.converted(it).is_file():
                 path, dvd = Path(self.source_root(it.location) or "/") / it.rel, it.dvd
@@ -364,13 +417,11 @@ class Library:
         src = Path(self.source_root(it.location) or "/") / it.rel
         out = self.converted(it)
         out.parent.mkdir(parents=True, exist_ok=True)
-        part = out.with_suffix(".part.mp4")
-        title = 0
+        part = out.with_suffix(".part" + out.suffix)
+        title = it.dvd_title
         if it.dvd:
-            titles = await self.dvd_titles(src)
-            title = main_title(titles)
-            total = titles.get(title, 0.0)
-            logger.info("dvd %s: %d titles, main film is title %s (%.0f min)", it.title, len(titles), title, total / 60)
+            total = it.duration_s
+            logger.info("dvd %s: title %s (%.0f min)", it.title, title, total / 60)
         else:
             total = self.probe.get(it.id, {}).get("duration") or await self._duration(src)
         self.current, it.progress, it.state = it.id, 0.0, "converting"
@@ -412,9 +463,12 @@ class Library:
             try:
                 await asyncio.to_thread(self.scan)
                 await self._probe_missing()
+                if any(i.dvd and not i.dvd_title for i in self.items.values()):
+                    await asyncio.to_thread(self.scan)          # DVDs just read: split into their titles
                 while self.convert:
                     todo = next((i for i in self.items.values()
-                                 if i.needs_convert and not self.converted(i).is_file() and i.id not in self.failed), None)
+                                 if i.needs_convert and not self.converted(i).is_file() and i.id not in self.failed
+                                 and not (i.dvd and not i.dvd_title and self._titles(i) is None)), None)
                     if not todo:
                         break
                     await self._convert_one(todo)
