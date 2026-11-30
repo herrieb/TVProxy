@@ -371,3 +371,47 @@ test('resume: the position is remembered after stopping, and Resume starts the f
   const last = calls.filter((c) => c.url.includes('/media-link')).pop();
   assert.ok(decodeURIComponent(last.url).includes('?skip=' + Math.floor(1500 / 8400 * size / 188) * 188), last.url);
 });
+
+const FILMS = () => ({ available: true, items: [
+  { id: 'aaaaaaaaaaaa', kind: 'films', title: 'Hidden Figures (2016)', group: 'Films', state: 'ready', container: 'mp4', duration_s: 7620,
+    sources: [{ where: 'home', url: 'http://192.168.1.35:8090/T/files/films/hf.mp4', auth: false, size: 2e9 }], progress: null },
+  { id: 'bbbbbbbbbbbb', kind: 'films', title: 'The Upside (2019)', group: 'Films', state: 'converting', progress_convert: 0.42, container: '', duration_s: 7500, sources: [], progress: null },
+  { id: 'cccccccccccc', kind: 'recordings', title: 'Eredivisie SC Cambuur – PSV', group: 'Archive', state: 'ready', container: 'ts', duration_s: 7200, start: 1794000000,
+    sources: [{ where: 'home', url: 'http://192.168.1.35:8090/T/files/archive/x-110.ts', auth: false, size: 7200 * 1e6 }], progress: null },
+] });
+
+test('films: the home server\'s films, converting ones shown, play from home with the TV\'s own seek, resume saved per film', async () => {
+  const { w, d, calls } = boot({ routes: { '/films': FILMS }, homeReachable: true });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  const text = d.getElementById('app').textContent;
+  assert.match(text, /Hidden Figures \(2016\)/);
+  assert.match(text, /converting 42%/);
+  assert.doesNotMatch(text, /Cambuur/);                                 // in the archive tab
+  d.querySelector('[data-id="f-aaaaaaaaaaaa"]').click();
+  button(d, /^Play$/).click(); await settle();
+  const video = d.getElementById('video');
+  assert.strictEqual(video.getAttribute('src'), 'http://192.168.1.35:8090/T/files/films/hf.mp4');
+  Object.defineProperty(video, 'currentTime', { value: 600, writable: true, configurable: true });
+  key(w, 39); key(w, 39); await settle(900);                            // +2 min: the TV seeks itself (MP4)
+  assert.strictEqual(video.currentTime, 720);
+  assert.strictEqual(video.getAttribute('src'), 'http://192.168.1.35:8090/T/files/films/hf.mp4');
+  key(w, BACK); await settle();
+  const put = calls.find((c) => c.method === 'PUT' && c.url.includes('/films/aaaaaaaaaaaa/progress'));
+  assert.ok(put && Math.abs(put.body.position_s - 720) < 1, 'resume position saved');
+  d.querySelector('[data-id="f-aaaaaaaaaaaa"]').click();
+  assert.ok(button(d, /Resume at 12 min/));
+});
+
+test('films: the recordings archive tab, and a message when the home server is away', async () => {
+  let r = boot({ routes: { '/films': FILMS }, homeReachable: true });
+  await settle(); await settle();
+  r.d.querySelector('[data-id="menu-films"]').click(); await settle();
+  r.d.querySelector('[data-id="tab-archive"]').click(); await settle();
+  assert.match(r.d.getElementById('app').textContent, /Cambuur/);
+  closeAll();
+  r = boot({ routes: { '/films': () => ({ available: false, reason: 'home server unreachable', items: [] }) } });
+  await settle(); await settle();
+  r.d.querySelector('[data-id="menu-films"]').click(); await settle();
+  assert.match(r.d.getElementById('app').textContent, /cannot be reached/);
+});

@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.3.1';
+  var VERSION = '1.4.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -148,12 +148,24 @@
   // --- data --------------------------------------------------------------------------------------
 
   function loadAll() {
-    return Promise.all([loadChannels(), loadNowNext(), loadStatus(), loadLibrary(), loadUpcoming()]);
+    return Promise.all([loadChannels(), loadNowNext(), loadStatus(), loadLibrary(), loadUpcoming(), loadFilms()]);
   }
   function loadChannels() { return guard('GET', '/channels?limit=5000').then(function (r) { if (r) { S.channels = r.items; S.groups = groupChannels(r.items); render(); } }); }
   function loadNowNext() { return guard('GET', '/guide/now').then(function (r) { if (r) { S.nowNext = {}; r.items.forEach(function (n) { S.nowNext[n.channel_id] = n; }); render(); } }); }
   function loadStatus() { return api('GET', '/status').then(function (s) { S.status = s; updateStatus(); checkFollow(); }, function () {}); }
   function loadLibrary() { return guard('GET', '/library').then(function (r) { if (r) { S.library = r.items; probeHome(); render(); } }); }
+  /** Films and archived recordings on the home server (Media locations on the website). */
+  function loadFilms() {
+    return guard('GET', '/films').then(function (r) {
+      if (!r) return;
+      S.filmsAvailable = r.available !== false; S.filmsReason = r.reason || '';
+      S.films = (r.items || []).map(function (f) {
+        return { id: f.id, film: true, kind: f.kind, title: f.title, group: f.group, state: f.state, convert: f.progress_convert || 0,
+          container: f.container, duration_s: f.duration_s || 0, start: f.start, sources: f.sources || [], progress: f.progress, markers: [] };
+      });
+      probeHome(); render();
+    }, function () { S.films = []; });
+  }
   function loadUpcoming() {
     var manager = S.me && (S.me.account.role === 'owner' || S.me.account.role === 'admin');
     return guard('GET', '/upcoming' + (manager ? '?all=1' : '')).then(function (r) { if (r) { S.upcoming = r.items; render(); checkSoon(); } });
@@ -162,7 +174,7 @@
   /** Is srv01 (home) reachable from here? Then recordings come from there: faster, and no load on the Pi. */
   function probeHome() {
     var seen = {};
-    (S.library || []).forEach(function (r) { (r.sources || []).forEach(function (s) { if (s.where === 'home') seen[origin(s.url)] = true; }); });
+    (S.library || []).concat(S.films || []).forEach(function (r) { (r.sources || []).forEach(function (s) { if (s.where === 'home') seen[origin(s.url)] = true; }); });
     Object.keys(seen).forEach(function (o) {
       var ctrl = new AbortController(); setTimeout(function () { ctrl.abort(); }, 1500);
       fetch(o + '/health', { mode: 'no-cors', signal: ctrl.signal }).then(function () { S.homeOk[o] = true; }, function () { S.homeOk[o] = false; });
@@ -200,6 +212,7 @@
     var page;
     if (S.view === 'guide') page = guideView();
     else if (S.view === 'recordings') page = recordingsView();
+    else if (S.view === 'films') page = filmsView();
     else if (S.view === 'settings') page = settingsView();
     else page = liveView();
     app.appendChild(h('div', { class: 'shell' }, menu(), h('div', { class: 'page' }, page)));
@@ -212,7 +225,7 @@
         onclick: function () { S.view = view; render(); Nav.refresh('menu-' + view); } }, label);
     }
     return h('div', { class: 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'TVProxy' })),
-      item('live', 'Live TV'), item('guide', 'Guide'), item('recordings', 'Recordings'), h('div', { class: 'spacer' }), item('settings', 'Settings'));
+      item('live', 'Live TV'), item('guide', 'Guide'), item('recordings', 'Recordings'), item('films', 'Films'), h('div', { class: 'spacer' }), item('settings', 'Settings'));
   }
 
   function statusText(s) {
@@ -481,6 +494,37 @@
     }
     return [h('div', { class: 'title', text: 'Recordings' }), tabs, list];
   }
+  function filmsView() {
+    var archive = (S.films || []).filter(function (f) { return f.kind === 'recordings'; });
+    var tab = S.filmTab === 'archive' && archive.length ? 'archive' : 'films';
+    var tabs = archive.length ? h('div', { class: 'tabs' },
+      btn('Films', function () { S.filmTab = 'films'; render(); }, tab === 'films' ? 'on' : '', 'tab-films'),
+      btn('Recordings archive', function () { S.filmTab = 'archive'; render(); }, tab === 'archive' ? 'on' : '', 'tab-archive')) : null;
+    var list = h('div', { class: 'scroll', style: { top: archive.length ? '230px' : '140px' } });
+    var shown = (S.films || []).filter(function (f) { return (f.kind === 'recordings') === (tab === 'archive'); });
+    if (S.films === null || S.films === undefined) list.appendChild(h('div', { class: 'sub', text: 'Loading…' }));
+    else if (!S.filmsAvailable) list.appendChild(h('div', { class: 'sub', text: 'The home server cannot be reached (' + S.filmsReason + ').' }));
+    else if (!shown.length) list.appendChild(h('div', { class: 'sub', text: 'No films yet. Add a folder on the website: Admin → Media.' }));
+    else {
+      var groups = [], byGroup = {};
+      shown.forEach(function (f) { if (!byGroup[f.group]) { byGroup[f.group] = []; groups.push(f.group); } byGroup[f.group].push(f); });
+      groups.forEach(function (g) {
+        if (groups.length > 1) list.appendChild(h('div', { class: 'section', text: g }));
+        var cards = h('div', { class: 'cards' });
+        byGroup[g].forEach(function (f) {
+          var pos = resumeAt(f), ready = f.state === 'ready';
+          cards.appendChild(h('div', { class: 'card f', 'data-id': 'f-' + f.id, onclick: function () { if (ready) recordingDialog(f); else toast(f.title + ' is still being converted'); } },
+            h('div', { class: 't', text: f.title }),
+            h('div', { class: 'sub', text: (f.start ? fmtDay(f.start) + ' · ' : '') + (f.duration_s ? fmtDur(f.duration_s) : '') }),
+            h('div', null, f.progress && f.progress.watched ? badge('✓ watched', 'var(--ok)') : null,
+              f.state === 'converting' ? badge('converting ' + Math.round(f.convert * 100) + '%', 'var(--warn)') : f.state === 'queued' ? badge('waiting to convert', 'var(--muted)') : null),
+            pos ? h('div', { class: 'bar', style: { width: '100%' } }, h('i', { style: { width: Math.min(100, pos / Math.max(1, f.duration_s) * 100) + '%' } })) : null));
+        });
+        list.appendChild(cards);
+      });
+    }
+    return [h('div', { class: 'title', text: 'Films' }), tabs, list];
+  }
   function stateText(u) {
     return { recording: 'Recording now', waiting: 'Waiting for the stream', conflict: 'Not recorded (conflict)', skipped: 'Skipped', planned: 'Will be planned' }[u.state] || 'Scheduled';
   }
@@ -490,7 +534,7 @@
     actions.push(btn(pos ? 'From the start' : 'Play', function () { closeDialog(); playRecording(r, 0, 0, 0); }, pos ? null : 'primary', null, !pos));
     (r.markers || []).forEach(function (m) { actions.push(btn('▶ ' + m.label, function () { closeDialog(); playRecording(r, m.byte, Math.max(0, m.at - r.start), 0); })); });
     actions.push(btn('Close', closeDialog));
-    dialog(r.title, [h('div', { class: 'sub', text: r.channel + ' · ' + fmtDay(r.start) + ' ' + fmtTime(r.start) + '–' + fmtTime(r.end) + ' · ' + fmtDur(r.duration_s) }),
+    dialog(r.title, [h('div', { class: 'sub', text: r.film ? (r.group || '') + (r.duration_s ? ' · ' + fmtDur(r.duration_s) : '') : r.channel + ' · ' + fmtDay(r.start) + ' ' + fmtTime(r.start) + '–' + fmtTime(r.end) + ' · ' + fmtDur(r.duration_s) }),
       orderedSources(r).length ? null : h('p', { style: { color: 'var(--warn)' }, text: 'Only at home: this copy is on srv01, which is not reachable from here.' })], actions);
   }
   function upcomingDialog(u) {
@@ -646,7 +690,10 @@
     return api('GET', '/media-link?path=' + encodeURIComponent(path)).then(function (r) { return r.url; });
   }
   /** Play a recording from second t: the file starts at the matching byte (the TV cannot seek in TS). */
+  /** Films in MP4/MKV seek with the TV's own player; TS files (recordings) by byte. */
+  function nativeSeek(r) { return !!(r && r.film && r.container && r.container !== 'ts'); }
   function playFrom(r, t) {
+    if (nativeSeek(r)) { playRecording(r, 0, 0, t); return; }
     var byte = Logic.seekByte(t, r.duration_s || 0, Logic.recSize(r));
     if (byte > 0) playRecording(r, byte, t, 0); else playRecording(r, 0, 0, t);
   }
@@ -712,6 +759,7 @@
     if (pos < 5 && !watched) return;
     // remembered here too, so 'Resume' is offered straight away (the list is not loaded again)
     p.rec.progress = { position_s: pos, position_byte: p.byte || 0, duration_s: dur, watched: watched ? 1 : 0, updated_at: now() };
+    if (p.rec.film) { api('PUT', '/films/' + p.rec.id + '/progress', { position_s: pos, duration_s: dur, watched: watched }).catch(function () {}); return; }
     api('PUT', '/progress/' + p.rec.id, { position_s: pos, position_byte: p.byte || 0, duration_s: dur, watched: watched }).catch(function () {});
   }
   progressTimer = setInterval(function () { if (S.playing && S.playing.mode === 'recording' && !video.paused) saveProgress(false); }, 15000);
@@ -763,6 +811,7 @@
   function applySeek() {
     var p = S.playing; if (!p || p.mode !== 'recording' || p.seekTo === undefined) return;
     var t = p.seekTo; delete p.seekTo;
+    if (nativeSeek(p.rec)) { try { video.currentTime = Math.max(0, t); } catch (e) { toast('Cannot jump in this film'); } renderOsd(true, true); return; }
     // Start the file again at the matching byte. The TV's own seek (currentTime)
     // does nothing on a TS stream on webOS 6 (found on the 75UP7700: back did not move).
     var local = t - p.offset;
@@ -848,7 +897,7 @@
     }
   }
   setInterval(function () { if (S.token) loadStatus(); }, 15000);
-  setInterval(function () { if (S.token) { loadUpcoming(); loadNowNext(); } }, 60000);
+  setInterval(function () { if (S.token) { loadUpcoming(); loadNowNext(); if (S.view === 'films') loadFilms(); } }, 60000);
 
   // --- keys ----------------------------------------------------------------------------------------------------
 
