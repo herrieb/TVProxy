@@ -19,10 +19,10 @@ android {
 
     defaultConfig {
         applicationId = "uk.berrie.tv"
-        minSdk = 29                 // Galaxy S9 ends at Android 10
+        minSdk = 28                 // Mi Box 4 (Android TV 9); the Galaxy S9 ends at Android 10
         targetSdk = 35
-        versionCode = 6
-        versionName = "2026.12.6"
+        versionCode = 7
+        versionName = "2026.12.7"
     }
 
     signingConfigs {
