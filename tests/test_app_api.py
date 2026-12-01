@@ -678,4 +678,5 @@ def test_vod_titles():
     assert app_api.vod_title("Hannibal Rising 2007") == ("Hannibal Rising", "2007")
     assert app_api.vod_title("2012") == ("2012", "")
     assert app_api.vod_title("Unhinged") == ("Unhinged", "")
+    assert app_api.vod_title("Batman.Knightfall.Part.1.Knightfall.2026") == ("Batman Knightfall Part 1 Knightfall", "2026")
     assert app_api.vod_genre("Movies: Turkish") == "Turkish"

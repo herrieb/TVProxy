@@ -1165,6 +1165,8 @@ _PREFIX = re.compile(r"^[A-Z]{2,3}\s*[:|]\s*")
 def vod_title(name: str) -> tuple[str, str]:
     """'NL: Coco - 2017' -> ('Coco', '2017'); 'Ne?eli Gençlik (2007) _ Türk Filmi (480p…)' -> ('Ne?eli Gençlik', '2007')."""
     t = _PREFIX.sub("", name.strip())
+    if "." in t and " " not in t:                  # "Batman.Knightfall.Part.1.2026"
+        t = t.replace(".", " ")
     m = ([x for x in _YEAR.finditer(t) if x.start() > 0] or [None])[-1]     # the last year: "Blade Runner 2049 (2017)"
     if m:
         return t[:m.start()].strip(" -_(|"), m.group(1)
