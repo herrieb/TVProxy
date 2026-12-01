@@ -186,21 +186,32 @@ object Tabs {
 // --- text: search and A–Z ---------------------------------------------------------------------
 
 object Text {
+    // compiled once: these run for every film of a list of thousands, on every key typed
+    private val marks = Regex("\\p{M}+")
+    private val spaces = Regex("\\s+")
+    private val nonWord = Regex("[^a-z0-9]+")
+    private val leadingNonWord = Regex("^[^a-z0-9]+")
+
     /** Lower case without accents ("é" = "e", Turkish "ı" = "i"). */
     fun fold(t: String): String =
-        Normalizer.normalize(t.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").replace('ı', 'i')
+        Normalizer.normalize(t.lowercase(), Normalizer.Form.NFD).replace(marks, "").replace('ı', 'i')
 
     /** The heading a title sorts under: "A".."Z", "0–9" or "#". */
-    fun letterOf(title: String): String {
-        val c = fold(title).replace(Regex("^[^a-z0-9]+"), "").firstOrNull() ?: return "#"
+    fun letterOf(title: String): String = headingOf(sortKey(title))
+
+    /** What a title sorts by: folded, without leading punctuation. */
+    internal fun sortKey(title: String): String = fold(title).replace(leadingNonWord, "")
+
+    internal fun headingOf(key: String): String {
+        val c = key.firstOrNull() ?: return "#"
         return if (c.isDigit()) "0–9" else if (c in 'a'..'z') c.uppercase() else "#"
     }
 
     /** Every typed word matches the start of a word in [text] ("ro" finds Rocky, not Pirates). */
     fun matches(text: String, query: String): Boolean {
-        val words = fold(query).split(Regex("\\s+")).map { it.replace(Regex("[^a-z0-9]+"), " ").trim() }.filter { it.isNotEmpty() }
+        val words = fold(query).split(spaces).map { it.replace(nonWord, " ").trim() }.filter { it.isNotEmpty() }
         if (words.isEmpty()) return true
-        val t = " " + fold(text).replace(Regex("[^a-z0-9]+"), " ")
+        val t = " " + fold(text).replace(nonWord, " ")
         return words.all { " $it" in t }
     }
 }
@@ -211,8 +222,9 @@ object FilmOrder {
 
     fun aToZ(items: List<Film>, query: String = ""): List<Section<Film>> =
         items.filter { matches(it, query) }
-            .sortedWith(compareBy({ Text.fold(it.title).replace(Regex("^[^a-z0-9]+"), "") }, { it.year }))
-            .groupBy { Text.letterOf(it.title) }
+            .map { it to Text.sortKey(it.title) }       // the sort key once per film, not per comparison
+            .sortedWith(compareBy({ it.second }, { it.first.year }))
+            .groupBy({ Text.headingOf(it.second) }, { it.first })
             .map { (l, fs) -> Section(l, fs) }
 
     fun newestFirst(items: List<Film>, query: String = ""): List<Film> =

@@ -534,45 +534,68 @@ private fun PosterCard(f: Film, poster: String?, onClick: () -> Unit) {
 }
 
 /**
- * Films: one list A–Z, a row of posters per first letter; the recordings archive: one list,
- * newest first. A search field filters both as you type.
+ * Films: the home server's films, the provider's films (a row of genre buttons, in the playlist's
+ * order) and the recordings archive. Films A–Z, a row of posters per first letter; the archive one
+ * list, newest first. A search field filters as you type. The tab and genre are remembered.
  */
 @Composable
 private fun FilmsTab(state: AppState, open: (TvPage) -> Unit) {
     val films by state.films.collectAsState()
     val homeOk by state.homeOk.collectAsState()
-    var requested by remember { mutableStateOf(FilmTab.FILMS) }
+    val settings by state.settings.collectAsState()
+    var chosenTab by remember { mutableStateOf<String?>(null) }
+    var chosenGenre by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { state.refreshFilms(); state.probeHome() }
     val f = films ?: return Text("Loading…", color = Palette.muted)
-    if (!f.available) return Column {
-        Text(Films.unavailableText(f.reason), color = Palette.muted, modifier = Modifier.padding(vertical = 12.dp))
-        TvButton(TvStyle.Secondary, onClick = { state.launch { state.refreshFilms(); state.probeHome() } }) { Text("Try again") }
-    }
-    val tab = Films.tabFor(requested, f.items)
-    val sections = remember(f, query) { FilmOrder.aToZ(f.items.filter { !it.archive }, query) }
-    val archive = remember(f, query) { FilmOrder.newestFirst(f.items.filter { it.archive }, query) }
+    val tabs = remember(f) { Films.tabs(f.items) }
+    val tab = Films.tabFor(chosenTab ?: settings.filmTab, f.items)
+    val shown = remember(f, tab) { Films.inTab(f.items, tab) }
+    val genres = remember(f) { Films.genres(Films.inTab(f.items, FilmTab.PROVIDER)) }
+    val genre = Films.genreFor(chosenGenre ?: settings.filmGenre, genres)
+    val pool = remember(shown, tab, genre) { if (tab == FilmTab.PROVIDER) Films.inGenre(shown, genre) else shown }
+    val sections = remember(pool, tab, query) { if (tab == FilmTab.ARCHIVE) emptyList() else FilmOrder.aToZ(pool, query) }
+    val archive = remember(pool, tab, query) { if (tab == FilmTab.ARCHIVE) FilmOrder.newestFirst(pool, query) else emptyList() }
     val onClick: (Film) -> Unit = { film -> if (film.ready) open(TvPage.FilmP(film)) else state.say(Films.notReadyMessage(film)) }
+    val reload = { state.launch { state.refreshFilms(); state.probeHome() } }
     LazyColumn {
-        item {
+        item(key = "bar") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
-                if (Films.hasArchive(f.items)) FilmTab.entries.forEach { t -> TvChoice(tab == t, t.label) { requested = t } }
-                androidx.compose.material3.OutlinedTextField(
+                if (tabs.size > 1) tabs.forEach { t ->
+                    TvChoice(tab == t, t.label) {
+                        if (t != tab) { chosenTab = t.name; query = "" }
+                        state.launch { state.sessions.update { it.copy(filmTab = t.name) } }
+                    }
+                }
+                if (shown.isNotEmpty()) androidx.compose.material3.OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.width(380.dp),
-                    placeholder = { androidx.compose.material3.Text("Search title or year") },
+                    placeholder = { androidx.compose.material3.Text(if (tab == FilmTab.PROVIDER) "Search ${pool.size} films" else "Search title or year") },
                 )
-                TvButton(TvStyle.Secondary, onClick = { state.launch { state.refreshFilms(); state.probeHome() } }) { Text("Reload") }
+                TvButton(TvStyle.Secondary, onClick = { reload() }) { Text("Reload") }
             }
         }
-        val empty = if (tab == FilmTab.FILMS) sections.isEmpty() else archive.isEmpty()
-        if (empty) item {
-            Text(when {
+        if (tab == FilmTab.PROVIDER && genres.size > 2) item(key = "genres") {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
+                items(genres, key = { it.key }) { g ->
+                    TvChoice(g.key == genre, g.label) {
+                        chosenGenre = g.key
+                        state.launch { state.sessions.update { it.copy(filmGenre = g.key) } }
+                    }
+                }
+            }
+        }
+        val empty = if (tab == FilmTab.ARCHIVE) archive.isEmpty() else sections.isEmpty()
+        if (empty) item(key = "empty") {
+            // "available" only describes the home server: the provider's films come anyway
+            if (tab == FilmTab.FILMS && shown.isEmpty() && !f.available) Text(Films.unavailableText(f.reason), color = Palette.muted, modifier = Modifier.padding(vertical = 12.dp))
+            else Text(when {
                 query.isNotBlank() -> "Nothing matches “$query”"
                 tab == FilmTab.ARCHIVE -> "No archived recordings"
+                tab == FilmTab.PROVIDER -> "No films from the provider"
                 else -> "No films yet. Add a folder on the website: Admin → Media."
             }, color = Palette.muted, modifier = Modifier.padding(vertical = 12.dp))
         }
-        if (tab == FilmTab.FILMS) items(sections, key = { it.title }) { sec ->
+        if (tab != FilmTab.ARCHIVE) items(sections, key = { "l_" + it.title }) { sec ->
             Column {
                 RowTitle("${sec.title} (${sec.items.size})")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) {
@@ -850,14 +873,14 @@ private fun FilmPage(state: AppState, film: Film, back: () -> Unit) {
         if (f.archive) null else ({ FilmPoster(f, poster, Modifier.width(220.dp), corner = 14.dp, titleSize = 20.sp, badges = false) })
     DetailFrame(f.title,
         listOfNotNull(Films.infoLine(f, group = true).takeIf { it.isNotEmpty() }, if (watched) "✓ watched" else null).joinToString(" · "),
-        listOf(if (!playable) "Only at home: this film is on srv01, which is not reachable from here." else "", f.overview).filter { it.isNotBlank() }.joinToString("\n\n"),
+        listOf(if (!playable && !f.provider) "Only at home: this film is on srv01, which is not reachable from here." else "", f.overview).filter { it.isNotBlank() }.joinToString("\n\n"),
         side = side,
         bodyLines = 9) {
         if (resume != null) {
             TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id, resume) }, enabled = playable) { Text("Resume at ${Fmt.duration(resume)}") }
             TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id) }, enabled = playable) { Text("▶ From the start") }
         } else TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id) }, enabled = playable) { Text("▶ Play") }
-        TvButton(TvStyle.Secondary, onClick = { state.saveFilmProgress(f, if (watched) 0.0 else f.durationS, f.durationS, !watched) }) {
+        TvButton(TvStyle.Secondary, onClick = { val len = Films.lengthS(f); state.saveFilmProgress(f, if (watched) 0.0 else len, len, !watched) }) {
             Text(if (watched) "Mark as not watched" else "Mark as watched")
         }
         TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }

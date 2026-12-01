@@ -242,6 +242,9 @@ class Api(
     suspend fun system(): SystemInfo = get("/system")
     suspend fun latestApp(): AppRelease = get("/app/latest")
 
+    /** A provider film, with Range (the token goes as a header; players that cannot send one use mediaLink). */
+    fun vodUrl(channelId: Long) = "$apiRoot/vod/$channelId"
+
     fun liveUrl(recordingId: Long, fromStart: Boolean = false) =
         "$apiRoot/recordings/$recordingId/live" + if (fromStart) "?from=start" else ""
 }

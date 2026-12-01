@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -79,39 +82,79 @@ import uk.berrie.tv.ui.common.glass
 import uk.berrie.tv.ui.common.glassBar
 import uk.berrie.tv.ui.common.selectedFill
 
-/** Films and the recordings archive on the home server (srv01). */
+/**
+ * Films: the home server's films (srv01), the provider's films (from the playlist, with a
+ * row of genre chips) and the recordings archive. Films A–Z with a heading per letter, the
+ * archive newest first; a search field filters as you type. The tab and genre are remembered.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilmsScreen(state: AppState) {
     val films by state.films.collectAsState()
     val homeOk by state.homeOk.collectAsState()
-    var requested by rememberSaveable { mutableStateOf(FilmTab.FILMS) }
+    val settings by state.settings.collectAsState()
+    var chosenTab by rememberSaveable { mutableStateOf<String?>(null) }
+    var chosenGenre by rememberSaveable { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Film?>(null) }
     val scope = rememberCoroutineScope()
+    val grid = rememberLazyGridState()
     val items = films?.items ?: emptyList()
-    val tab = Films.tabFor(requested, items)
+    val tabs = remember(films) { Films.tabs(items) }
+    val tab = Films.tabFor(chosenTab ?: settings.filmTab, items)
     var query by rememberSaveable { mutableStateOf("") }
+    val shown = remember(films, tab) { Films.inTab(items, tab) }
+    val genres = remember(films) { Films.genres(Films.inTab(items, FilmTab.PROVIDER)) }
+    val genre = Films.genreFor(chosenGenre ?: settings.filmGenre, genres)
+    val pool = remember(shown, tab, genre) { if (tab == FilmTab.PROVIDER) Films.inGenre(shown, genre) else shown }
     // one list A–Z with a heading per letter; the archive newest first; both filtered as you type
-    val sections = remember(films, query) { FilmOrder.aToZ(items.filter { !it.archive }, query) }
-    val archive = remember(films, query) { FilmOrder.newestFirst(items.filter { it.archive }, query) }
-    val empty = if (tab == FilmTab.FILMS) sections.isEmpty() else archive.isEmpty()
+    val sections = remember(pool, tab, query) { if (tab == FilmTab.ARCHIVE) emptyList() else FilmOrder.aToZ(pool, query) }
+    val archive = remember(pool, tab, query) { if (tab == FilmTab.ARCHIVE) FilmOrder.newestFirst(pool, query) else emptyList() }
+    val empty = if (tab == FilmTab.ARCHIVE) archive.isEmpty() else sections.isEmpty()
+    fun toTop() { scope.launch { runCatching { grid.scrollToItem(0) } } }
     // fresh on every visit (conversions move on; the list is not pushed by /events)
     LaunchedEffect(Unit) { state.refreshFilms(); state.probeHome() }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar("Films", subtitle = if (homeOk.values.any { it }) "From srv01 (home)" else null)
-        if (Films.hasArchive(items)) {
-            PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = Color.Transparent, modifier = Modifier.glassBar(edgeAtTop = false),
+        AppBar("Films", subtitle = when {
+            tab == FilmTab.PROVIDER -> "From the provider"
+            homeOk.values.any { it } -> "From srv01 (home)"
+            else -> null
+        })
+        if (tabs.size > 1) {
+            val index = tabs.indexOf(tab).coerceAtLeast(0)
+            PrimaryTabRow(selectedTabIndex = index, containerColor = Color.Transparent, modifier = Modifier.glassBar(edgeAtTop = false),
                 indicator = {
-                    Box(Modifier.tabIndicatorOffset(tab.ordinal, matchContentSize = true).padding(horizontal = 8.dp).height(3.dp).fillMaxWidth()
+                    Box(Modifier.tabIndicatorOffset(index, matchContentSize = true).padding(horizontal = 8.dp).height(3.dp).fillMaxWidth()
                         .selectedFill(true, 2.dp))
                 }) {
-                FilmTab.entries.forEach { t -> Tab(selected = tab == t, onClick = { requested = t }, text = { Text(t.label) }) }
+                tabs.forEach { t ->
+                    Tab(selected = tab == t, onClick = {
+                        if (t != tab) { chosenTab = t.name; query = ""; toTop() }
+                        state.launch { state.sessions.update { it.copy(filmTab = t.name) } }
+                    }, text = { Text(t.label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                }
             }
         }
-        if (films?.available == true && items.isNotEmpty()) {
-            SearchField(query, { query = it }, if (tab == FilmTab.FILMS) "Search title or year" else "Search the archive",
+        if (tab == FilmTab.PROVIDER && genres.size > 2) {
+            // the genres in the playlist's order, "All" first
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 8.dp)) {
+                items(genres, key = { it.key }) { g ->
+                    FilterChip(selected = g.key == genre, label = { Text(g.label, maxLines = 1) }, onClick = {
+                        chosenGenre = g.key; toTop()
+                        state.launch { state.sessions.update { it.copy(filmGenre = g.key) } }
+                    })
+                }
+            }
+        }
+        if (shown.isNotEmpty()) {
+            SearchField(query, { query = it; toTop() },
+                when (tab) {
+                    FilmTab.ARCHIVE -> "Search the archive"
+                    FilmTab.PROVIDER -> "Search ${pool.size} films"
+                    FilmTab.FILMS -> "Search title or year"
+                },
                 Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
         }
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
@@ -119,14 +162,16 @@ fun FilmsScreen(state: AppState) {
             scope.launch { state.refreshFilms(); state.probeHome(); refreshing = false }
         }, modifier = Modifier.fillMaxSize()) {
             val f = films
-            if (f != null && f.available && tab == FilmTab.FILMS && sections.isNotEmpty()) {
+            if (f != null && tab != FilmTab.ARCHIVE && sections.isNotEmpty()) {
                 // the films: a poster grid (about three columns on a phone)
-                LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(),
+                LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state = grid,
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     sections.forEach { sec ->
-                        item(key = "l_${sec.title}", span = { GridItemSpan(maxLineSpan) }) { SectionTitle(sec.title, modifier = Modifier.offset(x = (-16).dp)) }
-                        gridItems(sec.items, key = { it.id }) { film ->
+                        item(key = "l_${sec.title}", span = { GridItemSpan(maxLineSpan) }, contentType = "letter") {
+                            SectionTitle(sec.title, modifier = Modifier.offset(x = (-16).dp))
+                        }
+                        gridItems(sec.items, key = { it.id }, contentType = { "film" }) { film ->
                             PosterCard(film, state.posterOf(film, homeOk)) {
                                 if (film.ready) open = film else state.say(Films.notReadyMessage(film))
                             }
@@ -136,13 +181,18 @@ fun FilmsScreen(state: AppState) {
             } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                 when {
                     f == null -> item { EmptyState(Icons.Filled.Movie, "Loading…") }
-                    !f.available -> item { EmptyState(Icons.Filled.CloudOff, Films.unavailableText(f.reason)) }
+                    // "available" only describes the home server: the provider's films come anyway
+                    tab == FilmTab.FILMS && shown.isEmpty() && !f.available -> item { EmptyState(Icons.Filled.CloudOff, Films.unavailableText(f.reason)) }
                     empty && query.isNotBlank() -> item { EmptyState(Icons.Filled.SearchOff, "Nothing matches “$query”") }
                     empty -> item {
-                        EmptyState(Icons.Filled.Movie, if (tab == FilmTab.ARCHIVE) "No archived recordings" else "No films yet. Add a folder on the website: Admin → Media.")
+                        EmptyState(Icons.Filled.Movie, when (tab) {
+                            FilmTab.ARCHIVE -> "No archived recordings"
+                            FilmTab.PROVIDER -> "No films from the provider"
+                            FilmTab.FILMS -> "No films yet. Add a folder on the website: Admin → Media."
+                        })
                     }
                 }
-                if (f != null && f.available && tab == FilmTab.ARCHIVE) items(archive, key = { it.id }) { film ->
+                if (f != null && tab == FilmTab.ARCHIVE) items(archive, key = { it.id }) { film ->
                     FilmCard(film, home = state.orderedSources(film).isNotEmpty()) {
                         if (film.ready) open = film else state.say(Films.notReadyMessage(film))
                     }
@@ -226,7 +276,7 @@ private fun FilmSheet(state: AppState, f: Film, onDismiss: () -> Unit) {
                 if (!f.archive) FilmPoster(f, poster, Modifier.padding(start = 16.dp).width(110.dp), badges = false, titleSize = 13.sp)
             }
             if (f.overview.isNotBlank()) Text(f.overview, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
-            if (!playable) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 12.dp)) {
+            if (!playable && !f.provider) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 12.dp)) {
                 Text("Only at home: this film is on srv01, which is not reachable from here.", modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
@@ -242,7 +292,8 @@ private fun FilmSheet(state: AppState, f: Film, onDismiss: () -> Unit) {
         }
         Spacer(Modifier.height(12.dp))
         SheetAction(if (watched) Icons.Filled.RemoveDone else Icons.Filled.DoneAll, if (watched) "Mark as not watched" else "Mark as watched") {
-            state.saveFilmProgress(f, if (watched) 0.0 else f.durationS, f.durationS, !watched)
+            val len = Films.lengthS(f)
+            state.saveFilmProgress(f, if (watched) 0.0 else len, len, !watched)
             onDismiss()
         }
         Spacer(Modifier.height(24.dp))

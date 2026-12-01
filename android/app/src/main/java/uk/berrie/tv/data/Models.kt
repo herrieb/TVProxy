@@ -205,9 +205,12 @@ data class Film(
     val overview: String = "",
     val year: String = "",
     val rating: Double? = null,
+    val vod: Long? = null,                      // a provider film (kind "provider"): play GET /vod/<vod> through the server
+    val poster: String = "",                    // a provider film's cover (through the server), "" = none
 ) {
     val ready: Boolean get() = state == "ready"
     val archive: Boolean get() = kind == "recordings"
+    val provider: Boolean get() = kind == "provider"
     /** MP4/MKV/WebM: the player seeks itself; TS (archived recordings) like recordings. */
     val nativeSeek: Boolean get() = container.isNotEmpty() && container != "ts"
 }

@@ -362,7 +362,10 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun filmSources(f: Film): List<Source> =
         f.sources.filter { it.where == "home" && (settings.homeMode == "home" || homeOk[origin(it.url)] == true) }
 
-    /** A film's poster from a home address that answers (null: none, the gradient card). */
+    /** Whether [f] can be played from here: a provider film always (through the server), a home film when srv01 answers. */
+    fun filmPlayable(f: Film): Boolean = if (f.provider) f.vod != null && api != null else filmSources(f).isNotEmpty()
+
+    /** A film's poster: a provider film's cover, else one from a home address that answers (null: none, the gradient card). */
     fun posterOf(f: Film): String? = Films.posterUrl(f, homeOk, settings.homeMode == "home")
 
     // --- actions -------------------------------------------------------------------------------------
@@ -569,15 +572,21 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         withMpv { it.load(url, headersFor(url), startS, live = false, bufferS = settings.bufferS) }
     }
 
-    /** A film from the home server, from [startS] seconds (mpv seeks itself in every container). */
+    /**
+     * A film from the home server or the provider, from [startS] seconds (mpv seeks itself in
+     * every container; a provider film comes through the server with Range and the token as a header).
+     */
     fun playFilm(f: Film, startS: Double = 0.0) = scope.launch {
         if (!f.ready) { say("${f.title} is still being converted"); return@launch }
-        val src = filmSources(f).firstOrNull()
-        if (src == null) { say("${f.title} is only available at home (srv01 is not reachable from here)"); return@launch }
+        val url = Films.playUrl(f, api?.let { a -> a::vodUrl }, filmSources(f))
+        if (url == null) {
+            say(if (f.provider) "${f.title} cannot be played: not signed in" else "${f.title} is only available at home (srv01 is not reachable from here)")
+            return@launch
+        }
         stopRadio()
         saveProgress()
-        playing = Playing("film", f.title, f.group, film = f, duration = f.durationS)
-        withMpv { it.load(src.url, headersFor(src.url), startS, live = false, bufferS = settings.bufferS) }
+        playing = Playing("film", f.title, f.group, film = f, duration = Films.lengthOf(f))
+        withMpv { it.load(url, headersFor(url), startS, live = false, bufferS = settings.bufferS) }
     }
 
     fun playRecordingLive(id: Long, title: String, fromStart: Boolean = false) = scope.launch {

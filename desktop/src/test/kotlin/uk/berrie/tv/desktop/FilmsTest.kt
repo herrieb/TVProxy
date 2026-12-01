@@ -152,4 +152,98 @@ class FilmsTest {
         assertNull(Films.posterUrl(hf, mapOf("http://192.168.1.35:80" to true)))
         assertEquals(lan, Films.posterUrl(hf, emptyMap(), forceHome = true))
     }
+
+    // --- provider films (kind "provider": from the playlist, played through the server) ---
+
+    private val withProvider = """
+        {"available": false, "reason": "home server unreachable", "items": [
+          {"id": "p101", "kind": "provider", "vod": 101, "title": "Zorro", "year": "1998", "group": "Drama", "state": "ready", "container": "mkv",
+           "duration_s": 0, "poster": "https://tv.example/api/app/v1/vod/101/poster", "sources": [], "posters": [],
+           "progress": {"position_s": 600, "duration_s": 8000, "watched": 0, "updated_at": 1794000000}},
+          {"id": "p102", "kind": "provider", "vod": 102, "title": "Avatar", "year": "2009", "group": "Turkish", "state": "ready", "container": "mp4",
+           "poster": "", "sources": [], "posters": [], "progress": null},
+          {"id": "p103", "kind": "provider", "vod": 103, "title": "Amélie", "year": "2001", "group": "Drama", "state": "ready", "container": "avi",
+           "poster": "", "sources": [], "posters": [], "progress": null}
+        ]}
+    """.trimIndent()
+
+    @Test
+    fun `provider films are read`() {
+        val list = json.decodeFromString(FilmList.serializer(), withProvider)
+        assertFalse(list.available)
+        val z = list.items[0]
+        assertTrue(z.provider); assertFalse(z.archive); assertTrue(z.ready)
+        assertEquals(101L, z.vod)
+        assertEquals(Films.PROVIDER, Films.kindOf(z))
+        assertEquals("https://tv.example/api/app/v1/vod/101/poster", Films.posterUrl(z, emptyMap()))
+        assertNull(Films.posterUrl(list.items[1], emptyMap(), forceHome = true))
+        // the length comes from the saved progress when the film has none
+        assertEquals(8000.0, Films.lengthOf(z))
+        assertEquals(600.0, Films.resumeAt(z))
+        assertEquals("1998 · 2 h 13 min · Drama", Films.infoLine(z, group = true))
+    }
+
+    @Test
+    fun `tabs only with items, Provider first without home films, Films when home cannot be reached`() {
+        val prov = json.decodeFromString(FilmList.serializer(), withProvider).items
+        val home = Film(id = "h", title = "Home film")
+        val arch = Film(id = "r", kind = "recordings", title = "Rec")
+        // away: Films stays (to say the home server cannot be reached) but Provider is shown
+        assertEquals(listOf(Films.FILMS, Films.PROVIDER), Films.tabs(prov, available = false))
+        assertEquals(Films.PROVIDER, Films.tab(prov, "", available = false))
+        assertEquals(Films.FILMS, Films.tab(prov, Films.FILMS, available = false))
+        // at home without home films: no Films tab
+        assertEquals(listOf(Films.PROVIDER, Films.ARCHIVE), Films.tabs(prov + arch))
+        assertEquals(Films.PROVIDER, Films.tab(prov + arch, Films.FILMS))
+        assertEquals(Films.ARCHIVE, Films.tab(prov + arch, Films.ARCHIVE))
+        // with home films: Films first and the default
+        val all = listOf(home) + prov + arch
+        assertEquals(listOf(Films.FILMS, Films.PROVIDER, Films.ARCHIVE), Films.tabs(all))
+        assertEquals(Films.FILMS, Films.tab(all, ""))
+        assertEquals(Films.PROVIDER, Films.tab(all, Films.PROVIDER))
+        assertEquals(listOf(Films.FILMS), Films.tabs(emptyList()))
+        assertEquals(listOf("h"), Films.shown(all, Films.FILMS).map { it.id })
+        assertEquals(listOf("p101", "p102", "p103"), Films.shown(all, Films.PROVIDER).map { it.id })
+    }
+
+    @Test
+    fun `genre buttons in the playlist's order with counts, and the list A to Z per genre`() {
+        val prov = json.decodeFromString(FilmList.serializer(), withProvider).items + Film(id = "h", title = "Home")
+        val genres = Films.genres(prov)
+        assertEquals(listOf("All (3)", "Drama (2)", "Turkish (1)"), genres.map { it.label })
+        assertEquals(Films.ALL, Films.genre(genres, ""))
+        assertEquals(Films.ALL, Films.genre(genres, "Gone"))
+        assertEquals("Drama", Films.genre(genres, "Drama"))
+        val all = Films.sections(prov, Films.PROVIDER, "")
+        assertEquals(listOf("A", "Z"), all.map { it.title })
+        assertEquals(listOf("p103", "p102"), all[0].items.map { it.id })     // Amélie before Avatar
+        assertEquals(listOf("p103", "p101"), Films.sections(prov, Films.PROVIDER, "", "Drama").flatMap { it.items }.map { it.id })
+        assertEquals(listOf("p103"), Films.sections(prov, Films.PROVIDER, "ame", "Drama").flatMap { it.items }.map { it.id })
+        assertTrue(Films.sections(prov, Films.PROVIDER, "avatar", "Drama").isEmpty())
+        assertEquals(listOf("h"), Films.sections(prov, Films.FILMS, "").flatMap { it.items }.map { it.id })
+    }
+
+    @Test
+    fun `the index sorts and heads like FilmOrder`() {
+        val items = listOf("Rocky", "Pirates", "300", "Émile", "...And Justice", "Ölüm", "Жизнь", "", "Die Hard", "die another day")
+            .mapIndexed { i, t -> Film(id = "$i", title = t, year = "${2000 + i}") }
+        val mine = Films.sections(items, Films.FILMS, "")
+        val ref = uk.berrie.tv.data.FilmOrder.aToZ(items)
+        assertEquals(ref.map { it.title }, mine.map { it.title })
+        assertEquals(ref.map { s -> s.items.map { it.id } }, mine.map { s -> s.items.map { it.id } })
+        for (q in listOf("ro", "die", "hard die", "emi", "olu", "2003", "and", "x"))
+            assertEquals(uk.berrie.tv.data.FilmOrder.aToZ(items, q).flatMap { it.items }.map { it.id },
+                Films.sections(items, Films.FILMS, q).flatMap { it.items }.map { it.id }, q)
+    }
+
+    @Test
+    fun `a provider film plays through the server, a home film from home`() {
+        val prov = json.decodeFromString(FilmList.serializer(), withProvider).items[0]
+        val vod = { id: Long -> "https://tv.example/api/app/v1/vod/$id" }
+        assertEquals("https://tv.example/api/app/v1/vod/101", Films.playUrl(prov, vod, emptyList()))
+        assertNull(Films.playUrl(prov, null, emptyList()))      // not signed in
+        val hf = json.decodeFromString(FilmList.serializer(), sample).items[0]
+        assertEquals(hf.sources[0].url, Films.playUrl(hf, vod, hf.sources))
+        assertNull(Films.playUrl(hf, vod, emptyList()))
+    }
 }

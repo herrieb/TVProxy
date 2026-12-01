@@ -8,16 +8,71 @@ import uk.berrie.tv.ui.common.Fmt
 // Films and the recordings archive on the home server: the logic of the Films
 // screens (phone and TV) that needs no Android, so it can be unit tested.
 
-/** The two tabs of the Films screen. */
-enum class FilmTab(val label: String) { FILMS("Films"), ARCHIVE("Recordings archive") }
+/** The tabs of the Films screen: the home server's films, the provider's films (playlist), the recordings archive. */
+enum class FilmTab(val label: String) { FILMS("Films"), PROVIDER("Provider"), ARCHIVE("Recordings archive") }
+
+/** A genre button of the Provider tab: [key] is the film's group ([Films.ALL] = every genre). */
+data class Genre(val key: String, val name: String, val count: Int) {
+    val label: String get() = "$name ($count)"
+}
 
 object Films {
+    /** The key of the "All" genre button. */
+    const val ALL = "*"
+
+    /** The films of the home server (not the archive, not the provider's). */
+    fun home(items: List<Film>): List<Film> = items.filter { !it.archive && !it.provider }
+
+    /** The films of tab [tab]. */
+    fun inTab(items: List<Film>, tab: FilmTab): List<Film> = when (tab) {
+        FilmTab.FILMS -> home(items)
+        FilmTab.PROVIDER -> items.filter { it.provider }
+        FilmTab.ARCHIVE -> items.filter { it.archive }
+    }
+
     /** True when there are archived recordings: only then is the archive tab shown. */
     fun hasArchive(items: List<Film>): Boolean = items.any { it.archive }
 
-    /** The tab to show: the archive only while it has something in it. */
-    fun tabFor(requested: FilmTab, items: List<Film>): FilmTab =
-        if (requested == FilmTab.ARCHIVE && hasArchive(items)) FilmTab.ARCHIVE else FilmTab.FILMS
+    /** True when the playlist has films of the provider: only then is the Provider tab shown. */
+    fun hasProvider(items: List<Film>): Boolean = items.any { it.provider }
+
+    /** The tabs to show: Films always, Provider and the archive only when they have something in them. */
+    fun tabs(items: List<Film>): List<FilmTab> =
+        listOfNotNull(FilmTab.FILMS, FilmTab.PROVIDER.takeIf { hasProvider(items) }, FilmTab.ARCHIVE.takeIf { hasArchive(items) })
+
+    /** Without a choice: Provider when there are no films at home (or home is away) but the provider has some. */
+    fun defaultTab(items: List<Film>): FilmTab =
+        if (home(items).isEmpty() && hasProvider(items)) FilmTab.PROVIDER else FilmTab.FILMS
+
+    /** The tab to show: [requested] while it is there (has something in it), else the default. */
+    fun tabFor(requested: FilmTab?, items: List<Film>): FilmTab =
+        requested?.takeIf { it in tabs(items) } ?: defaultTab(items)
+
+    /** A remembered tab (the setting holds its name, "" = none chosen yet). */
+    fun tabFor(saved: String, items: List<Film>): FilmTab =
+        tabFor(FilmTab.entries.firstOrNull { it.name == saved }, items)
+
+    /** The genre buttons: "All (n)", then each genre in the playlist's order (the order of the items) with its count. */
+    fun genres(provider: List<Film>): List<Genre> {
+        val count = LinkedHashMap<String, Int>()
+        provider.forEach { count[it.group] = (count[it.group] ?: 0) + 1 }
+        return listOf(Genre(ALL, "All", provider.size)) + count.map { (g, n) -> Genre(g, g.ifBlank { "Other" }, n) }
+    }
+
+    /** The genre to show: [requested] while it is there, else All. */
+    fun genreFor(requested: String, genres: List<Genre>): String =
+        if (genres.any { it.key == requested }) requested else ALL
+
+    /** The films of genre [genre] ([ALL]: every one). */
+    fun inGenre(provider: List<Film>, genre: String): List<Film> =
+        if (genre == ALL) provider else provider.filter { it.group == genre }
+
+    /** Where a film plays: a provider film through the server's /vod (one source), else its home sources. */
+    fun vodSource(f: Film, api: Api?): List<Source> =
+        f.vod?.let { v -> api?.let { listOf(Source(where = "server", url = it.vodUrl(v))) } } ?: emptyList()
+
+    /** The length to save with "Mark as watched": the film's, else the one the progress knows. */
+    fun lengthS(f: Film): Double = f.durationS.takeIf { it > 0 } ?: f.progress?.durationS ?: 0.0
 
     /** "converting 42%" / "waiting to convert" for a film that cannot be played yet, else null. */
     fun stateLabel(f: Film): String? = when (f.state) {
@@ -56,12 +111,13 @@ object Films {
     fun origin(url: String): String? = url.toHttpUrlOrNull()?.let { "${it.scheme}://${it.host}:${it.port}" }
 
     /**
-     * The poster to show: the first one whose origin is a home address that answered
+     * The poster to show: a provider film's cover; else the first one whose origin is a home address that answered
      * the probe ([homeOk], the same check as the film's sources); with "always home"
      * ([forceHome]) the first one. Null: no image (the gradient card).
      */
     fun posterUrl(f: Film, homeOk: Map<String, Boolean>, forceHome: Boolean = false): String? =
-        if (forceHome) f.posters.firstOrNull()
+        if (f.poster.isNotBlank()) f.poster             // a provider film: its cover through the server (public)
+        else if (forceHome) f.posters.firstOrNull()
         else f.posters.firstOrNull { u -> origin(u)?.let { homeOk[it] } == true }
 
     /** "★ 8.1" (null without a rating). */

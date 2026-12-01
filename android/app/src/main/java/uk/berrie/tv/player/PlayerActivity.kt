@@ -398,8 +398,9 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /**
-     * A film from the home server. MP4/MKV/WebM: ExoPlayer seeks in the file
-     * itself; TS (archived recordings): as recordings, by constant bitrate.
+     * A film from the home server, or a provider film through this server (/vod, with Range).
+     * MP4/MKV/WebM/AVI: ExoPlayer seeks in the file itself; TS (archived recordings): as
+     * recordings, by constant bitrate.
      */
     private fun playFilm(f: uk.berrie.tv.data.Film, startS: Double) {
         mode = "film"; film = f; recording = null; liveRec = null; group = null; busyRec = null; error = null
@@ -407,7 +408,10 @@ class PlayerActivity : ComponentActivity() {
         startByte = 0; baseOffset = 0.0
         sources = app.orderedSources(f)
         sourceIndex = 0
-        if (sources.isEmpty()) { error = "Only at home: this film is on srv01, which is not reachable from here"; return }
+        if (sources.isEmpty()) {
+            error = if (f.provider) "Cannot play this film: not signed in to the server" else "Only at home: this film is on srv01, which is not reachable from here"
+            return
+        }
         startSource((startS * 1000).toLong())
     }
 

@@ -29,6 +29,8 @@ data class DesktopSettings(
     val watch: Map<String, Watched> = emptyMap(),   // watch time per channel (for "Most watched")
     val radioTab: String = "",               // the chosen country of Radio
     val visMode: String = "SPECTRUM",        // the radio visualizer (VisMode name)
+    val filmTab: String = "",                // the chosen tab of Films (films | provider | archive; "" = the default)
+    val filmGenre: String = "",              // the chosen genre of the Provider tab ("*" or "" = all)
 )
 
 @Serializable

@@ -43,6 +43,8 @@ data class Settings(
     val liveTab: String = "",                  // the chosen group tab of Live TV ("★" = favourites)
     val radioTab: String = "",                 // the chosen country tab of Radio
     val visMode: String = "SPECTRUM",          // the radio visualizer (VisMode name, Android TV)
+    val filmTab: String = "",                  // the chosen tab of Films (FilmTab name, "" = the default)
+    val filmGenre: String = "",                // the chosen genre of the Provider tab ("" / "*" = All)
 )
 
 /** Choices for [Settings.bufferSeconds]. */
@@ -84,6 +86,8 @@ class SessionStore(private val context: Context) {
     private val kLiveTab = stringPreferencesKey("live_tab")
     private val kRadioTab = stringPreferencesKey("radio_tab")
     private val kVisMode = stringPreferencesKey("vis_mode")
+    private val kFilmTab = stringPreferencesKey("film_tab")
+    private val kFilmGenre = stringPreferencesKey("film_genre")
     private val kWatch = stringPreferencesKey("watch_time")
 
     // Tink AEAD; its keyset is wrapped by a key in the Android Keystore.
@@ -146,6 +150,8 @@ class SessionStore(private val context: Context) {
         liveTab = this[kLiveTab] ?: "",
         radioTab = this[kRadioTab] ?: "",
         visMode = this[kVisMode] ?: "SPECTRUM",
+        filmTab = this[kFilmTab] ?: "",
+        filmGenre = this[kFilmGenre] ?: "",
     )
 
     suspend fun update(f: (Settings) -> Settings) {
@@ -170,6 +176,8 @@ class SessionStore(private val context: Context) {
             p[kLiveTab] = s.liveTab
             p[kRadioTab] = s.radioTab
             p[kVisMode] = s.visMode
+            p[kFilmTab] = s.filmTab
+            p[kFilmGenre] = s.filmGenre
         }
     }
 

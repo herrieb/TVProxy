@@ -405,8 +405,12 @@ class AppState(private val context: Context) {
         }
     }
 
-    /** A film's sources to try: the home ones that answered the probe (or all, with "always home"). */
+    /**
+     * A film's sources to try: a provider film through this server (/vod, with Range);
+     * else the home ones that answered the probe (or all, with "always home").
+     */
     fun orderedSources(f: Film): List<Source> {
+        if (f.provider || f.vod != null) return Films.vodSource(f, api)
         val mode = settings.value.homeMode
         return f.sources.filter { it.where == "home" && (mode == "home" || _homeOk.value[origin(it.url)] == true) }
     }
