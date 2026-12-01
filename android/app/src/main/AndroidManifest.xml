@@ -14,6 +14,8 @@
     <!-- downloading recordings in the background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- the radio keeps playing with the screen off (phone) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
 
     <!-- one APK for phones and Android TV -->
@@ -65,6 +67,24 @@
             android:resizeableActivity="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.TVProxy.Player" />
+
+        <!-- the radio on Android TV: full screen with a visualizer -->
+        <activity
+            android:name=".ui.tv.RadioActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.TVProxy.Player" />
+
+        <!-- the radio in the background (phone): media notification with stop -->
+        <service
+            android:name=".player.RadioService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
 
         <receiver android:name=".notify.ActionReceiver" android:exported="false" />
         <receiver android:name=".notify.ReminderReceiver" android:exported="false" />

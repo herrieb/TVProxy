@@ -86,6 +86,17 @@ import uk.berrie.tv.appState
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.Channel
 import uk.berrie.tv.data.ChannelGroup
+import uk.berrie.tv.data.Favourites
+import uk.berrie.tv.data.StartWatch
+import uk.berrie.tv.data.Tabs
+import android.widget.Toast
+import androidx.lifecycle.Lifecycle
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.key
 import uk.berrie.tv.data.ProgressBody
 import uk.berrie.tv.data.Recording
 import uk.berrie.tv.data.RecordingRef
@@ -198,6 +209,15 @@ class PlayerActivity : ComponentActivity() {
     private var baseOffset = 0.0
     private var startByte = 0L
     private var digitJob: Job? = null
+    /** Live: watches the start of the quality playing (no data / too slow -> the next quality). */
+    private var startWatch: StartWatch? = null
+    /** Every bit of data of the live stream counts as "data arrives" for [startWatch]. */
+    private val transfer = object : TransferListener {
+        override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+        override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) { startWatch?.data() }
+        override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) { startWatch?.data() }
+        override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -207,6 +227,9 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch { progressLoop() }
         lifecycleScope.launch { sleepLoop() }
         lifecycleScope.launch { while (true) { nowS = Fmt.now(); delay(10_000) } }
+        lifecycleScope.launch { startLoop() }
+        lifecycleScope.launch { watchTimeLoop() }
+        RadioPlayer.stop(this)          // TV and the radio do not play at once
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -259,9 +282,11 @@ class PlayerActivity : ComponentActivity() {
 
     // --- live ------------------------------------------------------------------
 
-    private fun playLive(g: ChannelGroup, v: Channel? = null) {
+    /** [tried]: the qualities of [g] that did not start (the fallback goes on with the next one). */
+    private fun playLive(g: ChannelGroup, v: Channel? = null, tried: List<Long> = emptyList()) {
         if (group?.key != g.key) previousKey = group?.key
         mode = "live"; group = g; recording = null; film = null; liveRec = null; error = null; triedDirect = false
+        startWatch = null
         val chosen = v ?: g.pick(app.settings.value.preferQuality, app.isMetered())
         variant = chosen
         title = g.name
@@ -278,11 +303,48 @@ class PlayerActivity : ComponentActivity() {
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .setPreferredAudioLanguage(app.settings.value.audioByChannel[g.key])
             .build()
-        p.setMediaSource(Players.source(app.api, url, live = true))
+        startWatch = StartWatch(g, chosen, tried + chosen.id)
+        p.setMediaSource(Players.source(app.api, url, live = true, transfer = transfer))
         p.prepare(); p.play()
     }
 
+    /**
+     * The next quality of the channel that was not tried yet, with a short message ("4K does
+     * not run now · FHD instead"); false when there is none. Never once the picture runs.
+     */
+    private fun nextQuality(w: StartWatch, why: String): Boolean {
+        if (startWatch !== w || mode != "live") return false
+        val next = w.next() ?: return false
+        app.reportError("player", "Quality ${w.variant.quality.ifBlank { "SD" }} of ${w.group.name} did not start ($why), " +
+            "trying ${next.quality.ifBlank { "SD" }}", "", w.group.name)
+        Toast.makeText(this, w.message(next), Toast.LENGTH_SHORT).show()
+        playLive(w.group, next, w.tried)
+        return true
+    }
+
+    /** Every second while a live channel starts: no data for 12 s or no picture after 45 s -> the next quality. */
+    private suspend fun startLoop() {
+        while (true) {
+            delay(1000)
+            val w = startWatch ?: continue
+            if (w.started || mode != "live" || busyRec != null || error != null || player?.playWhenReady != true) continue
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !inPip) continue
+            val why = w.verdict() ?: continue
+            nextQuality(w, why)          // nothing left to try: keep waiting on this one
+        }
+    }
+
+    /** Favourites "Most watched": +30 s every 30 s while live TV plays (not paused, picture running). */
+    private suspend fun watchTimeLoop() {
+        while (true) {
+            delay(Favourites.TICK * 1000L)
+            val g = group ?: continue
+            if (mode == "live" && busyRec == null && player?.isPlaying == true && startWatch?.started == true) app.addWatch(g.key)
+        }
+    }
+
     private fun showBusy(r: RecordingRef) {
+        startWatch = null
         busyRec = r
         player?.stop()
     }
@@ -433,7 +495,11 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private val listener = object : Player.Listener {
+        override fun onRenderedFirstFrame() { startWatch?.started = true }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            // a channel without video (radio in the channel list): playing counts as "the picture runs"
+            if (isPlaying && player?.currentTracks?.isTypeSelected(C.TRACK_TYPE_VIDEO) != true) startWatch?.started = true
             // keep the screen on while playing; normal screensaver when paused
             if (isPlaying) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); saveProgress() }
@@ -456,10 +522,13 @@ class PlayerActivity : ComponentActivity() {
             val code = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             when (mode) {
                 "live" -> {
+                    // before the first picture: the next quality (a busy stream or a closed channel stays an error)
+                    val w = startWatch
+                    if (w != null && !w.started && code != 503 && code != 403 && nextQuality(w, "error ${code ?: e.errorCodeName}")) return
                     val v = variant
                     if (!triedDirect && v != null && v.streams.direct.isNotBlank() && v.streams.ts.isNotBlank()) {
                         triedDirect = true
-                        player?.setMediaSource(Players.source(app.api, v.streams.direct, live = true))
+                        player?.setMediaSource(Players.source(app.api, v.streams.direct, live = true, transfer = transfer))
                         player?.prepare(); player?.play()
                         return
                     }
@@ -771,33 +840,61 @@ class PlayerActivity : ComponentActivity() {
         LaunchedEffect(msg) { runCatching { focus.requestFocus() } }
     }
 
+    /** The channel list over the picture: the group tabs of Live TV, opening on the group of the channel playing. */
     @Composable
     private fun ChannelListOverlay(@Suppress("UNUSED_PARAMETER") guideIds: Set<Long>) {
-        val list = remember { visibleGroups() }
-        val start = list.indexOfFirst { it.key == group?.key }.coerceAtLeast(0)
-        val listState = rememberLazyListState(initialFirstVisibleItemIndex = (start - 3).coerceAtLeast(0))
+        val tabs = remember { Tabs.channelTabs(app.groups.value, app.watch.value, Fmt.now(), app.settings.value.hiddenGroups) }
+        var shown by remember {
+            mutableStateOf(tabs.firstOrNull { it.key == group?.group }?.key ?: Tabs.pick(tabs, app.settings.value.liveTab))
+        }
+        val tab = tabs.firstOrNull { it.key == shown }
+        // the rows of the tab, with a heading before each section of the favourites
+        val rows = remember(tab) {
+            tab?.sections?.flatMap { sec -> sec.items.mapIndexed { i, g -> (if (i == 0 && tab.sections.size > 1) sec.title else null) to g } } ?: emptyList()
+        }
         val focus = remember { FocusRequester() }
         Row(Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxHeight().width(if (isTv) 460.dp else 340.dp).background(Palette.bg.copy(alpha = 0.95f))
-                    .safeDrawingPadding().padding(vertical = 12.dp),
-            ) {
-                items(list, key = { it.key }) { g ->
-                    val nn = app.nowFor(g)
-                    val selected = g.key == group?.key
-                    var mod = Modifier.fillMaxWidth().clickable { showList = false; playLive(g) }
-                        .background(if (selected) Palette.surface2 else Color.Transparent)
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                    if (selected) mod = Modifier.focusRequester(focus).then(mod)
-                    Column(mod) {
-                        Text("${g.number}  ${g.name}", color = if (selected) Palette.cyan else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        nn?.now?.let { Text("${Fmt.time(it.start)} ${it.title}", color = Palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Column(Modifier.fillMaxHeight().width(if (isTv) 460.dp else 340.dp).background(Palette.bg.copy(alpha = 0.95f))
+                .safeDrawingPadding().padding(vertical = 12.dp)) {
+                if (tabs.size > 1) LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.padding(bottom = 6.dp),
+                ) {
+                    items(tabs, key = { it.key }) { t ->
+                        FilterChip(selected = t.key == shown, onClick = { shown = t.key },
+                            label = { Text(t.label, maxLines = 1, color = if (t.key == shown) Palette.cyan else Color.White) })
+                    }
+                }
+                key(shown) {
+                    val start = rows.indexOfFirst { it.second.key == group?.key }
+                    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (start - 3).coerceAtLeast(0))
+                    LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
+                        items(rows.size, key = { rows[it].second.key }) { i ->
+                            val (heading, g) = rows[i]
+                            val nn = app.nowFor(g)
+                            val selected = g.key == group?.key
+                            var mod = Modifier.fillMaxWidth().clickable { showList = false; playLive(g) }
+                                .background(if (selected) Palette.surface2 else Color.Transparent)
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                            if (i == start.coerceAtLeast(0)) mod = Modifier.focusRequester(focus).then(mod)
+                            Column {
+                                heading?.let {
+                                    Text(it, color = Palette.cyan, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
+                                        modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp))
+                                }
+                                Column(mod) {
+                                    Text("${g.number}  ${g.name}", color = if (selected) Palette.cyan else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    nn?.now?.let { Text("${Fmt.time(it.start)} ${it.title}", color = Palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                }
+                            }
+                        }
                     }
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight().clickable { showList = false })
         }
+        // the channel playing (or the first of the tab) gets the focus when the list opens
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         androidx.activity.compose.BackHandler { showList = false }
     }

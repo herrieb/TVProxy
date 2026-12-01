@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +21,17 @@ import okhttp3.Request
 import uk.berrie.tv.data.Api
 import uk.berrie.tv.data.ApiException
 import uk.berrie.tv.data.ChannelGroup
+import uk.berrie.tv.data.ChannelPage
+import uk.berrie.tv.data.Favourites
+import uk.berrie.tv.data.Library
+import uk.berrie.tv.data.NowNextPage
+import uk.berrie.tv.data.Radio
+import uk.berrie.tv.data.RadioList
+import uk.berrie.tv.data.RadioStation
+import uk.berrie.tv.data.StartWatch
+import uk.berrie.tv.data.Tabs
+import uk.berrie.tv.data.VisMode
+import uk.berrie.tv.data.Watched
 import uk.berrie.tv.data.CreateRecording
 import uk.berrie.tv.data.Film
 import uk.berrie.tv.data.FilmList
@@ -58,6 +70,9 @@ data class Playing(
     val duration: Double = 0.0,
 )
 
+/** The radio station playing (the full-screen player): [now] is "Artist - Title" from the server. */
+data class RadioPlaying(val station: RadioStation, val now: String = "", val started: Boolean = false)
+
 @Serializable
 data class DesktopRelease(val version: String, val file: String, val sha256: String, val url: String, val notes: String = "")
 
@@ -81,11 +96,15 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     /** Films and archived recordings on the home server (null: not loaded yet). */
     var films by mutableStateOf<FilmList?>(null); private set
     var homeOk by mutableStateOf<Map<String, Boolean>>(emptyMap()); private set
+    /** The radio stations (null: not loaded yet) and the one playing. */
+    var stations by mutableStateOf<List<RadioStation>?>(null); private set
+    var radio by mutableStateOf<RadioPlaying?>(null); private set
     var message by mutableStateOf<String?>(null)
     var soon by mutableStateOf<Upcoming?>(null)
     var playing by mutableStateOf<Playing?>(null); private set
     var fullscreenToggle by mutableStateOf(0)   // keys in the video (F, double click): toggle full screen
     var fullscreenExit by mutableStateOf(0)     // Escape in the video: leave full screen
+    var channelList by mutableStateOf(false)    // the channel list beside the playing picture
     var update by mutableStateOf<DesktopRelease?>(null)
     /** True while the app still has to ask whether to share error reports. */
     var askErrorReports by mutableStateOf(false)
@@ -109,6 +128,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         if (token != null && server.isNotBlank()) {
             val a = Api(server, token, cacheDir)
             api = a
+            loadCopies(a)
+            loading = false          // the copies show at once; the sign-in check and the sync follow
             try {
                 me = a.me()
             } catch (e: ApiException) {
@@ -122,6 +143,17 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             askErrorReports = settings.errorReports.isEmpty()
         }
         loops()
+    }
+
+    /** The lists kept on this computer, shown before the sync (guide now only when < 10 min old). */
+    private suspend fun loadCopies(a: Api) {
+        val ch = withContext(Dispatchers.IO) { a.cached("channels", ChannelPage.serializer())?.items?.let { it to groupChannels(it) } }
+        ch?.let { (raw, g) -> channelsRaw = raw; groups = g }
+        withContext(Dispatchers.IO) { a.cached("guide_now", NowNextPage.serializer()) }
+            ?.takeIf { Fmt.now() - it.at < 600 }?.let { p -> nowNext = p.items.associateBy { it.channelId } }
+        withContext(Dispatchers.IO) { a.cached("library", Library.serializer()) }?.let { library = it.items }
+        withContext(Dispatchers.IO) { a.cached("films", FilmList.serializer()) }?.let { films = it }
+        withContext(Dispatchers.IO) { a.cached("radio", RadioList.serializer()) }?.let { stations = it.items }
     }
 
     /** Keeps the stack trace of a crash; it is sent to the server on the next start. */
@@ -197,49 +229,98 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         runCatching { api?.logout() }
         store.token = null
         api?.clearCache()
-        api = null; me = null; groups = emptyList(); library = null; upcoming = null; films = null
+        stopRadio()
+        api = null; me = null; groups = emptyList(); library = null; upcoming = null; films = null; stations = null; nowNext = emptyMap()
     }
 
-    /** Runs [block]; a 401 signs out, other errors become a message. */
-    suspend fun <T> guard(block: suspend (Api) -> T): T? {
+    /**
+     * Runs [block]; a 401 signs out, other errors become a message ([quiet]: not shown, for a
+     * sync while a copy of the list is on the screen).
+     */
+    suspend fun <T> guard(quiet: Boolean = false, block: suspend (Api) -> T): T? {
         val a = api ?: return null
         return try {
             block(a)
         } catch (e: ApiException) {
-            if (e.status == 401) { store.token = null; api = null; me = null; say("Signed out: ${e.message}") } else say(e.message)
+            if (e.status == 401) { store.token = null; api = null; me = null; say("Signed out: ${e.message}") } else if (!quiet) say(e.message)
             null
         } catch (e: java.io.IOException) {
             null
         } catch (e: kotlinx.serialization.SerializationException) {
-            say("Unexpected answer from the server; is the app up to date?")
+            if (!quiet) say("Unexpected answer from the server; is the app up to date?")
             reportError("server", e.message ?: "Unexpected answer from the server", e.toString())
             null
         }
     }
 
     fun refreshAll() = scope.launch {
+        lastSync = System.currentTimeMillis()
         listOf(async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },
-            async { refreshLibrary() }, async { refreshUpcoming() }, async { refreshFilms() }).awaitAll()
+            async { refreshLibrary() }, async { refreshUpcoming() }, async { refreshFilms() }, async { refreshRadio() }).awaitAll()
     }
 
+    // The lists are synced by changes (Api.getSynced): mostly "304, nothing changed". A list
+    // only becomes new state when it changed, so Compose redraws only what changed.
     suspend fun refreshChannels() {
-        guard { it.channels() }?.let { channelsRaw = it.items; groups = groupChannels(it.items) }
+        guard(quiet = groups.isNotEmpty()) { it.channels() }?.let { if (it.items != channelsRaw) { channelsRaw = it.items; groups = groupChannels(it.items) } }
     }
-    suspend fun refreshNowNext() { guard { it.guideNow() }?.let { p -> nowNext = p.items.associateBy { it.channelId } } }
-    suspend fun refreshStatus() { guard { it.status() }?.let { status = it } }
+    suspend fun refreshNowNext() {
+        guard(quiet = nowNext.isNotEmpty()) { it.guideNow() }?.let { p -> p.items.associateBy { it.channelId }.let { if (it != nowNext) nowNext = it } }
+    }
+    suspend fun refreshStatus() { guard(quiet = true) { it.status() }?.let { status = it } }
     suspend fun refreshLibrary() {
-        guard { it.library() }?.let { library = it.items; probeHome() }
+        guard(quiet = library != null) { it.library() }?.let { if (it.items != library) library = it.items; probeHome() }
     }
     suspend fun refreshFilms() {
-        guard { it.films() }?.let { films = it; probeHome() }
+        guard(quiet = films != null) { it.films() }?.let { if (it != films) films = it; probeHome() }
     }
-    suspend fun refreshUpcoming() { guard { it.upcoming(all = isManager) }?.let { upcoming = it.items } }
+    suspend fun refreshUpcoming() { guard(quiet = upcoming != null) { it.upcoming(all = isManager) }?.let { if (it.items != upcoming) upcoming = it.items } }
+    suspend fun refreshRadio() { guard(quiet = stations != null) { it.radio() }?.let { if (it.items != stations) stations = it.items } }
+
+    private var lastSync = 0L
+
+    /** The window has the focus again: sync the lists (not more than once a minute). */
+    fun onFocus() {
+        if (api == null || System.currentTimeMillis() - lastSync < 60_000) return
+        lastSync = System.currentTimeMillis()
+        scope.launch {
+            listOf(async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() }, async { refreshLibrary() },
+                async { refreshFilms() }, async { refreshRadio() }).awaitAll()
+        }
+    }
 
     private fun loops() {
         scope.launch { while (isActive) { delay(15_000); if (api != null) { refreshStatus(); checkFollow() } } }
-        scope.launch { while (isActive) { delay(300_000); if (api != null) { refreshNowNext(); refreshUpcoming() } } }
+        scope.launch { while (isActive) { delay(60_000); if (api != null) refreshNowNext() } }
+        scope.launch { while (isActive) { delay(300_000); if (api != null) refreshUpcoming() } }
+        scope.launch {
+            while (isActive) {
+                delay(15 * 60_000L)
+                if (api != null) { lastSync = System.currentTimeMillis(); refreshChannels(); refreshLibrary(); refreshFilms(); refreshRadio() }
+            }
+        }
         scope.launch { while (isActive) { delay(60_000); checkSoon() } }
         scope.launch { delay(8_000); checkUpdate(false) }
+        scope.launch { while (isActive) { delay(1_000); checkStart() } }
+        scope.launch { while (isActive) { delay(Favourites.TICK * 1000L); countWatch() } }
+    }
+
+    // --- group tabs and watch time ----------------------------------------------------------------
+
+    /** Watch time per channel (for "Most watched" in the favourites). */
+    val watch: Map<String, Watched> get() = settings.watch
+
+    /** The tabs of Live TV and of the channel list over the picture. */
+    fun channelTabs() = Tabs.channelTabs(groups, settings.watch, Fmt.now(), settings.hiddenGroups)
+
+    fun chooseLiveTab(key: String) { if (key != settings.liveTab) updateSettings { it.copy(liveTab = key) } }
+
+    /** +30 s for the channel playing while live TV plays (not paused, the picture running). */
+    private fun countWatch() {
+        val p = playing ?: return
+        val g = p.group ?: return
+        if (p.mode != "live" || p.paused || p.buffering || !liveStarted) return
+        updateSettings { it.copy(watch = Favourites.addWatch(it.watch, g.key, Favourites.TICK.toDouble(), Fmt.now())) }
     }
 
     fun nowFor(g: ChannelGroup): NowNext? = g.variants.firstNotNullOfOrNull { nowNext[it.id] }
@@ -354,8 +435,14 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         scope.launch {
             val p = playing
             when (event) {
+                "start-file" -> { startArmed = true; startData() }     // what follows belongs to the file just loaded
+                "playback-restart" -> pictureRuns()
                 "property-change" -> if (p != null) {
                     val v = o["data"]
+                    when ((o["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content) {
+                        "video-params" -> if (v is JsonObject) pictureRuns()
+                        "demuxer-cache-duration" -> if ((Mpv.double(v) ?: 0.0) > 0) startData()
+                    }
                     playing = when ((o["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content) {
                         "time-pos" -> p.copy(pos = Mpv.double(v) ?: p.pos)
                         "pause" -> p.copy(paused = Mpv.bool(v) ?: false)
@@ -372,15 +459,18 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                         "prev" -> zap(-1)
                         "last" -> lastChannel()
                         "fullscreen" -> fullscreenToggle++
+                        "channels" -> if (playing?.mode == "live") channelList = !channelList
                         "escape" -> fullscreenExit++
                         "close" -> stop()
                     }
                 }
                 "end-file" -> {
                     val reason = (o["reason"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    // a quality that fails before its first picture: the next quality of the channel
+                    if (p != null && p.mode == "live" && (reason == "error" || reason == "eof") && startFailed("error")) return@launch
                     if (p != null && reason == "eof") {
                         if (p.mode == "recording" || p.mode == "film") saveProgress(ended = true)
-                        if (p.mode == "live") p.group?.let { g -> delay(2000); if (playing?.group?.key == g.key) playLive(g) }   // stream ended: reconnect
+                        if (p.mode == "live") p.group?.let { g -> delay(2000); if (playing?.group?.key == g.key) playLive(g, g.variants.firstOrNull { it.id == p.variantId }) }   // stream ended: reconnect
                     }
                     if (p != null && reason == "error") {
                         val why = mpv?.lastError?.takeIf { it.isNotBlank() }
@@ -395,14 +485,65 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     private fun headersFor(url: String): List<String> = api?.takeIf { it.ownsUrl(url) }?.token?.let { listOf("Authorization: Bearer $it") } ?: emptyList()
 
-    fun playLive(g: ChannelGroup, variant: uk.berrie.tv.data.Channel? = null) = scope.launch {
+    /** Plays channel [g] in [variant] (else the quality setting); [tried]: qualities that did not start. */
+    fun playLive(g: ChannelGroup, variant: uk.berrie.tv.data.Channel? = null, tried: List<Long> = emptyList()) = scope.launch {
+        stopRadio()
         saveProgress()
         val v = variant ?: g.pick(settings.quality)
         val url = v.streams.ts.ifBlank { v.streams.direct }
+        if (url.isBlank()) { say("This channel has no stream"); return@launch }
         if (playing?.group != null && playing?.group?.key != g.key) lastKey = playing?.group?.key
         playing = Playing("live", "${g.number}  ${g.name}", v.quality.ifBlank { "" }, group = g, variantId = v.id)
+        startWatch = StartWatch(g, v, tried + v.id)
+        startArmed = false; liveStarted = false; cacheBytes = -1
         updateSettings { it.copy(lastChannel = g.key) }
         withMpv { it.load(url, headersFor(url), 0.0, live = true, bufferS = settings.bufferS) }
+    }
+
+    // --- quality: the next one when a quality does not start (StartWatch, like webOS watchStart) ---
+
+    private var startWatch: StartWatch? = null
+    /** True once mpv started the file of the current [startWatch] (events before it are the old file's). */
+    private var startArmed = false
+    /** The picture of the live channel runs (for the watch time). */
+    private var liveStarted = false
+    private var cacheBytes = -1L
+
+    private fun currentWatch(): StartWatch? = startWatch?.takeIf { w -> playing?.let { it.mode == "live" && it.variantId == w.variant.id } == true }
+
+    private fun pictureRuns() {
+        if (!startArmed) return
+        currentWatch()?.started = true
+        if (playing?.mode == "live") liveStarted = true
+    }
+
+    private fun startData() { if (startArmed) currentWatch()?.data() }
+
+    /** Every second until the picture runs: data arriving (bytes in mpv's buffer growing), or a verdict. */
+    private suspend fun checkStart() {
+        val w = currentWatch() ?: return
+        if (w.started) { startWatch = null; return }
+        if (!startArmed) return          // mpv has not started the file yet (the video area is still starting)
+        mpv?.takeIf { it.running }?.let { m ->
+            val st = runCatching { m.command("get_property", "demuxer-cache-state") }.getOrNull()
+            val bytes = StartData.bytes(st)
+            if (bytes != null && bytes != cacheBytes) { if (cacheBytes >= 0 || bytes > 0) w.data(); cacheBytes = bytes }
+            if (StartData.receiving(st)) w.data()
+        }
+        w.verdict()?.let { startFailed(it) }
+    }
+
+    /** Plays the next quality not tried yet, with a short message; false when there is none (or the picture runs). */
+    private fun startFailed(why: String): Boolean {
+        val w = currentWatch() ?: return false
+        if (!startArmed && why == "error") return false
+        val next = w.next()
+        startWatch = null
+        if (next == null) return false
+        reportError("player", "Quality ${w.variant.quality.ifBlank { "SD" }} of ${w.group.name} did not start ($why), trying ${next.quality.ifBlank { "SD" }}")
+        say(w.message(next))
+        playLive(w.group, next, w.tried)
+        return true
     }
 
     fun zap(step: Int) {
@@ -417,6 +558,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun lastChannel() { lastKey?.let { k -> groups.firstOrNull { it.key == k }?.let { playLive(it) } } }
 
     fun playRecording(r: Recording, startByte: Long = 0, offset: Double = 0.0, resume: Boolean = false) = scope.launch {
+        stopRadio()
         saveProgress()
         val src = orderedSources(r).firstOrNull()
         if (src == null) { say("This recording is not reachable from here (only on srv01 at home)"); return@launch }
@@ -432,12 +574,14 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         if (!f.ready) { say("${f.title} is still being converted"); return@launch }
         val src = filmSources(f).firstOrNull()
         if (src == null) { say("${f.title} is only available at home (srv01 is not reachable from here)"); return@launch }
+        stopRadio()
         saveProgress()
         playing = Playing("film", f.title, f.group, film = f, duration = f.durationS)
         withMpv { it.load(src.url, headersFor(src.url), startS, live = false, bufferS = settings.bufferS) }
     }
 
     fun playRecordingLive(id: Long, title: String, fromStart: Boolean = false) = scope.launch {
+        stopRadio()
         val a = api ?: return@launch
         val url = a.liveUrl(id, fromStart)
         playing = Playing("reclive", "$title · recording", "A few seconds behind live", recordingId = id)
@@ -467,7 +611,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         playing = null
     }
 
-    fun shutdown() { mpv?.stop() }
+    fun shutdown() { mpv?.stop(); radioMpv?.stop() }
 
     suspend fun saveProgress(ended: Boolean = false, current: Playing? = playing) {
         val p = current ?: return
@@ -495,6 +639,99 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         scope.launch { while (isActive) { delay(15_000); if ((playing?.mode == "recording" || playing?.mode == "film") && playing?.paused == false) saveProgress() } }
     }
 
+    // --- radio ----------------------------------------------------------------------------------------
+    // Its own mpv, for sound only (no window): the TV's mpv stays in the video area. The station
+    // plays straight from its stream URL (mp3/aac, or HLS); "now playing" comes from the server.
+
+    private var radioMpv: Mpv? = null
+    private var radioJob: Job? = null
+    private var meterOn = false
+    /** The band levels of the sound now (null: no real sound, the visualizer makes up its movement). */
+    @Volatile var radioLevels: FloatArray? = null
+        private set
+
+    val visMode: VisMode get() = Viz.modeOf(settings.visMode)
+
+    fun playRadio(st: RadioStation) = scope.launch {
+        if (playing != null) stop()
+        radio = RadioPlaying(st)
+        radioLevels = null
+        val m = radioMpv?.takeIf { it.running } ?: try {
+            Mpv(Mpv.findBinary(), ::onRadioEvent, "radio").also { radioMpv = it; meterOn = false; it.startAudio() }
+        } catch (e: Exception) {
+            radioMpv = null
+            say(if (Mpv.isWindows) "The player could not start (${e.message})" else "mpv is not installed: sudo apt install mpv")
+            radio = null
+            return@launch
+        }
+        try {
+            m.loadRadio(st.streamUrl)
+        } catch (e: Exception) {
+            say("Cannot play ${st.name}")
+            return@launch
+        }
+        radioJob?.cancel()
+        radioJob = scope.launch {
+            launch { while (isActive && radio?.station?.id == st.id) { loadRadioNow(st); delay(15_000) } }
+            // the meter: 20 times a second; nothing for 2 s means no real sound (made-up movement)
+            var lastReal = 0L
+            while (isActive && radio?.station?.id == st.id) {
+                val lv = if (meterOn) runCatching { Viz.levels(m.command("get_property", "af-metadata/viz")) }.getOrNull() else null
+                val now = System.currentTimeMillis()
+                if (Viz.audible(lv)) { lastReal = now; radioLevels = lv } else if (now - lastReal > 2000) radioLevels = null
+                delay(50)
+            }
+        }
+    }
+
+    private suspend fun loadRadioNow(st: RadioStation) {
+        val n = guard(quiet = true) { it.radioNow(st.id) } ?: return
+        radio?.takeIf { it.station.id == st.id && it.now != n.title }?.let { radio = it.copy(now = n.title) }
+    }
+
+    private fun onRadioEvent(event: String, o: JsonObject) {
+        scope.launch {
+            val r = radio ?: return@launch
+            when (event) {
+                "playback-restart" -> {
+                    if (!r.started) radio = r.copy(started = true)
+                    if (!meterOn) radioMpv?.let { meterOn = it.meter() }
+                }
+                "end-file" -> {
+                    val reason = (o["reason"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    if (reason == "error" || reason == "eof") {
+                        val why = radioMpv?.lastError?.takeIf { it.isNotBlank() }
+                        say("Cannot play ${r.station.name}" + (why?.let { ": $it" } ?: ""))
+                        reportError("player", "Cannot play radio ${r.station.name}", why ?: "", r.station.streamUrl.take(80))
+                        radio = r.copy(started = false)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Up/down, PageUp/PageDown: the next or previous station of the list. */
+    fun stepRadio(step: Int) {
+        val r = radio ?: return
+        val list = stations ?: return
+        playRadio(Radio.step(list, r.station, step))
+    }
+
+    /** Left/right: the next visualizer mode (remembered). */
+    fun stepVisMode(step: Int) {
+        val m = Viz.step(visMode, step)
+        updateSettings { it.copy(visMode = m.name) }
+    }
+
+    fun stopRadio() {
+        if (radio == null && radioMpv == null) return
+        radio = null
+        radioJob?.cancel(); radioJob = null
+        radioLevels = null
+        radioMpv?.stop(); radioMpv = null
+        meterOn = false
+    }
+
     // --- "recording in 5 minutes" ------------------------------------------------------------------------
 
     private suspend fun checkSoon() {
@@ -511,7 +748,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             if (left in 0.0..330.0 && key !in seen) {
                 seen += key
                 notify("Recording in ${(left / 60).toInt().coerceAtLeast(1)} min: ${u.title}",
-                    "${u.channel} · starts ${Fmt.time(start)}. Open TVProxy to cancel it, or to watch it while it records.")
+                    "${u.channel} · starts ${Fmt.time(start)}. Open Berrie TV to cancel it, or to watch it while it records.")
                 soon = u
             }
         }
@@ -524,7 +761,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val a = api ?: return
         val platform = if (Mpv.isWindows) "windows" else "linux"
         val rel = runCatching { a.call(a.request("/desktop/latest?platform=$platform").get().build(), DesktopRelease.serializer()) }.getOrNull()
-        if (rel != null && newer(rel.version, version)) update = rel else if (manual) say("TVProxy is up to date ($version)")
+        if (rel != null && newer(rel.version, version)) update = rel else if (manual) say("Berrie TV is up to date ($version)")
     }
 
     companion object {

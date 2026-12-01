@@ -32,7 +32,7 @@ class StreamTile : TileService() {
         job?.cancel()
         job = scope.launch {
             withTimeoutOrNull(10_000) { state.session.first { it !is SessionState.Loading } }
-            if (state.session.value !is SessionState.SignedIn) { label("TVProxy", "Not signed in", Tile.STATE_UNAVAILABLE); return@launch }
+            if (state.session.value !is SessionState.SignedIn) { label("Berrie TV", "Not signed in", Tile.STATE_UNAVAILABLE); return@launch }
             state.refreshStatus()
             show(state.status.value, stale = false)
         }
@@ -49,7 +49,7 @@ class StreamTile : TileService() {
     }
 
     private fun show(s: StreamStatus, stale: Boolean) {
-        if (stale && s.at == 0.0) { label("TVProxy", "…", Tile.STATE_INACTIVE); return }
+        if (stale && s.at == 0.0) { label("Berrie TV", "…", Tile.STATE_INACTIVE); return }
         when {
             s.state == "recording" -> label("● Recording", s.recording?.let { "${it.title} until ${Fmt.time(it.end)}" } ?: "Stream in use", Tile.STATE_ACTIVE)
             s.state == "watching" -> label("Watching", s.streams.firstOrNull { it.kind == "viewer" }?.channel ?: "Stream in use", Tile.STATE_ACTIVE)

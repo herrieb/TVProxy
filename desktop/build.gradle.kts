@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "uk.berrie.tv"
-version = "2026.12.11"
+version = "2026.12.14"
 val appVersion = version.toString()
 
 kotlin { jvmToolchain(17) }
@@ -17,7 +17,7 @@ kotlin { jvmToolchain(17) }
 val sharedSources = layout.buildDirectory.dir("shared")
 val syncShared by tasks.registering(Sync::class) {
     from("../android/app/src/main/java") {
-        include("uk/berrie/tv/data/Models.kt", "uk/berrie/tv/data/Channels.kt", "uk/berrie/tv/data/Api.kt",
+        include("uk/berrie/tv/data/Models.kt", "uk/berrie/tv/data/Channels.kt", "uk/berrie/tv/data/Api.kt", "uk/berrie/tv/data/TvLogic.kt",
                 "uk/berrie/tv/ui/common/Format.kt")
     }
     into(sharedSources)
@@ -57,8 +57,8 @@ compose.desktop {
             targetFormats(TargetFormat.Deb)
             packageName = "tvproxy"
             packageVersion = appVersion
-            description = "TVProxy: live TV, guide and recordings"
-            vendor = "TVProxy"
+            description = "Berrie TV: live TV, guide and recordings"
+            vendor = "Berrie TV"
             modules("java.instrument", "java.management", "java.naming", "java.net.http", "java.prefs", "java.sql",
                     "jdk.crypto.ec", "jdk.unsupported", "jdk.accessibility")
             linux {

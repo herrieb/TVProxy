@@ -5,7 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uk.berrie.tv.data.Film
 import uk.berrie.tv.data.FilmList
 import uk.berrie.tv.data.FilmProgress
 import uk.berrie.tv.data.FilmTab
@@ -44,18 +43,6 @@ class FilmsTest {
         assertFalse(l.available)
         assertEquals("The home server cannot be reached (home server unreachable).", Films.unavailableText(l.reason))
         assertEquals("The home server cannot be reached.", Films.unavailableText(""))
-    }
-
-    @Test fun groupedByGroupInServerOrderPerTab() {
-        val items = list().items
-        val films = Films.grouped(items, FilmTab.FILMS)
-        assertEquals(listOf("Films", "Series"), films.map { it.first })
-        assertEquals(listOf("Hidden Figures (2016)", "The Upside (2019)", "Arrival (2016)"), films.first().second.map { it.title })
-        val archive = Films.grouped(items, FilmTab.ARCHIVE)
-        assertEquals(listOf("Archive"), archive.map { it.first })
-        assertEquals(1, archive.single().second.size)
-        // no group name: a heading all the same
-        assertEquals("Films", Films.grouped(listOf(Film(id = "x", title = "X")), FilmTab.FILMS).single().first)
     }
 
     @Test fun archiveTabOnlyWhenThereAreArchivedRecordings() {

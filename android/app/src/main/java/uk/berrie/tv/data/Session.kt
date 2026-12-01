@@ -15,6 +15,7 @@ import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.integration.android.AndroidKeysetManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
 
 private val Context.store by preferencesDataStore("tvproxy")
 
@@ -39,6 +40,9 @@ data class Settings(
     val bufferSeconds: Int = 2,                // live: seconds buffered before playing / after a stall
     val downloadWifiOnly: Boolean = true,      // downloads wait for Wi-Fi (or another unmetered network)
     val errorReports: String = "",             // "" = not asked yet, "yes" or "no"
+    val liveTab: String = "",                  // the chosen group tab of Live TV ("★" = favourites)
+    val radioTab: String = "",                 // the chosen country tab of Radio
+    val visMode: String = "SPECTRUM",          // the radio visualizer (VisMode name, Android TV)
 )
 
 /** Choices for [Settings.bufferSeconds]. */
@@ -77,6 +81,10 @@ class SessionStore(private val context: Context) {
     private val kReminders = stringPreferencesKey("reminders")
     private val kNotifyState = stringPreferencesKey("notify_state")
     private val kErrorReports = stringPreferencesKey("error_reports")
+    private val kLiveTab = stringPreferencesKey("live_tab")
+    private val kRadioTab = stringPreferencesKey("radio_tab")
+    private val kVisMode = stringPreferencesKey("vis_mode")
+    private val kWatch = stringPreferencesKey("watch_time")
 
     // Tink AEAD; its keyset is wrapped by a key in the Android Keystore.
     private val aead: Aead by lazy {
@@ -135,6 +143,9 @@ class SessionStore(private val context: Context) {
         bufferSeconds = this[kBuffer] ?: 2,
         downloadWifiOnly = this[kDlWifi] ?: true,
         errorReports = this[kErrorReports] ?: "",
+        liveTab = this[kLiveTab] ?: "",
+        radioTab = this[kRadioTab] ?: "",
+        visMode = this[kVisMode] ?: "SPECTRUM",
     )
 
     suspend fun update(f: (Settings) -> Settings) {
@@ -156,6 +167,9 @@ class SessionStore(private val context: Context) {
             p[kBuffer] = s.bufferSeconds
             p[kDlWifi] = s.downloadWifiOnly
             p[kErrorReports] = s.errorReports
+            p[kLiveTab] = s.liveTab
+            p[kRadioTab] = s.radioTab
+            p[kVisMode] = s.visMode
         }
     }
 
@@ -167,6 +181,12 @@ class SessionStore(private val context: Context) {
 
     val reminders = context.store.data.map { p -> (p[kReminders] ?: "").split('\n').mapNotNull { Reminder.decode(it) } }
     suspend fun setReminders(list: List<Reminder>) = context.store.edit { it[kReminders] = list.joinToString("\n") { r -> r.encode() } }
+
+    /** Watch time per channel (Favourites "Most watched"), as JSON {key: {s, at}}. */
+    suspend fun watch(): Map<String, Watched> = runCatching {
+        json.decodeFromString<Map<String, Watched>>(context.store.data.first()[kWatch] ?: "{}")
+    }.getOrDefault(emptyMap())
+    suspend fun setWatch(w: Map<String, Watched>) = context.store.edit { it[kWatch] = json.encodeToString(w) }
 
     /** What the background check already notified about (ids and flags), as text. */
     suspend fun notifyState(): String = context.store.data.first()[kNotifyState] ?: ""

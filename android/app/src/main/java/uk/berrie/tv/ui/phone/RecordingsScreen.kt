@@ -69,6 +69,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.LaunchedEffect
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.PatchRecording
 import uk.berrie.tv.data.ProgressBody
@@ -96,6 +98,14 @@ fun RecordingsScreen(state: AppState, startUpcoming: Boolean) {
     val scope = rememberCoroutineScope()
     val upcoming by state.upcoming.collectAsState()
     val active = upcoming?.count { it.state == "recording" } ?: 0
+    // fresh every time Recordings is opened, and every 60 s while it is open
+    LaunchedEffect(Unit) {
+        while (true) {
+            launch { state.refreshLibrary() }
+            launch { state.refreshUpcoming() }
+            delay(60_000)
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         AppBar("Recordings")
         PrimaryTabRow(selectedTabIndex = tab, containerColor = Color.Transparent, modifier = Modifier.glassBar(edgeAtTop = false),

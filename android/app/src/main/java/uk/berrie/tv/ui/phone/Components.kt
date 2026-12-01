@@ -62,8 +62,9 @@ fun tonalColors() = androidx.compose.material3.ButtonDefaults.filledTonalButtonC
 /** Top app bar inside a tab (the outer Scaffold already handles the status bar inset). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppBar(title: String, subtitle: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
+fun AppBar(title: String, subtitle: String? = null, navigationIcon: @Composable () -> Unit = {}, actions: @Composable RowScope.() -> Unit = {}) {
     TopAppBar(
+        navigationIcon = navigationIcon,
         title = {
             Column {
                 Text(title, style = MaterialTheme.typography.titleLarge)

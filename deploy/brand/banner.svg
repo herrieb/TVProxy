@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <defs>
+    <radialGradient id="r"><stop offset="0" stop-color="#e52521" stop-opacity=".55"/><stop offset="1" stop-color="#e52521" stop-opacity="0"/></radialGradient>
+    <radialGradient id="b"><stop offset="0" stop-color="#049cd8" stop-opacity=".6"/><stop offset="1" stop-color="#049cd8" stop-opacity="0"/></radialGradient>
+    <linearGradient id="t" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff6b5e"/><stop offset="1" stop-color="#7fd3ff"/></linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="#0d1220"/>
+  <circle cx="120" cy="90" r="260" fill="url(#r)"/><circle cx="540" cy="300" r="280" fill="url(#b)"/>
+  <image href="mark512.png" x="22" y="50" width="260" height="260"/>
+  <text x="440" y="208" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="66" fill="url(#t)">Berrie TV</text>
+</svg>

@@ -67,6 +67,12 @@ class AppState(private val context: Context) {
     /** Films and the recordings archive on the home server (null until loaded). */
     private val _films = MutableStateFlow<FilmList?>(null)
     val films = _films.asStateFlow()
+    /** The radio stations (null until loaded). */
+    private val _radio = MutableStateFlow<List<RadioStation>?>(null)
+    val radio = _radio.asStateFlow()
+    /** Watch time per channel on this device, for "Most watched" in the favourites. */
+    private val _watch = MutableStateFlow<Map<String, Watched>>(emptyMap())
+    val watch = _watch.asStateFlow()
     private val _homeOk = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val homeOk = _homeOk.asStateFlow()
     private val _online = MutableStateFlow(true)
@@ -102,7 +108,7 @@ class AppState(private val context: Context) {
             sessions.setReminders(list + r)
             uk.berrie.tv.notify.Reminders.schedule(context, r)
             if (uk.berrie.tv.notify.Notify.allowed(context)) "You get a notification 5 minutes before the start"
-            else "Reminder saved, but notifications are off for TVProxy in the phone settings"
+            else "Reminder saved, but notifications are off for Berrie TV in the phone settings"
         }
     }
 
@@ -114,6 +120,34 @@ class AppState(private val context: Context) {
     init {
         scope.launch { restore() }
         scope.launch { sessions.settings.collect { _errorReportsAllowed.value = Reports.allowed(it) } }
+        scope.launch { _watch.value = sessions.watch() }
+    }
+
+    /** +[seconds] of watch time for channel [key] (live TV plays), kept on the device. */
+    fun addWatch(key: String, seconds: Double = Favourites.TICK.toDouble()) {
+        val w = Favourites.addWatch(_watch.value, key, seconds, System.currentTimeMillis() / 1000.0)
+        _watch.value = w
+        scope.launch { runCatching { sessions.setWatch(w) } }
+    }
+
+    /**
+     * The copies of the lists on the device, shown at once before the sync (the guide's
+     * "now" only when it is less than 10 minutes old). The copies belong to this account:
+     * they are cleared on sign-out and on every sign-in.
+     */
+    private suspend fun loadCopies(a: Api) {
+        val now = System.currentTimeMillis() / 1000.0
+        suspend fun <T> copy(name: String, ser: kotlinx.serialization.KSerializer<T>) = withContext(Dispatchers.IO) { a.cached(name, ser) }
+        copy("channels", ChannelPage.serializer())?.let { setChannels(it.items) }
+        copy("guide_now", NowNextPage.serializer())?.takeIf { now - it.at < 600 }?.let { p -> _nowNext.value = p.items.associateBy { it.channelId } }
+        copy("library", Library.serializer())?.let { _library.value = it.items }
+        copy("films", FilmList.serializer())?.let { _films.value = it }
+        copy("radio", RadioList.serializer())?.let { _radio.value = it.items }
+    }
+
+    private fun setChannels(items: List<Channel>) {
+        _channels.value = items
+        _groups.value = groupChannels(items)
     }
 
     fun say(msg: String?) { _message.value = msg }
@@ -126,6 +160,7 @@ class AppState(private val context: Context) {
         }
         val a = Api(saved.server, saved.token, context.cacheDir)
         api = a
+        runCatching { loadCopies(a) }
         try {
             _session.value = SessionState.SignedIn(a.me())
             _online.value = true
@@ -158,7 +193,8 @@ class AppState(private val context: Context) {
         sessions.clearToken()
         api?.clearCache()
         api = null
-        _library.value = null; _upcoming.value = null; _films.value = null; _channels.value = emptyList(); _groups.value = emptyList()
+        _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
+        _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
         _session.value = SessionState.SignedOut(server, email)
         why?.let { say(it) }
     }
@@ -200,21 +236,24 @@ class AppState(private val context: Context) {
         signedOut(api?.baseUrl ?: "", s?.account?.email ?: "")
     }
 
-    /** Runs [block]; a 401 signs the device out, other errors become a message. */
-    suspend fun <T> guard(block: suspend (Api) -> T): T? {
+    /**
+     * Runs [block]; a 401 signs the device out, other errors become a message ([quiet]: no
+     * message, for a list sync while its copy is on screen).
+     */
+    suspend fun <T> guard(quiet: Boolean = false, block: suspend (Api) -> T): T? {
         val a = api ?: return null
         return try {
             block(a).also { _online.value = true }
         } catch (e: ApiException) {
             if (e.status == 401) signedOut(a.baseUrl, me?.account?.email ?: "", "Signed out: ${e.message}")
-            else say(e.message)
+            else if (!quiet) say(e.message)
             null
         } catch (e: java.io.IOException) {
             _online.value = false
             null
         } catch (e: kotlinx.serialization.SerializationException) {
             // a server newer or older than this app: report, never crash
-            say("Unexpected answer from the server; is the app up to date?")
+            if (!quiet) say("Unexpected answer from the server; is the app up to date?")
             reportError("server", e.message ?: "Unexpected answer from the server", e.toString())
             null
         }
@@ -268,27 +307,37 @@ class AppState(private val context: Context) {
 
     fun refreshAll() = scope.launch {
         launch { sendReports() }
+        lastLists = System.currentTimeMillis()
         listOf(
             async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },
-            async { refreshLibrary() }, async { refreshUpcoming() }, async { refreshFilms() },
+            async { refreshLibrary() }, async { refreshUpcoming() }, async { refreshFilms() }, async { refreshRadio() },
         ).awaitAll()
         probeHome()
     }
 
+    /** The lists that change seldom (channels, library, films, radio): synced by changes, mostly "304". */
+    suspend fun refreshLists() {
+        lastLists = System.currentTimeMillis()
+        listOf(scope.async { refreshChannels() }, scope.async { refreshLibrary() }, scope.async { refreshFilms() }, scope.async { refreshRadio() })
+            .awaitAll()
+    }
+
+    // a sync while the copy is on screen fails quietly: the copy stays
     suspend fun refreshChannels() {
-        guard { it.channels() }?.let { page ->
-            _channels.value = page.items
-            _groups.value = groupChannels(page.items)
-        }
+        guard(quiet = _groups.value.isNotEmpty()) { it.channels() }?.let { page -> if (page.items != _channels.value) setChannels(page.items) }
     }
 
     suspend fun refreshNowNext() {
-        guard { it.guideNow() }?.let { p -> _nowNext.value = p.items.associateBy { it.channelId } }
+        guard(quiet = true) { it.guideNow() }?.let { p ->
+            val m = p.items.associateBy { it.channelId }
+            if (m != _nowNext.value) _nowNext.value = m
+        }
     }
 
     suspend fun refreshStatus() { guard { it.status() }?.let { _status.value = it } }
-    suspend fun refreshLibrary() { guard { it.library() }?.let { _library.value = it.items } }
-    suspend fun refreshFilms() { guard { it.films() }?.let { _films.value = it } }
+    suspend fun refreshLibrary() { guard(quiet = _library.value != null) { it.library() }?.let { _library.value = it.items } }
+    suspend fun refreshFilms() { guard(quiet = _films.value != null) { it.films() }?.let { _films.value = it } }
+    suspend fun refreshRadio() { guard(quiet = _radio.value != null) { it.radio() }?.let { _radio.value = it.items } }
 
     /** Remembers the progress of a film here too, so "Resume" is offered at once (no reload). */
     fun rememberFilmProgress(id: String, p: FilmProgress) {
@@ -371,24 +420,42 @@ class AppState(private val context: Context) {
     private var events: EventSource? = null
     private var eventsJob: Job? = null
     private var foreground = false
+    private var syncJob: Job? = null
+    @Volatile private var lastLists = 0L
 
     fun onForeground() {
         foreground = true
+        startSync()
         if (api != null && session.value is SessionState.SignedIn) {
             startEvents()
             scope.launch { refreshStatus(); refreshNowNext() }
+            // back in the foreground: the lists may have changed meanwhile
+            if (lastLists > 0) scope.launch { refreshLists() }
         }
     }
 
     fun onBackground() {
         foreground = false
         stopEvents()
+        syncJob?.cancel(); syncJob = null
+    }
+
+    /** While in the foreground: the guide's "now" every 60 s, the other lists every 15 min. */
+    private fun startSync() {
+        if (syncJob?.isActive == true) return
+        syncJob = scope.launch {
+            while (isActive && foreground) {
+                delay(60_000)
+                if (api == null || session.value !is SessionState.SignedIn) continue
+                refreshNowNext()
+                if (System.currentTimeMillis() - lastLists >= 15 * 60_000L) refreshLists()
+            }
+        }
     }
 
     private fun startEvents() {
         if (eventsJob?.isActive == true) return
         eventsJob = scope.launch {
-            var lastNowNext = System.currentTimeMillis()
             while (isActive && foreground) {
                 val a = api ?: break
                 val connected = MutableStateFlow(true)
@@ -409,11 +476,8 @@ class AppState(private val context: Context) {
                     }
                     override fun onClosed(eventSource: EventSource) { connected.value = false }
                 })
-                // while connected: refresh now/next every 5 minutes; otherwise poll status (60 s) and reconnect
-                while (isActive && connected.value) {
-                    delay(5_000)
-                    if (System.currentTimeMillis() - lastNowNext > 300_000) { lastNowNext = System.currentTimeMillis(); refreshNowNext() }
-                }
+                // while connected: wait (now/next is synced by startSync); otherwise poll status and reconnect
+                while (isActive && connected.value) delay(5_000)
                 events?.cancel()
                 refreshStatus()
                 delay(5_000)
@@ -431,7 +495,7 @@ class AppState(private val context: Context) {
     companion object {
         fun isTv(context: Context): Boolean =
             context.packageManager.hasSystemFeature("android.software.leanback")
-        const val TAG = "TVProxy"
+        const val TAG = "Berrie TV"
         fun log(msg: String) = Log.d(TAG, msg)
     }
 }

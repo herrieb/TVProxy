@@ -32,6 +32,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -59,7 +61,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import uk.berrie.tv.data.Film
+import uk.berrie.tv.data.FilmOrder
 import uk.berrie.tv.data.FilmProgress
+import uk.berrie.tv.data.Section
 import uk.berrie.tv.ui.common.Fmt
 import kotlin.math.roundToInt
 import java.util.Locale
@@ -76,9 +80,13 @@ object Films {
     /** The items of [tab], in the server's order. */
     fun shown(items: List<Film>, tab: String): List<Film> = items.filter { it.archive == (tab == ARCHIVE) }
 
-    /** Grouped by `group`, the groups in the order they first appear. */
-    fun grouped(items: List<Film>): List<Pair<String, List<Film>>> =
-        items.groupBy { it.group }.map { (g, list) -> g to list }
+    /**
+     * What the tab lists, filtered by [query]: films A–Z with a heading per first letter, the
+     * recordings archive newest first in one section without a heading.
+     */
+    fun sections(items: List<Film>, tab: String, query: String): List<Section<Film>> =
+        if (tab == ARCHIVE) FilmOrder.newestFirst(shown(items, tab), query).let { if (it.isEmpty()) emptyList() else listOf(Section("", it)) }
+        else FilmOrder.aToZ(shown(items, tab), query)
 
     /** Where "Resume" starts: a position past 30 s of a film that is not watched yet. */
     fun resumeAt(f: Film): Double? = f.progress?.takeIf { it.watched == 0 && it.positionS > 30 }?.positionS
@@ -123,6 +131,7 @@ object Films {
 @Composable
 fun FilmsScreen(state: DesktopState) {
     var wanted by remember { mutableStateOf(Films.FILMS) }
+    var query by remember { mutableStateOf("") }
     var open by remember { mutableStateOf<Film?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { state.refreshFilms() }      // reload every time the section opens
@@ -130,14 +139,22 @@ fun FilmsScreen(state: DesktopState) {
     val items = list?.items ?: emptyList()
     val tab = Films.tab(items, wanted)
     Column(Modifier.fillMaxSize()) {
-        TopBar("Films") { IconButton(onClick = { scope.launch { state.refreshFilms() } }) { Icon(Icons.Filled.Refresh, "Refresh") } }
+        TopBar("Films") {
+            SearchField(query, { query = it }, "Search title or year", Modifier.width(360.dp))
+            IconButton(onClick = { scope.launch { state.refreshFilms() } }) { Icon(Icons.Filled.Refresh, "Refresh") }
+        }
         if (items.any { it.archive })
             Segmented(listOf("Films", "Recordings archive"), if (tab == Films.ARCHIVE) 1 else 0,
                 { wanted = if (it == 1) Films.ARCHIVE else Films.FILMS }, Modifier.padding(horizontal = 24.dp))
         when {
             list == null -> Empty(Icons.Filled.Movie, "Loading…")
             !list.available -> Empty(Icons.Filled.CloudOff, "The home server cannot be reached" + (list.reason.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""))
-            else -> FilmGrid(state, Films.shown(items, tab), posters = tab == Films.FILMS) { f -> if (f.ready) open = f else state.say("${f.title} is still being converted") }
+            else -> {
+                val sections = remember(items, tab, query) { Films.sections(items, tab, query) }
+                FilmGrid(state, sections, posters = tab == Films.FILMS, searching = query.isNotBlank() && Films.shown(items, tab).isNotEmpty()) { f ->
+                    if (f.ready) open = f else state.say("${f.title} is still being converted")
+                }
+            }
         }
     }
     // the dialog follows the list, so a progress saved meanwhile shows up in it
@@ -146,13 +163,18 @@ fun FilmsScreen(state: DesktopState) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FilmGrid(state: DesktopState, shown: List<Film>, posters: Boolean, onClick: (Film) -> Unit) {
-    if (shown.isEmpty()) { Empty(Icons.Filled.Movie, "No films yet. Add a folder on the website: Admin → Media."); return }
-    // films: a poster grid; the recordings archive: cards
-    LazyVerticalGrid(GridCells.Adaptive(if (posters) 170.dp else 330.dp), contentPadding = PaddingValues(24.dp),
+private fun FilmGrid(state: DesktopState, sections: List<Section<Film>>, posters: Boolean, searching: Boolean, onClick: (Film) -> Unit) {
+    if (sections.isEmpty()) {
+        if (searching) Empty(Icons.Filled.SearchOff, "Nothing found") else Empty(Icons.Filled.Movie, "No films yet. Add a folder on the website: Admin → Media.")
+        return
+    }
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(sections.firstOrNull()?.items?.firstOrNull()?.id) { gridState.scrollToItem(0) }
+    // films: a poster grid A–Z with a heading per letter; the recordings archive: cards, newest first
+    LazyVerticalGrid(GridCells.Adaptive(if (posters) 170.dp else 330.dp), state = gridState, contentPadding = PaddingValues(24.dp),
         horizontalArrangement = Arrangement.spacedBy(if (posters) 16.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Films.grouped(shown).forEach { (group, films) ->
-            if (group.isNotBlank()) item(key = "g:$group", span = { GridItemSpan(maxLineSpan) }) { SectionTitle(group, "${films.size}") }
+        sections.forEach { (letter, films) ->
+            if (letter.isNotBlank()) item(key = "g:$letter", span = { GridItemSpan(maxLineSpan) }) { SectionTitle(letter, "${films.size}") }
             items(films, key = { "f:${it.id}" }) { f ->
                 if (posters) PosterCard(f, state.posterOf(f)) { onClick(f) } else FilmCard(f) { onClick(f) }
             }

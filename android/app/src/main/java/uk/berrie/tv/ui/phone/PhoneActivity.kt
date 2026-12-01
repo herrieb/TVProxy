@@ -82,6 +82,10 @@ import uk.berrie.tv.ui.common.LoginScreen
 import uk.berrie.tv.ui.tv.TvActivity
 
 class PhoneActivity : ComponentActivity() {
+    private companion object {
+        /** The radio screen: opened from More (not in the navigation bar, which holds five). */
+        const val RADIO = 5
+    }
     private var startTab by mutableIntStateOf(0)
     private var startUpcoming by mutableStateOf(false)
     private var tabRequest by mutableIntStateOf(0)
@@ -121,6 +125,7 @@ class PhoneActivity : ComponentActivity() {
             "recordings" -> { startTab = 2; startUpcoming = false }
             "upcoming" -> { startTab = 2; startUpcoming = true }
             "films" -> startTab = 3
+            "radio" -> startTab = RADIO
             "soon" -> {
                 fun q(k: String) = uri.getQueryParameter(k) ?: ""
                 soon = Soon(q("id").toLongOrNull() ?: -1, q("title"), q("channel"), q("channel_id").toLongOrNull() ?: -1,
@@ -221,7 +226,7 @@ class PhoneActivity : ComponentActivity() {
                         // (in place of the flat indicator) so the layout stays the same
                         val shown by animateFloatAsState(if (tab == i) 1f else 0f, label = "nav")
                         NavigationBarItem(
-                            selected = tab == i, onClick = { tab = i },
+                            selected = tab == i || (tab == RADIO && i == dests.lastIndex), onClick = { tab = i },
                             icon = {
                                 Icon(if (tab == i) d.selected else d.unselected, d.label,
                                     Modifier.drawBehind {
@@ -251,14 +256,20 @@ class PhoneActivity : ComponentActivity() {
                         Text("  Offline – showing the last known data", style = MaterialTheme.typography.labelMedium)
                     }
                 }
-                when (tab) {
-                    0 -> LiveScreen(state) { g -> guideKey = g.key; tab = 1 }
-                    1 -> GuideScreen(state, guideKey)
-                    2 -> RecordingsScreen(state, startUpcoming)
-                    3 -> FilmsScreen(state)
-                    else -> MoreScreen(state)
+                Box(Modifier.weight(1f)) {
+                    when (tab) {
+                        0 -> LiveScreen(state) { g -> guideKey = g.key; tab = 1 }
+                        1 -> GuideScreen(state, guideKey)
+                        2 -> RecordingsScreen(state, startUpcoming)
+                        3 -> FilmsScreen(state)
+                        RADIO -> RadioScreen(state) { tab = dests.lastIndex }
+                        else -> MoreScreen(state) { tab = RADIO }
+                    }
                 }
+                // the radio's play bar, on every screen while it plays
+                RadioBar()
             }
+            androidx.activity.compose.BackHandler(enabled = tab == RADIO) { tab = dests.lastIndex }
         }
         soon?.let { s -> SoonDialog(state, s) { soon = null } }
         uk.berrie.tv.ui.common.ErrorReportsDialog(state)

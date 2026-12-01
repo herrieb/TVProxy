@@ -19,12 +19,6 @@ object Films {
     fun tabFor(requested: FilmTab, items: List<Film>): FilmTab =
         if (requested == FilmTab.ARCHIVE && hasArchive(items)) FilmTab.ARCHIVE else FilmTab.FILMS
 
-    /** The items of [tab], grouped by `group` in the server's order (groups in order of first appearance). */
-    fun grouped(items: List<Film>, tab: FilmTab): List<Pair<String, List<Film>>> =
-        items.filter { it.archive == (tab == FilmTab.ARCHIVE) }
-            .groupBy { it.group.ifBlank { if (tab == FilmTab.ARCHIVE) "Archive" else "Films" } }
-            .toList()
-
     /** "converting 42%" / "waiting to convert" for a film that cannot be played yet, else null. */
     fun stateLabel(f: Film): String? = when (f.state) {
         "ready" -> null

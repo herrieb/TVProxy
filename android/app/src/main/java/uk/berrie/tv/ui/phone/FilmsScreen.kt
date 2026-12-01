@@ -68,6 +68,8 @@ import kotlinx.coroutines.launch
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.Film
 import uk.berrie.tv.data.FilmTab
+import uk.berrie.tv.data.FilmOrder
+import androidx.compose.material.icons.filled.SearchOff
 import uk.berrie.tv.data.Films
 import uk.berrie.tv.player.PlayerActivity
 import uk.berrie.tv.ui.common.Badge
@@ -89,7 +91,11 @@ fun FilmsScreen(state: AppState) {
     val scope = rememberCoroutineScope()
     val items = films?.items ?: emptyList()
     val tab = Films.tabFor(requested, items)
-    val groups = remember(films, tab) { Films.grouped(items, tab) }
+    var query by rememberSaveable { mutableStateOf("") }
+    // one list A–Z with a heading per letter; the archive newest first; both filtered as you type
+    val sections = remember(films, query) { FilmOrder.aToZ(items.filter { !it.archive }, query) }
+    val archive = remember(films, query) { FilmOrder.newestFirst(items.filter { it.archive }, query) }
+    val empty = if (tab == FilmTab.FILMS) sections.isEmpty() else archive.isEmpty()
     // fresh on every visit (conversions move on; the list is not pushed by /events)
     LaunchedEffect(Unit) { state.refreshFilms(); state.probeHome() }
 
@@ -104,19 +110,23 @@ fun FilmsScreen(state: AppState) {
                 FilmTab.entries.forEach { t -> Tab(selected = tab == t, onClick = { requested = t }, text = { Text(t.label) }) }
             }
         }
+        if (films?.available == true && items.isNotEmpty()) {
+            SearchField(query, { query = it }, if (tab == FilmTab.FILMS) "Search title or year" else "Search the archive",
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        }
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
             refreshing = true
             scope.launch { state.refreshFilms(); state.probeHome(); refreshing = false }
         }, modifier = Modifier.fillMaxSize()) {
             val f = films
-            if (f != null && f.available && tab == FilmTab.FILMS && groups.isNotEmpty()) {
+            if (f != null && f.available && tab == FilmTab.FILMS && sections.isNotEmpty()) {
                 // the films: a poster grid (about three columns on a phone)
                 LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    groups.forEach { (name, list) ->
-                        item(key = "g_$name", span = { GridItemSpan(maxLineSpan) }) { SectionTitle(name, trailing = "${list.size}", modifier = Modifier.offset(x = (-16).dp)) }
-                        gridItems(list, key = { it.id }) { film ->
+                    sections.forEach { sec ->
+                        item(key = "l_${sec.title}", span = { GridItemSpan(maxLineSpan) }) { SectionTitle(sec.title, modifier = Modifier.offset(x = (-16).dp)) }
+                        gridItems(sec.items, key = { it.id }) { film ->
                             PosterCard(film, state.posterOf(film, homeOk)) {
                                 if (film.ready) open = film else state.say(Films.notReadyMessage(film))
                             }
@@ -127,16 +137,14 @@ fun FilmsScreen(state: AppState) {
                 when {
                     f == null -> item { EmptyState(Icons.Filled.Movie, "Loading…") }
                     !f.available -> item { EmptyState(Icons.Filled.CloudOff, Films.unavailableText(f.reason)) }
-                    groups.isEmpty() -> item {
+                    empty && query.isNotBlank() -> item { EmptyState(Icons.Filled.SearchOff, "Nothing matches “$query”") }
+                    empty -> item {
                         EmptyState(Icons.Filled.Movie, if (tab == FilmTab.ARCHIVE) "No archived recordings" else "No films yet. Add a folder on the website: Admin → Media.")
                     }
                 }
-                groups.forEach { (name, list) ->
-                    item(key = "g_$name") { SectionTitle(name, trailing = "${list.size}") }
-                    items(list, key = { it.id }) { film ->
-                        FilmCard(film, home = state.orderedSources(film).isNotEmpty()) {
-                            if (film.ready) open = film else state.say(Films.notReadyMessage(film))
-                        }
+                if (f != null && f.available && tab == FilmTab.ARCHIVE) items(archive, key = { it.id }) { film ->
+                    FilmCard(film, home = state.orderedSources(film).isNotEmpty()) {
+                        if (film.ready) open = film else state.say(Films.notReadyMessage(film))
                     }
                 }
             }

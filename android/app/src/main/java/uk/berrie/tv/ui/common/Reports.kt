@@ -25,7 +25,7 @@ fun ErrorReportsDialog(state: AppState) {
         onDismissRequest = { state.setErrorReports(false) },
         title = { Text("Send error reports?") },
         text = {
-            Text("If something goes wrong, TVProxy can send the error to your server, so we can " +
+            Text("If something goes wrong, Berrie TV can send the error to your server, so we can " +
                 "see a clear list of what is going wrong. It sends the kind of error, the message " +
                 "with its stack trace, the app version, the device model and the Android version. " +
                 "Nothing else: no passwords, no tokens, no viewing history. You can change this in the settings.")

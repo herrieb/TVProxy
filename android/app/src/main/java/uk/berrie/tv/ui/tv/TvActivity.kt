@@ -89,6 +89,15 @@ import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.ChannelGroup
 import uk.berrie.tv.data.Film
 import uk.berrie.tv.data.FilmTab
+import uk.berrie.tv.data.FilmOrder
+import uk.berrie.tv.data.Favourites
+import uk.berrie.tv.data.Radio
+import uk.berrie.tv.data.Tabs
+import uk.berrie.tv.ui.common.StationLogo
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import uk.berrie.tv.data.Films
 import uk.berrie.tv.data.Programme
 import uk.berrie.tv.data.Recording
@@ -248,7 +257,7 @@ class TvActivity : ComponentActivity() {
                     AuroraBackground {
                         val session by state.session.collectAsState()
                         when (val s = session) {
-                            SessionState.Loading -> Text("TVProxy", style = logoStyle, fontSize = 32.sp, modifier = Modifier.align(Alignment.Center))
+                            SessionState.Loading -> Text("Berrie TV", style = logoStyle, fontSize = 32.sp, modifier = Modifier.align(Alignment.Center))
                             is SessionState.SignedOut -> LoginScreen(state, s)
                             is SessionState.SignedIn -> TvMain(state)
                         }
@@ -279,7 +288,7 @@ private fun TvMain(state: AppState) {
                             .selectedFill(true))
                     }
                 }) {
-                    listOf("Home", "Channels", "Guide", "Recordings", "Upcoming", "Films", "Settings").forEachIndexed { i, t ->
+                    listOf("Home", "Channels", "Guide", "Recordings", "Upcoming", "Films", "Radio", "Settings").forEachIndexed { i, t ->
                         Tab(selected = tab == i, onFocus = { tab = i },
                             colors = TabDefaults.pillIndicatorTabColors(
                                 contentColor = Palette.muted, selectedContentColor = Color.White,
@@ -294,6 +303,7 @@ private fun TvMain(state: AppState) {
                     3 -> RecordingsTab(state) { page = it }
                     4 -> UpcomingTab(state) { page = it }
                     5 -> FilmsTab(state) { page = it }
+                    6 -> RadioTab(state)
                     else -> SettingsTab(state)
                 }
             }
@@ -319,7 +329,7 @@ private fun StatusStrip(state: AppState) {
     val (color, text) = statusText(status)
     Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("TVProxy", style = logoStyle, fontSize = 20.sp)
+        Text("Berrie TV", style = logoStyle, fontSize = 20.sp)
         Spacer(Modifier.width(24.dp))
         Box(Modifier.size(10.dp).background(color, CircleShape))
         Text(text, modifier = Modifier.padding(start = 8.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -394,7 +404,9 @@ private fun HomeTab(state: AppState, open: (TvPage) -> Unit) {
     val groups by state.groups.collectAsState()
     val library by state.library.collectAsState()
     val upcoming by state.upcoming.collectAsState()
-    val favourites = remember(groups) { groups.filter { it.favorite } }
+    val watch by state.watch.collectAsState()
+    // the favourites in their order: most watched, Nederland, Türkiye, other
+    val favourites = remember(groups, watch) { Favourites.order(groups.filter { it.favorite }, watch, Fmt.now()).flatMap { it.items } }
     val resume = remember(library) { library.orEmpty().filter { it.resumeAt != null }.sortedByDescending { it.progress?.updatedAt ?: 0.0 } }
     val fresh = remember(library) { library.orEmpty().filter { !it.watched && it.resumeAt == null }.take(20) }
     val first = remember { FocusRequester() }
@@ -424,25 +436,53 @@ private fun HomeTab(state: AppState, open: (TvPage) -> Unit) {
     }
 }
 
+/** The channels: a tab per group (★ Favourites in sections first), the chosen tab remembered. */
 @Composable
 private fun ChannelsTab(state: AppState) {
     val groups by state.groups.collectAsState()
     val settings by state.settings.collectAsState()
-    val byGroup = remember(groups, settings.hiddenGroups) { groups.filter { it.group !in settings.hiddenGroups }.groupBy { it.group }.toList() }
-    LazyColumn {
-        items(byGroup, key = { it.first }) { (name, list) ->
-            Column {
-                RowTitle("$name (${list.size})")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) {
-                    items(list, key = { it.key }) { g -> ChannelCard(state, g) }
+    val watch by state.watch.collectAsState()
+    val tabs = remember(groups, watch, settings.hiddenGroups) { Tabs.channelTabs(groups, watch, Fmt.now(), settings.hiddenGroups) }
+    var chosen by remember { mutableStateOf<String?>(null) }
+    val shown = Tabs.pick(tabs, chosen ?: settings.liveTab)
+    // a new tab (the first favourite) does not move you: the tab shown stays chosen
+    LaunchedEffect(shown) { if (shown != null) chosen = shown }
+    val tab = tabs.firstOrNull { it.key == shown }
+        ?: return Text(if (groups.isEmpty()) "Loading channels…" else "No channels", color = Palette.muted)
+    Column {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
+            items(tabs, key = { it.key }) { t ->
+                TvChoice(t.key == tab.key, t.label) {
+                    chosen = t.key
+                    state.launch { state.sessions.update { it.copy(liveTab = t.key) } }
                 }
             }
+        }
+        LazyVerticalGrid(GridCells.Adaptive(224.dp), contentPadding = PaddingValues(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            tab.sections.forEach { sec ->
+                if (tab.sections.size > 1) item(key = "s_${sec.title}", span = { GridItemSpan(maxLineSpan) }) { RowTitle(sec.title) }
+                gridItems(sec.items, key = { "${tab.key}|${sec.title}|${it.key}" }) { g -> ChannelCard(state, g) }
+            }
+        }
+    }
+}
+
+/** Library and upcoming: fresh every time the tab is opened, and every 60 s while it is open. */
+@Composable
+private fun KeepRecordingsFresh(state: AppState) {
+    LaunchedEffect(Unit) {
+        while (true) {
+            launch { state.refreshLibrary() }
+            launch { state.refreshUpcoming() }
+            delay(60_000)
         }
     }
 }
 
 @Composable
 private fun RecordingsTab(state: AppState, open: (TvPage) -> Unit) {
+    KeepRecordingsFresh(state)
     val library by state.library.collectAsState()
     val list = library ?: return Text("Loading…", color = Palette.muted)
     if (list.isEmpty()) return Text("No recordings", color = Palette.muted)
@@ -461,6 +501,7 @@ private fun RecordingsTab(state: AppState, open: (TvPage) -> Unit) {
 
 @Composable
 private fun UpcomingTab(state: AppState, open: (TvPage) -> Unit) {
+    KeepRecordingsFresh(state)
     val upcoming by state.upcoming.collectAsState()
     val list = upcoming ?: return Text("Loading…", color = Palette.muted)
     if (list.isEmpty()) return Text("Nothing planned", color = Palette.muted)
@@ -473,27 +514,6 @@ private fun UpcomingTab(state: AppState, open: (TvPage) -> Unit) {
                         Text(u.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${Fmt.range(u.start, u.end)} · ${u.channel}" + (u.rule?.let { " · ${it.name}" } ?: ""), color = Palette.muted, fontSize = 13.sp)
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FilmCard(f: Film, onClick: () -> Unit) {
-    TvCard(onClick = onClick, modifier = Modifier.width(260.dp).height(118.dp)) {
-        Column(Modifier.padding(12.dp)) {
-            Text(f.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
-                color = if (f.ready) Palette.text else Palette.muted)
-            Text(listOfNotNull(f.start?.let { Fmt.dayTime(it) }, f.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) }).joinToString(" · "),
-                color = Palette.muted, fontSize = 12.sp, maxLines = 1)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                if (Films.watched(f)) Text("✓ watched", color = Palette.green, fontSize = 11.sp)
-                Films.stateLabel(f)?.let { Text(it, color = if (f.state == "converting") badgeColor("waiting") else Palette.muted, fontSize = 11.sp) }
-            }
-            if (Films.resumeAt(f) != null) {
-                Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(3.dp).background(Palette.surface2)) {
-                    Box(Modifier.fillMaxWidth(Films.fraction(f)).height(3.dp).background(Palette.cyan))
                 }
             }
         }
@@ -513,12 +533,16 @@ private fun PosterCard(f: Film, poster: String?, onClick: () -> Unit) {
     }
 }
 
-/** Films (a row of posters per group) and the recordings archive (a row of cards per group) on the home server. */
+/**
+ * Films: one list A–Z, a row of posters per first letter; the recordings archive: one list,
+ * newest first. A search field filters both as you type.
+ */
 @Composable
 private fun FilmsTab(state: AppState, open: (TvPage) -> Unit) {
     val films by state.films.collectAsState()
     val homeOk by state.homeOk.collectAsState()
     var requested by remember { mutableStateOf(FilmTab.FILMS) }
+    var query by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { state.refreshFilms(); state.probeHome() }
     val f = films ?: return Text("Loading…", color = Palette.muted)
     if (!f.available) return Column {
@@ -526,25 +550,84 @@ private fun FilmsTab(state: AppState, open: (TvPage) -> Unit) {
         TvButton(TvStyle.Secondary, onClick = { state.launch { state.refreshFilms(); state.probeHome() } }) { Text("Try again") }
     }
     val tab = Films.tabFor(requested, f.items)
-    val groups = remember(f, tab) { Films.grouped(f.items, tab) }
+    val sections = remember(f, query) { FilmOrder.aToZ(f.items.filter { !it.archive }, query) }
+    val archive = remember(f, query) { FilmOrder.newestFirst(f.items.filter { it.archive }, query) }
+    val onClick: (Film) -> Unit = { film -> if (film.ready) open(TvPage.FilmP(film)) else state.say(Films.notReadyMessage(film)) }
     LazyColumn {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
                 if (Films.hasArchive(f.items)) FilmTab.entries.forEach { t -> TvChoice(tab == t, t.label) { requested = t } }
+                androidx.compose.material3.OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.width(380.dp),
+                    placeholder = { androidx.compose.material3.Text("Search title or year") },
+                )
                 TvButton(TvStyle.Secondary, onClick = { state.launch { state.refreshFilms(); state.probeHome() } }) { Text("Reload") }
             }
         }
-        if (groups.isEmpty()) item {
-            Text(if (tab == FilmTab.ARCHIVE) "No archived recordings" else "No films yet. Add a folder on the website: Admin → Media.",
-                color = Palette.muted, modifier = Modifier.padding(vertical = 12.dp))
+        val empty = if (tab == FilmTab.FILMS) sections.isEmpty() else archive.isEmpty()
+        if (empty) item {
+            Text(when {
+                query.isNotBlank() -> "Nothing matches “$query”"
+                tab == FilmTab.ARCHIVE -> "No archived recordings"
+                else -> "No films yet. Add a folder on the website: Admin → Media."
+            }, color = Palette.muted, modifier = Modifier.padding(vertical = 12.dp))
         }
-        items(groups, key = { it.first }) { (name, list) ->
+        if (tab == FilmTab.FILMS) items(sections, key = { it.title }) { sec ->
             Column {
-                RowTitle("$name (${list.size})")
+                RowTitle("${sec.title} (${sec.items.size})")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) {
-                    items(list, key = { it.id }) { film ->
-                        val onClick: () -> Unit = { if (film.ready) open(TvPage.FilmP(film)) else state.say(Films.notReadyMessage(film)) }
-                        if (tab == FilmTab.FILMS) PosterCard(film, state.posterOf(film, homeOk), onClick) else FilmCard(film, onClick)
+                    items(sec.items, key = { it.id }) { film -> PosterCard(film, state.posterOf(film, homeOk)) { onClick(film) } }
+                }
+            }
+        } else items(archive, key = { it.id }) { film ->
+            TvCard(onClick = { onClick(film) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), focusedScale = 1.02f) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(film.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = if (film.ready) Palette.text else Palette.muted)
+                        Text(listOfNotNull(film.start?.let { Fmt.dayTime(it) }, film.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) },
+                            if (Films.watched(film)) "✓ watched" else null, Films.stateLabel(film)).joinToString(" · "),
+                            color = Palette.muted, fontSize = 13.sp, maxLines = 1)
+                    }
+                    if (Films.resumeAt(film) != null) Box(Modifier.width(120.dp).height(3.dp).background(Palette.surface2)) {
+                        Box(Modifier.fillMaxWidth(Films.fraction(film)).height(3.dp).background(Palette.cyan))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The radio stations: a tab per country, a tile per station; a tile opens the full-screen player. */
+@Composable
+private fun RadioTab(state: AppState) {
+    val stations by state.radio.collectAsState()
+    val settings by state.settings.collectAsState()
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) { state.refreshRadio() }
+    val list = stations ?: return Text("Loading…", color = Palette.muted)
+    if (list.isEmpty()) return Text("No stations. Add them on the website: Admin → Radio.", color = Palette.muted)
+    val countries = remember(list) { Radio.countries(list) }
+    var chosen by remember { mutableStateOf<String?>(null) }
+    val country = countries.firstOrNull { it == (chosen ?: settings.radioTab) } ?: countries.first()
+    val shown = remember(list, country) { Radio.inCountry(list, country) }
+    Column {
+        if (countries.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
+            items(countries) { c ->
+                TvChoice(c == country, c) {
+                    chosen = c
+                    state.launch { state.sessions.update { it.copy(radioTab = c) } }
+                }
+            }
+        }
+        LazyVerticalGrid(GridCells.Adaptive(176.dp), contentPadding = PaddingValues(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            gridItems(shown, key = { it.id }) { st ->
+                TvCard(onClick = { RadioActivity.start(ctx, st.id) }, modifier = Modifier.width(164.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        StationLogo(st, 96.dp)
+                        Text(st.name, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
                     }
                 }
             }

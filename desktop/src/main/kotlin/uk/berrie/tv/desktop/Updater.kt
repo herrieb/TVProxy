@@ -34,6 +34,6 @@ object Updater {
         }
         // Ubuntu: open the package in the software installer
         if (Desktop.isDesktopSupported()) Desktop.getDesktop().open(file) else ProcessBuilder("xdg-open", file.path).start()
-        "Opened the package: install it there, then restart TVProxy"
+        "Opened the package: install it there, then restart Berrie TV"
     }
 }

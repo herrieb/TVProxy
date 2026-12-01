@@ -1,0 +1,186 @@
+package uk.berrie.tv.ui.tv
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import uk.berrie.tv.appState
+import uk.berrie.tv.data.Radio
+import uk.berrie.tv.data.RadioStation
+import uk.berrie.tv.data.VisMode
+import uk.berrie.tv.player.RadioPlayer
+import uk.berrie.tv.ui.common.AppTheme
+import uk.berrie.tv.ui.common.Palette
+import uk.berrie.tv.ui.common.StationLogo
+
+/**
+ * The radio on Android TV: full screen with a visualizer (Spectrum, Wave, Plasma, Dimmed).
+ * ◀ ▶ switch the visualizer (remembered), ▲ ▼ and CH+/CH− the station, Back stops.
+ * Plays only while it is on screen.
+ */
+class RadioActivity : ComponentActivity() {
+    companion object {
+        private const val STATION = "station_id"
+        fun start(ctx: Context, id: Long) =
+            ctx.startActivity(Intent(ctx, RadioActivity::class.java).putExtra(STATION, id))
+    }
+
+    private val app by lazy { appState }
+    private var mode by mutableStateOf(VisMode.SPECTRUM)
+    private var notice by mutableStateOf<String?>(null)
+    private var noticeAt = 0L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        mode = VisMode.entries.firstOrNull { it.name == app.settings.value.visMode } ?: VisMode.SPECTRUM
+        if (!play(intent)) { finish(); return }
+        setContent { AppTheme(forceDark = true) { Screen() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        play(intent)
+    }
+
+    private fun play(i: Intent): Boolean {
+        val id = i.getLongExtra(STATION, -1)
+        val st = app.radio.value?.firstOrNull { it.id == id } ?: return false
+        if (RadioPlayer.station.value?.id != st.id) RadioPlayer.play(this, st, background = false)
+        return true
+    }
+
+    private fun stations(): List<RadioStation> = app.radio.value ?: emptyList()
+
+    private fun say(t: String) { notice = t; noticeAt = System.currentTimeMillis() }
+
+    private fun setMode(step: Int) {
+        val all = VisMode.entries
+        mode = all[((all.indexOf(mode) + step) % all.size + all.size) % all.size]
+        val m = mode
+        app.launch { app.sessions.update { it.copy(visMode = m.name) } }
+        say(m.label)
+    }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.action == KeyEvent.ACTION_DOWN) when (e.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> { setMode(-1); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { setMode(1); return true }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
+                RadioPlayer.step(this, stations(), 1, background = false); return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                RadioPlayer.step(this, stations(), -1, background = false); return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> { RadioPlayer.toggle(); return true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO -> { say(mode.label); return true }
+            KeyEvent.KEYCODE_MEDIA_STOP -> { finish(); return true }
+        }
+        return super.dispatchKeyEvent(e)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // the radio plays only while it is on screen (Back, Home or another app stop it)
+        if (!isChangingConfigurations) { RadioPlayer.stop(this); finish() }
+    }
+
+    @Composable
+    private fun Screen() {
+        val st by RadioPlayer.station.collectAsState()
+        val now by RadioPlayer.now.collectAsState()
+        val loading by RadioPlayer.loading.collectAsState()
+        val error by RadioPlayer.error.collectAsState()
+        val station = st
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            Visualizer(mode, RadioPlayer.tap, Modifier.fillMaxSize())
+            if (station != null) {
+                val (title, artist) = Radio.split(now)
+                if (mode == VisMode.DIMMED) DimCard(station, title.ifBlank { station.name }, artist.ifBlank { if (title.isNotBlank()) station.name else "" })
+                else InfoCard(station, title, artist, loading, error, Modifier.align(Alignment.BottomStart))
+            }
+            notice?.let { t ->
+                Text(t, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(40.dp)
+                        .background(Color.Black.copy(alpha = .6f), RoundedCornerShape(12.dp)).padding(horizontal = 18.dp, vertical = 10.dp))
+                LaunchedEffect(noticeAt) { delay(1800); notice = null }
+            }
+        }
+    }
+
+    /** The station and the song, bottom left over the visualizer. */
+    @Composable
+    private fun InfoCard(st: RadioStation, title: String, artist: String, loading: Boolean, error: String?, modifier: Modifier) {
+        Row(
+            modifier.padding(start = 56.dp, bottom = 40.dp, end = 56.dp).widthIn(max = 1100.dp)
+                .background(Color(0xCC0D1220), RoundedCornerShape(24.dp)).padding(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StationLogo(st, 112.dp)
+            Column(Modifier.padding(start = 22.dp)) {
+                Text(st.name + if (loading) "  ·  tuning in…" else "", color = Palette.cyan, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(error ?: title.ifBlank { "Live" }, color = if (error != null) Palette.red else Color.White, fontSize = 32.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sub = artist.ifBlank { st.country }
+                if (sub.isNotBlank()) Text(sub, color = Palette.text, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("CH ▲▼ station    ◀ ▶ ${mode.label}    Back stop", color = Palette.muted.copy(alpha = .7f), fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+    }
+
+    /** Dimmed: only the logo and the song on black, moving to a new spot every 30 s (no burn-in). */
+    @Composable
+    private fun DimCard(st: RadioStation, title: String, artist: String) {
+        var fx by remember { mutableFloatStateOf(0.3f) }
+        var fy by remember { mutableFloatStateOf(0.35f) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                fx = 0.05f + Math.random().toFloat() * 0.55f
+                fy = 0.08f + Math.random().toFloat() * 0.6f
+                delay(30_000)
+            }
+        }
+        val x by animateFloatAsState(fx, tween(1500), label = "dimX")
+        val y by animateFloatAsState(fy, tween(1500), label = "dimY")
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            Column(Modifier.offset(maxWidth * x, maxHeight * y).widthIn(max = maxWidth * 0.4f)) {
+                StationLogo(st, 80.dp, Modifier.padding(bottom = 14.dp))
+                Text(title, color = Color.White.copy(alpha = .55f), fontSize = 26.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (artist.isNotBlank()) Text(artist, color = Color.White.copy(alpha = .4f), fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}

@@ -1,0 +1,31 @@
+import cairosvg, os
+from PIL import Image, ImageDraw
+W='/home/twan/tvproxy-work'
+cairosvg.svg2png(url='berrie-mark.svg', write_to='mark512.png', output_width=512, output_height=512)
+cairosvg.svg2png(url='berrie-icon.svg', write_to='icon1024.png', output_width=1024, output_height=1024)
+icon = Image.open('icon1024.png').convert('RGBA'); mark = Image.open('mark512.png').convert('RGBA')
+def sz(im, n): return im.resize((n, n), Image.LANCZOS)
+sz(icon, 80).save(f'{W}/webos/app/icon.png'); sz(icon, 130).save(f'{W}/webos/app/largeIcon.png')
+cairosvg.svg2png(url='splash.svg', write_to=f'{W}/webos/app/splash.png', output_width=1920, output_height=1080, unsafe=True)
+sz(icon, 512).save(f'{W}/desktop/packaging/icon.png'); sz(icon, 256).save(f'{W}/desktop/src/main/resources/icon.png')
+sz(icon, 256).save(f'{W}/desktop/packaging/windows/tvproxy.ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
+res = f'{W}/android/app/src/main/res'
+os.makedirs(f'{res}/drawable-nodpi', exist_ok=True); os.makedirs(f'{res}/drawable-xhdpi', exist_ok=True)
+bgsvg = open('berrie-icon.svg').read(); cut = bgsvg.index('<!-- antennas -->'); bgsvg = bgsvg[:cut].replace('rx="112"', 'rx="0"') + '</svg>'
+cairosvg.svg2png(bytestring=bgsvg.encode(), write_to=f'{res}/drawable-nodpi/ic_bg.png', output_width=432, output_height=432)
+fg = Image.new('RGBA', (432, 432), (0, 0, 0, 0)); fg.alpha_composite(sz(mark, 280), (76, 70)); fg.save(f'{res}/drawable-nodpi/ic_fg.png')
+cairosvg.svg2png(url='mono.svg', write_to='mono512.png', output_width=512, output_height=512)
+mo = Image.new('RGBA', (432, 432), (0, 0, 0, 0)); mo.alpha_composite(sz(Image.open('mono512.png').convert('RGBA'), 270), (81, 75)); mo.save(f'{res}/drawable-nodpi/ic_mono.png')
+cairosvg.svg2png(url='banner.svg', write_to=f'{res}/drawable-xhdpi/banner.png', output_width=640, output_height=360, unsafe=True)
+os.makedirs(f'{W}/app/static', exist_ok=True)
+open(f'{W}/app/static/berrie-icon.svg', 'w').write(open('berrie-icon.svg').read())
+sz(icon, 180).save(f'{W}/app/static/berrie-icon-180.png'); sz(icon, 48).save(f'{W}/app/static/favicon.ico', sizes=[(16,16),(32,32),(48,48)])
+pv = Image.new('RGBA', (1600, 900), '#555')
+pv.alpha_composite(Image.open(f'{W}/webos/app/splash.png').convert('RGBA').resize((960, 540)), (0, 0))
+pv.alpha_composite(Image.open(f'{res}/drawable-xhdpi/banner.png').convert('RGBA'), (960, 0))
+a = Image.open(f'{res}/drawable-nodpi/ic_bg.png').convert('RGBA'); a.alpha_composite(Image.open(f'{res}/drawable-nodpi/ic_fg.png').convert('RGBA'))
+mask = Image.new('L', (432, 432), 0); ImageDraw.Draw(mask).ellipse((0, 0, 431, 431), fill=255)
+circ = Image.new('RGBA', (432, 432), (0, 0, 0, 0)); circ.paste(a, (0, 0), mask); pv.alpha_composite(circ.resize((300, 300)), (980, 380))
+mono = Image.new('RGBA', (432, 432), '#2b3b55'); mono.alpha_composite(Image.open(f'{res}/drawable-nodpi/ic_mono.png').convert('RGBA')); pv.alpha_composite(mono.resize((200, 200)), (1320, 420))
+pv.alpha_composite(Image.open(f'{W}/webos/app/largeIcon.png').convert('RGBA'), (40, 600)); pv.alpha_composite(Image.open(f'{W}/webos/app/icon.png').convert('RGBA'), (200, 625))
+pv.save('preview.png')

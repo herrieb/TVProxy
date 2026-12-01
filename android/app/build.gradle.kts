@@ -21,8 +21,8 @@ android {
         applicationId = "uk.berrie.tv"
         minSdk = 28                 // Mi Box 4 (Android TV 9); the Galaxy S9 ends at Android 10
         targetSdk = 35
-        versionCode = 11
-        versionName = "2026.12.11"
+        versionCode = 14
+        versionName = "2026.12.14"
     }
 
     signingConfigs {
@@ -76,6 +76,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-session:$media3")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3")      // radio stations that stream HLS
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
     // AC-3 / E-AC-3 / MP2 audio on phones without a hardware decoder
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")

@@ -2,6 +2,7 @@ package uk.berrie.tv.desktop
 
 import com.sun.jna.platform.win32.Crypt32Util
 import kotlinx.serialization.Serializable
+import uk.berrie.tv.data.Watched
 import uk.berrie.tv.data.json
 import java.io.File
 import java.nio.file.Files
@@ -24,6 +25,10 @@ data class DesktopSettings(
     val window: WindowSave = WindowSave(),
     val notified: List<String> = emptyList(),
     val errorReports: String = "",           // "" = not asked yet, "yes" or "no"
+    val liveTab: String = "",                // the chosen tab of Live TV ("★" = favourites, else a group)
+    val watch: Map<String, Watched> = emptyMap(),   // watch time per channel (for "Most watched")
+    val radioTab: String = "",               // the chosen country of Radio
+    val visMode: String = "SPECTRUM",        // the radio visualizer (VisMode name)
 )
 
 @Serializable

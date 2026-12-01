@@ -26,7 +26,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.outlined.Radio
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.DisposableEffect
+import uk.berrie.tv.data.Tabs
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
@@ -124,22 +133,31 @@ fun main() {
                     else w.copy(maximized = p == WindowPlacement.Maximized, fullscreen = p == WindowPlacement.Fullscreen))
             }
         }
-        if (isTraySupported && Mpv.isWindows) Tray(painterResource("icon.png"), state = trayState, tooltip = "TVProxy")
+        if (isTraySupported && Mpv.isWindows) Tray(painterResource("icon.png"), state = trayState, tooltip = "Berrie TV")
         Window(
             onCloseRequest = { saveWindow(); state.shutdown(); exitApplication() },
-            state = windowState, title = "TVProxy", icon = painterResource("icon.png"),
+            state = windowState, title = "Berrie TV", icon = painterResource("icon.png"),
             onPreviewKeyEvent = { e ->
                 if (e.type != KeyEventType.KeyDown) return@Window false
                 when (e.key) {
                     Key.F11 -> { windowState.placement = if (windowState.placement == WindowPlacement.Fullscreen) WindowPlacement.Floating else WindowPlacement.Fullscreen; true }
-                    Key.Escape -> if (windowState.placement == WindowPlacement.Fullscreen) { windowState.placement = WindowPlacement.Floating; true } else false
-                    Key.PageUp -> { state.zap(1); state.playing != null }
-                    Key.PageDown -> { state.zap(-1); state.playing != null }
-                    else -> false
+                    // the radio player: ← → mode, ↑ ↓ PageUp PageDown station, Esc stop
+                    else -> if (state.radio != null) radioKey(state, e.key) else when (e.key) {
+                        Key.Escape -> if (windowState.placement == WindowPlacement.Fullscreen) { windowState.placement = WindowPlacement.Floating; true } else false
+                        Key.PageUp -> { state.zap(1); state.playing != null }
+                        Key.PageDown -> { state.zap(-1); state.playing != null }
+                        else -> false
+                    }
                 }
             },
         ) {
             window.minimumSize = java.awt.Dimension(960, 600)
+            // back in the window: sync the lists (mostly "nothing changed")
+            DisposableEffect(window) {
+                val l = object : java.awt.event.WindowAdapter() { override fun windowGainedFocus(e: java.awt.event.WindowEvent?) { state.onFocus() } }
+                window.addWindowFocusListener(l)
+                onDispose { window.removeWindowFocusListener(l) }
+            }
             LaunchedEffect(windowState.placement, windowState.size, windowState.position) { saveWindow() }
             setSingletonImageLoaderFactory { ctx -> ImageLoader.Builder(ctx).components { add(OkHttpNetworkFetcherFactory()) }.build() }
             AppTheme(state.settings.theme) {
@@ -155,7 +173,7 @@ fun main() {
 private fun desktopNotify(title: String, body: String, fallback: () -> Unit) {
     if (!Mpv.isWindows) {
         val ok = runCatching {
-            ProcessBuilder("notify-send", "-a", "TVProxy", "-i", "tvproxy", title, body).start().waitFor() == 0
+            ProcessBuilder("notify-send", "-a", "Berrie TV", "-i", "tvproxy", title, body).start().waitFor() == 0
         }.getOrDefault(false)
         if (ok) return
     }
@@ -169,6 +187,7 @@ private val DESTS = listOf(
     Dest("Guide", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
     Dest("Recordings", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
     Dest("Films", Icons.Filled.Movie, Icons.Outlined.Movie),
+    Dest("Radio", Icons.Filled.Radio, Icons.Outlined.Radio),
     Dest("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 )
 
@@ -228,10 +247,15 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                         1 -> GuideScreen(state, guideFor)
                         2 -> RecordingsScreen(state)
                         3 -> FilmsScreen(state)
+                        4 -> RadioScreen(state)
                         else -> SettingsScreen(state, fullscreen, setFullscreen)
                     }
-                    // the video: always in the same place in the tree, so its native window (and mpv) stays
-                    VideoSurface(state, if (expanded && playing != null) Modifier.fillMaxSize() else Modifier.size(1.dp))
+                    // the video: always in the same place in the tree, so its native window (and mpv) stays;
+                    // the channel list (live TV) beside it
+                    Row(if (videoShown) Modifier.fillMaxSize() else Modifier.size(1.dp)) {
+                        VideoSurface(state, if (videoShown) Modifier.weight(1f).fillMaxHeight() else Modifier.size(1.dp))
+                        if (videoShown && state.channelList && playing?.mode == "live") ChannelPanel(state, playing) { state.channelList = false }
+                    }
                     state.mpvError?.let { err ->
                         if (expanded && playing != null) Text(err, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color.Black).padding(24.dp))
                     }
@@ -239,6 +263,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                 if (playing != null && !videoOnly) PlayerBar(state, playing, expanded, fullscreen, { expanded = it }, setFullscreen)
             }
         }
+        state.radio?.let { RadioPlayer(state, it) }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp))
     }
     }
@@ -248,7 +273,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
         onDismissRequest = { state.setErrorReports(false) },
         title = { Text("Send error reports?") },
         text = {
-            Text("If something goes wrong, TVProxy can send the error to your server, so we can see a clear list of what is going wrong. " +
+            Text("If something goes wrong, Berrie TV can send the error to your server, so we can see a clear list of what is going wrong. " +
                 "It sends the kind of error, the message with its stack trace, the app version, the computer and the operating system. " +
                 "Nothing else: no passwords, no tokens, no viewing history. You can change this in the settings.")
         },
@@ -314,6 +339,7 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
                 ).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             if (p.mode == "live") {
+                IconButton(onClick = { if (!expanded) setExpanded(true); state.channelList = !state.channelList }) { Icon(Icons.AutoMirrored.Filled.List, "Channel list (C)") }
                 IconButton(onClick = { state.zap(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, "Previous channel") }
                 IconButton(onClick = { state.zap(1) }) { Icon(Icons.Filled.KeyboardArrowUp, "Next channel") }
             }
@@ -331,6 +357,41 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
             IconButton(onClick = { setExpanded(!expanded) }) { Icon(Icons.Filled.PictureInPictureAlt, if (expanded) "Hide the picture (keeps playing)" else "Show the picture") }
             IconButton(onClick = { if (!expanded) setExpanded(true); setFullscreen(!fullscreen) }) { Icon(if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, "Full screen") }
             IconButton(onClick = { state.stop() }) { Icon(Icons.Filled.Close, "Stop") }
+        }
+    }
+}
+
+/**
+ * The channel list beside the playing picture: the same tabs as Live TV, opening on the group
+ * of the channel playing (Compose cannot draw over mpv's native window, so it sits next to it).
+ */
+@Composable
+private fun ChannelPanel(state: DesktopState, p: Playing, onClose: () -> Unit) {
+    val tabs = remember(state.groups, state.watch, state.settings.hiddenGroups) { state.channelTabs() }
+    val playingKey = p.group?.key
+    var chosen by remember { mutableStateOf(Tabs.pick(tabs, tabs.firstOrNull { t -> t.key != Tabs.FAVOURITES && t.channels.any { it.key == playingKey } }?.key ?: state.settings.liveTab)) }
+    val tab = tabs.firstOrNull { it.key == chosen } ?: tabs.firstOrNull()
+    val listState = rememberLazyListState()
+    LaunchedEffect(tab?.key) {
+        var index = 0                                      // a heading item, then the channels, per section
+        for (sec in tab?.sections ?: emptyList()) {
+            val j = sec.items.indexOfFirst { it.key == playingKey }
+            if (j >= 0) { listState.scrollToItem((index + j).coerceAtLeast(0)); return@LaunchedEffect }
+            index += 1 + sec.items.size
+        }
+    }
+    val look = LocalLook.current
+    Column(Modifier.width(380.dp).fillMaxHeight().background(MaterialTheme.colorScheme.background).background(look.glass).padding(top = 8.dp)) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Channels", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close the channel list") }
+        }
+        ChannelTabsRow(tabs, tab?.key, { chosen = it }, Modifier.padding(horizontal = 12.dp))
+        LazyColumn(state = listState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+            tab?.sections?.forEach { sec ->
+                item(key = "h${sec.title}") { if (tab.sections.size > 1) SectionTitle(sec.title, "${sec.items.size}") }
+                items(sec.items, key = { "${sec.title}|${it.key}" }) { g -> ChannelRow(state, g, playing = g.key == playingKey) }
+            }
         }
     }
 }
@@ -364,7 +425,7 @@ private fun UpdateDialog(state: DesktopState, rel: DesktopRelease, onDismiss: ()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Update ${rel.version}") },
-        text = { Text(rel.notes.ifBlank { "A newer version of TVProxy is available." }) },
+        text = { Text(rel.notes.ifBlank { "A newer version of Berrie TV is available." }) },
         confirmButton = {
             Button(enabled = !busy, onClick = {
                 busy = true

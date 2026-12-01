@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.DownloadDone
@@ -101,7 +102,7 @@ import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.common.Tone
 
 @Composable
-fun MoreScreen(state: AppState) {
+fun MoreScreen(state: AppState, openRadio: () -> Unit = {}) {
     val me = state.me ?: return
     val manager = me.account.isManager
     val settings by state.settings.collectAsState()
@@ -128,6 +129,17 @@ fun MoreScreen(state: AppState) {
     Column(Modifier.fillMaxSize()) {
         AppBar("More")
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            // the radio stations
+            GroupCard {
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.Radio, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text("Radio") },
+                    supportingContent = { Text("Listen to the radio stations, also with the screen off") },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(onClick = openRadio),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
             // account
             GroupCard {
                 ListItem(
@@ -190,7 +202,7 @@ fun MoreScreen(state: AppState) {
             SectionTitle("Notifications")
             GroupCard {
                 if (!notificationsOn) {
-                    SettingRow(Icons.Filled.Warning, "Notifications are off", "Tap to allow them for TVProxy", tint = Tone.warn, onClick = {
+                    SettingRow(Icons.Filled.Warning, "Notifications are off", "Tap to allow them for Berrie TV", tint = Tone.warn, onClick = {
                         ctx.startActivity(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
                     })
                     Divider()
@@ -377,7 +389,7 @@ fun MoreScreen(state: AppState) {
 
             SectionTitle("App")
             GroupCard {
-                SettingRow(Icons.Filled.SystemUpdate, "Check for updates", "TVProxy ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", onClick = {
+                SettingRow(Icons.Filled.SystemUpdate, "Check for updates", "Berrie TV ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", onClick = {
                     scope.launch {
                         val rel = Actions.checkUpdate(state)
                         if (rel == null) state.say("The app is up to date")

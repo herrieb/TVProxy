@@ -337,7 +337,7 @@ fun Segmented(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modi
 /** The app name in the red → light-blue gradient. */
 @Composable
 fun BrandTitle(style: TextStyle, modifier: Modifier = Modifier) {
-    Text("TVProxy", style = style.copy(brush = LocalLook.current.title, fontWeight = FontWeight.Bold), modifier = modifier, maxLines = 1)
+    Text("Berrie TV", style = style.copy(brush = LocalLook.current.title, fontWeight = FontWeight.Bold), modifier = modifier, maxLines = 1)
 }
 
 @Composable

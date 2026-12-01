@@ -103,6 +103,9 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uk.berrie.tv.data.ChannelGroup
+import uk.berrie.tv.data.ChannelTab
+import uk.berrie.tv.data.Section
+import uk.berrie.tv.data.Tabs
 import uk.berrie.tv.data.NowNext
 import uk.berrie.tv.data.Programme
 import uk.berrie.tv.data.Recording
@@ -216,7 +219,7 @@ fun LoginScreen(state: DesktopState) {
                 Icon(Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(34.dp))
             }
             BrandTitle(MaterialTheme.typography.displaySmall, Modifier.padding(top = 16.dp))
-            Text("Sign in with your TVProxy account", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Sign in with your Berrie TV account", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
             if (choose.isNotEmpty()) {
                 Text("Which viewer does this computer watch as?", style = MaterialTheme.typography.titleMedium)
@@ -245,6 +248,52 @@ fun LoginScreen(state: DesktopState) {
 
 // --- live --------------------------------------------------------------------------------------------
 
+/** The group tabs of Live TV (★ Favourites, then the groups), scrolled so the chosen one shows. */
+@Composable
+fun ChannelTabsRow(tabs: List<ChannelTab>, chosen: String?, onChoose: (String) -> Unit, modifier: Modifier = Modifier) {
+    val rowState = rememberLazyListState()
+    LaunchedEffect(chosen, tabs.size) {
+        val i = tabs.indexOfFirst { it.key == chosen }
+        if (i >= 0) rowState.animateScrollToItem(i)
+    }
+    LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp), modifier = modifier) {
+        items(tabs, key = { it.key }) { t -> Pill(t.key == chosen, { onChoose(t.key) }) { Text(t.label, maxLines = 1) } }
+    }
+}
+
+/** One channel in a list: number, logo, name, what is on now. */
+@Composable
+fun ChannelRow(state: DesktopState, g: ChannelGroup, playing: Boolean = false, onMenu: ((ChannelGroup) -> Unit)? = null) {
+    val nn = state.nowFor(g)
+    ListItem(
+        modifier = Modifier.tappable(RoundedCornerShape(12.dp)) { state.playLive(g) }
+            .then(if (onMenu != null) Modifier.onRightClick { onMenu(g) } else Modifier)
+            .then(if (playing) Modifier.background(SelectedBrush, RoundedCornerShape(12.dp)) else Modifier),
+        leadingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${g.number}", style = MaterialTheme.typography.labelMedium, color = if (playing) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(36.dp))
+                Logo(g.logo)
+            }
+        },
+        headlineContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (g.favorite) Icon(Icons.Filled.Star, "Favourite", tint = Tone.warn, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+            }
+        },
+        supportingContent = nn?.now?.let { now -> { Column { Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis); Progress(progressOf(nn), Modifier.padding(top = 6.dp).widthIn(max = 480.dp)) } } },
+        trailingContent = onMenu?.let { menu -> {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (g.variants.size > 1) Text(g.variants.joinToString(" ") { it.quality.ifBlank { "SD" } }, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(onClick = { menu(g) }) { Icon(Icons.Filled.MoreVert, "More") }
+            }
+        } },
+        colors = if (playing) ListItemDefaults.colors(containerColor = Color.Transparent, headlineColor = Color.White, supportingColor = Color.White.copy(alpha = 0.85f))
+            else ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LiveScreen(state: DesktopState, openGuide: (ChannelGroup) -> Unit) {
@@ -252,12 +301,15 @@ fun LiveScreen(state: DesktopState, openGuide: (ChannelGroup) -> Unit) {
     var menu by remember { mutableStateOf<ChannelGroup?>(null) }
     var statusInfo by remember { mutableStateOf(false) }
     val groups = state.groups
-    val visible = remember(groups, query, state.settings.hiddenGroups) {
-        groups.filter { it.group !in state.settings.hiddenGroups || query.isNotBlank() }.search(query)
-    }
-    val favourites = remember(groups) { groups.filter { it.favorite } }
-    val byGroup = remember(visible) { visible.groupBy { it.group } }
+    val tabs = remember(groups, state.watch, state.settings.hiddenGroups) { state.channelTabs() }
+    val chosen = Tabs.pick(tabs, state.settings.liveTab)
+    val tab = tabs.firstOrNull { it.key == chosen }
+    // searching: every group (also hidden ones), each under its heading
+    val found = remember(groups, query) { if (query.isBlank()) emptyList() else groups.search(query).groupBy { it.group }.map { (n, l) -> Section(n, l) } }
+    val sections = if (query.isNotBlank()) found else tab?.sections ?: emptyList()
+    val headings = query.isNotBlank() || sections.size > 1
     val listState = rememberLazyListState()
+    LaunchedEffect(chosen) { listState.scrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
         TopBar("Live TV") { SearchField(query, { query = it }, "Search channel, number or group", Modifier.width(360.dp)) }
         val (color, text) = statusText(state.status)
@@ -268,63 +320,18 @@ fun LiveScreen(state: DesktopState, openGuide: (ChannelGroup) -> Unit) {
             }
         }
         if (groups.isEmpty()) { Empty(Icons.Filled.LiveTv, "Loading channels…"); return@Column }
+        if (query.isBlank()) ChannelTabsRow(tabs, chosen, { state.chooseLiveTab(it) }, Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp))
         Box(Modifier.fillMaxSize()) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 32.dp, bottom = 24.dp)) {
-                if (query.isBlank() && favourites.isNotEmpty()) {
-                    item { SectionTitle("Favourites", "${favourites.size}") }
-                    item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
-                            items(favourites, key = { "f" + it.key }) { g ->
-                                Box(Modifier.width(200.dp).tappable(RoundedCornerShape(16.dp)) { state.playLive(g) }.onRightClick { menu = g }.glass(RoundedCornerShape(16.dp))) {
-                                    Column(Modifier.padding(12.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Logo(g.logo, 36.dp)
-                                            Text(g.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 10.dp))
-                                        }
-                                        val nn = state.nowFor(g)
-                                        Text(nn?.now?.title ?: "No guide", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
-                                        Progress(progressOf(nn), Modifier.padding(top = 6.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                byGroup.forEach { (name, list) ->
-                    stickyHeader(key = "h$name") {
+                if (sections.isEmpty()) item { Empty(Icons.Filled.SearchOff, "No channels") }
+                sections.forEach { sec ->
+                    if (headings) stickyHeader(key = "h${sec.title}") {
                         // opaque enough that the rows scrolling under it stay out of the way; a little of the aurora shows
                         Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = 0.86f), RoundedCornerShape(12.dp)).padding(horizontal = 8.dp)) {
-                            SectionTitle(name, "${list.size}")
+                            SectionTitle(sec.title, "${sec.items.size}")
                         }
                     }
-                    items(list, key = { it.key }) { g ->
-                        val nn = state.nowFor(g)
-                        ListItem(
-                            modifier = Modifier.tappable(RoundedCornerShape(12.dp)) { state.playLive(g) }.onRightClick { menu = g },
-                            leadingContent = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${g.number}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(36.dp))
-                                    Logo(g.logo)
-                                }
-                            },
-                            headlineContent = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (g.favorite) Icon(Icons.Filled.Star, "Favourite", tint = Tone.warn, modifier = Modifier.padding(start = 6.dp).size(16.dp))
-                                }
-                            },
-                            supportingContent = nn?.now?.let { now -> { Column { Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis); Progress(progressOf(nn), Modifier.padding(top = 6.dp).widthIn(max = 480.dp)) } } },
-                            trailingContent = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (g.variants.size > 1) Text(g.variants.joinToString(" ") { it.quality.ifBlank { "SD" } }, style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    IconButton(onClick = { menu = g }) { Icon(Icons.Filled.MoreVert, "More") }
-                                }
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        )
-                    }
+                    items(sec.items, key = { "${sec.title}|${it.key}" }) { g -> ChannelRow(state, g, onMenu = { menu = it }) }
                 }
             }
             VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 8.dp))
@@ -648,6 +655,8 @@ private fun kindOf(r: Recording) = when {
 fun RecordingsScreen(state: DesktopState) {
     var tab by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    // library + upcoming every time Recordings opens, and every minute while it is open
+    LaunchedEffect(Unit) { while (true) { state.refreshLibrary(); state.refreshUpcoming(); delay(60_000) } }
     Column(Modifier.fillMaxSize()) {
         TopBar("Recordings") { IconButton(onClick = { scope.launch { state.refreshLibrary(); state.refreshUpcoming() } }) { Icon(Icons.Filled.Refresh, "Refresh") } }
         Segmented(listOf("Library", "Upcoming"), tab, { tab = it }, Modifier.padding(horizontal = 24.dp))
@@ -844,7 +853,7 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
             Card { Row2("Theme", null) { Seg(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), s.theme) { v -> state.updateSettings { it.copy(theme = v) } } } }
             SectionTitle("Window")
             Card {
-                Row2("TVProxy window", "F11 switches between full screen and windowed; size and position are remembered") {
+                Row2("Berrie TV window", "F11 switches between full screen and windowed; size and position are remembered") {
                     Seg(listOf(false to "Windowed", true to "Full screen"), fullscreen) { setFullscreen(it) }
                 }
                 Row2("Open the player", "Full screen when you start a channel or recording; F or a double click in the picture switches") {
@@ -865,7 +874,7 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
             Card { Row2("5 minutes before a recording", "Cancel it, or watch it while it records") { Switch(s.notifySoon, { v -> state.updateSettings { it.copy(notifySoon = v) } }) } }
             SectionTitle("Keys")
             Card {
-                Text("Page Up / Page Down: next / previous channel · Backspace: last channel · Space: pause · F or double click: full screen · Esc: leave full screen · ← →: 10 s back / forward · #: audio track",
+                Text("Page Up / Page Down: next / previous channel · Backspace: last channel · C: channel list · Space: pause · F or double click: full screen · Esc: leave full screen · ← →: 10 s back / forward · #: audio track. Radio: ↑ ↓ station · ← → visualizer · Esc: stop",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
             }
             SectionTitle("Privacy")
@@ -879,7 +888,7 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
             }
             SectionTitle("App")
             Card {
-                Row2("TVProxy ${state.version}", if (Mpv.isWindows) "Windows" else "Ubuntu") { FilledTonalButton(onClick = { scope.launch { state.checkUpdate(true) } }) { Text("Check for updates") } }
+                Row2("Berrie TV ${state.version}", if (Mpv.isWindows) "Windows" else "Ubuntu") { FilledTonalButton(onClick = { scope.launch { state.checkUpdate(true) } }) { Text("Check for updates") } }
                 Row2("Sign out", "This computer is signed out on the server too") { OutlinedButton(onClick = { confirmLogout = true }) { Text("Sign out", color = MaterialTheme.colorScheme.error) } }
             }
             Spacer(Modifier.height(32.dp))

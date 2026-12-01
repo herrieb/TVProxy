@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -70,14 +71,15 @@ object Players {
             }
             .build()
 
-    fun source(api: Api?, url: String, live: Boolean): MediaSource {
+    /** [transfer] hears every bit of data that arrives (the start watch of live channels). */
+    fun source(api: Api?, url: String, live: Boolean, transfer: TransferListener? = null): MediaSource {
         val extractors = DefaultExtractorsFactory()
             .setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
                     DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
             )
             .setConstantBitrateSeekingEnabled(true)
-        val ds = OkHttpDataSource.Factory(httpFor(api, live)).setUserAgent("TVProxy-Android")
+        val ds = OkHttpDataSource.Factory(httpFor(api, live)).setUserAgent("TVProxy-Android").setTransferListener(transfer)
         return ProgressiveMediaSource.Factory(ds, extractors)
             .createMediaSource(MediaItem.Builder().setUri(url).setMimeType("video/mp2t").build())
     }

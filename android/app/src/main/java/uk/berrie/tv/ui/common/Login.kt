@@ -80,8 +80,8 @@ fun LoginScreen(state: AppState, signedOut: SessionState.SignedOut) {
                 contentAlignment = Alignment.Center,
             ) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(34.dp)) }
             Spacer(Modifier.height(16.dp))
-            Text("TVProxy", style = MaterialTheme.typography.displaySmall.merge(logoStyle))
-            Text("Sign in with your TVProxy account", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Berrie TV", style = MaterialTheme.typography.displaySmall.merge(logoStyle))
+            Text("Sign in with your Berrie TV account", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
             if (choose.isNotEmpty()) {
                 Text("Which viewer does this device watch as?", fontWeight = FontWeight.SemiBold)

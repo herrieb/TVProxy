@@ -39,10 +39,10 @@ import java.nio.channels.SocketChannel
  * commands (request, then answer) and one that only reads events, so a
  * Windows pipe never has a read and a write waiting at the same time.
  */
-class Mpv(private val binary: String, private val onEvent: (String, JsonObject) -> Unit) {
+class Mpv(private val binary: String, private val onEvent: (String, JsonObject) -> Unit, tag: String = "mpv") {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val ipc = if (isWindows) "\\\\.\\pipe\\tvproxy-mpv-${ProcessHandle.current().pid()}"
-        else File(System.getProperty("java.io.tmpdir"), "tvproxy-mpv-${ProcessHandle.current().pid()}.sock").path
+    private val ipc = if (isWindows) "\\\\.\\pipe\\tvproxy-$tag-${ProcessHandle.current().pid()}"
+        else File(System.getProperty("java.io.tmpdir"), "tvproxy-$tag-${ProcessHandle.current().pid()}.sock").path
     private var process: Process? = null
     private var commands: Conn? = null
     private var reqId = 1L
@@ -66,17 +66,20 @@ class Mpv(private val binary: String, private val onEvent: (String, JsonObject) 
     }
 
     /** Starts mpv in the window [wid] (idle: files are loaded with [load]). */
-    suspend fun start(wid: Long, cacheDir: File, inputConf: File) = withContext(Dispatchers.IO) {
+    suspend fun start(wid: Long, cacheDir: File, inputConf: File) = spawn(listOf(
+        "--wid=$wid", "--force-window=yes", "--input-conf=${inputConf.path}", "--input-vo-keyboard=yes",
+        "--osc=yes", "--hwdec=auto-safe", "--demuxer-lavf-o=fflags=+discardcorrupt",
+        "--demuxer-max-back-bytes=512MiB", "--demuxer-cache-dir=${cacheDir.path}", "--background-color=#000000",
+    ))
+
+    /** Starts mpv for sound only (the radio): no window, no video; files are loaded with [loadRadio]. */
+    suspend fun startAudio() = spawn(listOf("--vid=no", "--force-window=no", "--audio-display=no", "--input-default-bindings=no"))
+
+    private suspend fun spawn(extra: List<String>) = withContext(Dispatchers.IO) {
         stop()
         if (!isWindows) File(ipc).delete()
-        val args = listOf(
-            binary, "--wid=$wid", "--idle=yes", "--force-window=yes", "--keep-open=no",
-            "--input-ipc-server=$ipc", "--input-conf=${inputConf.path}", "--input-vo-keyboard=yes",
-            "--osc=yes", "--hwdec=auto-safe", "--ytdl=no", "--msg-level=all=warn", "--terminal=no",
-            "--cache=yes", "--network-timeout=30", "--demuxer-lavf-o=fflags=+discardcorrupt",
-            "--demuxer-max-back-bytes=512MiB", "--user-agent=TVProxy-Desktop",
-            "--demuxer-cache-dir=${cacheDir.path}", "--background-color=#000000",
-        )
+        val args = listOf(binary, "--idle=yes", "--keep-open=no", "--input-ipc-server=$ipc", "--ytdl=no", "--msg-level=all=warn",
+            "--terminal=no", "--cache=yes", "--network-timeout=30", "--user-agent=TVProxy-Desktop") + extra
         val p = ProcessBuilder(args).redirectErrorStream(true).start()
         process = p
         // whatever way the app ends (closed, crashed, killed by the system): mpv goes too
@@ -95,7 +98,7 @@ class Mpv(private val binary: String, private val onEvent: (String, JsonObject) 
         }
         val events = open()
         scope.launch { readEvents(events) }
-        for ((i, name) in listOf("time-pos", "pause", "paused-for-cache", "demuxer-cache-duration", "duration", "idle-active").withIndex()) {
+        for ((i, name) in listOf("time-pos", "pause", "paused-for-cache", "demuxer-cache-duration", "duration", "idle-active", "video-params").withIndex()) {
             events.output.write("""{"command":["observe_property",${i + 1},"$name"]}""".toByteArray() + '\n'.code.toByte())
         }
         events.output.flush()
@@ -171,6 +174,27 @@ class Mpv(private val binary: String, private val onEvent: (String, JsonObject) 
         set("pause", false)
     }
 
+    /**
+     * Plays a radio stream (mp3/aac, or HLS) with a short buffer. The visualizer's meter
+     * ([Viz.afOption]) is added once the sound runs, see [meter].
+     */
+    suspend fun loadRadio(url: String) {
+        set("http-header-fields", "")
+        set("cache-secs", 10.0)
+        set("demuxer-readahead-secs", 10.0)
+        set("cache-pause-wait", 2.0)
+        set("cache-on-disk", false)
+        command("loadfile", url, "replace")
+        set("pause", false)
+    }
+
+    /**
+     * Adds the audio filter that measures the sound in bands (it does not change it). Set while
+     * the sound runs: when this mpv/FFmpeg cannot build it, mpv keeps the old chain and the sound
+     * plays on (the visualizer then makes up its movement). True when it was taken.
+     */
+    suspend fun meter(): Boolean = runCatching { set("af", Viz.afOption()); true }.getOrDefault(false)
+
     fun stopPlayback() { scope.launch { runCatching { command("stop") } } }
 
     fun stop() {
@@ -215,8 +239,22 @@ fun writeInputConf(dir: File): File = File(dir, "input.conf").apply {
             "BS script-message tvproxy last", "f script-message tvproxy fullscreen",
             "MBTN_LEFT_DBL script-message tvproxy fullscreen", "ESC script-message tvproxy escape",
             "F11 script-message tvproxy fullscreen", "q script-message tvproxy close",
+            "c script-message tvproxy channels",
         ).joinToString("\n") + "\n",
     )
+}
+
+/** Whether a live channel gets data before its picture starts, from mpv's `demuxer-cache-state`. */
+object StartData {
+    /** The bytes in the buffer (grows while data arrives); null before the stream is open. */
+    fun bytes(state: JsonElement?): Long? {
+        val o = state as? JsonObject ?: return null
+        return ((o["total-bytes"] ?: o["fw-bytes"]) as? JsonPrimitive)?.longOrNull
+    }
+
+    /** mpv says bytes are coming in now (`raw-input-rate` > 0). */
+    fun receiving(state: JsonElement?): Boolean =
+        (((state as? JsonObject)?.get("raw-input-rate") as? JsonPrimitive)?.doubleOrNull ?: 0.0) > 0
 }
 
 @Suppress("unused")

@@ -2,7 +2,7 @@ package uk.berrie.tv.data
 
 /**
  * One channel as the user sees it: "NL: ESPN 1" with its FHD/HD/SD/4K variants
- * (same ranking as the recorder's failover: FHD > HD > plain > 4K > SD).
+ * (the server's quality_rank: 4K > FHD > HD > plain/HEVC > SD, best first).
  */
 data class ChannelGroup(
     val key: String,
@@ -23,13 +23,15 @@ data class ChannelGroup(
             metered -> "HD"
             else -> ""
         }
-        if (wanted.isNotEmpty()) variants.firstOrNull { it.quality.equals(wanted, true) }?.let { return it }
+        // "FHD 50" (50 frames/s) counts as FHD
+        if (wanted.isNotEmpty()) variants.firstOrNull { it.quality.trim().substringBefore(' ').equals(wanted, true) }?.let { return it }
         // never default to 4K on a metered network
         return variants.firstOrNull { !(metered && it.quality == "4K") } ?: variants.first()
     }
 }
 
-private val QUALITY_SUFFIX = Regex("""\s*(\b(FHD|UHD|4K|HD|SD|HEVC|H\.?265|50FPS|RAW)\b|[ⁱᴴᴰ]+|\(.*?\))+\s*$""", RegexOption.IGNORE_CASE)
+// "HD 50" / "FHD 50": a quality with its frame rate is a suffix too
+private val QUALITY_SUFFIX = Regex("""\s*(\b(FHD|UHD|4K|HD|SD)\s+(25|30|50|60)\b|\b(FHD|UHD|4K|HD|SD|HEVC|H\.?265|50FPS|60FPS|P50|P60|RAW)\b|[ⁱᴴᴰ]+|\(.*?\)|\[.*?\])+\s*$""", RegexOption.IGNORE_CASE)
 
 fun cleanName(name: String): String = name.replace(QUALITY_SUFFIX, "").trim().ifEmpty { name }
 

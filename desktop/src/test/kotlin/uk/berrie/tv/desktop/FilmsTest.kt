@@ -62,11 +62,25 @@ class FilmsTest {
     }
 
     @Test
-    fun `grouped in the order the groups first appear`() {
-        val g = Films.grouped(listOf(film("a", "Films"), film("b", "Kids"), film("c", "Films"), film("d", "")))
-        assertEquals(listOf("Films", "Kids", ""), g.map { it.first })
-        assertEquals(listOf("a", "c"), g[0].second.map { it.id })
-        assertTrue(Films.grouped(emptyList()).isEmpty())
+    fun `films A to Z with a heading per letter, the archive newest first, both searched as you type`() {
+        val items = listOf(
+            Film(id = "1", title = "Rocky", year = "1976"), Film(id = "2", title = "Pirates of the Caribbean", year = "2003"),
+            Film(id = "3", title = "Die Hard", year = "1988"), Film(id = "4", title = "300", year = "2006"),
+            Film(id = "5", title = "Émile", year = "2001"),
+            Film(id = "a", kind = "recordings", title = "Old", start = 100.0), Film(id = "b", kind = "recordings", title = "New", start = 200.0),
+        )
+        val az = Films.sections(items, Films.FILMS, "")
+        assertEquals(listOf("0–9", "D", "E", "P", "R"), az.map { it.title })
+        assertEquals(listOf("5"), az[2].items.map { it.id })
+        assertEquals(listOf("1"), Films.sections(items, Films.FILMS, "ro").flatMap { it.items }.map { it.id })
+        assertEquals(listOf("3"), Films.sections(items, Films.FILMS, "hard die").flatMap { it.items }.map { it.id })
+        assertEquals(listOf("5"), Films.sections(items, Films.FILMS, "emi").flatMap { it.items }.map { it.id })
+        assertEquals(listOf("2"), Films.sections(items, Films.FILMS, "2003").flatMap { it.items }.map { it.id })
+        val archive = Films.sections(items, Films.ARCHIVE, "")
+        assertEquals(1, archive.size)
+        assertEquals("", archive[0].title)
+        assertEquals(listOf("b", "a"), archive[0].items.map { it.id })
+        assertTrue(Films.sections(items, Films.ARCHIVE, "zzz").isEmpty())
     }
 
     @Test

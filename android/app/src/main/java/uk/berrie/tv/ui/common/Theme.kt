@@ -90,7 +90,7 @@ object Brand {
     val redDark = Color(0xFFB8141B)
     val logoStart = Color(0xFFFF6B5E)
     val logoEnd = Color(0xFF7FD3FF)
-    /** the gradient of the "TVProxy" logo text */
+    /** the gradient of the "Berrie TV" logo text */
     val logoBrush: Brush = Brush.horizontalGradient(listOf(logoStart, logoEnd))
 }
 
@@ -337,7 +337,7 @@ fun Modifier.selectedFill(selected: Boolean, corner: Dp? = null): Modifier = com
     if (!selected) this else this.drawBehind { drawPill(look, size, corner = corner) }
 }
 
-/** Text style for the "TVProxy" logo: the red to light blue gradient. */
+/** Text style for the "Berrie TV" logo: the red to light blue gradient. */
 val logoStyle: TextStyle get() = TextStyle(brush = Brand.logoBrush, fontWeight = FontWeight.Bold)
 
 /** Small tonal label: "partial", "rerun", "recording", "conflict" ... */

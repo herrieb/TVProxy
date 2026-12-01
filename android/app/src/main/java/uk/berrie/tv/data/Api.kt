@@ -142,6 +142,48 @@ class Api(
         }
     }
 
+    /**
+     * GET of a list kept on the device and synced by changes: the server answers 304, or only the
+     * changed items ({"delta": true, changed, removed, order}), or the whole list. The copy is
+     * shown when the network fails. [idKey] is the field that names an item.
+     */
+    suspend fun <T> getSynced(path: String, name: String, ser: KSerializer<T>, idKey: String = "id"): T {
+        val dir = File(cacheDir, "api").apply { mkdirs() }
+        val bodyFile = File(dir, "$name.json")
+        val tagFile = File(dir, "$name.etag")
+        val have = bodyFile.exists() && tagFile.exists()
+        val b = request(if (have) path + (if ('?' in path) "&" else "?") + "delta=1" else path).get()
+        if (have) b.header("If-None-Match", tagFile.readText())
+        val resp = try {
+            execute(b.build())
+        } catch (e: IOException) {
+            if (bodyFile.exists()) return json.decodeFromString(ser, bodyFile.readText())
+            throw e
+        }
+        val full: String? = withContext(Dispatchers.IO) {
+            resp.use {
+                if (it.code == 304 && bodyFile.exists()) return@withContext bodyFile.readText()
+                val text = it.body?.string() ?: ""
+                if (!it.isSuccessful) fail(it, text)
+                val merged = Delta.apply(if (bodyFile.exists()) bodyFile.readText() else null, text, idKey)
+                    ?: return@withContext null
+                bodyFile.writeText(merged)
+                it.header("ETag")?.let { tag -> tagFile.writeText(tag) } ?: tagFile.delete()
+                merged
+            }
+        }
+        if (full == null) {          // the copy misses an item: fetch the whole list once
+            tagFile.delete(); bodyFile.delete()
+            return getSynced(path, name, ser, idKey)
+        }
+        return json.decodeFromString(ser, full)
+    }
+
+    /** The copy on the device of list [name] (null when there is none), to show before the sync. */
+    fun <T> cached(name: String, ser: KSerializer<T>): T? = runCatching {
+        File(File(cacheDir, "api"), "$name.json").takeIf { it.exists() }?.readText()?.let { json.decodeFromString(ser, it) }
+    }.getOrNull()
+
     fun clearCache() = File(cacheDir, "api").deleteRecursively()
 
     // --- endpoints -----------------------------------------------------------
@@ -156,7 +198,7 @@ class Api(
     suspend fun devices(): DeviceList = get("/devices")
     suspend fun deleteDevice(id: Long) = callNoBody(request("/devices/$id").delete().build())
 
-    suspend fun channels(): ChannelPage = getCached("/channels?limit=5000", "channels", serializer())
+    suspend fun channels(): ChannelPage = getSynced("/channels?limit=5000", "channels", serializer())
     suspend fun setFavorites(ids: List<Long>): Favorites = send("PUT", "/favorites", Favorites(ids))
     suspend fun guide(from: Double, to: Double, channelIds: List<Long>? = null): GuidePage {
         val ids = channelIds?.joinToString(",")?.let { "&channel_ids=$it" } ?: ""
@@ -165,12 +207,12 @@ class Api(
         val name = "guide_${set}_${from.toLong() / 60}_${to.toLong() / 60}"
         return getCached("/guide?from=${from.toLong()}&to=${to.toLong()}$ids", name, serializer())
     }
-    suspend fun guideNow(): NowNextPage = get("/guide/now")
+    suspend fun guideNow(): NowNextPage = getSynced("/guide/now", "guide_now", serializer(), "channel_id")
     suspend fun search(q: String): ProgrammeList =
         get("/guide/search?q=" + java.net.URLEncoder.encode(q, "UTF-8"))
 
     suspend fun status(): StreamStatus = get("/status")
-    suspend fun library(): Library = getCached("/library", "library", serializer())
+    suspend fun library(): Library = getSynced("/library", "library", serializer())
     suspend fun upcoming(all: Boolean = false): UpcomingList = get("/upcoming" + if (all) "?all=1" else "")
     suspend fun record(body: CreateRecording): CreatedRecording = send("POST", "/recordings", body)
     suspend fun editRecording(id: Long, body: PatchRecording): NoteResult = send("PATCH", "/recordings/$id", body)
@@ -180,10 +222,14 @@ class Api(
         callNoBody(request("/progress/$id").put(bodyOf(body)).build())
     }
     /** Films and the recordings archive on the home server. */
-    suspend fun films(): FilmList = get("/films")
+    suspend fun films(): FilmList = getSynced("/films", "films", serializer())
     suspend fun putFilmProgress(id: String, positionS: Double, durationS: Double, watched: Boolean) {
         callNoBody(request("/films/$id/progress").put(bodyOf(FilmProgressBody(positionS, durationS, watched))).build())
     }
+
+    /** The radio stations (Admin → Radio on the website) and what one plays now. */
+    suspend fun radio(): RadioList = getSynced("/radio", "radio", serializer())
+    suspend fun radioNow(id: Long): RadioNow = get("/radio/$id/now")
 
     suspend fun rules(): RuleList = get("/autorecord/rules")
     suspend fun patchRule(id: Long, body: RulePatch) {
