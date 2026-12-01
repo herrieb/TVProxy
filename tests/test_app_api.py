@@ -604,3 +604,10 @@ def test_favourites_hold_every_quality_of_a_channel():
     assert app_api._quality("TR: Bein Sports 1 HEVC") == "HEVC"
     from app.recorder import _base_name
     assert _base_name("TR: Bein Sports UHD 4K (Only During Games)") == _base_name("TR: Bein Sports") == "tr: bein sports"
+
+
+def test_the_highest_quality_comes_first():
+    from app.recorder import _quality_rank
+    names = ["NL: ESPN 1 SD", "NL: ESPN 1", "NL: ESPN 1 HD", "NL: ESPN 1 FHD", "NL: ESPN 1 UHD 4K", "TR: X HEVC"]
+    assert sorted(names, key=_quality_rank)[:4] == ["NL: ESPN 1 UHD 4K", "NL: ESPN 1 FHD", "NL: ESPN 1 HD", "NL: ESPN 1"]
+    assert sorted(names, key=_quality_rank)[-1] == "NL: ESPN 1 SD"

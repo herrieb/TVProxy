@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.10.2';
+  var VERSION = '1.11.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -995,16 +995,45 @@
     var p = video.play(); if (p && p.catch) p.catch(function () { /* autoplay is allowed on webOS */ });
     renderOsd(true, true);    // without the jump buttons: ◀ ▶ seek straight away (OK shows them)
   }
-  function playLive(g, variant) {
+  function playLive(g, variant, tried) {
     if (S.playing && S.playing.group && S.playing.group.key !== g.key) S.lastKey = S.playing.group.key;
     var v = variant || pick(g);
     var url = (v.streams && (v.streams.ts || v.streams.direct)) || '';
     if (!url) { toast('This channel has no stream'); return; }
     saveProgress(false);
-    S.playing = { mode: 'live', group: g, variant: v, title: g.number + '  ' + g.name };
+    S.playing = { mode: 'live', group: g, variant: v, title: g.number + '  ' + g.name, tried: (tried || []).concat([v.id]),
+      started: false, since: Date.now(), lastData: Date.now() };
     store.set('lastChannel', g.key);
     playUrl(url, 0);
+    watchStart(S.playing);
   }
+
+  // A quality that does not run (a 4K channel outside its events, a dead link): the next quality of
+  // the channel, quietly. Only before the picture starts, and only when no data arrives for 12 s
+  // (a big buffer that keeps filling is waited for), or after 45 s without a picture at all.
+  var START_NO_DATA = 12000, START_MAX = 45000, startTimer = null;
+  function watchStart(p) {
+    clearInterval(startTimer);
+    startTimer = setInterval(function () {
+      if (S.playing !== p || p.started) { clearInterval(startTimer); return; }
+      var t = Date.now();
+      if (t - p.lastData > START_NO_DATA || t - p.since > START_MAX) { clearInterval(startTimer); nextQuality(p, t - p.lastData > START_NO_DATA ? 'no data' : 'too slow'); }
+    }, 1000);
+  }
+  /** Try the next quality of the channel that was not tried yet; false when there is none. */
+  function nextQuality(p, why) {
+    if (S.playing !== p || p.mode !== 'live') return false;
+    var next = p.group.variants.filter(function (v) { return p.tried.indexOf(v.id) < 0; })[0];
+    if (!next) return false;
+    report('player', 'Quality ' + (p.variant.quality || 'SD') + ' of ' + p.group.name + ' did not start (' + why + '), trying ' + (next.quality || 'SD'), '', '');
+    toast((p.variant.quality || 'This quality') + ' does not run now · ' + (next.quality || 'SD') + ' instead');
+    playLive(p.group, next, p.tried);
+    return true;
+  }
+  ['progress', 'loadedmetadata', 'loadeddata', 'canplay'].forEach(function (ev) {
+    video.addEventListener(ev, function () { var p = S.playing; if (p && p.mode === 'live') p.lastData = Date.now(); });
+  });
+  video.addEventListener('playing', function () { var p = S.playing; if (p) p.started = true; });
   function zap(step) {
     if (!S.playing || S.playing.mode !== 'live') return;
     var i = Math.max(0, S.groups.indexOf(S.playing.group));
@@ -1096,6 +1125,7 @@
     loadStatus().then(function () {
       var s = S.status || {};
       if (p.mode === 'live' && s.state === 'recording' && s.recording) busy(s.recording);
+      else if (p.mode === 'live' && !p.started && nextQuality(p, 'error ' + code)) { /* the next quality plays */ }
       else { toast('Cannot play ' + p.title + (code ? ' (error ' + code + ')' : '')); }
     });
   });

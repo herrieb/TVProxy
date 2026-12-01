@@ -50,17 +50,18 @@ def _base_name(name: str) -> str:
 
 
 def _quality_rank(name: str) -> int:
-    """Lower is better: FHD > HD > plain > 4K/UHD (heavy for the Pi) > SD."""
+    """Lower is better: the highest first, 4K/UHD > FHD > HD > plain (also HEVC) > SD.
+    (A 4K stream that does not run is skipped: the recorder and the apps go on to the next.)"""
     n = name.upper()
-    if "FHD" in n:
-        return 0
     if re.search(r"\b(4K|UHD)\b", n):
-        return 3
+        return 0
+    if "FHD" in n:
+        return 1
     if re.search(r"\bSD\b", n):
         return 4
     if re.search(r"\bHD\b", n):
-        return 1
-    return 2
+        return 2
+    return 3
 
 
 def channel_variants(channel: dict, channels: list[dict], allowed_ids: list[int]) -> list[dict]:

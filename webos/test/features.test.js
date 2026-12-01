@@ -563,3 +563,30 @@ test('group tabs: favourites, NL Algemeen, NL Sport, TR Sport first, then the us
   assert.strictEqual(JSON.stringify(tabs), JSON.stringify(['★ Favourites', 'Netherland - Algemeen', 'Netherland - Sport', 'Türkiye - Sport',
     'Netherland - ESPN Play', 'Türkiye', 'Netherland - Kinderen']));
 });
+
+test('a quality that does not start: quietly the next one (error, or no data for 12 s); a filling buffer is waited for', async () => {
+  const base = fixture('channels').items[0];
+  const mk = (id, q, rank) => ({ ...base, id, number: 1, slug: 's' + id, name: 'NL: Test ' + q, base_name: 'nl: test', quality: q, quality_rank: rank,
+    group: 'Netherland - Sport', favorite: false, streams: { ts: 'http://tv.local/tv/x/s' + id + '.ts', direct: '' } });
+  const items = [mk(1, '4K', 0), mk(2, 'FHD', 1), mk(3, 'HD', 2)];
+  const { w, d, app } = boot({ routes: { '/channels': () => ({ items, total: 3, offset: 0 }), '/status': () => ({ state: 'idle' }) } });
+  await settle(200);
+  const video = d.getElementById('video');
+  d.querySelector('#app .ch.f').click(); await settle();
+  assert.match(video.getAttribute('src'), /s1\.ts$/);                    // auto: 4K first
+  video.dispatchEvent(new w.Event('error')); await settle(100);
+  assert.match(video.getAttribute('src'), /s2\.ts$/);                    // 4K failed: FHD
+  // FHD: data keeps arriving (a big buffer) -> no switch, even after 12 s
+  const p = app.state.playing;
+  p.since = Date.now() - 20000; p.lastData = Date.now();
+  await settle(1300);
+  assert.match(video.getAttribute('src'), /s2\.ts$/);
+  // ... then nothing for 12 s -> HD
+  p.lastData = Date.now() - 13000;
+  await settle(1300);
+  assert.match(video.getAttribute('src'), /s3\.ts$/);
+  // once the picture runs, an error does not switch any more
+  w.document.getElementById('video').dispatchEvent(new w.Event('playing'));
+  video.dispatchEvent(new w.Event('error')); await settle(100);
+  assert.match(video.getAttribute('src'), /s3\.ts$/);
+});
