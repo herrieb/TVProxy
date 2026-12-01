@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.14.1';
+  var VERSION = '1.14.2';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -810,7 +810,7 @@
   function loadAdult() {
     if (!S.token) return Promise.resolve();
     var was = !!S.adult.available;
-    return api('GET', '/adult').then(function (r) {
+    return adultApi('GET', '/adult').then(function (r) {
       S.adult.available = !!r.available;
       S.adult.unlocked = !!r.unlocked;
       S.adult.categories = r.categories || [];
@@ -1627,7 +1627,8 @@
     playLive(S.groups[(i + step + S.groups.length) % S.groups.length]);
   }
   function mediaLink(path) {
-    return api('GET', '/media-link?path=' + encodeURIComponent(path)).then(function (r) { return r.url; });
+    // a link into the locked section needs the key too
+    return (path.indexOf('/adult/') === 0 ? adultApi : api)('GET', '/media-link?path=' + encodeURIComponent(path)).then(function (r) { return r.url; });
   }
   /** Play a recording from second t: the file starts at the matching byte (the TV cannot seek in TS). */
   /** Films in MP4/MKV seek with the TV's own player; TS files (recordings) by byte. */

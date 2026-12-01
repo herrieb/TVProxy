@@ -44,7 +44,7 @@ function boot(opts = {}) {
     const p = String(url).replace(/^https?:\/\/[^/]+\/api\/app\/v1/, '');
     const reply = (status, b) => ({ ok: status < 300, status, headers: { get: () => null }, text: async () => JSON.stringify(b), json: async () => b });
     for (const k of Object.keys(routes)) if (p === k || p.startsWith(k + '?') || p.startsWith(k + '/')) {
-      const r = routes[k](body, p);
+      const r = routes[k](body, p, o.headers || {});
       // a route may answer with a status of its own: {__status: 403, body: {...}}
       return r && r.__status ? reply(r.__status, r.body) : reply(200, r);
     }

@@ -449,7 +449,7 @@ async def app_media_link(request: web.Request) -> web.Response:
 # which a page that does not already have it cannot send.
 
 _CORS = {"Access-Control-Allow-Origin": "*",
-         "Access-Control-Allow-Headers": "Authorization, Content-Type, If-None-Match",
+         "Access-Control-Allow-Headers": "Authorization, Content-Type, If-None-Match, X-Adult-Key",
          "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
          "Access-Control-Expose-Headers": "ETag",
          "Access-Control-Max-Age": "86400"}

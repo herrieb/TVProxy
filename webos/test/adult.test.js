@@ -31,8 +31,11 @@ function bootAdult(opts = {}) {
       state.pin = body['new']; return { ok: true };
     },
     '/adult/refresh': () => { state.calls.push('refresh'); return { categories: 1, videos: 2, failed: [] }; },
-    '/adult': () => ({ available: state.available, unlocked: state.unlocked,
-                       categories: state.unlocked ? CATEGORIES : [] }),
+    // like the server: unlocked only when the request carries the key
+    '/adult': (b, p, headers) => {
+      const ok = state.unlocked && headers['X-Adult-Key'] === '9999999999.sig';
+      return { available: state.available, unlocked: ok, categories: ok ? CATEGORIES : [] };
+    },
   };
   const booted = boot(Object.assign({ routes }, opts));
   return Object.assign(booted, { state });
