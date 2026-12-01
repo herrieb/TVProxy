@@ -551,3 +551,15 @@ test('films: one list A–Z under a letter per first letter (no folders), and th
   q.value = 'zzz'; q.dispatchEvent(new w.Event('input'));
   assert.match(d.getElementById('app').textContent, /Nothing found for "zzz"/);
 });
+
+test('group tabs: favourites, NL Algemeen, NL Sport, TR Sport first, then the usual order', async () => {
+  const base = fixture('channels').items[0];
+  const groups = ['Netherland - ESPN Play', 'Türkiye', 'Netherland - Sport', 'Türkiye - Sport', 'Netherland - Algemeen', 'Netherland - Kinderen'];
+  const items = groups.map((grp, i) => ({ ...base, id: 700 + i, number: i + 1, slug: 'g' + i, name: 'Ch ' + i, base_name: 'ch ' + i,
+    favorite: i === 0, group: grp }));
+  const { d } = boot({ routes: { '/channels': () => ({ items, total: items.length, offset: 0 }) } });
+  await settle(200);
+  const tabs = [...d.querySelectorAll('#app .grouptabs .btn')].map((b) => b.textContent);
+  assert.strictEqual(JSON.stringify(tabs), JSON.stringify(['★ Favourites', 'Netherland - Algemeen', 'Netherland - Sport', 'Türkiye - Sport',
+    'Netherland - ESPN Play', 'Türkiye', 'Netherland - Kinderen']));
+});

@@ -240,11 +240,34 @@ def _db_path(request: web.Request) -> str:
 
 
 def _quality(name: str) -> str:
-    n = name.upper()
-    for q in ("FHD", "UHD", "4K", "HD", "SD"):
+    """The quality label of a variant: FHD, HD, 4K, SD, HEVC, with " 50" for 50 frames/s."""
+    n = re.sub(r"\(.*?\)|\[.*?\]", " ", name.upper())
+    label = ""
+    for q in ("FHD", "UHD", "4K", "HD", "SD", "HEVC"):
         if re.search(rf"\b{q}\b", n):
-            return "4K" if q == "UHD" else q
-    return ""
+            label = "4K" if q == "UHD" else q
+            break
+    if re.search(r"\b(P50|50FPS)\b", n):
+        label = (label + " 50").strip()
+    return label
+
+
+def expand_favourites(old: set, new: set, channels: list) -> list[int]:
+    """Favourites hold every quality of a channel. channels: [(id, display_name)] the viewer may see.
+    A channel with an id added gets all its qualities; one with an id taken away (an app that
+    removes one variant) loses all of them."""
+    from .recorder import _base_name
+    groups: dict[str, set] = {}
+    for cid, name in channels:
+        groups.setdefault(_base_name(name), set()).add(cid)
+    out = set(new)
+    for ids in groups.values():
+        had = ids & old
+        if had and not had <= new:
+            out -= ids
+        elif ids & new:
+            out |= ids
+    return sorted(out)
 
 
 def _recording_dir() -> Path:
@@ -590,8 +613,16 @@ async def app_favorites(request: web.Request) -> web.Response:
         return _error("VALIDATION_ERROR", "channel_ids (list of ids) is required", 422)
     allowed = set(_allowed_ids(viewer))
     ids = [i for i in ids if not allowed or i in allowed]
+    old = set(viewer.get("favorite_channel_ids") or [])
+
+    def visible(db):
+        if allowed:
+            return db.execute("SELECT id, display_name FROM channels WHERE enabled=1 AND id IN "
+                              "(SELECT value FROM json_each(?))", (json.dumps(sorted(allowed)),)).fetchall()
+        return db.execute("SELECT id, display_name FROM channels WHERE enabled=1").fetchall()
+    ids = expand_favourites(old, set(ids), [tuple(r) for r in await _run(_db_path(request), visible)])
     await request.config_dict["viewers"].set_favorites(viewer["id"], ids)
-    return web.json_response({"channel_ids": sorted(set(ids))})
+    return web.json_response({"channel_ids": ids})
 
 
 def _guide_rows(db, allowed: list[int], channel_ids: list[int] | None, start: float, end: float,

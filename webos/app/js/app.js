@@ -364,10 +364,17 @@
       by['\u2605'] = []; sections['\u2605'] = [];
       parts.forEach(function (p) { sections['\u2605'].push({ title: p.title, at: by['\u2605'].length }); by['\u2605'] = by['\u2605'].concat(p.items); });
     }
+    var groupTabs_ = [];
     visibleGroups().forEach(function (g) {
-      if (!by[g.group]) { by[g.group] = []; tabs.push({ key: g.group, label: g.group }); }
+      if (!by[g.group]) { by[g.group] = []; groupTabs_.push({ key: g.group, label: g.group }); }
       by[g.group].push(g);
     });
+    // first NL Algemeen, NL Sport and TR Sport, then the other groups in their usual order
+    var FIRST = [/^netherland\s*-\s*algemeen$/i, /^netherland\s*-\s*sport$/i, /^t(ü|u)rkiye\s*-\s*sport$/i];
+    function prio(t) { for (var i = 0; i < FIRST.length; i++) if (FIRST[i].test(t.key)) return i; return FIRST.length; }
+    groupTabs_ = groupTabs_.map(function (t, i) { return { t: t, i: i }; })
+      .sort(function (a, b) { return (prio(a.t) - prio(b.t)) || (a.i - b.i); }).map(function (x) { return x.t; });
+    tabs = tabs.concat(groupTabs_);
     return { tabs: tabs, by: by, sections: sections };
   }
   function pickTab(tabs, wanted) {

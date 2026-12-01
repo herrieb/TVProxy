@@ -121,8 +121,8 @@ async def test_favorites_only_allowed_channels(app):
     client, stores, data, token = app
     ids = [c["id"] for c in data["channels"]]
     r = await client.put(f"{API}/favorites", headers=H(token), json={"channel_ids": [ids[0], 99999]})
-    assert (await r.json())["channel_ids"] == [ids[0]]
-    assert (await (await client.get(f"{API}/favorites", headers=H(token))).json())["channel_ids"] == [ids[0]]
+    assert (await r.json())["channel_ids"] == [ids[0], ids[1]]          # ESPN 1 FHD brings ESPN 1 HD along
+    assert (await (await client.get(f"{API}/favorites", headers=H(token))).json())["channel_ids"] == [ids[0], ids[1]]
 
 
 def add_programmes(stores, channel_id, now):
@@ -592,3 +592,15 @@ async def test_channel_logos_go_through_the_server_cache(app, tmp_path, monkeypa
         assert (await client.get(path.split("?")[0] + "?u=http%3A%2F%2Fevil.example%2Fx.png")).status == 404
     finally:
         await server.close()
+
+
+def test_favourites_hold_every_quality_of_a_channel():
+    ch = [(1, "TR: Bein Sports 1 FHD P50"), (2, "TR: Bein Sports 1 HD P50"), (3, "TR: Bein Sports 1 HEVC"),
+          (4, "TR: Bein Sports 1 UHD 4K (Only During Games)"), (5, "NL: RTL 4 FHD"), (6, "NL: RTL 4"), (7, "NL: NPO 1")]
+    assert app_api.expand_favourites(set(), {1}, ch) == [1, 2, 3, 4]                 # one added: all qualities
+    assert app_api.expand_favourites({5}, {5}, ch) == [5, 6]                           # the old ones made whole
+    assert app_api.expand_favourites({1, 2, 3, 4, 7}, {1, 3, 4, 7}, ch) == [7]         # one taken away: all go
+    assert app_api._quality("TR: Bein Sports 1 FHD P50") == "FHD 50"
+    assert app_api._quality("TR: Bein Sports 1 HEVC") == "HEVC"
+    from app.recorder import _base_name
+    assert _base_name("TR: Bein Sports UHD 4K (Only During Games)") == _base_name("TR: Bein Sports") == "tr: bein sports"

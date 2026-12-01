@@ -3,7 +3,7 @@
    of recording sources, jump-point URLs. Chrome 79: no "?." or "??". */
 (function (root) {
   'use strict';
-  var QUALITY = /\s*(\b(FHD|UHD|4K|HD|SD|HEVC|H\.?265|50FPS|RAW)\b|\(.*?\))+\s*$/i;
+  var QUALITY = /\s*(\b(FHD|UHD|4K|HD|SD|HEVC|H\.?265|50FPS|60FPS|P50|P60|RAW)\b|\(.*?\)|\[.*?\])+\s*$/i;
 
   // 0 is the best rank (FHD), so not "|| 9": that would put FHD last
   function rank(c) { return typeof c.quality_rank === 'number' ? c.quality_rank : 9; }
