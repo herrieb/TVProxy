@@ -528,3 +528,26 @@ test('live TV, the channel list and radio have a tab per group', async () => {
   [...d.querySelectorAll('#app .grouptabs .btn')][1].click(); await settle();
   assert.deepStrictEqual([...d.querySelectorAll('#app .station .st-name')].map((n) => n.textContent), ['Power FM']);
 });
+
+test('films: one list A–Z under a letter per first letter (no folders), and the search filters as you type', async () => {
+  const mk = (id, title, group) => ({ id, kind: 'films', title, group, state: 'ready', container: 'mp4', duration_s: 6000, sources: [], progress: null, posters: [] });
+  const items = [mk('a1', 'Rocky II', 'Rocky'), mk('a2', 'Die Hard', 'Bruce'), mk('a3', 'rambo', 'Stallone'), mk('a4', 'Amélie', 'FR'), mk('a5', '12 Angry Men', 'X')];
+  const { w, d } = boot({ routes: { '/films': () => ({ available: true, items }) }, homeReachable: true });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  const titles = () => [...d.querySelectorAll('#app .poster-title')].map((t) => t.textContent);
+  const letters = () => [...d.querySelectorAll('#app .section.letter')].map((t) => t.textContent);
+  assert.strictEqual(JSON.stringify(titles()), JSON.stringify(['12 Angry Men', 'Amélie', 'Die Hard', 'rambo', 'Rocky II']));
+  assert.strictEqual(JSON.stringify(letters()), JSON.stringify(['0–9', 'A', 'D', 'R']));
+  assert.doesNotMatch(d.getElementById('app').textContent, /Stallone|Bruce/);       // no folders
+  const q = d.querySelector('[data-id="film-q"]');
+  q.value = 'r'; q.dispatchEvent(new w.Event('input'));
+  assert.strictEqual(JSON.stringify(titles()), JSON.stringify(['rambo', 'Rocky II']));             // word starts
+  q.value = 'hard die'; q.dispatchEvent(new w.Event('input'));
+  assert.strictEqual(JSON.stringify(titles()), JSON.stringify(['Die Hard']));
+  q.value = 'ame'; q.dispatchEvent(new w.Event('input'));
+  assert.strictEqual(JSON.stringify(titles()), JSON.stringify(['Amélie']));          // without the accent
+  assert.strictEqual(d.querySelector('[data-id="film-q"]'), q);                       // the field stays (keyboard open)
+  q.value = 'zzz'; q.dispatchEvent(new w.Event('input'));
+  assert.match(d.getElementById('app').textContent, /Nothing found for "zzz"/);
+});

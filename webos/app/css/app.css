@@ -171,3 +171,9 @@ body.radio-dim #radio { background: #000; }
 .grouptabs .btn { flex: none; }
 .chlist .grouptabs { position: absolute; left: 24px; right: 24px; top: 36px; }
 .chlist .grouptabs .btn { font-size: 24px; padding: 12px 26px; }
+
+/* films: the search field next to the tabs, a letter above each run of titles */
+.filmbar { display: flex; align-items: center; height: 84px; margin-bottom: 20px; }
+.film-search { flex: 1; max-width: 900px; height: 76px; border-radius: 38px; border: 3px solid var(--outline); background: var(--c-low); color: var(--on-surface); font-size: 30px; padding: 0 30px; }
+.film-search.focused { border-color: var(--primary); }
+.section.letter { font-size: 40px; font-weight: 700; margin: 18px 8px 10px; }

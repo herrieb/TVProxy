@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.8.0';
+  var VERSION = '1.9.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -19,7 +19,7 @@
     upcoming: null, homeOk: {}, playing: null, guideKey: null, guideDay: 0, guideItems: null, lastKey: null,
     quality: store.get('quality', 'auto'), followId: null, warned: store.get('warned', []),
     hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: store.get('reminders', []),
-    liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), clTab: null,
+    filmQ: '', liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), clTab: null,
     guideTab: 'channel', searchQ: '', searchItems: null, gridFilter: 'fav', gridItems: {}, gridLoaded: null,
   };
 
@@ -157,11 +157,18 @@
   // changed items, or the whole list. Checked again now and then, and when the app comes back.
 
   var renderQueued = false;
+  function a0() { var a = document.activeElement; return a && a.tagName === 'INPUT' ? 1500 : 0; }
   /** Redraw once (several lists arriving together = one redraw), and only when the page shows that data. */
   function changed(views) {
     if (S.playing || renderQueued || (views && views.indexOf(S.view) < 0)) return;
     renderQueued = true;
-    setTimeout(function () { renderQueued = false; if (!S.playing) render(); }, 0);
+    (function later() {
+      setTimeout(function () {
+        var a = document.activeElement;
+        if (a && a.tagName === 'INPUT' && document.getElementById('app').contains(a)) { setTimeout(later, 0); return; }  // not while typing
+        renderQueued = false; if (!S.playing) render();
+      }, a0());
+    })();
   }
   function filmOf(f) {
     return { id: f.id, film: true, kind: f.kind, title: f.title, group: f.group, state: f.state, convert: f.progress_convert || 0,
@@ -625,37 +632,77 @@
       h('div', { class: 'poster-title ellipsis', text: f.title }),
       h('div', { class: 'sub', text: [f.year, f.duration_s ? fmtDur(f.duration_s) : '', f.rating ? '★ ' + f.rating : ''].filter(Boolean).join(' · ') }));
   }
+  /** Searching and sorting ignore case and accents ("é" = "e"). */
+  function fold(t) {
+    t = String(t || '').toLowerCase();
+    return t.normalize ? t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i') : t;
+  }
+  function letterOf(title) {
+    var c = fold(title).replace(/^[^a-z0-9]+/, '').charAt(0);
+    return !c ? '#' : /[0-9]/.test(c) ? '0–9' : c.toUpperCase();
+  }
+  function archiveCard(f) {
+    var pos = resumeAt(f), ready = f.state === 'ready';
+    return h('div', { class: 'card f', 'data-id': 'f-' + f.id, onclick: function () { if (ready) recordingDialog(f); else toast(f.title + ' is still being converted'); } },
+      h('div', { class: 't', text: f.title }),
+      h('div', { class: 'sub', text: (f.start ? fmtDay(f.start) + ' · ' : '') + (f.duration_s ? fmtDur(f.duration_s) : '') }),
+      h('div', null, f.progress && f.progress.watched ? badge('✓ watched', 'var(--ok)') : null,
+        f.state === 'converting' ? badge('converting ' + Math.round(f.convert * 100) + '%', 'var(--warn)') : f.state === 'queued' ? badge('waiting to convert', 'var(--muted)') : null),
+      pos ? h('div', { class: 'bar', style: { width: '100%' } }, h('i', { style: { width: Math.min(100, pos / Math.max(1, f.duration_s) * 100) + '%' } })) : null);
+  }
+  /** The films A–Z under a heading per first letter (the archive newest first), filtered by the search. */
+  function fillFilms(list, shown, tab, q, keepId) {
+    list.innerHTML = '';
+    var words = fold(q).split(/\s+/).filter(Boolean);
+    // every word typed matches the start of a word in the title ("ro" finds Rocky, not Pirates)
+    var hits = shown.filter(function (f) {
+      var t = ' ' + fold(f.title + ' ' + (f.year || '')).replace(/[^a-z0-9]+/g, ' ');
+      return words.every(function (w) { return t.indexOf(' ' + w.replace(/[^a-z0-9]+/g, ' ').trim()) >= 0; });
+    });
+    if (!hits.length) { list.appendChild(h('div', { class: 'sub', text: words.length ? 'Nothing found for "' + q + '"' : 'Nothing here yet.' })); list._more = null; return; }
+    var entries = [], CH = 12;
+    if (tab === 'films') {
+      hits.sort(function (a, b) { return fold(a.title) < fold(b.title) ? -1 : fold(a.title) > fold(b.title) ? 1 : 0; });
+      var letter = null, run = [];
+      var flush = function () { for (var i = 0; i < run.length; i += CH) entries.push({ films: run.slice(i, i + CH), id: 'f-' + run[i].id }); run = []; };
+      hits.forEach(function (f) {
+        var l = letterOf(f.title);
+        if (l !== letter) { flush(); letter = l; entries.push({ section: l }); }
+        run.push(f);
+      });
+      flush();
+    } else {
+      hits.sort(function (a, b) { return (b.start || 0) - (a.start || 0); });
+      for (var i = 0; i < hits.length; i += CH) entries.push({ films: hits.slice(i, i + CH), id: 'f-' + hits[i].id });
+    }
+    var where = keepId;
+    if (keepId && keepId.indexOf('f-') === 0) entries.forEach(function (e) { if (e.films && e.films.some(function (f) { return 'f-' + f.id === keepId; })) where = e.id; });
+    lazyFill(list, entries, function (e) {
+      if (e.section) return h('div', { class: 'section letter', text: e.section });
+      return h('div', { class: tab === 'films' ? 'posters' : 'cards' }, e.films.map(tab === 'films' ? filmCard : archiveCard));
+    }, where);
+  }
   function filmsView() {
     var archive = (S.films || []).filter(function (f) { return f.kind === 'recordings'; });
     var tab = S.filmTab === 'archive' && archive.length ? 'archive' : 'films';
-    var tabs = archive.length ? h('div', { class: 'tabs' },
+    var tabs = archive.length ? h('div', { class: 'tabs', style: { display: 'inline-flex', marginRight: '24px' } },
       btn('Films', function () { S.filmTab = 'films'; render(); }, tab === 'films' ? 'on' : '', 'tab-films'),
       btn('Recordings archive', function () { S.filmTab = 'archive'; render(); }, tab === 'archive' ? 'on' : '', 'tab-archive')) : null;
-    var list = h('div', { class: 'scroll', style: { top: archive.length ? '230px' : '140px' } });
+    var list = h('div', { class: 'scroll', style: { top: '250px' } });
     var shown = (S.films || []).filter(function (f) { return (f.kind === 'recordings') === (tab === 'archive'); });
+    var search = null;
     if (S.films === null || S.films === undefined) list.appendChild(h('div', { class: 'sub', text: 'Loading…' }));
     else if (!S.filmsAvailable) list.appendChild(h('div', { class: 'sub', text: 'The home server cannot be reached (' + S.filmsReason + ').' }));
     else if (!shown.length) list.appendChild(h('div', { class: 'sub', text: 'No films yet. Add a folder on the website: Admin → Media.' }));
     else {
-      var groups = [], byGroup = {};
-      shown.forEach(function (f) { if (!byGroup[f.group]) { byGroup[f.group] = []; groups.push(f.group); } byGroup[f.group].push(f); });
-      groups.forEach(function (g) {
-        if (groups.length > 1) list.appendChild(h('div', { class: 'section', text: g }));
-        var cards = h('div', { class: tab === 'films' ? 'posters' : 'cards' });
-        byGroup[g].forEach(function (f) {
-          if (tab === 'films') { cards.appendChild(filmCard(f)); return; }
-          var pos = resumeAt(f), ready = f.state === 'ready';
-          cards.appendChild(h('div', { class: 'card f', 'data-id': 'f-' + f.id, onclick: function () { if (ready) recordingDialog(f); else toast(f.title + ' is still being converted'); } },
-            h('div', { class: 't', text: f.title }),
-            h('div', { class: 'sub', text: (f.start ? fmtDay(f.start) + ' · ' : '') + (f.duration_s ? fmtDur(f.duration_s) : '') }),
-            h('div', null, f.progress && f.progress.watched ? badge('✓ watched', 'var(--ok)') : null,
-              f.state === 'converting' ? badge('converting ' + Math.round(f.convert * 100) + '%', 'var(--warn)') : f.state === 'queued' ? badge('waiting to convert', 'var(--muted)') : null),
-            pos ? h('div', { class: 'bar', style: { width: '100%' } }, h('i', { style: { width: Math.min(100, pos / Math.max(1, f.duration_s) * 100) + '%' } })) : null));
-        });
-        list.appendChild(cards);
-      });
+      search = h('input', { class: 'f film-search', type: 'search', value: S.filmQ || '', 'data-id': 'film-q',
+        placeholder: '🔍  Search ' + (tab === 'films' ? 'films' : 'recordings') + ' (' + shown.length + ')' });
+      // as you type: only the list changes (the page stays, so the TV keyboard stays open)
+      search.addEventListener('input', function () { S.filmQ = search.value; fillFilms(list, shown, tab, S.filmQ, null); list.scrollTop = 0; });
+      search.addEventListener('keydown', function (e) { if (e.keyCode === 13) { search.blur(); var first = list.querySelector('.f'); if (first) Nav.focus(first); } });
+      fillFilms(list, shown, tab, S.filmQ || '', Nav.currentId());
     }
-    return [h('div', { class: 'title', text: 'Films' }), tabs, list];
+    return [h('div', { class: 'title', text: 'Films' }), h('div', { class: 'filmbar' }, tabs, search), list];
   }
   // --- radio --------------------------------------------------------------------------------------
   // The stations come from the website (Admin → Radio). The TV plays them straight from the
