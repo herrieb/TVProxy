@@ -161,3 +161,19 @@ def test_an_existing_list_gets_the_built_in_logos_and_arrow_once():
     radio.delete(db, next(s["id"] for s in radio.stations(db) if s["name"] == "Arrow Classic Rock"))
     assert "Arrow Classic Rock" not in {s["name"] for s in radio.stations(db)}   # not added again
     assert radio.logo_version({"logo_url": "builtin:kempen-fm"}) != radio.logo_version({"logo_url": "builtin:slam"})
+
+
+def test_belgium_and_roslo_reach_an_existing_list_once_in_their_place():
+    db = sqlite3.connect(":memory:")
+    db.executescript(radio.SCHEMA)
+    for i, name in enumerate(["Kempen FM", "BNR Nieuwsradio", "Power FM"]):
+        db.execute("INSERT INTO radio_stations (name, country, stream_url, sort, created_at) VALUES (?,?,?,?,1)",
+                   (name, "Türkiye" if name == "Power FM" else "Nederland", "https://x/" + name, (i + 1) * 10))
+    db.executemany("INSERT INTO radio_meta VALUES (?, '1')", [("seeded",), ("v2",)])
+    db.commit()
+    got = radio.stations(db)
+    assert [s["name"] for s in got] == ["Kempen FM", "Roslo Radio", "BNR Nieuwsradio", "MNM", "Studio Brussel", "Power FM"]
+    assert {s["name"]: s["country"] for s in got}["MNM"] == "België"
+    assert all(s["logo_url"].startswith("builtin:") for s in got if s["name"] in ("MNM", "Studio Brussel", "Roslo Radio"))
+    radio.delete(db, next(s["id"] for s in got if s["name"] == "MNM"))
+    assert "MNM" not in {s["name"] for s in radio.stations(db)}

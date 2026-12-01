@@ -49,7 +49,10 @@ DEFAULT_STATIONS = [
     ("Sublime", "Nederland", "https://playerservices.streamtheworld.com/api/livestream-redirect/SUBLIME.mp3", "https://www.sublime.nl"),
     ("Arrow Classic Rock", "Nederland", "https://stream.gal.io/arrow", "https://www.arrow.nl"),
     ("Kempen FM", "Nederland", "https://mediacp.audiostreamen.nl:2000/stream/8136", "https://www.kempenfm.nl"),
+    ("Roslo Radio", "Nederland", "https://mediacp.audiostreamen.nl:2000/stream/8236", "https://www.rosloradio.nl"),
     ("BNR Nieuwsradio", "Nederland", "https://stream.bnr.nl/bnr_mp3_128_20", "https://www.bnr.nl"),
+    ("MNM", "België", "https://icecast.vrtcdn.be/mnm-high.mp3", "https://www.mnm.be"),
+    ("Studio Brussel", "België", "https://icecast.vrtcdn.be/stubru-high.mp3", "https://www.stubru.be"),
     ("Power FM", "Türkiye", "https://listen.powerapp.com.tr/powerfmadver/mpeg/icecast.audio", "https://www.powerapp.com.tr/radios/powerfm"),
     ("Power Pop", "Türkiye", "https://listen.powerapp.com.tr/powerpop/mpeg/icecast.audio", "https://www.powerapp.com.tr"),
     ("Süper FM", "Türkiye", "https://playerservices.streamtheworld.com/api/livestream-redirect/SUPER_FM.mp3", "https://www.superfm.com.tr"),
@@ -98,24 +101,42 @@ def ensure(db: sqlite3.Connection) -> None:
         for i, (name, country, url, home) in enumerate(DEFAULT_STATIONS):
             db.execute("INSERT INTO radio_stations (name, country, stream_url, logo_url, homepage, sort, created_at) "
                        "VALUES (?,?,?,?,?,?,?)", (name, country, url, builtin_logo(name), home, (i + 1) * 10, now))
-        db.execute("INSERT INTO radio_meta (k, v) VALUES ('seeded', ?), ('v2', ?)", (str(now), str(now)))
+        db.executemany("INSERT INTO radio_meta (k, v) VALUES (?, ?)", [("seeded", str(now))] + [(v, str(now)) for v, _ in ADDED])
         db.commit()
         return
-    if "v2" not in done:
-        for sid, name, logo in db.execute("SELECT id, name, logo_url FROM radio_stations").fetchall():
-            if (not logo or logo in _OLD_LOGOS) and builtin_logo(name):
-                db.execute("UPDATE radio_stations SET logo_url=? WHERE id=?", (builtin_logo(name), sid))
+    _added(db, done, now)
+
+
+# stations added to the default list later: given to existing lists once, per upgrade
+ADDED = [("v2", ["Arrow Classic Rock"]), ("v3", ["Roslo Radio", "MNM", "Studio Brussel"])]
+
+
+def _added(db: sqlite3.Connection, done: set, now: float) -> None:
+    order = [d[0] for d in DEFAULT_STATIONS]
+    by_name = {d[0]: d for d in DEFAULT_STATIONS}
+    for version, new in ADDED:
+        if version in done:
+            continue
+        if version == "v2":
+            for sid, name, logo in db.execute("SELECT id, name, logo_url FROM radio_stations").fetchall():
+                if (not logo or logo in _OLD_LOGOS) and builtin_logo(name):
+                    db.execute("UPDATE radio_stations SET logo_url=? WHERE id=?", (builtin_logo(name), sid))
         names = {r[0] for r in db.execute("SELECT name FROM radio_stations")}
-        order = [d[0] for d in DEFAULT_STATIONS]
-        for name, country, url, home in DEFAULT_STATIONS:
-            if name in ("Arrow Classic Rock",) and name not in names:
-                # just after the station it follows in the default list
-                prev = order[order.index(name) - 1]
+        for name in new:
+            if name in names:
+                continue
+            _, country, url, home = by_name[name]
+            # just after the station it follows in the default list (or the last one before it)
+            sort = 100000
+            for prev in reversed(order[:order.index(name)]):
                 row = db.execute("SELECT sort FROM radio_stations WHERE name=?", (prev,)).fetchone()
-                sort = (row[0] + 5) if row else 100000
-                db.execute("INSERT INTO radio_stations (name, country, stream_url, logo_url, homepage, sort, created_at) "
-                           "VALUES (?,?,?,?,?,?,?)", (name, country, url, builtin_logo(name), home, sort, now))
-        db.execute("INSERT INTO radio_meta (k, v) VALUES ('v2', ?)", (str(now),))
+                if row:
+                    sort = row[0] + 1
+                    break
+            db.execute("INSERT INTO radio_stations (name, country, stream_url, logo_url, homepage, sort, created_at) "
+                       "VALUES (?,?,?,?,?,?,?)", (name, country, url, builtin_logo(name), home, sort, now))
+            names.add(name)
+        db.execute("INSERT INTO radio_meta (k, v) VALUES (?, ?)", (version, str(now)))
         db.commit()
 
 
