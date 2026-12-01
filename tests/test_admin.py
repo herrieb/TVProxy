@@ -81,7 +81,7 @@ class TestLogin:
         resp = await client.get("/admin/login")
         assert resp.status == 200
         body = await resp.text()
-        assert "TVProxy Admin login" in body
+        assert "Berrie TV Admin" in body
         assert 'name="email"' in body
         assert 'name="password"' in body
 

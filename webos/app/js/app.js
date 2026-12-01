@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.11.0';
+  var VERSION = '1.12.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -311,7 +311,7 @@
           if (view === 'recordings') loadUpcoming(); // the page that changes most: always checked
         } }, label);
     }
-    return h('div', { class: 'menu', 'data-zone': 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'TVProxy' })),
+    return h('div', { class: 'menu', 'data-zone': 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'Berrie TV' })),
       item('live', 'Live TV'), item('guide', 'Guide'), item('recordings', 'Recordings'), item('films', 'Films'), item('radio', 'Radio'), h('div', { class: 'spacer' }), item('settings', 'Settings'));
   }
 
@@ -577,7 +577,7 @@
         S.reminders = on ? S.reminders.filter(function (r) { return r.id !== p.id; })
           : S.reminders.concat([{ id: p.id, title: p.title, start: p.start, key: g.key, channel: g.name }]);
         store.set('reminders', S.reminders); render();
-        toast(on ? 'Reminder removed' : 'TVProxy shows a reminder when it starts (while the app is open)');
+        toast(on ? 'Reminder removed' : 'Berrie TV shows a reminder when it starts (while the app is open)');
       }));
     }
     actions.push(btn('Close', closeDialog));
@@ -900,7 +900,7 @@
       h('div', { class: 'scroll', style: { top: '140px' } },
         row(me.account.name || me.account.email || '', (me.account.role || '') + ' · watching as ' + (me.viewer.name || '') + ' · ' + S.server, null),
         row('Quality', 'Which version of a channel to play. Auto: the best regular version (FHD). 4K: the 4K version where a channel has one; the TV shows it in 4K', q),
-        row('Start on the last channel', 'Open TVProxy straight into the channel you watched last, like a TV box',
+        row('Start on the last channel', 'Open Berrie TV straight into the channel you watched last, like a TV box',
           [btn('On', function () { S.startLast = true; store.set('startLast', true); render(); }, S.startLast ? 'on primary' : '', 'sl-on'),
            btn('Off', function () { S.startLast = false; store.set('startLast', false); render(); }, !S.startLast ? 'on primary' : '', 'sl-off')]),
         row('Channel groups', S.hidden.length ? S.hidden.length + ' hidden: ' + S.hidden.join(', ') : 'All groups are shown',
@@ -913,7 +913,7 @@
         row('Error reports', 'Send crashes and playback errors to the server, so problems can be found and fixed. No passwords or viewing history.',
           [btn('Send', function () { store.set('errorReports', 'yes'); render(); sendReports(); }, rep === 'yes' ? 'on primary' : '', 'er-yes'),
            btn('Don\'t send', function () { store.set('errorReports', 'no'); store.set('pendingReports', []); render(); }, rep === 'no' ? 'on primary' : '', 'er-no')]),
-        row('TVProxy for webOS ' + VERSION, 'Remote: CH+/CH− zap · OK channel list · numbers jump · ◀▶ ⏪⏩ one minute in recordings · Back stops', [
+        row('Berrie TV for webOS ' + VERSION, 'Remote: CH+/CH− zap · OK channel list · numbers jump · ◀▶ ⏪⏩ one minute in recordings · Back stops', [
           btn('Sign out', function () {
             dialog('Sign out?', h('p', { text: 'This TV is signed out on the server too.' }), [btn('Cancel', closeDialog, null, null, true), btn('Sign out', function () {
               closeDialog(); api('POST', '/logout').catch(function () {}).then(function () { signedOut(); });
@@ -949,7 +949,7 @@
     }
     return h('div', { class: 'login' },
       h('div', { class: 'row' }, h('img', { src: 'icon.png', style: { width: '96px', height: '96px', marginRight: '28px' } }),
-        h('div', null, h('div', { style: { fontSize: '60px' }, text: 'TVProxy' }), h('div', { class: 'sub', text: 'Sign in with your TVProxy account' }))),
+        h('div', null, h('div', { style: { fontSize: '60px' }, text: 'Berrie TV' }), h('div', { class: 'sub', text: 'Sign in with your Berrie TV account' }))),
       h('div', { class: 'field', style: { marginTop: '40px' } }, h('label', { text: 'Server' }), chips),
       h('div', { class: 'field' }, h('label', { text: 'Email' }), email),
       h('div', { class: 'field' }, h('label', { text: 'Password' }), pass),
@@ -971,7 +971,7 @@
   }
   function askErrorReports() {
     if (store.get('errorReports', '') !== '') return;
-    dialog('Send error reports?', h('p', { text: 'When something goes wrong (a crash, a channel or recording that will not play), TVProxy can send a report to the server so it can be fixed: the kind of error, the technical details, the app version and the TV model. No passwords or viewing history. You can change this in Settings.' }),
+    dialog('Send error reports?', h('p', { text: 'When something goes wrong (a crash, a channel or recording that will not play), Berrie TV can send a report to the server so it can be fixed: the kind of error, the technical details, the app version and the TV model. No passwords or viewing history. You can change this in Settings.' }),
       [btn('Send reports', function () { store.set('errorReports', 'yes'); closeDialog(); sendReports(); }, 'primary', null, true),
        btn('Don\'t send', function () { store.set('errorReports', 'no'); closeDialog(); })]);
   }

@@ -63,7 +63,7 @@ const text = (d) => d.body.textContent;
 test('without a session: the sign-in screen, and signing in', async () => {
   const { w, d, calls, errors } = boot({ token: null });
   await settle();
-  assert.match(text(d), /Sign in with your TVProxy account/);
+  assert.match(text(d), /Sign in with your Berrie TV account/);
   d.querySelector('input[type=email]').value = 'twan@x.nl';
   d.querySelector('input[type=password]').value = 'secret';
   d.querySelector('[data-id="signin"]').click();

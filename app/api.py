@@ -111,7 +111,7 @@ async def api_auth_middleware(request: web.Request, handler):
 
 
 async def api_info(request):
-    return web.json_response({"name": "TVProxy Management API", "version": "1",
+    return web.json_response({"name": "Berrie TV Management API", "version": "1",
                               "documentation": "/api/docs", "openapi": "/api/openapi.json"})
 
 
@@ -529,7 +529,7 @@ async def api_storage(request):
     return web.json_response(storage_status())
 
 
-OPENAPI = {"openapi": "3.0.3", "info": {"title": "TVProxy Management API", "version": "1.0.0"},
+OPENAPI = {"openapi": "3.0.3", "info": {"title": "Berrie TV Management API", "version": "1.0.0"},
            "servers": [{"url": "/api/v1"}], "components": {"securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}}, "schemas": {
                "Error": {"type": "object", "properties": {"error": {"type": "object", "properties": {"code": {"type": "string"}, "message": {"type": "string"}}, "required": ["code", "message"]}}},
                "Pagination": {"type": "object", "properties": {"page": {"type": "integer"}, "per_page": {"type": "integer"}, "total": {"type": "integer"}, "pages": {"type": "integer"}}},
@@ -658,9 +658,9 @@ async def api_docs(request):
     )
     return web.Response(
         text='''<!doctype html>
-<html><head><meta charset="utf-8"><title>TVProxy Management API</title>
+<html><head><meta charset="utf-8"><title>Berrie TV Management API</title>
 <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
-</head><body><div id="swagger-ui"><h1>TVProxy Management API</h1>
+</head><body><div id="swagger-ui"><h1>Berrie TV Management API</h1>
 <p>Loading interactive documentation...</p>
 <h2>Endpoint inventory</h2><table border="1" cellpadding="6"><tr><th>Method</th><th>Path</th><th>Description</th></tr>'''
         + rows + '''</table></div>

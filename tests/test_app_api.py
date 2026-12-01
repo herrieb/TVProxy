@@ -611,3 +611,13 @@ def test_the_highest_quality_comes_first():
     names = ["NL: ESPN 1 SD", "NL: ESPN 1", "NL: ESPN 1 HD", "NL: ESPN 1 FHD", "NL: ESPN 1 UHD 4K", "TR: X HEVC"]
     assert sorted(names, key=_quality_rank)[:4] == ["NL: ESPN 1 UHD 4K", "NL: ESPN 1 FHD", "NL: ESPN 1 HD", "NL: ESPN 1"]
     assert sorted(names, key=_quality_rank)[-1] == "NL: ESPN 1 SD"
+
+
+async def test_the_berrie_tv_logo_and_favicon_are_served(app):
+    client = app[0]
+    r = await client.get("/favicon.ico")
+    assert r.status == 200 and r.headers["Content-Type"] == "image/x-icon"
+    r = await client.get("/brand/berrie-icon.svg")
+    assert r.status == 200 and "<svg" in await r.text()
+    assert (await client.get("/brand/../main.py")).status == 404
+    assert (await client.get("/brand/secret.txt")).status == 404

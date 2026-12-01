@@ -111,7 +111,8 @@ _HTML_HEAD = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>TVProxy Admin</title>
+<title>Berrie TV Admin</title>
+<link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/brand/berrie-icon.svg"><link rel="apple-touch-icon" href="/brand/berrie-icon-180.png">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   :root { color-scheme: dark; --blue:#0879d1; --line:#4a9bd866; }
@@ -272,7 +273,7 @@ def _render(
     request: web.Request, title: str, current: str, body: str, status: int = 200
 ) -> web.Response:
     nav = _nav(request, current)
-    html = _HTML_HEAD + f'<header><h1>{_html_escape(title)}</h1>{nav}</header>' + body + _HTML_FOOT
+    html = _HTML_HEAD + f'<header><h1><img src="/brand/berrie-icon.svg" alt="Berrie TV" title="Berrie TV" style="width:42px;height:42px;vertical-align:middle;margin-right:.55rem">{_html_escape(title)}</h1>{nav}</header>' + body + _HTML_FOOT
     return web.Response(text=html, content_type="text/html", status=status)
 
 
@@ -371,7 +372,7 @@ async def admin_auth_middleware(request: web.Request, handler):
             return web.Response(status=302, headers={"Location": loc}, text="")
         return web.Response(
             status=401,
-            headers={"WWW-Authenticate": 'Basic realm="TVProxy Admin", charset="UTF-8"'},
+            headers={"WWW-Authenticate": 'Basic realm="Berrie TV Admin", charset="UTF-8"'},
             text="Authentication required",
             content_type="text/plain",
         )
@@ -665,7 +666,7 @@ def _login_html(error: Optional[str] = None, next_path: str = "/admin/") -> str:
     return (
         _HTML_HEAD
         + '<div class="login-card">'
-        + "<h1>TVProxy Admin login</h1>"
+        + '<h1><img src="/brand/berrie-icon.svg" alt="" style="width:56px;height:56px;vertical-align:middle;margin-right:.6rem">Berrie TV Admin</h1>'
         + err
         + '<form method="post" action="/admin/login">'
         + f'<input type="hidden" name="next" value="{_html_escape(next_path)}">'
@@ -2435,7 +2436,7 @@ async def admin_app_get(request: web.Request) -> web.Response:
     size_mb = os.path.getsize(path) / 1e6
     notes = _html_escape(info.get("notes") or "")
     body = (
-        '<h2>TVProxy for Android</h2>'
+        '<h2>Berrie TV for Android</h2>'
         '<p>For phones (Android 10 or newer, e.g. Samsung S9 / S21) and Android TV. '
         'Sign in with the same email and password as this site.</p>'
         f'<p><a href="/admin/app/download"><button class="primary" type="button">'
@@ -2459,7 +2460,7 @@ def _desktop_section() -> str:
     from .app_api import desktop_release
     rows = []
     for platform, label, how in (
-        ("windows", "Windows", "Run the installer. It installs for your Windows user only (no administrator needed) and adds TVProxy to the Start menu and the desktop."),
+        ("windows", "Windows", "Run the installer. It installs for your Windows user only (no administrator needed) and adds Berrie TV to the Start menu and the desktop."),
         ("linux", "Ubuntu", "Open the .deb with the software installer, or run <code>sudo apt install ./tvproxy_*.deb</code>; mpv (the player) is installed with it."),
     ):
         info, path = desktop_release(platform)
@@ -2470,7 +2471,7 @@ def _desktop_section() -> str:
                         f'<p class="muted">{how}</p>')
         else:
             rows.append(f'<p class="muted">{label}: no version published yet.</p>')
-    return '<h2>TVProxy for Windows and Ubuntu</h2><p>The desktop app: live TV, guide and recordings in its own window, full screen or windowed. ' \
+    return '<h2>Berrie TV for Windows and Ubuntu</h2><p>The desktop app: live TV, guide and recordings in its own window, full screen or windowed. ' \
            'It updates itself (Settings → Check for updates).</p>' + "".join(rows)
 
 

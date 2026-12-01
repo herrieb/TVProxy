@@ -294,7 +294,7 @@ test('a 401 (device signed out on the server) brings back the sign-in screen', a
   await settle(); await settle();
   assert.strictEqual(app.state.token, null);
   assert.strictEqual(JSON.parse(w.localStorage.getItem('tvproxy.token')), null);
-  assert.match(d.getElementById('app').textContent, /Sign in with your TVProxy account/);
+  assert.match(d.getElementById('app').textContent, /Sign in with your Berrie TV account/);
   assert.match(d.getElementById('toast').textContent, /Signed out/);
 });
 

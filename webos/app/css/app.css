@@ -53,9 +53,9 @@ body.playing #app { display: none; }
 .shell { display: flex; height: 1080px; position: relative; z-index: 1; }
 .menu { width: 300px; padding: 48px 24px; display: flex; flex-direction: column; position: relative;
   background: linear-gradient(180deg, rgba(8,12,24,.62), rgba(8,12,24,.48)); border-right: 1px solid var(--glass-edge); }
-.menu .logo { display: flex; align-items: center; margin: 0 12px 48px; font-size: 36px; font-weight: 700; }
+.menu .logo { display: flex; align-items: center; margin: 0 12px 48px; font-size: 31px; font-weight: 700; white-space: nowrap; }
 .menu .logo span { background: linear-gradient(90deg, #ff6b5e, #7fd3ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.menu .logo img { width: 56px; height: 56px; margin-right: 16px; }
+.menu .logo img { width: 56px; height: 56px; margin-right: 12px; border-radius: 14px; }
 .menu .item { padding: 18px 24px; border-radius: 28px; margin-bottom: 8px; font-size: 30px; color: var(--muted); }
 .menu .item.active { background: linear-gradient(135deg, #ef3b2f, #b8141b); color: #fff; box-shadow: 0 6px 22px rgba(229,37,33,.45); }
 .menu .spacer { flex: 1; }

@@ -1529,7 +1529,7 @@ async def app_errors(request: web.Request) -> web.Response:
 
 
 async def app_info(request: web.Request) -> web.Response:
-    return web.json_response({"name": "TVProxy App API", "version": API_VERSION,
+    return web.json_response({"name": "Berrie TV App API", "version": API_VERSION,
                               "login": "/api/app/v1/login", "docs": "docs/APP_API.md"})
 
 

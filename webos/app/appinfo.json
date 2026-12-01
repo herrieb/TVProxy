@@ -1,10 +1,10 @@
 {
   "id": "uk.berrie.tvproxy",
-  "version": "1.11.0",
-  "vendor": "TVProxy",
+  "version": "1.12.0",
+  "vendor": "Berrie TV",
   "type": "web",
   "main": "index.html",
-  "title": "TVProxy",
+  "title": "Berrie TV",
   "icon": "icon.png",
   "largeIcon": "largeIcon.png",
   "splashBackground": "splash.png",
