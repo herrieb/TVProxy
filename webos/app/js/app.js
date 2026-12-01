@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.7.0';
+  var VERSION = '1.7.1';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };

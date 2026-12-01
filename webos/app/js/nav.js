@@ -83,7 +83,12 @@
     var list = candidates(zone);
     if (!list.length) return false;
     if (!current || list.indexOf(current) < 0) { focus(preferred(list)); return true; }
-    var best = nearest(list, dir);
+    // inside a scrolling list: first the items of that list (also the ones scrolled out of
+    // sight, which then scroll into view); only past its end to the buttons above or below it
+    var box = current.closest ? current.closest('.scroll, [data-scroll]') : null;
+    var best = null;
+    if (box) best = nearest(list.filter(function (el) { return box.contains(el); }), dir);
+    if (!best) best = nearest(list, dir);
     if (best) { focus(best); return true; }
     if (zone && (dir === KEY.LEFT || dir === KEY.RIGHT)) return crossZone(zone, dir);
     return false;

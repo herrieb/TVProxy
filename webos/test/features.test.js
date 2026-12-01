@@ -489,3 +489,21 @@ test('a press on OK or with the pointer shows briefly', async () => {
   row.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }));
   assert.ok(row.classList.contains('pressed'));
 });
+
+test('up in a scrolled list goes to the row above (out of sight), not to the buttons above the list', () => {
+  const { w, d } = boot({ scripts: ['nav.js'] });
+  // tabs at y 150; the list starts at y 230 and is scrolled: row r1 is hidden above it, at y 20
+  const rects = { tab: [56, 150, 200, 60], r1: [56, 20, 600, 200], r2: [56, 240, 600, 200] };
+  layout(w, rects);
+  const app = d.getElementById('app');
+  const mk = (id, parent) => { const el = d.createElement('div'); el.className = 'f'; el.setAttribute('data-id', id); parent.appendChild(el); return el; };
+  mk('tab', app);
+  const list = d.createElement('div'); list.className = 'scroll'; app.appendChild(list);
+  mk('r1', list); const r2 = mk('r2', list);
+  w.Nav.focus(r2);
+  w.Nav.handle({ keyCode: 38 });
+  assert.strictEqual(w.Nav.currentId(), 'r1');
+  rects.r1 = [56, 240, 600, 200]; rects.r2 = [56, 460, 600, 200];   // the list scrolled r1 into view
+  w.Nav.handle({ keyCode: 38 });
+  assert.strictEqual(w.Nav.currentId(), 'tab');          // past the top of the list: the tabs
+});
