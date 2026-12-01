@@ -73,10 +73,26 @@ class Api(
     /** True for URLs on this server's App API: only those get the token. */
     fun ownsUrl(url: String) = url.startsWith("$apiRoot/")
 
+    /**
+     * The key of the unlocked Adult section (POST /adult/unlock), kept in memory only: for this app
+     * session. Sent as [ADULT_KEY_HEADER] with every /adult request (and by the player for the stream).
+     */
+    @Volatile var adultKey: String? = null
+
     fun request(path: String): Request.Builder {
         val b = Request.Builder().url(apiRoot + path).header("Accept", "application/json")
         token?.let { b.header("Authorization", "Bearer $it") }
+        if (path.startsWith("/adult")) adultKey?.let { b.header(ADULT_KEY_HEADER, it) }
         return b
+    }
+
+    /** The headers a player sends for [url] of this server (the token, and the Adult key for /adult). */
+    fun mediaHeaders(url: String): Map<String, String> {
+        if (!ownsUrl(url)) return emptyMap()
+        val h = LinkedHashMap<String, String>()
+        token?.let { h["Authorization"] = "Bearer $it" }
+        if (url.startsWith("$apiRoot/adult/")) adultKey?.let { h[ADULT_KEY_HEADER] = it }
+        return h
     }
 
     private suspend fun execute(req: Request): Response = withContext(Dispatchers.IO) { http.newCall(req).await() }
@@ -242,6 +258,29 @@ class Api(
     suspend fun system(): SystemInfo = get("/system")
     suspend fun latestApp(): AppRelease = get("/app/latest")
 
+    // --- Today, Series, Continue watching (docs/TODAY-SERIES.md) ---
+    /** The Today page (no delta): ask when Today opens and every 5 minutes while it is open. */
+    suspend fun today(): Today = get("/today")
+    /** The series (provider episodes grouped by show), synced by changes like /films. */
+    suspend fun series(): SeriesList = getSynced("/series", "series", serializer())
+    /** The last 20 things this account started and did not finish, newest first. */
+    suspend fun continueWatching(): ContinueList = get("/continue")
+
+    // --- the locked Adult section (the key goes with every call, see adultKey) ---
+    suspend fun adult(): AdultInfo = get("/adult")
+    /** Unlocks with [pin]; the key is kept in [adultKey]. A wrong PIN throws ApiException WRONG_PIN. */
+    suspend fun adultUnlock(pin: String): AdultUnlock =
+        send<AdultPinBody, AdultUnlock>("POST", "/adult/unlock", AdultPinBody(pin)).also { adultKey = it.key }
+    suspend fun adultChangePin(old: String, new: String) =
+        callNoBody(request("/adult/pin").post(bodyOf(AdultPinChange(old, new))).build())
+    suspend fun adultItems(category: String, page: Int = 1): AdultItems =
+        get("/adult/items?category=" + java.net.URLEncoder.encode(category, "UTF-8") + "&page=$page")
+    suspend fun adultSearch(q: String): AdultItems =
+        get("/adult/search?q=" + java.net.URLEncoder.encode(q, "UTF-8"))
+    suspend fun adultRefresh(category: String): AdultRefreshReport = send("POST", "/adult/refresh", AdultRefreshBody(category))
+    /** The video itself (Range); needs the token and the Adult key as headers (mediaHeaders). */
+    fun adultStreamUrl(id: Long) = "$apiRoot/adult/stream/$id"
+
     /** A provider film, with Range (the token goes as a header; players that cannot send one use mediaLink). */
     fun vodUrl(channelId: Long) = "$apiRoot/vod/$channelId"
 
@@ -250,3 +289,6 @@ class Api(
 }
 
 val JSON_TYPE_PUBLIC = JSON_TYPE
+
+/** The header that carries the Adult key (app/adult.py ADULT_KEY_HEADER). */
+const val ADULT_KEY_HEADER = "X-Adult-Key"

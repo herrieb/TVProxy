@@ -1,0 +1,81 @@
+package uk.berrie.tv.desktop
+
+import uk.berrie.tv.data.AdultPin
+import uk.berrie.tv.data.ContinueItem
+import uk.berrie.tv.data.Film
+import uk.berrie.tv.data.FilmProgress
+import uk.berrie.tv.data.ItemRecording
+import uk.berrie.tv.data.Today
+
+// The desktop side of Today, Series and the Adult section without a screen (tested in TodaySeriesTest);
+// the shared rules are in data/TvLogic.kt (TodayLogic, Series, Continue, AdultPin).
+
+object TodayEdit {
+    /** [t] with programme [programId] marked as planned (or not recorded: [rec] null) at once, before the next /today. */
+    fun mark(t: Today, programId: Long, rec: ItemRecording?): Today = t.copy(
+        matches = t.matches.map { if (it.programId == programId) it.copy(recording = rec) else it },
+        films = t.films.map { if (it.programId == programId) it.copy(recording = rec) else it },
+    )
+}
+
+object Posters {
+    /** A card's poster as a Film (for FilmPoster): the cover, and the resume bar of [positionS] of [durationS]. */
+    fun film(id: String, title: String, poster: String, positionS: Double = 0.0, durationS: Double = 0.0) = Film(
+        id = id, kind = "provider", title = title, poster = poster, durationS = durationS,
+        progress = if (positionS > 30 && durationS > 0) FilmProgress(positionS, durationS) else null,
+    )
+
+    fun film(c: ContinueItem) = film("c-${c.kind}-${c.id}", c.title, c.poster, c.positionS, c.durationS)
+}
+
+object MpvHeaders {
+    /** Api.mediaHeaders as mpv's http-header-fields ("Name: value"); a comma would split a field, so those are left out. */
+    fun fields(headers: Map<String, String>): List<String> =
+        headers.filter { (k, v) -> ',' !in k && ',' !in v }.map { (k, v) -> "$k: $v" }
+}
+
+/** The sections in the navigation rail, top to bottom (Settings last, at the bottom). */
+object Nav {
+    const val TODAY = "today"
+    const val LIVE = "live"
+    const val GUIDE = "guide"
+    const val RECORDINGS = "recordings"
+    const val FILMS = "films"
+    const val RADIO = "radio"
+    const val ADULT = "adult"
+    const val SETTINGS = "settings"
+
+    /** Adult only when the server says it is available (GET /adult). */
+    fun sections(adultAvailable: Boolean): List<String> =
+        listOfNotNull(TODAY, LIVE, GUIDE, RECORDINGS, FILMS, RADIO, ADULT.takeIf { adultAvailable }, SETTINGS)
+
+    /** The section shown: [wanted] while it is there, else Today (the Adult section went away). */
+    fun shown(wanted: String, adultAvailable: Boolean): String = if (wanted in sections(adultAvailable)) wanted else TODAY
+}
+
+/** The PIN pad of the Adult section: buttons and the keyboard (digits, Backspace, Enter). */
+object PinPad {
+    const val BACK = "⌫"
+    const val OK = "✓"
+
+    /** The entry after pressing [key]: the new digits, and the PIN to send when it is complete (else null). */
+    data class Step(val pin: String, val submit: String?)
+
+    fun press(pin: String, key: String): Step = when (key) {
+        BACK -> Step(pin.dropLast(1), null)
+        OK -> if (AdultPin.valid(pin)) Step("", pin) else Step(pin, null)
+        else -> {
+            if (key.length != 1 || key[0] !in '0'..'9' || pin.length >= AdultPin.LENGTH) Step(pin, null)
+            else {
+                val p = pin + key
+                if (p.length == AdultPin.LENGTH) Step("", p) else Step(p, null)
+            }
+        }
+    }
+
+    /** "●  ●  ○  ○" */
+    fun dots(pin: String): String = (0 until AdultPin.LENGTH).joinToString("  ") { if (it < pin.length) "●" else "○" }
+
+    /** The steps of Change PIN. */
+    fun changeTitle(step: Int) = when (step) { 0 -> "Current PIN"; 1 -> "New PIN"; else -> "New PIN again" }
+}

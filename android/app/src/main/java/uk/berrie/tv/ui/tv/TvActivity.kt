@@ -138,7 +138,7 @@ private val FocusFill = Color(0xEB10182C)
  * the animation, and it is read in the draw phase (nothing recomposes per frame).
  * [scale] is the element's focused scale, so the glow hugs the scaled outline.
  */
-private fun Modifier.focusGlow(corner: Dp, scale: Float): Modifier = composed {
+internal fun Modifier.focusGlow(corner: Dp, scale: Float): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
     val pulse = remember { Animatable(0f) }
     val moving = remember { animationsEnabled() }
@@ -175,7 +175,7 @@ private fun Modifier.focusGlow(corner: Dp, scale: Float): Modifier = composed {
 
 /** A glass card: light blue border, 1.04 scale and the pulsing glow when focused. */
 @Composable
-private fun TvCard(
+internal fun TvCard(
     onClick: () -> Unit, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, focusedScale: Float = 1.04f,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -198,14 +198,14 @@ private fun TvCard(
     )
 }
 
-private enum class TvStyle { Primary, Secondary, Selected }
+internal enum class TvStyle { Primary, Secondary, Selected }
 
 /**
  * Buttons: primary actions in the blue container, the others on glass, a selected
  * choice in red; focused, every button turns light blue with the glow.
  */
 @Composable
-private fun TvButton(style: TvStyle, onClick: () -> Unit, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+internal fun TvButton(style: TvStyle, onClick: () -> Unit, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
     val (bg, fg) = when (style) {
         TvStyle.Primary -> Palette.primaryContainer to Palette.onPrimaryContainer
         TvStyle.Secondary -> Color.White.copy(alpha = .12f) to Palette.text
@@ -227,16 +227,19 @@ private fun TvButton(style: TvStyle, onClick: () -> Unit, enabled: Boolean = tru
 
 /** One option of a choice row: red when chosen. */
 @Composable
-private fun TvChoice(selected: Boolean, label: String, onClick: () -> Unit) =
+internal fun TvChoice(selected: Boolean, label: String, onClick: () -> Unit) =
     TvButton(if (selected) TvStyle.Selected else TvStyle.Secondary, onClick) { Text(label) }
 
 /** Detail pages are full screens on TV (no dialogs). */
-private sealed interface TvPage {
+internal sealed interface TvPage {
     data object Main : TvPage
     data class Rec(val r: Recording) : TvPage
     data class Up(val u: Upcoming) : TvPage
     data class Prog(val p: Programme) : TvPage
     data class FilmP(val f: Film) : TvPage
+    data class MatchP(val m: uk.berrie.tv.data.Match) : TvPage
+    data class TonightP(val f: uk.berrie.tv.data.TonightFilm) : TvPage
+    data class ShowP(val id: String) : TvPage
 }
 
 class TvActivity : ComponentActivity() {
@@ -273,6 +276,10 @@ private fun TvMain(state: AppState) {
     var page by remember { mutableStateOf<TvPage>(TvPage.Main) }
     var tab by remember { mutableIntStateOf(0) }
     val message by state.message.collectAsState()
+    val adult by state.adult.collectAsState()
+    // the tabs; the locked Adult section only when the server offers it
+    val tabs = listOfNotNull("Today", "Channels", "Guide", "Recordings", "Upcoming", "Films", "Radio", if (adult.available) "Adult" else null, "Settings")
+
     LaunchedEffect(message) { if (message != null) { delay(4000); state.say(null) } }
     // overscan-safe margins
     Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 27.dp)) {
@@ -288,7 +295,7 @@ private fun TvMain(state: AppState) {
                             .selectedFill(true))
                     }
                 }) {
-                    listOf("Home", "Channels", "Guide", "Recordings", "Upcoming", "Films", "Radio", "Settings").forEachIndexed { i, t ->
+                    tabs.forEachIndexed { i, t ->
                         Tab(selected = tab == i, onFocus = { tab = i },
                             colors = TabDefaults.pillIndicatorTabColors(
                                 contentColor = Palette.muted, selectedContentColor = Color.White,
@@ -296,14 +303,15 @@ private fun TvMain(state: AppState) {
                             )) { Text(t, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) }
                     }
                 }
-                when (tab) {
-                    0 -> HomeTab(state) { page = it }
-                    1 -> ChannelsTab(state)
-                    2 -> GuideTab(state) { page = it }
-                    3 -> RecordingsTab(state) { page = it }
-                    4 -> UpcomingTab(state) { page = it }
-                    5 -> FilmsTab(state) { page = it }
-                    6 -> RadioTab(state)
+                when (tabs.getOrElse(tab) { "Today" }) {
+                    "Today" -> TodayTab(state) { page = it }
+                    "Channels" -> ChannelsTab(state)
+                    "Guide" -> GuideTab(state) { page = it }
+                    "Recordings" -> RecordingsTab(state) { page = it }
+                    "Upcoming" -> UpcomingTab(state) { page = it }
+                    "Films" -> FilmsTab(state) { page = it }
+                    "Radio" -> RadioTab(state)
+                    "Adult" -> AdultTab(state)
                     else -> SettingsTab(state)
                 }
             }
@@ -311,6 +319,9 @@ private fun TvMain(state: AppState) {
             is TvPage.Up -> UpcomingPage(state, p.u) { page = TvPage.Main }
             is TvPage.Prog -> ProgrammePage(state, p.p) { page = TvPage.Main }
             is TvPage.FilmP -> FilmPage(state, p.f) { page = TvPage.Main }
+            is TvPage.MatchP -> MatchPage(state, p.m) { page = TvPage.Main }
+            is TvPage.TonightP -> TonightPage(state, p.f) { page = TvPage.Main }
+            is TvPage.ShowP -> ShowPage(state, p.id) { page = TvPage.Main }
         }
         message?.let {
             Text(it, color = Color.Black, modifier = Modifier.align(Alignment.BottomCenter).background(Palette.cyan, RoundedCornerShape(8.dp)).padding(12.dp))
@@ -340,10 +351,10 @@ private fun StatusStrip(state: AppState) {
 // --- rows ---------------------------------------------------------------------------
 
 @Composable
-private fun RowTitle(t: String) = Text(t, color = Palette.cyan, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+internal fun RowTitle(t: String) = Text(t, color = Palette.cyan, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
 
 @Composable
-private fun ChannelCard(state: AppState, g: ChannelGroup, focus: FocusRequester? = null) {
+internal fun ChannelCard(state: AppState, g: ChannelGroup, focus: FocusRequester? = null) {
     val ctx = LocalContext.current
     val nn = state.nowFor(g)
     TvCard(
@@ -369,7 +380,7 @@ private fun ChannelCard(state: AppState, g: ChannelGroup, focus: FocusRequester?
 }
 
 @Composable
-private fun RecordingCard(r: Recording, onClick: () -> Unit) {
+internal fun RecordingCard(r: Recording, onClick: () -> Unit) {
     TvCard(onClick = onClick, modifier = Modifier.width(260.dp).height(118.dp)) {
         Column(Modifier.padding(12.dp)) {
             Text(r.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
@@ -385,54 +396,6 @@ private fun RecordingCard(r: Recording, onClick: () -> Unit) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun UpcomingCard(u: Upcoming, onClick: () -> Unit) {
-    TvCard(onClick = onClick, modifier = Modifier.width(260.dp).height(118.dp)) {
-        Column(Modifier.padding(12.dp)) {
-            Text(Actions.stateText(u), color = badgeColor(if (u.state == "recording now") "recording" else u.state), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Text(u.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
-            Text("${Fmt.range(u.start, u.end)} · ${u.channel}", color = Palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-@Composable
-private fun HomeTab(state: AppState, open: (TvPage) -> Unit) {
-    val groups by state.groups.collectAsState()
-    val library by state.library.collectAsState()
-    val upcoming by state.upcoming.collectAsState()
-    val watch by state.watch.collectAsState()
-    // the favourites in their order: most watched, Nederland, Türkiye, other
-    val favourites = remember(groups, watch) { Favourites.order(groups.filter { it.favorite }, watch, Fmt.now()).flatMap { it.items } }
-    val resume = remember(library) { library.orEmpty().filter { it.resumeAt != null }.sortedByDescending { it.progress?.updatedAt ?: 0.0 } }
-    val fresh = remember(library) { library.orEmpty().filter { !it.watched && it.resumeAt == null }.take(20) }
-    val first = remember { FocusRequester() }
-    LazyColumn {
-        if (resume.isNotEmpty()) {
-            item { RowTitle("Continue watching") }
-            item { LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) { items(resume, key = { it.id }) { r -> RecordingCard(r) { open(TvPage.Rec(r)) } } } }
-        }
-        if (favourites.isNotEmpty()) {
-            item { RowTitle("Favourites") }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) {
-                    itemsIndexed(favourites, key = { _, g -> g.key }) { i, g -> ChannelCard(state, g, if (i == 0 && resume.isEmpty()) first else null) }
-                }
-            }
-        }
-        if (fresh.isNotEmpty()) {
-            item { RowTitle("New recordings") }
-            item { LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) { items(fresh, key = { it.id }) { r -> RecordingCard(r) { open(TvPage.Rec(r)) } } } }
-        }
-        val next = upcoming.orEmpty().take(12)
-        if (next.isNotEmpty()) {
-            item { RowTitle("Coming up") }
-            item { LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) { items(next) { u -> UpcomingCard(u) { open(TvPage.Up(u)) } } } }
-        }
-        if (groups.isEmpty()) item { Text("Loading channels…", color = Palette.muted, modifier = Modifier.padding(20.dp)) }
     }
 }
 
@@ -522,7 +485,7 @@ private fun UpcomingTab(state: AppState, open: (TvPage) -> Unit) {
 
 /** A film as a poster card: the 2:3 poster (badges, resume bar), the title and "year · length · ★ rating". */
 @Composable
-private fun PosterCard(f: Film, poster: String?, onClick: () -> Unit) {
+internal fun PosterCard(f: Film, poster: String?, onClick: () -> Unit) {
     TvCard(onClick = onClick, modifier = Modifier.width(150.dp), focusedScale = 1.06f) {
         Column(Modifier.padding(8.dp)) {
             FilmPoster(f, poster, Modifier.fillMaxWidth(), corner = 10.dp, titleSize = 15.sp)
@@ -546,10 +509,12 @@ private fun FilmsTab(state: AppState, open: (TvPage) -> Unit) {
     var chosenTab by remember { mutableStateOf<String?>(null) }
     var chosenGenre by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { state.refreshFilms(); state.probeHome() }
+    LaunchedEffect(Unit) { state.refreshFilms(); state.probeHome(); state.refreshSeries() }
     val f = films ?: return Text("Loading…", color = Palette.muted)
-    val tabs = remember(f) { Films.tabs(f.items) }
-    val tab = Films.tabFor(chosenTab ?: settings.filmTab, f.items)
+    val series by state.series.collectAsState()
+    val hasSeries = !series?.items.isNullOrEmpty()
+    val tabs = remember(f, hasSeries) { Films.tabs(f.items, hasSeries) }
+    val tab = Films.tabFor(chosenTab ?: settings.filmTab, f.items, hasSeries)
     val shown = remember(f, tab) { Films.inTab(f.items, tab) }
     val genres = remember(f) { Films.genres(Films.inTab(f.items, FilmTab.PROVIDER)) }
     val genre = Films.genreFor(chosenGenre ?: settings.filmGenre, genres)
@@ -567,9 +532,13 @@ private fun FilmsTab(state: AppState, open: (TvPage) -> Unit) {
                         state.launch { state.sessions.update { it.copy(filmTab = t.name) } }
                     }
                 }
-                if (shown.isNotEmpty()) androidx.compose.material3.OutlinedTextField(
+                if (shown.isNotEmpty() || tab == FilmTab.SERIES) androidx.compose.material3.OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.width(380.dp),
-                    placeholder = { androidx.compose.material3.Text(if (tab == FilmTab.PROVIDER) "Search ${pool.size} films" else "Search title or year") },
+                    placeholder = { androidx.compose.material3.Text(when (tab) {
+                        FilmTab.PROVIDER -> "Search ${pool.size} films"
+                        FilmTab.SERIES -> "Search ${series?.items?.size ?: 0} series"
+                        else -> "Search title or year"
+                    }) },
                 )
                 TvButton(TvStyle.Secondary, onClick = { reload() }) { Text("Reload") }
             }
@@ -583,6 +552,10 @@ private fun FilmsTab(state: AppState, open: (TvPage) -> Unit) {
                     }
                 }
             }
+        }
+        if (tab == FilmTab.SERIES) {
+            seriesRows(series?.items.orEmpty(), query) { open(TvPage.ShowP(it.id)) }
+            return@LazyColumn
         }
         val empty = if (tab == FilmTab.ARCHIVE) archive.isEmpty() else sections.isEmpty()
         if (empty) item(key = "empty") {
@@ -786,7 +759,7 @@ private fun SettingsTab(state: AppState) {
 // --- detail pages --------------------------------------------------------------------
 
 @Composable
-private fun DetailFrame(
+internal fun DetailFrame(
     title: String, sub: String, body: String = "", side: (@Composable () -> Unit)? = null, bodyLines: Int = 6, buttons: @Composable () -> Unit,
 ) {
     val focus = remember { FocusRequester() }

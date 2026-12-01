@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.LiveTv
@@ -83,8 +85,16 @@ import uk.berrie.tv.ui.tv.TvActivity
 
 class PhoneActivity : ComponentActivity() {
     private companion object {
-        /** The radio screen: opened from More (not in the navigation bar, which holds five). */
-        const val RADIO = 5
+        const val TODAY = 0
+        const val LIVE = 1
+        const val GUIDE = 2
+        const val RECORDINGS = 3
+        const val FILMS = 4
+        const val MORE = 5
+        /** The radio screen: opened from More (not in the navigation bar). */
+        const val RADIO = 6
+        /** The locked Adult section: opened from More (only when the server offers it). */
+        const val ADULT = 7
     }
     private var startTab by mutableIntStateOf(0)
     private var startUpcoming by mutableStateOf(false)
@@ -120,11 +130,12 @@ class PhoneActivity : ComponentActivity() {
     private fun readDeepLink(i: Intent?) {
         val uri = i?.data ?: return
         when (uri.host) {
-            "live" -> startTab = 0
-            "guide" -> startTab = 1
-            "recordings" -> { startTab = 2; startUpcoming = false }
-            "upcoming" -> { startTab = 2; startUpcoming = true }
-            "films" -> startTab = 3
+            "today" -> startTab = TODAY
+            "live" -> startTab = LIVE
+            "guide" -> startTab = GUIDE
+            "recordings" -> { startTab = RECORDINGS; startUpcoming = false }
+            "upcoming" -> { startTab = RECORDINGS; startUpcoming = true }
+            "films" -> startTab = FILMS
             "radio" -> startTab = RADIO
             "soon" -> {
                 fun q(k: String) = uri.getQueryParameter(k) ?: ""
@@ -187,6 +198,7 @@ class PhoneActivity : ComponentActivity() {
     private data class Dest(val label: String, val selected: ImageVector, val unselected: ImageVector)
 
     private val dests = listOf(
+        Dest("Today", Icons.Filled.Today, Icons.Outlined.Today),
         Dest("Live", Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
         Dest("Guide", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
         Dest("Recordings", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
@@ -226,7 +238,8 @@ class PhoneActivity : ComponentActivity() {
                         // (in place of the flat indicator) so the layout stays the same
                         val shown by animateFloatAsState(if (tab == i) 1f else 0f, label = "nav")
                         NavigationBarItem(
-                            selected = tab == i || (tab == RADIO && i == dests.lastIndex), onClick = { tab = i },
+                            selected = tab == i || ((tab == RADIO || tab == ADULT) && i == dests.lastIndex), onClick = { tab = i },
+                            alwaysShowLabel = false,     // six destinations: the label of the chosen one
                             icon = {
                                 Icon(if (tab == i) d.selected else d.unselected, d.label,
                                     Modifier.drawBehind {
@@ -258,18 +271,20 @@ class PhoneActivity : ComponentActivity() {
                 }
                 Box(Modifier.weight(1f)) {
                     when (tab) {
-                        0 -> LiveScreen(state) { g -> guideKey = g.key; tab = 1 }
-                        1 -> GuideScreen(state, guideKey)
-                        2 -> RecordingsScreen(state, startUpcoming)
-                        3 -> FilmsScreen(state)
-                        RADIO -> RadioScreen(state) { tab = dests.lastIndex }
-                        else -> MoreScreen(state) { tab = RADIO }
+                        TODAY -> TodayScreen(state) { tab = RECORDINGS }
+                        LIVE -> LiveScreen(state) { g -> guideKey = g.key; tab = GUIDE }
+                        GUIDE -> GuideScreen(state, guideKey)
+                        RECORDINGS -> RecordingsScreen(state, startUpcoming)
+                        FILMS -> FilmsScreen(state)
+                        RADIO -> RadioScreen(state) { tab = MORE }
+                        ADULT -> AdultScreen(state) { tab = MORE }
+                        else -> MoreScreen(state, openRadio = { tab = RADIO }, openAdult = { tab = ADULT })
                     }
                 }
                 // the radio's play bar, on every screen while it plays
                 RadioBar()
             }
-            androidx.activity.compose.BackHandler(enabled = tab == RADIO) { tab = dests.lastIndex }
+            androidx.activity.compose.BackHandler(enabled = tab == RADIO) { tab = MORE }
         }
         soon?.let { s -> SoonDialog(state, s) { soon = null } }
         uk.berrie.tv.ui.common.ErrorReportsDialog(state)

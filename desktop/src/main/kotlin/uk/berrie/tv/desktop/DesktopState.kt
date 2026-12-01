@@ -45,6 +45,15 @@ import uk.berrie.tv.data.Source
 import uk.berrie.tv.data.StreamStatus
 import uk.berrie.tv.data.Upcoming
 import uk.berrie.tv.data.groupChannels
+import uk.berrie.tv.data.AdultInfo
+import uk.berrie.tv.data.AdultItem
+import uk.berrie.tv.data.ContinueItem
+import uk.berrie.tv.data.ItemRecording
+import uk.berrie.tv.data.Series
+import uk.berrie.tv.data.SeriesEpisode
+import uk.berrie.tv.data.SeriesList
+import uk.berrie.tv.data.SeriesShow
+import uk.berrie.tv.data.Today
 import uk.berrie.tv.ui.common.Fmt
 import java.io.File
 import java.net.InetAddress
@@ -68,7 +77,11 @@ data class Playing(
     val buffering: Boolean = false,
     val cacheS: Double = 0.0,
     val duration: Double = 0.0,
+    val showId: String? = null,       // mode "film": the show of the episode playing (the next one follows at its end)
 )
+
+/** The next episode, starting when [left] reaches 0 (Esc / Cancel stops it). */
+data class NextUp(val show: SeriesShow, val episode: SeriesEpisode, val left: Int)
 
 /** The radio station playing (the full-screen player): [now] is "Artist - Title" from the server. */
 data class RadioPlaying(val station: RadioStation, val now: String = "", val started: Boolean = false)
@@ -99,6 +112,16 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     /** The radio stations (null: not loaded yet) and the one playing. */
     var stations by mutableStateOf<List<RadioStation>?>(null); private set
     var radio by mutableStateOf<RadioPlaying?>(null); private set
+    /** The series (Films → Series; null: not loaded yet, empty when the server has none). */
+    var series by mutableStateOf<SeriesList?>(null); private set
+    /** The Today page and Continue watching (null: not loaded yet). */
+    var today by mutableStateOf<Today?>(null); private set
+    var continueItems by mutableStateOf<List<ContinueItem>?>(null); private set
+    private var todayAt = 0L
+    /** The Adult section: in the navigation only when available; unlocked with the PIN for this app session. */
+    var adult by mutableStateOf(AdultInfo()); private set
+    /** The next episode counting down after an episode ended. */
+    var nextUp by mutableStateOf<NextUp?>(null); private set
     var message by mutableStateOf<String?>(null)
     var soon by mutableStateOf<Upcoming?>(null)
     var playing by mutableStateOf<Playing?>(null); private set
@@ -154,6 +177,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         withContext(Dispatchers.IO) { a.cached("library", Library.serializer()) }?.let { library = it.items }
         withContext(Dispatchers.IO) { a.cached("films", FilmList.serializer()) }?.let { films = it }
         withContext(Dispatchers.IO) { a.cached("radio", RadioList.serializer()) }?.let { stations = it.items }
+        withContext(Dispatchers.IO) { a.cached("series", SeriesList.serializer()) }?.let { series = it }
     }
 
     /** Keeps the stack trace of a crash; it is sent to the server on the next start. */
@@ -231,6 +255,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         api?.clearCache()
         stopRadio()
         api = null; me = null; groups = emptyList(); library = null; upcoming = null; films = null; stations = null; nowNext = emptyMap()
+        series = null; today = null; continueItems = null; adult = AdultInfo(); todayAt = 0
     }
 
     /**
@@ -256,7 +281,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun refreshAll() = scope.launch {
         lastSync = System.currentTimeMillis()
         listOf(async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },
-            async { refreshLibrary() }, async { refreshUpcoming() }, async { refreshFilms() }, async { refreshRadio() }).awaitAll()
+            async { refreshLibrary() }, async { refreshUpcoming() }, async { refreshFilms() }, async { refreshRadio() },
+            async { refreshSeries() }, async { refreshAdult() }).awaitAll()
     }
 
     // The lists are synced by changes (Api.getSynced): mostly "304, nothing changed". A list
@@ -277,6 +303,51 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     suspend fun refreshUpcoming() { guard(quiet = upcoming != null) { it.upcoming(all = isManager) }?.let { if (it.items != upcoming) upcoming = it.items } }
     suspend fun refreshRadio() { guard(quiet = stations != null) { it.radio() }?.let { if (it.items != stations) stations = it.items } }
 
+    /** The series: a server without /series (yet) gives an empty list, quietly. */
+    suspend fun refreshSeries() {
+        val s = guard(quiet = true) { it.series() }
+        if (s != null) { if (s != series) series = s } else if (series == null) series = SeriesList()
+    }
+
+    /** Today (and Continue watching with [withContinue]); the page asks when it opens and every [TODAY_EVERY_MS]. */
+    suspend fun refreshToday(withContinue: Boolean = true) {
+        todayAt = System.currentTimeMillis()
+        listOfNotNull(
+            scope.async { val t = guard(quiet = today != null) { it.today() }; if (t != null) { if (t != today) today = t } else if (today == null) today = Today() },
+            if (withContinue) scope.async { refreshContinue() } else null,
+        ).awaitAll()
+    }
+
+    /** Continue watching only (each time Today opens). */
+    suspend fun refreshContinue() {
+        val c = guard(quiet = true) { it.continueWatching() }
+        if (c != null) { if (c.items != continueItems) continueItems = c.items } else if (continueItems == null) continueItems = emptyList()
+    }
+
+    /** Due for the 5-minute refresh of Today. */
+    fun todayDue() = System.currentTimeMillis() - todayAt >= TODAY_EVERY_MS - 1000
+
+    suspend fun refreshAdult() { guard(quiet = true) { it.adult() }?.let { if (it != adult) adult = it } }
+
+    /** Unlocks the Adult section with [pin]; null when it worked, else the message. */
+    suspend fun unlockAdult(pin: String): String? {
+        val a = api ?: return "Not signed in"
+        return try { a.adultUnlock(pin); refreshAdult(); null }
+        catch (e: ApiException) { e.message } catch (e: Exception) { "Cannot reach the server" }
+    }
+
+    /** Changes the Adult PIN; null when it worked, else the message. */
+    suspend fun changeAdultPin(old: String, new: String): String? {
+        val a = api ?: return "Not signed in"
+        return try { a.adultChangePin(old, new); null }
+        catch (e: ApiException) { e.message } catch (e: Exception) { "Cannot reach the server" }
+    }
+
+    /** The season chosen on a show's page (remembered per show). */
+    fun rememberSeason(showId: String, season: Int) {
+        if (settings.seriesSeasons[showId] != season) updateSettings { it.copy(seriesSeasons = it.seriesSeasons + (showId to season)) }
+    }
+
     private var lastSync = 0L
 
     /** The window has the focus again: sync the lists (not more than once a minute). */
@@ -296,7 +367,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         scope.launch {
             while (isActive) {
                 delay(15 * 60_000L)
-                if (api != null) { lastSync = System.currentTimeMillis(); refreshChannels(); refreshLibrary(); refreshFilms(); refreshRadio() }
+                if (api != null) { lastSync = System.currentTimeMillis(); refreshChannels(); refreshLibrary(); refreshFilms(); refreshRadio(); refreshSeries(); refreshAdult() }
             }
         }
         scope.launch { while (isActive) { delay(60_000); checkSoon() } }
@@ -374,6 +445,33 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         guard { it.record(CreateRecording(programId = p.id, timeZone = ZoneId.systemDefault().id)) }?.let {
             say(listOf("Scheduled: ${p.title}", it.note).filter { s -> s.isNotBlank() }.joinToString(" · ")); refreshUpcoming()
         }
+    }
+
+    /** Records a programme of the Today page (POST /recordings {program_id}); the mark shows at once. */
+    fun recordProgramme(programId: Long, title: String) = scope.launch {
+        guard { it.record(CreateRecording(programId = programId, timeZone = ZoneId.systemDefault().id)) }?.let { r ->
+            today = today?.let { TodayEdit.mark(it, programId, ItemRecording(r.recording.id, "planned")) }
+            say(listOf("Scheduled: $title", r.note).filter { s -> s.isNotBlank() }.joinToString(" · ")); refreshUpcoming()
+        }
+    }
+
+    /** Cancels (or stops) the recording of a programme of the Today page. */
+    fun cancelProgramme(programId: Long, rec: ItemRecording, title: String) = scope.launch {
+        val id = rec.id ?: return@launch
+        guard { it.cancel(id); true }?.let {
+            today = today?.let { t -> TodayEdit.mark(t, programId, null) }
+            say("“$title” will not be recorded"); refreshUpcoming(); refreshStatus()
+        }
+    }
+
+    /** Watches the best of [channelIds] that is in the viewer's channel list. */
+    fun watchChannels(channelIds: List<Long>) {
+        for (id in channelIds) {
+            val g = groupOf(id) ?: continue
+            playLive(g, g.variants.firstOrNull { it.id == id })
+            return
+        }
+        say("This channel is not in your channel list")
     }
 
     fun recordNow(g: ChannelGroup) = scope.launch {
@@ -463,7 +561,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                         "last" -> lastChannel()
                         "fullscreen" -> fullscreenToggle++
                         "channels" -> if (playing?.mode == "live") channelList = !channelList
-                        "escape" -> fullscreenExit++
+                        "escape" -> if (nextUp != null) cancelNext() else fullscreenExit++
                         "close" -> stop()
                     }
                 }
@@ -473,6 +571,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                     if (p != null && p.mode == "live" && (reason == "error" || reason == "eof") && startFailed("error")) return@launch
                     if (p != null && reason == "eof") {
                         if (p.mode == "recording" || p.mode == "film") saveProgress(ended = true)
+                        if (p.mode == "film" && p.showId != null) offerNext(p)
                         if (p.mode == "live") p.group?.let { g -> delay(2000); if (playing?.group?.key == g.key) playLive(g, g.variants.firstOrNull { it.id == p.variantId }) }   // stream ended: reconnect
                     }
                     if (p != null && reason == "error") {
@@ -486,10 +585,12 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         }
     }
 
-    private fun headersFor(url: String): List<String> = api?.takeIf { it.ownsUrl(url) }?.token?.let { listOf("Authorization: Bearer $it") } ?: emptyList()
+    /** The token (and the Adult key for /adult) for this server's URLs, as mpv's http-header-fields. */
+    private fun headersFor(url: String): List<String> = api?.let { MpvHeaders.fields(it.mediaHeaders(url)) } ?: emptyList()
 
     /** Plays channel [g] in [variant] (else the quality setting); [tried]: qualities that did not start. */
     fun playLive(g: ChannelGroup, variant: uk.berrie.tv.data.Channel? = null, tried: List<Long> = emptyList()) = scope.launch {
+        cancelNext()
         stopRadio()
         saveProgress()
         val v = variant ?: g.pick(settings.quality)
@@ -561,6 +662,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun lastChannel() { lastKey?.let { k -> groups.firstOrNull { it.key == k }?.let { playLive(it) } } }
 
     fun playRecording(r: Recording, startByte: Long = 0, offset: Double = 0.0, resume: Boolean = false) = scope.launch {
+        cancelNext()
         stopRadio()
         saveProgress()
         val src = orderedSources(r).firstOrNull()
@@ -576,7 +678,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
      * A film from the home server or the provider, from [startS] seconds (mpv seeks itself in
      * every container; a provider film comes through the server with Range and the token as a header).
      */
-    fun playFilm(f: Film, startS: Double = 0.0) = scope.launch {
+    fun playFilm(f: Film, startS: Double = 0.0, showId: String? = null) = scope.launch {
+        cancelNext()
         if (!f.ready) { say("${f.title} is still being converted"); return@launch }
         val url = Films.playUrl(f, api?.let { a -> a::vodUrl }, filmSources(f))
         if (url == null) {
@@ -585,11 +688,88 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         }
         stopRadio()
         saveProgress()
-        playing = Playing("film", f.title, f.group, film = f, duration = Films.lengthOf(f))
+        playing = Playing("film", f.title, f.group, film = f, duration = Films.lengthOf(f), showId = showId)
         withMpv { it.load(url, headersFor(url), startS, live = false, bufferS = settings.bufferS) }
     }
 
+    /** An episode of a series (a provider film), at [startS] (null: where it was left); the next one follows at its end. */
+    fun playEpisode(show: SeriesShow, ep: SeriesEpisode, startS: Double? = null) =
+        playFilm(Series.episodeFilm(show, ep), startS ?: Series.resumeAt(ep) ?: 0.0, show.id)
+
+    /** A video of the Adult section: through this server with the token and the Adult key, no progress. */
+    fun playAdult(item: AdultItem) = scope.launch {
+        cancelNext()
+        val a = api ?: return@launch
+        stopRadio()
+        saveProgress()
+        val url = a.adultStreamUrl(item.id)
+        playing = Playing("adult", item.title, "Adult", duration = item.durationS)
+        withMpv { it.load(url, headersFor(url), 0.0, live = false, bufferS = settings.bufferS) }
+    }
+
+    /** The best film of the day (a provider film), where it was left. */
+    fun playHighlight(h: uk.berrie.tv.data.Highlight) {
+        val f = uk.berrie.tv.data.TodayLogic.highlightFilm(h, films?.items ?: emptyList())
+        if (f.vod == null) { say("“${h.title}” cannot be played"); return }
+        playFilm(f, Films.resumeAt(f) ?: 0.0)
+    }
+
+    /** A recording by id (Continue watching, new recordings): the library is loaded again when it is not in it. */
+    fun playRecordingId(id: Long, title: String) = scope.launch {
+        if (library?.any { it.id == id } != true) refreshLibrary()
+        val r = library?.firstOrNull { it.id == id }
+        if (r != null) playRecording(r, resume = true) else say("“$title” is not in the recordings (yet)")
+    }
+
+    /** Continue watching: at the saved position (an episode with the next one after it). */
+    fun playContinue(c: ContinueItem) {
+        when (val p = uk.berrie.tv.data.Continue.resolve(c, series?.items ?: emptyList(), films?.items ?: emptyList())) {
+            is uk.berrie.tv.data.ContinuePlay.Episode -> playEpisode(p.show, p.episode, p.positionS)
+            is uk.berrie.tv.data.ContinuePlay.Provider -> playFilm(p.film, p.positionS, c.showId)
+            is uk.berrie.tv.data.ContinuePlay.HomeFilm ->
+                if (filmSources(p.film).isEmpty()) say("“${c.title}” is only reachable at home") else playFilm(p.film, p.positionS)
+            is uk.berrie.tv.data.ContinuePlay.Recording -> playRecordingId(p.recordingId, c.title)
+            is uk.berrie.tv.data.ContinuePlay.Missing -> say(p.message)
+        }
+    }
+
+    // --- series: the next episode ------------------------------------------------------------------------
+
+    private var nextJob: Job? = null
+
+    /** At the end of an episode: the next one after a 10 s countdown (Play now, or Esc / Cancel). */
+    private fun offerNext(p: Playing) {
+        val f = p.film ?: return
+        val show = series?.items?.firstOrNull { it.id == p.showId } ?: return
+        val next = Series.nextEpisode(show, f.id)
+        if (next == null) { say("The end of ${show.title}"); return }
+        nextUp = NextUp(show, next, NEXT_COUNTDOWN)
+        nextJob?.cancel()
+        nextJob = scope.launch {
+            while (isActive) {
+                delay(1000)
+                val n = nextUp ?: return@launch
+                if (n.left <= 1) { playNext(); return@launch }
+                nextUp = n.copy(left = n.left - 1)
+            }
+        }
+    }
+
+    /** Plays the next episode now. */
+    fun playNext() {
+        val n = nextUp ?: return
+        cancelNext()
+        playEpisode(n.show, n.episode)
+    }
+
+    fun cancelNext() {
+        // also from inside the countdown itself (playNext): it ends right after, the new episode runs on its own
+        nextJob?.cancel()
+        nextJob = null; nextUp = null
+    }
+
     fun playRecordingLive(id: Long, title: String, fromStart: Boolean = false) = scope.launch {
+        cancelNext()
         stopRadio()
         val a = api ?: return@launch
         val url = a.liveUrl(id, fromStart)
@@ -615,6 +795,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     fun stop() {
         val p = playing      // the coroutine runs after playing is cleared below
+        cancelNext()
         scope.launch { saveProgress(current = p) }
         mpv?.stopPlayback()
         playing = null
@@ -640,7 +821,9 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val watched = ended || (dur > 0 && pos >= dur * 0.95)
         if (pos < 5 && !watched) return
         // remembered here too, so "Resume" is offered straight away (the list is not loaded again)
-        films = films?.let { fl -> fl.copy(items = Films.withProgress(fl.items, f.id, FilmProgress(pos, dur, if (watched) 1 else 0, System.currentTimeMillis() / 1000.0))) }
+        val fp = FilmProgress(pos, dur, if (watched) 1 else 0, System.currentTimeMillis() / 1000.0)
+        films = films?.let { fl -> fl.copy(items = Films.withProgress(fl.items, f.id, fp)) }
+        series = series?.let { Series.withProgress(it, f.id, fp) }
         guard { it.putFilmProgress(f.id, pos, dur, watched) }
     }
 
@@ -664,6 +847,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun playRadio(st: RadioStation) = scope.launch {
         if (playing != null) stop()
         radio = RadioPlaying(st)
+        if (settings.lastRadio != st.id) updateSettings { it.copy(lastRadio = st.id) }
         radioLevels = null
         val m = radioMpv?.takeIf { it.running } ?: try {
             Mpv(Mpv.findBinary(), ::onRadioEvent, "radio").also { radioMpv = it; meterOn = false; it.startAudio() }
@@ -774,6 +958,11 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     }
 
     companion object {
+        /** Today is asked again this often while it is open. */
+        const val TODAY_EVERY_MS = 5 * 60_000L
+        /** Seconds before the next episode starts. */
+        const val NEXT_COUNTDOWN = 10
+
         fun newer(a: String, b: String): Boolean {
             val pa = a.split('.').map { it.toIntOrNull() ?: 0 }; val pb = b.split('.').map { it.toIntOrNull() ?: 0 }
             for (i in 0 until maxOf(pa.size, pb.size)) {

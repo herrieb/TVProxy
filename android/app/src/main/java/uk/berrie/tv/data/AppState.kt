@@ -71,6 +71,20 @@ class AppState(private val context: Context) {
     private val _radio = MutableStateFlow<List<RadioStation>?>(null)
     val radio = _radio.asStateFlow()
     /** Watch time per channel on this device, for "Most watched" in the favourites. */
+    private val _series = MutableStateFlow<SeriesList?>(null)
+    /** The series (Films → Series); empty when the server has none (or no /series yet). */
+    val series = _series.asStateFlow()
+
+    private val _today = MutableStateFlow<Today?>(null)
+    val today = _today.asStateFlow()
+    private val _continue = MutableStateFlow<List<ContinueItem>?>(null)
+    val continueItems = _continue.asStateFlow()
+    @Volatile private var todayAt = 0L
+
+    private val _adult = MutableStateFlow(AdultInfo())
+    /** The Adult section: shown only when available; unlocked once the PIN was entered in this app session. */
+    val adult = _adult.asStateFlow()
+
     private val _watch = MutableStateFlow<Map<String, Watched>>(emptyMap())
     val watch = _watch.asStateFlow()
     private val _homeOk = MutableStateFlow<Map<String, Boolean>>(emptyMap())
@@ -143,6 +157,7 @@ class AppState(private val context: Context) {
         copy("library", Library.serializer())?.let { _library.value = it.items }
         copy("films", FilmList.serializer())?.let { _films.value = it }
         copy("radio", RadioList.serializer())?.let { _radio.value = it.items }
+        copy("series", SeriesList.serializer())?.let { _series.value = it }
     }
 
     private fun setChannels(items: List<Channel>) {
@@ -194,6 +209,7 @@ class AppState(private val context: Context) {
         api?.clearCache()
         api = null
         _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
+        _series.value = null; _today.value = null; _continue.value = null; _adult.value = AdultInfo(); todayAt = 0
         _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
         _session.value = SessionState.SignedOut(server, email)
         why?.let { say(it) }
@@ -311,6 +327,7 @@ class AppState(private val context: Context) {
         listOf(
             async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },
             async { refreshLibrary() }, async { refreshUpcoming() }, async { refreshFilms() }, async { refreshRadio() },
+            async { refreshSeries() }, async { refreshAdult() },
         ).awaitAll()
         probeHome()
     }
@@ -318,8 +335,8 @@ class AppState(private val context: Context) {
     /** The lists that change seldom (channels, library, films, radio): synced by changes, mostly "304". */
     suspend fun refreshLists() {
         lastLists = System.currentTimeMillis()
-        listOf(scope.async { refreshChannels() }, scope.async { refreshLibrary() }, scope.async { refreshFilms() }, scope.async { refreshRadio() })
-            .awaitAll()
+        listOf(scope.async { refreshChannels() }, scope.async { refreshLibrary() }, scope.async { refreshFilms() }, scope.async { refreshRadio() },
+            scope.async { refreshSeries() }).awaitAll()
     }
 
     // a sync while the copy is on screen fails quietly: the copy stays
@@ -339,9 +356,47 @@ class AppState(private val context: Context) {
     suspend fun refreshFilms() { guard(quiet = _films.value != null) { it.films() }?.let { _films.value = it } }
     suspend fun refreshRadio() { guard(quiet = _radio.value != null) { it.radio() }?.let { _radio.value = it.items } }
 
+    /** The series: a server without /series (yet) gives an empty list, quietly. */
+    suspend fun refreshSeries() { guard(quiet = true) { it.series() }?.let { _series.value = it } ?: run { if (_series.value == null) _series.value = SeriesList() } }
+
+    /** Today (and Continue watching with [withContinue]); the page asks when it opens and every [TODAY_EVERY_MS]. */
+    suspend fun refreshToday(withContinue: Boolean = true) {
+        todayAt = System.currentTimeMillis()
+        listOf(
+            scope.async { guard(quiet = _today.value != null) { it.today() }.let { t -> if (t != null) _today.value = t else if (_today.value == null) _today.value = Today() } },
+            if (withContinue) scope.async { guard(quiet = true) { it.continueWatching() }.let { c -> if (c != null) _continue.value = c.items else if (_continue.value == null) _continue.value = emptyList() } } else null,
+        ).filterNotNull().awaitAll()
+    }
+
+    /** Continue watching only (Today shows again, back from the player). */
+    suspend fun refreshContinue() {
+        guard(quiet = true) { it.continueWatching() }?.let { _continue.value = it.items }
+    }
+
+    /** Due for the 5-minute refresh of Today. */
+    fun todayDue() = System.currentTimeMillis() - todayAt >= TODAY_EVERY_MS - 1000
+
+    /** Marks programme [programId] of the Today page as planned/cancelled at once (before the next /today). */
+    fun markTodayRecording(programId: Long, rec: ItemRecording?) {
+        val t = _today.value ?: return
+        _today.value = t.copy(
+            matches = t.matches.map { if (it.programId == programId) it.copy(recording = rec) else it },
+            films = t.films.map { if (it.programId == programId) it.copy(recording = rec) else it },
+        )
+    }
+
+    suspend fun refreshAdult() {
+        guard(quiet = true) { it.adult() }?.let { _adult.value = it }
+    }
+
+    /** Unlocks the Adult section with [pin]; null when it worked, else the message. */
+    suspend fun unlockAdult(pin: String): String? =
+        attempt { it.adultUnlock(pin) }.fold({ refreshAdult(); null }, { it.message ?: "Could not unlock" })
+
     /** Remembers the progress of a film here too, so "Resume" is offered at once (no reload). */
     fun rememberFilmProgress(id: String, p: FilmProgress) {
         _films.value?.let { _films.value = Films.withProgress(it, id, p) }
+        _series.value?.let { _series.value = Series.withProgress(it, id, p) }
     }
 
     /** Saves where the user is in film [f] (PUT /films/{id}/progress). */
@@ -496,7 +551,21 @@ class AppState(private val context: Context) {
 
     fun launch(block: suspend CoroutineScope.() -> Unit) = scope.launch(block = block)
 
+    /** The radio station playing is remembered (Today's radio row starts with the last one). */
+    private val stationWatch = scope.launch {
+        uk.berrie.tv.player.RadioPlayer.station.collect { st ->
+            if (st != null && st.id != settings.value.lastStationId) runCatching { sessions.update { it.copy(lastStationId = st.id) } }
+        }
+    }
+
+    /** The season chosen on a show's page (remembered per show). */
+    fun rememberSeason(showId: String, season: Int) = scope.launch {
+        runCatching { sessions.update { it.copy(seriesSeasons = it.seriesSeasons + (showId to season)) } }
+    }
+
     companion object {
+        /** Today is asked again this often while it is open. */
+        const val TODAY_EVERY_MS = 5 * 60_000L
         fun isTv(context: Context): Boolean =
             context.packageManager.hasSystemFeature("android.software.leanback")
         const val TAG = "Berrie TV"

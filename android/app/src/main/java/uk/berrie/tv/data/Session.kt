@@ -45,6 +45,8 @@ data class Settings(
     val visMode: String = "SPECTRUM",          // the radio visualizer (VisMode name, Android TV)
     val filmTab: String = "",                  // the chosen tab of Films (FilmTab name, "" = the default)
     val filmGenre: String = "",                // the chosen genre of the Provider tab ("" / "*" = All)
+    val lastStationId: Long = -1,              // the radio station played last (Today's radio row starts with it)
+    val seriesSeasons: Map<String, Int> = emptyMap(),   // show id -> the season chosen on its page
 )
 
 /** Choices for [Settings.bufferSeconds]. */
@@ -89,6 +91,8 @@ class SessionStore(private val context: Context) {
     private val kFilmTab = stringPreferencesKey("film_tab")
     private val kFilmGenre = stringPreferencesKey("film_genre")
     private val kWatch = stringPreferencesKey("watch_time")
+    private val kLastStation = longPreferencesKey("last_station")
+    private val kSeriesSeasons = stringPreferencesKey("series_seasons")
 
     // Tink AEAD; its keyset is wrapped by a key in the Android Keystore.
     private val aead: Aead by lazy {
@@ -152,6 +156,9 @@ class SessionStore(private val context: Context) {
         visMode = this[kVisMode] ?: "SPECTRUM",
         filmTab = this[kFilmTab] ?: "",
         filmGenre = this[kFilmGenre] ?: "",
+        lastStationId = this[kLastStation] ?: -1,
+        seriesSeasons = (this[kSeriesSeasons] ?: "").split('\n').mapNotNull { l ->
+            l.split('\t').takeIf { it.size == 2 }?.let { p -> p[1].toIntOrNull()?.let { p[0] to it } } }.toMap(),
     )
 
     suspend fun update(f: (Settings) -> Settings) {
@@ -178,6 +185,8 @@ class SessionStore(private val context: Context) {
             p[kVisMode] = s.visMode
             p[kFilmTab] = s.filmTab
             p[kFilmGenre] = s.filmGenre
+            p[kLastStation] = s.lastStationId
+            p[kSeriesSeasons] = s.seriesSeasons.entries.joinToString("\n") { "${it.key}\t${it.value}" }
         }
     }
 

@@ -380,3 +380,191 @@ data class ApiErrorBody(val error: ApiErrorDetail)
 
 @Serializable
 data class ApiErrorDetail(val code: String, val message: String, val viewers: List<Viewer> = emptyList())
+
+// --- Today, Series, Continue watching (docs/TODAY-SERIES.md) --------------------------------------
+
+@Serializable
+data class WeatherHour(val t: Double = 0.0, @SerialName("temp_c") val tempC: Double? = null, val code: Int? = null)
+
+@Serializable
+data class Weather(
+    val place: String = "",
+    @SerialName("temp_c") val tempC: Double? = null,
+    @SerialName("min_c") val minC: Double? = null,
+    @SerialName("max_c") val maxC: Double? = null,
+    val code: Int? = null,
+    val text: String = "",
+    @SerialName("rain_mm") val rainMm: Double? = null,
+    @SerialName("wind_kmh") val windKmh: Double? = null,
+    val hours: List<WeatherHour> = emptyList(),
+)
+
+/** What the tip points at: an index in [Today.matches] or [Today.films], or the highlight. */
+@Serializable
+data class TipRef(val match: Int? = null, val film: Int? = null, val highlight: Boolean? = null)
+
+@Serializable
+data class Tip(
+    val kind: String = "",                       // "match" | "film" | "highlight"
+    val title: String = "",
+    val subtitle: String = "",
+    val reason: String = "",
+    val poster: String = "",
+    val ref: TipRef = TipRef(),
+)
+
+@Serializable
+data class MatchChannel(@SerialName("channel_id") val channelId: Long, val name: String = "")
+
+/** A planned/running/finished recording of a programme on the Today page. */
+@Serializable
+data class ItemRecording(val id: Long? = null, val state: String = "planned")   // "planned" | "recording" | "completed"
+
+@Serializable
+data class Match(
+    val competition: String = "",
+    val title: String = "",
+    val home: String = "",
+    val away: String = "",
+    val start: Double = 0.0,
+    val end: Double = 0.0,
+    val live: Boolean = false,
+    val channels: List<MatchChannel> = emptyList(),
+    @SerialName("program_id") val programId: Long? = null,
+    val recording: ItemRecording? = null,
+) {
+    val channelIds get() = channels.map { it.channelId }
+    /** "Ajax – PSV" */
+    val teams get() = if (home.isNotBlank() && away.isNotBlank()) "$home – $away" else title
+}
+
+@Serializable
+data class TonightFilm(
+    val title: String = "",
+    val year: String = "",
+    val genre: String = "",
+    val start: Double = 0.0,
+    val end: Double = 0.0,
+    @SerialName("channel_id") val channelId: Long? = null,
+    val channel: String = "",
+    @SerialName("program_id") val programId: Long? = null,
+    val poster: String = "",
+    val rating: Double? = null,
+    val overview: String = "",
+    val recording: ItemRecording? = null,
+)
+
+/** The best film of the day: a provider film ("p555", play /vod/<vod>). */
+@Serializable
+data class Highlight(
+    val id: String = "",
+    val vod: Long? = null,
+    val title: String = "",
+    val year: String = "",
+    val poster: String = "",
+    val rating: Double? = null,
+    val overview: String = "",
+    val reason: String = "",
+)
+
+@Serializable
+data class NewRecording(val id: Long, val title: String = "", val end: Double = 0.0)
+
+@Serializable
+data class Today(
+    val date: String = "",
+    @SerialName("generated_at") val generatedAt: Double = 0.0,
+    val weather: Weather? = null,
+    val tip: Tip? = null,
+    val matches: List<Match> = emptyList(),
+    val films: List<TonightFilm> = emptyList(),
+    val highlight: Highlight? = null,
+    @SerialName("new_recordings") val newRecordings: List<NewRecording> = emptyList(),
+)
+
+@Serializable
+data class SeriesEpisode(
+    val id: String,                              // "p123": progress PUT /films/p123/progress
+    val vod: Long? = null,
+    val season: Int = 0,
+    val episode: Int = 0,
+    val title: String = "",
+    val container: String = "",
+    val progress: FilmProgress? = null,
+) {
+    val watched get() = (progress?.watched ?: 0) != 0
+}
+
+@Serializable
+data class SeriesSeason(val season: Int, val episodes: List<SeriesEpisode> = emptyList())
+
+@Serializable
+data class SeriesShow(
+    val id: String,
+    val title: String = "",
+    val year: String = "",
+    val poster: String = "",
+    val overview: String = "",
+    val rating: Double? = null,
+    val seasons: List<SeriesSeason> = emptyList(),
+)
+
+@Serializable
+data class SeriesList(val items: List<SeriesShow> = emptyList())
+
+@Serializable
+data class ContinueItem(
+    val kind: String = "",                       // "episode" | "provider" | "film" | "recording"
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val poster: String = "",
+    @SerialName("position_s") val positionS: Double = 0.0,
+    @SerialName("duration_s") val durationS: Double = 0.0,
+    @SerialName("updated_at") val updatedAt: Double = 0.0,
+    val vod: Long? = null,
+    @SerialName("film_id") val filmId: String? = null,
+    @SerialName("recording_id") val recordingId: Long? = null,
+    @SerialName("show_id") val showId: String? = null,
+) {
+    /** 0..1 for the progress bar. */
+    val fraction get() = if (durationS > 0) (positionS / durationS).coerceIn(0.0, 1.0) else 0.0
+}
+
+@Serializable
+data class ContinueList(val items: List<ContinueItem> = emptyList())
+
+// --- the locked Adult section --------------------------------------------------------------------
+
+@Serializable
+data class AdultCategory(val id: String, val name: String = "", val count: Int = 0)
+
+@Serializable
+data class AdultInfo(val available: Boolean = false, val unlocked: Boolean = false, val categories: List<AdultCategory> = emptyList())
+
+@Serializable
+data class AdultItem(
+    val id: Long,
+    val title: String = "",
+    @SerialName("duration_s") val durationS: Double = 0.0,
+    val category: String = "",
+    val poster: String = "",
+)
+
+@Serializable
+data class AdultItems(val category: AdultCategory? = null, val items: List<AdultItem> = emptyList(), val total: Int = 0)
+
+@Serializable
+data class AdultUnlock(val key: String, val expires: Double = 0.0)
+
+@Serializable
+data class AdultPinBody(val pin: String)
+
+@Serializable
+data class AdultPinChange(val old: String, val new: String)
+
+@Serializable
+data class AdultRefreshBody(val category: String)
+
+@Serializable
+data class AdultRefreshReport(val categories: Int = 0, val videos: Int = 0, val failed: List<String> = emptyList())

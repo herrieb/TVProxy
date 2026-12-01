@@ -91,6 +91,8 @@ import uk.berrie.tv.ui.common.selectedFill
 @Composable
 fun FilmsScreen(state: AppState) {
     val films by state.films.collectAsState()
+    val series by state.series.collectAsState()
+    var showId by rememberSaveable { mutableStateOf<String?>(null) }
     val homeOk by state.homeOk.collectAsState()
     val settings by state.settings.collectAsState()
     var chosenTab by rememberSaveable { mutableStateOf<String?>(null) }
@@ -100,8 +102,9 @@ fun FilmsScreen(state: AppState) {
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
     val items = films?.items ?: emptyList()
-    val tabs = remember(films) { Films.tabs(items) }
-    val tab = Films.tabFor(chosenTab ?: settings.filmTab, items)
+    val hasSeries = !series?.items.isNullOrEmpty()
+    val tabs = remember(films, hasSeries) { Films.tabs(items, hasSeries) }
+    val tab = Films.tabFor(chosenTab ?: settings.filmTab, items, hasSeries)
     var query by rememberSaveable { mutableStateOf("") }
     val shown = remember(films, tab) { Films.inTab(items, tab) }
     val genres = remember(films) { Films.genres(Films.inTab(items, FilmTab.PROVIDER)) }
@@ -113,11 +116,19 @@ fun FilmsScreen(state: AppState) {
     val empty = if (tab == FilmTab.ARCHIVE) archive.isEmpty() else sections.isEmpty()
     fun toTop() { scope.launch { runCatching { grid.scrollToItem(0) } } }
     // fresh on every visit (conversions move on; the list is not pushed by /events)
-    LaunchedEffect(Unit) { state.refreshFilms(); state.probeHome() }
+    LaunchedEffect(Unit) { state.refreshFilms(); state.probeHome(); state.refreshSeries() }
+
+    // a show's page (Films → Series) in place of the list; Back returns to the list
+    val show = showId?.let { id -> series?.items?.firstOrNull { it.id == id } }
+    if (tab == FilmTab.SERIES && show != null) {
+        ShowPage(state, show) { showId = null }
+        androidx.activity.compose.BackHandler { showId = null }
+        return
+    }
 
     Column(Modifier.fillMaxSize()) {
         AppBar("Films", subtitle = when {
-            tab == FilmTab.PROVIDER -> "From the provider"
+            tab == FilmTab.PROVIDER || tab == FilmTab.SERIES -> "From the provider"
             homeOk.values.any { it } -> "From srv01 (home)"
             else -> null
         })
@@ -148,12 +159,16 @@ fun FilmsScreen(state: AppState) {
                 }
             }
         }
+        if (tab == FilmTab.SERIES) {
+            SeriesList(state, series?.items.orEmpty(), query, { query = it }) { showId = it.id }
+            return@Column
+        }
         if (shown.isNotEmpty()) {
             SearchField(query, { query = it; toTop() },
                 when (tab) {
                     FilmTab.ARCHIVE -> "Search the archive"
                     FilmTab.PROVIDER -> "Search ${pool.size} films"
-                    FilmTab.FILMS -> "Search title or year"
+                    FilmTab.FILMS, FilmTab.SERIES -> "Search title or year"
                 },
                 Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
         }
@@ -188,7 +203,7 @@ fun FilmsScreen(state: AppState) {
                         EmptyState(Icons.Filled.Movie, when (tab) {
                             FilmTab.ARCHIVE -> "No archived recordings"
                             FilmTab.PROVIDER -> "No films from the provider"
-                            FilmTab.FILMS -> "No films yet. Add a folder on the website: Admin → Media."
+                            FilmTab.FILMS, FilmTab.SERIES -> "No films yet. Add a folder on the website: Admin → Media."
                         })
                     }
                 }

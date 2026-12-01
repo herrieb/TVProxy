@@ -124,6 +124,9 @@ class PlayerActivity : ComponentActivity() {
         private const val TITLE = "title"
         private const val FILM = "film_id"
         private const val AT = "start_s"
+        private const val FILM_JSON = "film_json"
+        private const val SHOW = "show_id"
+        private const val ADULT = "adult_json"
 
         private const val VARIANT = "variant_id"
         private const val FOLLOW = "follow_recording"
@@ -145,6 +148,21 @@ class PlayerActivity : ComponentActivity() {
         fun film(ctx: Context, id: String, startS: Double = 0.0) =
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "film").putExtra(FILM, id).putExtra(AT, startS))
 
+        /** A provider film not (necessarily) in the films list (the highlight, Continue watching), from second [startS]. */
+        fun provider(ctx: Context, f: uk.berrie.tv.data.Film, startS: Double = 0.0, showId: String? = null) =
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "film").putExtra(FILM, f.id)
+                .putExtra(FILM_JSON, uk.berrie.tv.data.json.encodeToString(uk.berrie.tv.data.Film.serializer(), f))
+                .putExtra(AT, startS).putExtra(SHOW, showId))
+
+        /** An episode of a series (a provider film); at its end the next one starts after a 10 s countdown. [startS] null: resume. */
+        fun episode(ctx: Context, show: uk.berrie.tv.data.SeriesShow, ep: uk.berrie.tv.data.SeriesEpisode, startS: Double? = null) =
+            provider(ctx, uk.berrie.tv.data.Series.episodeFilm(show, ep), startS ?: uk.berrie.tv.data.Series.resumeAt(ep) ?: 0.0, show.id)
+
+        /** A video of the Adult section (GET /adult/stream/<id>, with the Adult key). */
+        fun adult(ctx: Context, item: uk.berrie.tv.data.AdultItem) =
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "adult")
+                .putExtra(ADULT, uk.berrie.tv.data.json.encodeToString(uk.berrie.tv.data.AdultItem.serializer(), item)))
+
         /** A running recording, a few seconds behind live (no provider stream needed). */
         fun recordingLive(ctx: Context, id: Long, title: String, fromStart: Boolean = false) =
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "reclive")
@@ -164,7 +182,13 @@ class PlayerActivity : ComponentActivity() {
     private var recording by mutableStateOf<Recording?>(null)
     private var film by mutableStateOf<uk.berrie.tv.data.Film?>(null)
     /** Finished recordings and films: seekable, with progress. */
-    private val vod get() = mode == "recording" || mode == "film"
+    private val vod get() = mode == "recording" || mode == "film" || mode == "adult"
+    /** The show of the episode playing (the next one follows at the end), null for other films. */
+    private var showId: String? = null
+    /** The next episode, counting down [nextLeft] seconds before it starts (Back cancels). */
+    private var nextUp by mutableStateOf<Pair<uk.berrie.tv.data.SeriesShow, uk.berrie.tv.data.SeriesEpisode>?>(null)
+    private var nextLeft by mutableStateOf(10)
+    private var nextJob: Job? = null
     private var liveRec by mutableStateOf<RecordingRef?>(null)
     private var title by mutableStateOf("")
     private var error by mutableStateOf<String?>(null)
@@ -240,6 +264,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun handle(i: Intent) {
         error = null
+        cancelNext(); showId = null
         when (i.getStringExtra(MODE)) {
             "recording" -> {
                 val r = app.library.value?.firstOrNull { it.id == i.getLongExtra(REC, -1) } ?: return finish()
@@ -248,8 +273,15 @@ class PlayerActivity : ComponentActivity() {
                 playRecording(r, resume = i.getBooleanExtra(RESUME, false))
             }
             "film" -> {
-                val f = app.films.value?.items?.firstOrNull { it.id == i.getStringExtra(FILM) } ?: return finish()
+                val f = i.getStringExtra(FILM_JSON)?.let { runCatching { uk.berrie.tv.data.json.decodeFromString(uk.berrie.tv.data.Film.serializer(), it) }.getOrNull() }
+                    ?: app.films.value?.items?.firstOrNull { it.id == i.getStringExtra(FILM) } ?: return finish()
+                showId = i.getStringExtra(SHOW)
                 playFilm(f, i.getDoubleExtra(AT, 0.0))
+            }
+            "adult" -> {
+                val item = i.getStringExtra(ADULT)?.let { runCatching { uk.berrie.tv.data.json.decodeFromString(uk.berrie.tv.data.AdultItem.serializer(), it) }.getOrNull() }
+                    ?: return finish()
+                playAdult(item)
             }
             "reclive" -> playRecordingLive(
                 RecordingRef(i.getLongExtra(REC, -1), i.getStringExtra(TITLE) ?: ""), i.getBooleanExtra(FROM_START, false))
@@ -415,6 +447,45 @@ class PlayerActivity : ComponentActivity() {
         startSource((startS * 1000).toLong())
     }
 
+    /** A video of the Adult section: through this server, seekable (MP4), no progress. */
+    private fun playAdult(item: uk.berrie.tv.data.AdultItem) {
+        val api = app.api ?: return finish()
+        mode = "adult"; recording = null; liveRec = null; group = null; busyRec = null; error = null
+        film = uk.berrie.tv.data.Film(id = "a${item.id}", title = item.title, container = "mp4", durationS = item.durationS)
+        title = item.title
+        startByte = 0; baseOffset = 0.0
+        sources = listOf(Source(where = "server", url = api.adultStreamUrl(item.id)))
+        sourceIndex = 0
+        startSource(0)
+    }
+
+    // --- series: the next episode -----------------------------------------------------
+
+    /** At the end of an episode: the next one after a 10 s countdown (Play now, or Back / Cancel). */
+    private fun offerNext(): Boolean {
+        val sid = showId ?: return false
+        val f = film ?: return false
+        val show = app.series.value?.items?.firstOrNull { it.id == sid } ?: return false
+        val next = uk.berrie.tv.data.Series.nextEpisode(show, f.id)
+        if (next == null) { app.say("The end of ${show.title}"); return false }
+        nextUp = show to next; nextLeft = 10
+        nextJob?.cancel()
+        nextJob = lifecycleScope.launch {
+            while (nextLeft > 0) { delay(1000); nextLeft-- }
+            playNext()
+        }
+        return true
+    }
+
+    private fun playNext() {
+        val (show, ep) = nextUp ?: return
+        cancelNext()
+        showId = show.id
+        playFilm(uk.berrie.tv.data.Series.episodeFilm(show, ep), uk.berrie.tv.data.Series.resumeAt(ep) ?: 0.0)
+    }
+
+    private fun cancelNext() { nextJob?.cancel(); nextJob = null; nextUp = null }
+
     private fun startSource(positionMs: Long) {
         film?.let { f ->
             val src = sources.getOrNull(sourceIndex) ?: return
@@ -465,6 +536,7 @@ class PlayerActivity : ComponentActivity() {
     private fun positionS(): Double = baseOffset + (player?.currentPosition ?: 0L) / 1000.0
 
     private fun saveProgress(ended: Boolean = false) {
+        if (mode == "adult") return
         if (mode == "film") {
             val f = film ?: return
             val pos = positionS()
@@ -514,7 +586,9 @@ class PlayerActivity : ComponentActivity() {
             if (state == Player.STATE_ENDED) {
                 if (mode != "live") offerDelete()
                 when (mode) {
-                    "recording", "film" -> saveProgress(ended = true)
+                    "recording" -> saveProgress(ended = true)
+                    "film" -> { saveProgress(ended = true); offerNext() }
+                    "adult" -> error = "The video has ended"
                     "reclive" -> error = "The recording has ended"
                     "live" -> group?.let { playLive(it, variant) }      // stream closed: reconnect
                 }
@@ -548,13 +622,13 @@ class PlayerActivity : ComponentActivity() {
                     }
                     lifecycleScope.launch { app.refreshStatus() }
                 }
-                "recording", "film" -> {
+                "recording", "film", "adult" -> {
                     if (sourceIndex + 1 < sources.size) {
                         val pos = player?.currentPosition ?: 0L
                         sourceIndex++
                         startSource(pos)
                     } else {
-                        val what = if (mode == "film") "film" else "recording"
+                        val what = when (mode) { "film" -> "film"; "adult" -> "video"; else -> "recording" }
                         app.reportError("player", "Cannot play this $what (${code ?: e.errorCodeName})", e.toString(), recording?.title ?: film?.title ?: "")
                         error = "Cannot play this $what (${code ?: e.errorCodeName})"
                     }
@@ -688,11 +762,30 @@ class PlayerActivity : ComponentActivity() {
             error?.let { ErrorScreen(it) }
             if (showList) ChannelListOverlay(nowNext.keys)
             if (showOptions) OptionsDialog()
-            androidx.activity.compose.BackHandler(enabled = mode != "live" && !showList && !showOptions && askDelete == null) {
+            nextUp?.let { (show, ep) -> NextEpisode(show, ep, Modifier.align(Alignment.BottomEnd)) }
+            androidx.activity.compose.BackHandler(enabled = nextUp != null) { cancelNext() }
+            androidx.activity.compose.BackHandler(enabled = mode != "live" && !showList && !showOptions && askDelete == null && nextUp == null) {
                 if (!offerDelete()) finish()
             }
             askDelete?.let { dl -> DeleteDownloadDialog(dl) }
         }
+    }
+
+    /** "Next episode in 10 s": Play now / Cancel (Back cancels too). */
+    @Composable
+    private fun NextEpisode(show: uk.berrie.tv.data.SeriesShow, ep: uk.berrie.tv.data.SeriesEpisode, modifier: Modifier) {
+        val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+        Column(modifier.padding(32.dp).background(Color(0xE60D1220), androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(20.dp)) {
+            Text("Next episode in $nextLeft s", color = Palette.cyan, fontWeight = FontWeight.Bold)
+            Text(show.title, color = Color.White.copy(alpha = .7f), modifier = Modifier.padding(top = 4.dp))
+            Text(uk.berrie.tv.data.Series.episodeCode(ep) + (ep.title.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                color = Color.White, fontSize = 20.sp, modifier = Modifier.padding(top = 2.dp))
+            Row(Modifier.padding(top = 14.dp)) {
+                androidx.compose.material3.Button(onClick = { playNext() }, modifier = Modifier.focusRequester(focus)) { Text("▶ Play now") }
+                androidx.compose.material3.TextButton(onClick = { cancelNext() }, modifier = Modifier.padding(start = 8.dp)) { Text("Cancel") }
+            }
+        }
+        LaunchedEffect(ep.id) { runCatching { focus.requestFocus() } }
     }
 
     @Composable

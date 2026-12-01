@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.DownloadDone
@@ -102,12 +103,13 @@ import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.common.Tone
 
 @Composable
-fun MoreScreen(state: AppState, openRadio: () -> Unit = {}) {
+fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Unit = {}) {
     val me = state.me ?: return
     val manager = me.account.isManager
     val settings by state.settings.collectAsState()
     val status by state.status.collectAsState()
     val reminders by state.reminders.collectAsState()
+    val adult by state.adult.collectAsState()
     val downloads by uk.berrie.tv.download.Downloads.items.collectAsState()
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -137,6 +139,14 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}) {
                     supportingContent = { Text("Listen to the radio stations, also with the screen off") },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = openRadio),
+                )
+                // the locked Adult section: only when the server offers it
+                if (adult.available) ListItem(
+                    leadingContent = { Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text("Adult") },
+                    supportingContent = { Text(if (adult.unlocked) "Unlocked for this session" else "Locked with a PIN") },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(onClick = openAdult),
                 )
             }
             Spacer(Modifier.height(12.dp))

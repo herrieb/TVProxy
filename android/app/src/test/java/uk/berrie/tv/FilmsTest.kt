@@ -170,6 +170,10 @@ class FilmsTest {
         assertEquals(listOf(FilmTab.FILMS, FilmTab.PROVIDER), Films.tabs(prov))
         assertEquals(listOf(FilmTab.FILMS, FilmTab.PROVIDER, FilmTab.ARCHIVE), Films.tabs(home + prov))
         assertEquals(listOf(FilmTab.FILMS), Films.tabs(emptyList()))
+        // Series after Provider, only when there are shows; a remembered Series tab without shows falls back
+        assertEquals(listOf(FilmTab.FILMS, FilmTab.PROVIDER, FilmTab.SERIES, FilmTab.ARCHIVE), Films.tabs(home + prov, hasSeries = true))
+        assertEquals(FilmTab.SERIES, Films.tabFor("SERIES", home, hasSeries = true))
+        assertEquals(FilmTab.FILMS, Films.tabFor("SERIES", home, hasSeries = false))
         // no films at home: the provider's first; with films at home: Films
         assertEquals(FilmTab.PROVIDER, Films.defaultTab(prov))
         assertEquals(FilmTab.FILMS, Films.defaultTab(home + prov))

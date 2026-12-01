@@ -264,3 +264,228 @@ class StartWatch(val group: ChannelGroup, val variant: Channel, val tried: List<
         const val START_MAX_MS = 45_000L
     }
 }
+
+// --- Today, Series, Continue watching (docs/TODAY-SERIES.md; webOS app.js todayView, showView) -------
+
+/** The weather picture for a WMO weather code (Open-Meteo), like Logic.weatherKind in logic.js. */
+enum class WeatherKind { SUN, PARTLY, CLOUD, FOG, RAIN, SNOW, THUNDER;
+    companion object {
+        fun of(code: Int?): WeatherKind {
+            val c = code ?: return CLOUD
+            return when {
+                c == 0 -> SUN
+                c == 1 || c == 2 -> PARTLY
+                c == 3 -> CLOUD
+                c == 45 || c == 48 -> FOG
+                c in 71..77 || c == 85 || c == 86 -> SNOW
+                c >= 95 -> THUNDER
+                c in 51..67 || c in 80..82 -> RAIN
+                else -> CLOUD
+            }
+        }
+    }
+}
+
+/** What the record button of a programme on the Today page does. */
+enum class RecordAction { NONE, RECORD, CANCEL, STOP }
+
+object TodayLogic {
+    /** On the air at [now] (Unix seconds). */
+    fun isOn(start: Double, end: Double, now: Double) = start <= now && end > now
+
+    /** Record / Cancel recording / Stop recording / nothing (no programme, over, or recorded already). */
+    fun recordAction(programId: Long?, end: Double, recording: ItemRecording?, now: Double): RecordAction = when {
+        programId == null || end <= now -> RecordAction.NONE
+        recording == null -> RecordAction.RECORD
+        recording.id == null || recording.state == "completed" -> RecordAction.NONE
+        recording.state == "recording" -> RecordAction.STOP
+        else -> RecordAction.CANCEL
+    }
+
+    /** "⏺ planned" / "⏺ recording" / "⏺ recorded", null without a recording. */
+    fun recordMark(recording: ItemRecording?): String? = when (recording?.state) {
+        null -> null
+        "recording" -> "⏺ recording"
+        "completed" -> "⏺ recorded"
+        else -> "⏺ planned"
+    }
+
+    /** The match the tip points at (null when it is no match tip or the index is gone). */
+    fun tipMatch(t: Today): Match? = t.tip?.ref?.match?.let { t.matches.getOrNull(it) }
+
+    /** The film tonight the tip points at. */
+    fun tipFilm(t: Today): TonightFilm? = t.tip?.ref?.film?.let { t.films.getOrNull(it) }
+
+    /** The tip is the best film of the day. */
+    fun tipHighlight(t: Today): Highlight? = t.highlight?.takeIf { t.tip?.ref?.highlight == true }
+
+    /** "NL: Veronica HD" -> "Veronica HD" (the country prefix off). */
+    fun channelLabel(name: String) = name.replace(Regex("^[A-Z]{2}:\\s*"), "")
+
+    /** "6°" (rounded), "" without a value. */
+    fun degrees(c: Double?): String = c?.let { "${Math.round(it)}°" } ?: ""
+
+    /** The radio row: the last station first, then the others, at most [max]. */
+    fun radioRow(stations: List<RadioStation>, lastId: Long?, max: Int = 10): List<RadioStation> {
+        val last = stations.firstOrNull { it.id == lastId }
+        return (listOfNotNull(last) + stations.filter { it !== last }).take(max)
+    }
+
+    /** A provider film for the highlight: the one in the films list (with its progress), else made from what is known. */
+    fun highlightFilm(h: Highlight, films: List<Film>): Film =
+        films.firstOrNull { it.id == h.id }?.let { if (it.vod == null) it.copy(vod = h.vod) else it }
+            ?: Film(id = h.id, kind = "provider", title = h.title, year = h.year, vod = h.vod, poster = h.poster,
+                overview = h.overview, rating = h.rating)
+
+    /** The things that change what Today shows (to redraw only when something changed). */
+    fun key(t: Today?, cont: List<ContinueItem>?): String =
+        (t?.copy(generatedAt = 0.0)?.hashCode() ?: 0).toString() + "/" + (cont?.hashCode() ?: 0)
+}
+
+object Series {
+    /** "S01 E03" */
+    fun episodeCode(season: Int, episode: Int): String =
+        "S" + season.toString().padStart(2, '0') + " E" + episode.toString().padStart(2, '0')
+
+    fun episodeCode(ep: SeriesEpisode) = episodeCode(ep.season, ep.episode)
+
+    fun episodes(show: SeriesShow): List<SeriesEpisode> = show.seasons.flatMap { it.episodes }
+
+    fun episodeById(show: SeriesShow, id: String): SeriesEpisode? = episodes(show).firstOrNull { it.id == id }
+
+    fun showOf(shows: List<SeriesShow>, episodeId: String): SeriesShow? =
+        shows.firstOrNull { s -> s.seasons.any { se -> se.episodes.any { it.id == episodeId } } }
+
+    /** The episode after [episodeId] (the next one in the season, else the first of the next season); null at the end. */
+    fun nextEpisode(show: SeriesShow, episodeId: String): SeriesEpisode? {
+        val all = episodes(show)
+        val i = all.indexOfFirst { it.id == episodeId }
+        return if (i < 0) null else all.getOrNull(i + 1)
+    }
+
+    /** The season to show: the remembered one while the show has it, else the season of the first unwatched episode, else the first. */
+    fun seasonFor(show: SeriesShow, remembered: Int?): Int? {
+        if (remembered != null && show.seasons.any { it.season == remembered }) return remembered
+        return show.seasons.firstOrNull { s -> s.episodes.any { !it.watched } }?.season ?: show.seasons.firstOrNull()?.season
+    }
+
+    fun episodesOf(show: SeriesShow, season: Int?): List<SeriesEpisode> =
+        show.seasons.firstOrNull { it.season == season }?.episodes ?: emptyList()
+
+    /** The episode to put the focus on: the first not watched. */
+    fun firstUnwatched(eps: List<SeriesEpisode>): SeriesEpisode? = eps.firstOrNull { !it.watched }
+
+    /** Where to resume: after the first 30 s and not watched. */
+    fun resumeAt(ep: SeriesEpisode): Double? = ep.progress?.takeIf { it.watched == 0 && it.positionS > 30 }?.positionS
+
+    fun fraction(ep: SeriesEpisode): Float {
+        val pos = resumeAt(ep) ?: return 0f
+        val dur = ep.progress?.durationS ?: 0.0
+        return if (dur <= 0) 0f else (pos / dur).toFloat().coerceIn(0f, 1f)
+    }
+
+    /** "The Simpsons · S05 E03 · Homer Goes to College" */
+    fun episodeTitle(show: SeriesShow, ep: SeriesEpisode): String =
+        show.title + " · " + episodeCode(ep) + (ep.title.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+
+    /** "1989 · 5 seasons · ★ 8.7" */
+    fun infoLine(show: SeriesShow): String {
+        val n = show.seasons.size
+        return listOfNotNull(show.year.takeIf { it.isNotBlank() }, "$n " + if (n == 1) "season" else "seasons",
+            show.rating?.takeIf { it > 0 }?.let { "★ " + String.format(java.util.Locale.US, "%.1f", it) }).joinToString(" · ")
+    }
+
+    /** An episode as a provider film: plays /vod/<vod>, progress PUT /films/<id>/progress. */
+    fun episodeFilm(show: SeriesShow, ep: SeriesEpisode): Film = Film(
+        id = ep.id, kind = "provider", title = episodeTitle(show, ep), group = show.title, container = ep.container,
+        durationS = ep.progress?.durationS ?: 0.0, progress = ep.progress, vod = ep.vod, poster = show.poster,
+        year = show.year, overview = show.overview,
+    )
+
+    /** Shows A–Z (one heading per letter), filtered by [query] on the title and year. */
+    fun aToZ(shows: List<SeriesShow>, query: String = ""): List<Section<SeriesShow>> =
+        shows.filter { Text.matches(it.title + " " + it.year, query) }
+            .map { it to Text.sortKey(it.title) }
+            .sortedWith(compareBy({ it.second }, { it.first.year }))
+            .groupBy({ Text.headingOf(it.second) }, { it.first })
+            .map { (l, s) -> Section(l, s) }
+
+    /** The list with the progress of episode [id] replaced (so the ✓ / bar shows before a reload). */
+    fun withProgress(list: SeriesList, id: String, p: FilmProgress): SeriesList = list.copy(items = list.items.map { s ->
+        if (s.seasons.none { se -> se.episodes.any { it.id == id } }) s
+        else s.copy(seasons = s.seasons.map { se -> se.copy(episodes = se.episodes.map { if (it.id == id) it.copy(progress = p) else it }) })
+    })
+}
+
+/** What a Continue watching item plays. */
+sealed class ContinuePlay {
+    abstract val positionS: Double
+    /** An episode of a known show: plays at the position, with the next episode after it. */
+    data class Episode(val show: SeriesShow, val episode: SeriesEpisode, override val positionS: Double) : ContinuePlay()
+    /** A provider film (or an episode whose show is not in the list): /vod/<vod>. */
+    data class Provider(val film: Film, override val positionS: Double) : ContinuePlay()
+    /** A film on the home server. */
+    data class HomeFilm(val film: Film, override val positionS: Double) : ContinuePlay()
+    /** A recording in the library (id). */
+    data class Recording(val recordingId: Long, override val positionS: Double) : ContinuePlay()
+    /** Cannot be played from here: show [message]. */
+    data class Missing(val message: String) : ContinuePlay() { override val positionS = 0.0 }
+}
+
+object Continue {
+    /** What [c] plays, like playContinue in the webOS app: [shows] the series, [films] the /films list. */
+    fun resolve(c: ContinueItem, shows: List<SeriesShow>, films: List<Film>): ContinuePlay {
+        val pos = c.positionS
+        when (c.kind) {
+            "episode", "provider" -> {
+                if (c.kind == "episode") {
+                    val show = c.showId?.let { id -> shows.firstOrNull { it.id == id } } ?: Series.showOf(shows, c.id)
+                    val ep = show?.let { Series.episodeById(it, c.id) }
+                    if (show != null && ep != null) return ContinuePlay.Episode(show, ep, pos)
+                }
+                val known = films.firstOrNull { it.id == c.id }
+                val f = known?.let { if (it.vod == null) it.copy(vod = c.vod) else it } ?: Film(
+                    id = c.id, kind = "provider", vod = c.vod, poster = c.poster, durationS = c.durationS,
+                    title = c.title + if (c.kind == "episode" && c.subtitle.isNotBlank()) " · " + c.subtitle else "",
+                )
+                return if (f.vod == null) ContinuePlay.Missing("“${c.title}” cannot be played any more")
+                else ContinuePlay.Provider(f, pos)
+            }
+            "film" -> {
+                val f = films.firstOrNull { it.id == c.filmId }
+                return if (f != null) ContinuePlay.HomeFilm(f, pos) else ContinuePlay.Missing("“${c.title}” is not reachable from here")
+            }
+            "recording" -> return c.recordingId?.let { ContinuePlay.Recording(it, pos) }
+                ?: ContinuePlay.Missing("“${c.title}” is not in the recordings any more")
+        }
+        return ContinuePlay.Missing("“${c.title}” cannot be played here")
+    }
+
+    /** The second line of a card: the subtitle, else "13:32 of 22:00". */
+    fun subtitle(c: ContinueItem): String =
+        c.subtitle.ifBlank { if (c.durationS > 0) clock(c.positionS) + " of " + clock(c.durationS) else "" }
+
+    /** "13:32" / "1:02:03" */
+    fun clock(seconds: Double): String {
+        val s = seconds.toLong().coerceAtLeast(0)
+        val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+    }
+}
+
+/** The Adult section's PIN (app/adult.py PIN_LENGTH). */
+object AdultPin {
+    const val LENGTH = 4
+    fun valid(pin: String) = pin.length == LENGTH && pin.all { it in '0'..'9' }
+
+    /** Why a PIN change cannot go (null: it can): the new one twice the same and [LENGTH] digits. */
+    fun changeProblem(old: String, new: String, again: String): String? = when {
+        old.isEmpty() -> "Enter the current PIN"
+        !valid(new) -> "The new PIN must be $LENGTH digits"
+        new != again -> "The new PINs are not the same"
+        else -> null
+    }
+
+    /** "12:34" for a video's length, "" without one. */
+    fun duration(seconds: Double): String = if (seconds > 0) Continue.clock(seconds) else ""
+}

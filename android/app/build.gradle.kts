@@ -14,6 +14,8 @@ val signing = Properties().apply {
 }
 
 android {
+    // the release lint check runs next to R8 and runs out of memory on this machine; lint is not needed for the APK
+    lint { checkReleaseBuilds = false }
     namespace = "uk.berrie.tv"
     compileSdk = 35
 
@@ -21,8 +23,8 @@ android {
         applicationId = "uk.berrie.tv"
         minSdk = 28                 // Mi Box 4 (Android TV 9); the Galaxy S9 ends at Android 10
         targetSdk = 35
-        versionCode = 16
-        versionName = "2026.12.16"
+        versionCode = 17
+        versionName = "2026.12.17"
     }
 
     signingConfigs {

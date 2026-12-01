@@ -82,13 +82,25 @@ object Films {
     const val FILMS = "films"
     const val PROVIDER = "provider"
     const val ARCHIVE = "archive"
+    const val SERIES = "series"
     /** The genre key of "All" in the Provider tab. */
     const val ALL = "*"
 
     /** The tab a film belongs to: the home server's films, the provider's films or the recordings archive. */
     fun kindOf(f: Film): String = when { f.archive -> ARCHIVE; f.provider -> PROVIDER; else -> FILMS }
 
-    fun label(tab: String): String = when (tab) { PROVIDER -> "Provider"; ARCHIVE -> "Recordings archive"; else -> "Films" }
+    fun label(tab: String): String = when (tab) { PROVIDER -> "Provider"; SERIES -> "Series"; ARCHIVE -> "Recordings archive"; else -> "Films" }
+
+    /** [tabs] with Series after Provider (else after Films) when there are series. */
+    fun withSeries(tabs: List<String>, hasSeries: Boolean): List<String> {
+        if (!hasSeries) return tabs
+        val at = tabs.indexOf(PROVIDER).takeIf { it >= 0 } ?: tabs.indexOf(FILMS)
+        return tabs.toMutableList().apply { add(at + 1, SERIES) }
+    }
+
+    /** The tab shown, with Series: [wanted] Series while there are series, else as [tab]. */
+    fun tabWithSeries(items: List<Film>, wanted: String, available: Boolean, hasSeries: Boolean): String =
+        if (wanted == SERIES && hasSeries) SERIES else tab(items, wanted, available)
 
     /**
      * The tabs, in order: only those with items, but Films also when the home server cannot be
@@ -221,13 +233,19 @@ object Films {
 fun FilmsScreen(state: DesktopState) {
     var query by remember { mutableStateOf("") }
     var open by remember { mutableStateOf<Film?>(null) }
+    var showId by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { state.refreshFilms() }      // reload every time the section opens
+    LaunchedEffect(Unit) { launch { state.refreshSeries() }; state.refreshFilms() }      // reload every time the section opens
     val list = state.films
     val items = list?.items ?: emptyList()
     val available = list?.available ?: true
-    val tabs = remember(items, available) { Films.tabs(items, available) }
-    val tab = remember(items, available, state.settings.filmTab) { Films.tab(items, state.settings.filmTab, available) }
+    val shows = state.series?.items ?: emptyList()
+    val hasSeries = shows.isNotEmpty()
+    val tabs = remember(items, available, hasSeries) { Films.withSeries(Films.tabs(items, available), hasSeries) }
+    val tab = remember(items, available, hasSeries, state.settings.filmTab) { Films.tabWithSeries(items, state.settings.filmTab, available, hasSeries) }
+    // a show's page (Series): instead of the list, Back (or Esc) returns to it
+    val show = if (tab == Films.SERIES) showId?.let { id -> shows.firstOrNull { it.id == id } } else null
+    if (show != null) { ShowPage(state, show) { showId = null }; return }
     val genres = remember(items) { Films.genres(items) }
     val genre = Films.genre(genres, state.settings.filmGenre)
     // sorting thousands of provider films (folding every title) is done once per list, off the screen's thread
@@ -246,6 +264,7 @@ fun FilmsScreen(state: DesktopState) {
                 Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp))
         val idx = index
         when {
+            tab == Films.SERIES -> SeriesGrid(state, shows, query) { showId = it.id }
             list == null -> Empty(Icons.Filled.Movie, "Loading…")
             // only the Films tab is about the home server; the provider's films come anyway
             tab == Films.FILMS && !available && items.none { Films.kindOf(it) == Films.FILMS } ->
@@ -298,11 +317,11 @@ private fun FilmGrid(state: DesktopState, sections: List<Section<Film>>, posters
 }
 
 /** Behind a film without a poster (and while one loads): the theme's red to blue. */
-private val PosterGradient = Brush.linearGradient(listOf(Color(0xFFE52521).copy(alpha = .55f), Color(0xFF049CD8).copy(alpha = .55f)))
+val PosterGradient = Brush.linearGradient(listOf(Color(0xFFE52521).copy(alpha = .55f), Color(0xFF049CD8).copy(alpha = .55f)))
 
 /** The 2:3 poster ([url] null: the gradient with the title), badges at the top and the resume bar at the bottom. */
 @Composable
-private fun FilmPoster(f: Film, url: String?, modifier: Modifier = Modifier, badges: Boolean = true) {
+fun FilmPoster(f: Film, url: String?, modifier: Modifier = Modifier, badges: Boolean = true) {
     var loaded by remember(url) { mutableStateOf(false) }
     Box(modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(PosterGradient)) {
         if (!loaded) Text(f.title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 6, overflow = TextOverflow.Ellipsis,

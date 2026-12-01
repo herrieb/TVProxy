@@ -1,0 +1,460 @@
+package uk.berrie.tv.ui.tv
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import uk.berrie.tv.data.AdultItem
+import uk.berrie.tv.data.AdultPin
+import uk.berrie.tv.data.AppState
+import uk.berrie.tv.data.Continue
+import uk.berrie.tv.data.ContinueItem
+import uk.berrie.tv.data.Favourites
+import uk.berrie.tv.data.Film
+import uk.berrie.tv.data.ItemRecording
+import uk.berrie.tv.data.Match
+import uk.berrie.tv.data.RecordAction
+import uk.berrie.tv.data.Series
+import uk.berrie.tv.data.SeriesShow
+import uk.berrie.tv.data.Today
+import uk.berrie.tv.data.TodayLogic
+import uk.berrie.tv.data.TonightFilm
+import uk.berrie.tv.data.WeatherKind
+import uk.berrie.tv.player.PlayerActivity
+import uk.berrie.tv.ui.common.AdultBrowser
+import uk.berrie.tv.ui.common.AdultSearchEffect
+import uk.berrie.tv.ui.common.ChangePinDialog
+import uk.berrie.tv.ui.common.FilmPoster
+import uk.berrie.tv.ui.common.Fmt
+import uk.berrie.tv.ui.common.OnResume
+import uk.berrie.tv.ui.common.Palette
+import uk.berrie.tv.ui.common.PosterGradient
+import uk.berrie.tv.ui.common.StationLogo
+import uk.berrie.tv.ui.common.TodayActions
+import uk.berrie.tv.ui.common.UnlockDialog
+import uk.berrie.tv.ui.common.glass
+import uk.berrie.tv.ui.common.icon
+import uk.berrie.tv.ui.common.tint
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+// Android TV: Today (the first tab, rows that scroll sideways), Films → Series with a show page,
+// and the locked Adult tab. The phone has the same in ui/phone (TodayScreen, SeriesScreen, AdultScreen).
+
+private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
+
+/** A poster with a title and a line under it (continue watching, films tonight, series). */
+@Composable
+private fun PosterTile(f: Film, poster: String?, title: String, sub: String, badge: String? = null, onClick: () -> Unit) {
+    TvCard(onClick = onClick, modifier = Modifier.width(150.dp), focusedScale = 1.06f) {
+        Column(Modifier.padding(8.dp)) {
+            Box {
+                FilmPoster(f, poster, Modifier.fillMaxWidth(), corner = 10.dp, titleSize = 15.sp, badges = f.progress != null)
+                badge?.let {
+                    Text(it, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                        .background(Color(0xD90D1220), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+            }
+            Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            Text(sub, color = Palette.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** One row of Today: its title and the cards sideways (only when there is something in it). */
+private fun <T> LazyListScope.todayRow(key: String, title: String, items: List<T>, itemKey: (Int, T) -> Any, card: @Composable (T) -> Unit) {
+    if (items.isEmpty()) return
+    item(key = "row_$key") {
+        Column {
+            RowTitle(title)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) {
+                itemsIndexed(items, key = { i, x -> itemKey(i, x) }) { _, x -> card(x) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
+    val today by state.today.collectAsState()
+    val cont by state.continueItems.collectAsState()
+    val groups by state.groups.collectAsState()
+    val watch by state.watch.collectAsState()
+    val stations by state.radio.collectAsState()
+    val settings by state.settings.collectAsState()
+    val library by state.library.collectAsState()
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(AppState.TODAY_EVERY_MS)
+            state.refreshToday(withContinue = false)
+        }
+    }
+    OnResume { state.launch { if (state.todayDue()) state.refreshToday() else state.refreshContinue() } }
+    val live = remember(groups, watch) { Favourites.order(groups.filter { it.favorite }, watch, Fmt.now()).flatMap { it.items }.take(24) }
+    val radioRow = remember(stations, settings.lastStationId) { TodayLogic.radioRow(stations.orEmpty(), settings.lastStationId) }
+    val t = today
+    LazyColumn {
+        item(key = "head") { Head(t) }
+        if (t == null) { item(key = "loading") { Text("Loading…", color = Palette.muted) }; return@LazyColumn }
+        if (t.tip != null) item(key = "tip") { Tip(state, t, open) }
+        todayRow("continue", "Continue watching", cont.orEmpty(), { _, c -> "c-${c.kind}-${c.id}" }) { c -> ContinueTile(c) { TodayActions.playContinue(ctx, state, c) } }
+        todayRow("matches", "Matches today", t.matches, { i, m -> "m-${m.programId ?: i}" }) { m ->
+            MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else open(TvPage.MatchP(m)) }
+        }
+        todayRow("live", "Live now", live, { _, g -> g.key }) { g -> ChannelCard(state, g) }
+        todayRow("films", "Films tonight", t.films, { i, f -> "ft-${f.programId ?: i}" }) { f ->
+            val mark = when {
+                f.recording != null -> "⏺"
+                TodayLogic.isOn(f.start, f.end, Fmt.now()) -> "● now"
+                else -> null
+            }
+            PosterTile(TodayActions.posterFilm("ft", f.title, f.poster), f.poster.ifBlank { null }, f.title,
+                "${Fmt.time(f.start)} · ${TodayLogic.channelLabel(f.channel)}" + (f.rating?.let { " · ★ $it" } ?: ""), mark) { open(TvPage.TonightP(f)) }
+        }
+        t.highlight?.let { h ->
+            item(key = "row_highlight") {
+                Column {
+                    RowTitle("Best film of the day")
+                    TvCard(onClick = { TodayActions.playHighlight(ctx, state, h) }, modifier = Modifier.width(720.dp).padding(6.dp), focusedScale = 1.02f) {
+                        Row(Modifier.padding(12.dp)) {
+                            FilmPoster(TodayActions.posterFilm(h.id, h.title, h.poster), h.poster.ifBlank { null }, Modifier.width(100.dp), badges = false, titleSize = 13.sp)
+                            Column(Modifier.padding(start = 16.dp)) {
+                                Text(h.title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(listOfNotNull(h.year.ifBlank { null }, h.rating?.let { "★ $it" }, h.reason.ifBlank { null }).joinToString(" · "),
+                                    color = Palette.muted, fontSize = 13.sp)
+                                if (h.overview.isNotBlank()) Text(h.overview, fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        todayRow("recs", "New recordings", t.newRecordings, { _, n -> "nr-${n.id}" }) { n ->
+            TvCard(onClick = {
+                state.launch {
+                    if (library?.any { it.id == n.id } != true) state.refreshLibrary()
+                    state.library.value?.firstOrNull { it.id == n.id }?.let { open(TvPage.Rec(it)) } ?: state.say("This recording is not in the library yet")
+                }
+            }, modifier = Modifier.width(260.dp).height(100.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(n.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+                    Text("Recorded ${Fmt.dayTime(n.end).lowercase()}", color = Palette.muted, fontSize = 12.sp)
+                }
+            }
+        }
+        todayRow("radio", "Radio", radioRow, { _, st -> st.id }) { st ->
+            TvCard(onClick = { RadioActivity.start(ctx, st.id) }, modifier = Modifier.width(140.dp)) {
+                Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    StationLogo(st, 80.dp)
+                    Text(st.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Head(t: Today?) {
+    val date = runCatching { LocalDate.parse(t?.date) }.getOrNull() ?: LocalDate.now()
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Today", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text(dateFmt.format(date), color = Palette.muted, fontSize = 15.sp)
+        }
+        t?.weather?.let { w ->
+            val kind = WeatherKind.of(w.code)
+            Row(Modifier.glass(RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(kind.icon, w.text, tint = kind.tint, modifier = Modifier.size(44.dp))
+                Column(Modifier.padding(start = 10.dp)) {
+                    Text(TodayLogic.degrees(w.tempC) + if (w.place.isNotBlank()) " ${w.place}" else "", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    Text(listOfNotNull(w.text.ifBlank { null },
+                        if (w.minC != null && w.maxC != null) "${TodayLogic.degrees(w.minC)} / ${TodayLogic.degrees(w.maxC)}" else null,
+                        w.rainMm?.takeIf { it > 0 }?.let { String.format(Locale.US, "%.1f mm", it) }).joinToString(" · "),
+                        color = Palette.muted, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tip(state: AppState, t: Today, open: (TvPage) -> Unit) {
+    val tip = t.tip ?: return
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val m = TodayLogic.tipMatch(t)
+    val f = TodayLogic.tipFilm(t)
+    val h = TodayLogic.tipHighlight(t)
+    val now = Fmt.now()
+    val first = remember { FocusRequester() }
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).glass(RoundedCornerShape(20.dp)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (tip.poster.isNotBlank()) FilmPoster(TodayActions.posterFilm("tip", tip.title, tip.poster), tip.poster, Modifier.width(90.dp).padding(end = 16.dp), badges = false)
+        Column(Modifier.weight(1f)) {
+            Text("Tip of the day" + if (tip.reason.isNotBlank()) " · ${tip.reason}" else "", color = Palette.cyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(tip.title, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (tip.subtitle.isNotBlank()) Text(tip.subtitle, color = Palette.muted, fontSize = 14.sp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.focusRequester(first)) {
+            when {
+                h != null -> TvButton(TvStyle.Primary, onClick = { TodayActions.playHighlight(ctx, state, h) }) { Text("▶ Watch") }
+                m != null || f != null -> {
+                    val on = m?.live ?: (f != null && TodayLogic.isOn(f.start, f.end, now))
+                    val programId = m?.programId ?: f?.programId
+                    val rec = m?.recording ?: f?.recording
+                    if (on) TvButton(TvStyle.Primary, onClick = { TodayActions.watch(ctx, state, m?.channelIds ?: listOfNotNull(f?.channelId)) }) { Text("▶ Watch") }
+                    when (TodayLogic.recordAction(programId, m?.end ?: f?.end ?: 0.0, rec, now)) {
+                        RecordAction.RECORD -> TvButton(if (on) TvStyle.Secondary else TvStyle.Primary,
+                            onClick = { scope.launch { state.say(TodayActions.record(state, programId!!, tip.title)) } }) { Text("● Record") }
+                        else -> TodayLogic.recordMark(rec)?.let { Text(it, color = Palette.red) }
+                    }
+                    if (m != null && !m.live) TvButton(TvStyle.Secondary, onClick = { open(TvPage.MatchP(m)) }) { Text("More") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueTile(c: ContinueItem, onClick: () -> Unit) =
+    PosterTile(TodayActions.posterFilm(c), c.poster.ifBlank { null }, c.title, Continue.subtitle(c), onClick = onClick)
+
+@Composable
+private fun MatchCard(m: Match, onClick: () -> Unit) {
+    TvCard(onClick = onClick, modifier = Modifier.width(280.dp).height(124.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(Fmt.time(m.start), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                if (m.live) Text("  ● LIVE", color = Palette.red, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Spacer(Modifier.weight(1f))
+                TodayLogic.recordMark(m.recording)?.let { Text(it, color = Palette.red, fontSize = 11.sp) }
+            }
+            Text(m.competition, color = Palette.cyan, fontSize = 12.sp, maxLines = 1)
+            Text(m.teams, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            m.channels.firstOrNull()?.let { Text(it.name, color = Palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+/** Record / Cancel recording for a programme of Today ([rec] as it is now). */
+@Composable
+private fun RecordButtons(state: AppState, programId: Long?, end: Double, rec: ItemRecording?, title: String, primary: Boolean) {
+    val scope = rememberCoroutineScope()
+    when (TodayLogic.recordAction(programId, end, rec, Fmt.now())) {
+        RecordAction.RECORD -> TvButton(if (primary) TvStyle.Primary else TvStyle.Secondary,
+            onClick = { scope.launch { state.say(TodayActions.record(state, programId!!, title)) } }) { Text("● Record") }
+        RecordAction.CANCEL, RecordAction.STOP -> TvButton(TvStyle.Secondary,
+            onClick = { scope.launch { state.say(TodayActions.cancel(state, programId!!, rec!!, title)) } }) {
+            Text(if (rec?.state == "recording") "Stop recording" else "Cancel recording")
+        }
+        RecordAction.NONE -> {}
+    }
+}
+
+/** A match that is not on yet: Watch / Record / Cancel recording. */
+@Composable
+internal fun MatchPage(state: AppState, match: Match, back: () -> Unit) {
+    val ctx = LocalContext.current
+    val today by state.today.collectAsState()
+    val m = today?.matches?.firstOrNull { it.programId != null && it.programId == match.programId } ?: match
+    DetailFrame(m.title, listOf(m.competition, Fmt.dayTime(m.start) + "–" + Fmt.time(m.end), m.channels.joinToString(", ") { it.name })
+        .filter { it.isNotBlank() }.joinToString(" · "), TodayLogic.recordMark(m.recording) ?: "") {
+        TvButton(TvStyle.Primary, onClick = { TodayActions.watch(ctx, state, m.channelIds) }) { Text("▶ Watch") }
+        RecordButtons(state, m.programId, m.end, m.recording, m.title, primary = false)
+        TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
+    }
+}
+
+/** A film tonight: Watch (when on) / Record. */
+@Composable
+internal fun TonightPage(state: AppState, film: TonightFilm, back: () -> Unit) {
+    val ctx = LocalContext.current
+    val today by state.today.collectAsState()
+    val f = today?.films?.firstOrNull { it.programId != null && it.programId == film.programId } ?: film
+    val on = TodayLogic.isOn(f.start, f.end, Fmt.now())
+    val side: (@Composable () -> Unit)? = if (f.poster.isBlank()) null else ({
+        FilmPoster(TodayActions.posterFilm("ft", f.title, f.poster), f.poster, Modifier.width(220.dp), corner = 14.dp, titleSize = 20.sp, badges = false)
+    })
+    DetailFrame(f.title + if (f.year.isNotBlank()) " (${f.year})" else "",
+        listOfNotNull(f.channel, Fmt.time(f.start) + "–" + Fmt.time(f.end), f.genre.ifBlank { null }, f.rating?.let { "★ $it" }).joinToString(" · "),
+        listOfNotNull(TodayLogic.recordMark(f.recording), f.overview.ifBlank { null }).joinToString("\n\n"), side = side, bodyLines = 9) {
+        if (on) TvButton(TvStyle.Primary, onClick = { TodayActions.watch(ctx, state, listOfNotNull(f.channelId)) }) { Text("▶ Watch") }
+        RecordButtons(state, f.programId, f.end, f.recording, f.title, primary = !on)
+        TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
+    }
+}
+
+// --- series ------------------------------------------------------------------------------------
+
+/** Films → Series: the shows A–Z, a row of posters per first letter. */
+internal fun LazyListScope.seriesRows(shows: List<SeriesShow>, query: String, open: (SeriesShow) -> Unit) {
+    val sections = Series.aToZ(shows, query)
+    if (sections.isEmpty()) item(key = "series_empty") {
+        Text(if (query.isNotBlank()) "Nothing matches “$query”" else "No series", color = Palette.muted, modifier = Modifier.padding(vertical = 12.dp))
+    }
+    items(sections, key = { "sl_" + it.title }) { sec ->
+        Column {
+            RowTitle("${sec.title} (${sec.items.size})")
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) {
+                items(sec.items, key = { it.id }) { s ->
+                    PosterTile(TodayActions.posterFilm(s.id, s.title, s.poster), s.poster.ifBlank { null }, s.title, Series.infoLine(s)) { open(s) }
+                }
+            }
+        }
+    }
+}
+
+/** A show: poster, title, year, rating, overview, the season buttons (remembered per show), its episodes. */
+@Composable
+internal fun ShowPage(state: AppState, id: String, back: () -> Unit) {
+    val ctx = LocalContext.current
+    val series by state.series.collectAsState()
+    val settings by state.settings.collectAsState()
+    val show = series?.items?.firstOrNull { it.id == id } ?: return Text("This show is gone", color = Palette.muted)
+    val season = Series.seasonFor(show, settings.seriesSeasons[show.id])
+    val eps = remember(show, season) { Series.episodesOf(show, season) }
+    val next = Series.firstUnwatched(eps) ?: eps.firstOrNull()
+    val focus = remember { FocusRequester() }
+    Row(Modifier.fillMaxSize().padding(12.dp)) {
+        Column(Modifier.width(260.dp)) {
+            FilmPoster(TodayActions.posterFilm(show.id, show.title, show.poster), show.poster.ifBlank { null }, Modifier.width(220.dp), corner = 14.dp, badges = false)
+            Text(show.title + if (show.year.isNotBlank()) " (${show.year})" else "", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+            Text(Series.infoLine(show), color = Palette.muted, fontSize = 13.sp)
+            if (show.overview.isNotBlank()) Text(show.overview, fontSize = 13.sp, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 24.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
+                item(key = "back") { TvButton(TvStyle.Secondary, onClick = back) { Text("◀ Back") } }
+                items(show.seasons, key = { it.season }) { s -> TvChoice(s.season == season, "Season ${s.season}") { state.rememberSeason(show.id, s.season) } }
+            }
+            if (eps.isEmpty()) Text("No episodes in this season", color = Palette.muted, modifier = Modifier.padding(12.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(6.dp)) {
+                items(eps, key = { it.id }) { ep ->
+                    val pos = Series.resumeAt(ep)
+                    TvCard(onClick = { PlayerActivity.episode(ctx, show, ep) }, focusedScale = 1.02f,
+                        modifier = Modifier.fillMaxWidth().let { if (ep == next) it.focusRequester(focus) else it }) {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(Series.episodeCode(ep), color = Palette.cyan, modifier = Modifier.width(110.dp))
+                                Text(ep.title.ifBlank { "Episode ${ep.episode}" }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                when {
+                                    ep.watched -> Text("✓ watched", color = Palette.green, fontSize = 13.sp)
+                                    pos != null -> Text("${Fmt.duration(pos)} watched", color = Palette.cyan, fontSize = 13.sp)
+                                }
+                            }
+                            if (pos != null) Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(3.dp).background(Palette.surface2)) {
+                                Box(Modifier.fillMaxWidth(Series.fraction(ep)).height(3.dp).background(Palette.cyan))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(show.id, season) { delay(50); runCatching { focus.requestFocus() } }
+}
+
+// --- the locked Adult section --------------------------------------------------------------------
+
+@Composable
+internal fun AdultTab(state: AppState) {
+    val info by state.adult.collectAsState()
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val b = remember { AdultBrowser(state) }
+    var unlock by remember { mutableStateOf(false) }
+    var changePin by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { state.refreshAdult() }
+    val cats = info.categories
+    LaunchedEffect(cats) { if (b.category == null || cats.none { it.id == b.category }) cats.firstOrNull()?.let { b.load(it.id) } }
+    AdultSearchEffect(b)
+    if (!info.unlocked) {
+        Column(Modifier.padding(24.dp)) {
+            Text("🔒 Locked", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("Enter the PIN to open this section (until the app closes).", color = Palette.muted, modifier = Modifier.padding(vertical = 12.dp))
+            TvButton(TvStyle.Primary, onClick = { unlock = true }) { Text("Enter the PIN") }
+        }
+    } else Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
+            androidx.compose.material3.OutlinedTextField(value = b.query, onValueChange = { b.query = it }, singleLine = true, modifier = Modifier.width(380.dp),
+                placeholder = { androidx.compose.material3.Text("Search the videos") })
+            TvButton(TvStyle.Secondary, onClick = { scope.launch { b.refresh() } }, enabled = !b.busy) { Text(if (b.busy) "Refreshing…" else "Refresh") }
+            TvButton(TvStyle.Secondary, onClick = { changePin = true }) { Text("Change PIN") }
+        }
+        if (cats.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
+            items(cats, key = { it.id }) { c -> TvChoice(c.id == b.category && b.query.length < 2, c.name) { b.query = ""; scope.launch { b.load(c.id) } } }
+        }
+        val items = b.items
+        when {
+            items == null -> Text("Loading…", color = Palette.muted)
+            items.isEmpty() -> Text(if (b.query.length >= 2) "Nothing matches “${b.query}”" else "No videos yet: Refresh fills this category", color = Palette.muted)
+            else -> LazyVerticalGrid(GridCells.Adaptive(260.dp), contentPadding = PaddingValues(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                gridItems(items, key = { it.id }) { item -> AdultTile(item) { PlayerActivity.adult(ctx, item) } }
+            }
+        }
+    }
+    if (unlock) UnlockDialog(state, onUnlocked = { unlock = false }, onDismiss = { unlock = false })
+    if (changePin) ChangePinDialog(state) { changePin = false }
+}
+
+@Composable
+private fun AdultTile(item: AdultItem, onClick: () -> Unit) {
+    TvCard(onClick = onClick, modifier = Modifier.width(250.dp), focusedScale = 1.05f) {
+        Column(Modifier.padding(8.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(PosterGradient)) {
+                if (item.poster.isNotBlank()) AsyncImage(item.poster, item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                val d = AdultPin.duration(item.durationS)
+                if (d.isNotEmpty()) Text(d, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color(0xD90D1220), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp))
+            }
+            Text(item.title, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}

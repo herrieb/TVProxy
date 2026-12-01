@@ -1,0 +1,127 @@
+package uk.berrie.tv.ui.phone
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Password
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
+import uk.berrie.tv.data.AdultItem
+import uk.berrie.tv.data.AdultPin
+import uk.berrie.tv.data.AppState
+import uk.berrie.tv.player.PlayerActivity
+import uk.berrie.tv.ui.common.AdultBrowser
+import uk.berrie.tv.ui.common.AdultSearchEffect
+import uk.berrie.tv.ui.common.ChangePinDialog
+import uk.berrie.tv.ui.common.PosterGradient
+import uk.berrie.tv.ui.common.UnlockDialog
+
+/** More → Adult: locked with a PIN; categories as chips, the videos as a grid, search, refresh, Change PIN. */
+@Composable
+fun AdultScreen(state: AppState, back: () -> Unit) {
+    val info by state.adult.collectAsState()
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val b = remember { AdultBrowser(state) }
+    var unlock by remember { mutableStateOf(false) }
+    var changePin by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { state.refreshAdult(); if (!state.adult.value.unlocked) unlock = true }
+    val cats = info.categories
+    LaunchedEffect(cats) { if (b.category == null || cats.none { it.id == b.category }) cats.firstOrNull()?.let { b.load(it.id) } }
+    AdultSearchEffect(b)
+
+    Column(Modifier.fillMaxSize()) {
+        AppBar("Adult", navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }, actions = {
+            if (info.unlocked) {
+                IconButton(onClick = { scope.launch { b.refresh() } }, enabled = !b.busy) { Icon(Icons.Filled.Refresh, "Refresh") }
+                IconButton(onClick = { changePin = true }) { Icon(Icons.Filled.Password, "Change PIN") }
+            }
+        })
+        if (!info.unlocked) {
+            Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                EmptyState(Icons.Filled.Lock, "Locked")
+                Button(onClick = { unlock = true }) { Text("Enter the PIN") }
+            }
+        } else {
+            if (cats.size > 1) LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 8.dp)) {
+                items(cats, key = { it.id }) { c ->
+                    FilterChip(selected = c.id == b.category && b.query.length < 2, label = { Text(c.name, maxLines = 1) },
+                        onClick = { b.query = ""; scope.launch { b.load(c.id) } })
+                }
+            }
+            SearchField(b.query, { b.query = it }, "Search the videos", Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            val items = b.items
+            when {
+                b.busy -> EmptyState(Icons.Filled.Refresh, "Refreshing… this takes a while")
+                items == null -> EmptyState(Icons.Filled.Lock, "Loading…")
+                items.isEmpty() -> EmptyState(Icons.Filled.SearchOff, if (b.query.length >= 2) "Nothing matches “${b.query}”" else "No videos yet: Refresh fills this category")
+                else -> LazyVerticalGrid(GridCells.Adaptive(160.dp), Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    gridItems(items, key = { it.id }) { item -> AdultCard(item) { PlayerActivity.adult(ctx, item) } }
+                }
+            }
+        }
+    }
+    if (unlock) UnlockDialog(state, onUnlocked = { unlock = false }, onDismiss = { unlock = false })
+    if (changePin) ChangePinDialog(state) { changePin = false }
+    androidx.activity.compose.BackHandler(onBack = back)
+}
+
+/** A video: the 16:9 picture with its length, the title under it. */
+@Composable
+private fun AdultCard(item: AdultItem, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(PosterGradient)) {
+            if (item.poster.isNotBlank()) AsyncImage(item.poster, item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            val d = AdultPin.duration(item.durationS)
+            if (d.isNotEmpty()) Text(d, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color(0xD90D1220), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp))
+        }
+        Text(item.title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
+    }
+}

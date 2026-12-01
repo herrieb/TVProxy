@@ -9,7 +9,7 @@ import uk.berrie.tv.ui.common.Fmt
 // screens (phone and TV) that needs no Android, so it can be unit tested.
 
 /** The tabs of the Films screen: the home server's films, the provider's films (playlist), the recordings archive. */
-enum class FilmTab(val label: String) { FILMS("Films"), PROVIDER("Provider"), ARCHIVE("Recordings archive") }
+enum class FilmTab(val label: String) { FILMS("Films"), PROVIDER("Provider"), SERIES("Series"), ARCHIVE("Recordings archive") }
 
 /** A genre button of the Provider tab: [key] is the film's group ([Films.ALL] = every genre). */
 data class Genre(val key: String, val name: String, val count: Int) {
@@ -28,6 +28,7 @@ object Films {
         FilmTab.FILMS -> home(items)
         FilmTab.PROVIDER -> items.filter { it.provider }
         FilmTab.ARCHIVE -> items.filter { it.archive }
+        FilmTab.SERIES -> emptyList()              // the shows come from /series (Series.aToZ)
     }
 
     /** True when there are archived recordings: only then is the archive tab shown. */
@@ -36,21 +37,22 @@ object Films {
     /** True when the playlist has films of the provider: only then is the Provider tab shown. */
     fun hasProvider(items: List<Film>): Boolean = items.any { it.provider }
 
-    /** The tabs to show: Films always, Provider and the archive only when they have something in them. */
-    fun tabs(items: List<Film>): List<FilmTab> =
-        listOfNotNull(FilmTab.FILMS, FilmTab.PROVIDER.takeIf { hasProvider(items) }, FilmTab.ARCHIVE.takeIf { hasArchive(items) })
+    /** The tabs to show: Films always; Provider, Series ([hasSeries]) and the archive only when they have something in them. */
+    fun tabs(items: List<Film>, hasSeries: Boolean = false): List<FilmTab> =
+        listOfNotNull(FilmTab.FILMS, FilmTab.PROVIDER.takeIf { hasProvider(items) }, FilmTab.SERIES.takeIf { hasSeries },
+            FilmTab.ARCHIVE.takeIf { hasArchive(items) })
 
     /** Without a choice: Provider when there are no films at home (or home is away) but the provider has some. */
     fun defaultTab(items: List<Film>): FilmTab =
         if (home(items).isEmpty() && hasProvider(items)) FilmTab.PROVIDER else FilmTab.FILMS
 
     /** The tab to show: [requested] while it is there (has something in it), else the default. */
-    fun tabFor(requested: FilmTab?, items: List<Film>): FilmTab =
-        requested?.takeIf { it in tabs(items) } ?: defaultTab(items)
+    fun tabFor(requested: FilmTab?, items: List<Film>, hasSeries: Boolean = false): FilmTab =
+        requested?.takeIf { it in tabs(items, hasSeries) } ?: defaultTab(items)
 
     /** A remembered tab (the setting holds its name, "" = none chosen yet). */
-    fun tabFor(saved: String, items: List<Film>): FilmTab =
-        tabFor(FilmTab.entries.firstOrNull { it.name == saved }, items)
+    fun tabFor(saved: String, items: List<Film>, hasSeries: Boolean = false): FilmTab =
+        tabFor(FilmTab.entries.firstOrNull { it.name == saved }, items, hasSeries)
 
     /** The genre buttons: "All (n)", then each genre in the playlist's order (the order of the items) with its count. */
     fun genres(provider: List<Film>): List<Genre> {

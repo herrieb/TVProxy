@@ -55,6 +55,10 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -72,7 +76,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -145,7 +148,8 @@ fun main() {
                     Key.F11 -> { windowState.placement = if (windowState.placement == WindowPlacement.Fullscreen) WindowPlacement.Floating else WindowPlacement.Fullscreen; true }
                     // the radio player: ← → mode, ↑ ↓ PageUp PageDown station, Esc stop
                     else -> if (state.radio != null) radioKey(state, e.key) else when (e.key) {
-                        Key.Escape -> if (windowState.placement == WindowPlacement.Fullscreen) { windowState.placement = WindowPlacement.Floating; true } else false
+                        Key.Escape -> if (state.nextUp != null) { state.cancelNext(); true }
+                            else if (windowState.placement == WindowPlacement.Fullscreen) { windowState.placement = WindowPlacement.Floating; true } else false
                         Key.PageUp -> { state.zap(1); state.playing != null }
                         Key.PageDown -> { state.zap(-1); state.playing != null }
                         else -> false
@@ -189,18 +193,22 @@ private fun desktopNotify(title: String, body: String, fallback: () -> Unit) {
 
 private data class Dest(val label: String, val on: ImageVector, val off: ImageVector)
 
-private val DESTS = listOf(
-    Dest("Live", Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
-    Dest("Guide", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
-    Dest("Recordings", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
-    Dest("Films", Icons.Filled.Movie, Icons.Outlined.Movie),
-    Dest("Radio", Icons.Filled.Radio, Icons.Outlined.Radio),
-    Dest("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
+private val DESTS = mapOf(
+    Nav.TODAY to Dest("Today", Icons.Filled.WbSunny, Icons.Outlined.WbSunny),
+    Nav.LIVE to Dest("Live", Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
+    Nav.GUIDE to Dest("Guide", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
+    Nav.RECORDINGS to Dest("Recordings", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
+    Nav.FILMS to Dest("Films", Icons.Filled.Movie, Icons.Outlined.Movie),
+    Nav.RADIO to Dest("Radio", Icons.Filled.Radio, Icons.Outlined.Radio),
+    Nav.ADULT to Dest("Adult", Icons.Filled.Lock, Icons.Outlined.Lock),
+    Nav.SETTINGS to Dest("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 )
 
 @Composable
 fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
+    var wanted by remember { mutableStateOf(Nav.TODAY) }
+    val sections = Nav.sections(state.adult.available)
+    val tab = Nav.shown(wanted, state.adult.available)
     var guideFor by remember { mutableStateOf<uk.berrie.tv.data.ChannelGroup?>(null) }
     var expanded by remember { mutableStateOf(false) }      // the player fills the content area
     val snack = remember { SnackbarHostState() }
@@ -235,26 +243,29 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                     }
                 },
             ) {
-                DESTS.forEachIndexed { i, d ->
-                    if (i == DESTS.lastIndex) {
+                sections.forEach { key ->
+                    val d = DESTS.getValue(key)
+                    if (key == Nav.SETTINGS) {
                         Spacer(Modifier.weight(1f))
                         RailItem(selected = false, onClick = { setFullscreen(!fullscreen) },
                             icon = if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, description = null,
                             label = if (fullscreen) "Window" else "Full screen")
                     }
-                    RailItem(selected = tab == i && !expanded, onClick = { tab = i; expanded = false },
-                        icon = if (tab == i) d.on else d.off, description = d.label, label = d.label)
+                    RailItem(selected = tab == key && !expanded, onClick = { wanted = key; expanded = false },
+                        icon = if (tab == key) d.on else d.off, description = d.label, label = d.label)
                 }
                 Spacer(Modifier.height(12.dp))
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Box(Modifier.weight(1f).fillMaxWidth().then(if (videoShown) Modifier.background(Color.Black) else Modifier)) {
                     if (!(expanded && playing != null)) when (tab) {
-                        0 -> LiveScreen(state) { g -> guideFor = g; tab = 1 }
-                        1 -> GuideScreen(state, guideFor)
-                        2 -> RecordingsScreen(state)
-                        3 -> FilmsScreen(state)
-                        4 -> RadioScreen(state)
+                        Nav.TODAY -> TodayScreen(state) { wanted = Nav.RECORDINGS }
+                        Nav.LIVE -> LiveScreen(state) { g -> guideFor = g; wanted = Nav.GUIDE }
+                        Nav.GUIDE -> GuideScreen(state, guideFor)
+                        Nav.RECORDINGS -> RecordingsScreen(state)
+                        Nav.FILMS -> FilmsScreen(state)
+                        Nav.RADIO -> RadioScreen(state)
+                        Nav.ADULT -> AdultScreen(state)
                         else -> SettingsScreen(state, fullscreen, setFullscreen)
                     }
                     // the video: always in the same place in the tree, so its native window (and mpv) stays;
@@ -267,6 +278,8 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                         if (expanded && playing != null) Text(err, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color.Black).padding(24.dp))
                     }
                 }
+                // the next episode: under the picture (Compose cannot draw over mpv), also in full screen
+                state.nextUp?.let { NextEpisodeBar(state, it) }
                 if (playing != null && !videoOnly) PlayerBar(state, playing, expanded, fullscreen, { expanded = it }, setFullscreen)
             }
         }
@@ -350,7 +363,7 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
                 IconButton(onClick = { state.zap(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, "Previous channel") }
                 IconButton(onClick = { state.zap(1) }) { Icon(Icons.Filled.KeyboardArrowUp, "Next channel") }
             }
-            if (p.mode == "film") {
+            if (p.mode == "film" || p.mode == "adult") {
                 IconButton(onClick = { state.seek(-10) }) { Icon(Icons.Filled.Replay10, "10 s back") }
                 IconButton(onClick = { state.seek(30) }) { Icon(Icons.Filled.Forward30, "30 s forward") }
             }
@@ -364,6 +377,24 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
             IconButton(onClick = { setExpanded(!expanded) }) { Icon(Icons.Filled.PictureInPictureAlt, if (expanded) "Hide the picture (keeps playing)" else "Show the picture") }
             IconButton(onClick = { if (!expanded) setExpanded(true); setFullscreen(!fullscreen) }) { Icon(if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, "Full screen") }
             IconButton(onClick = { state.stop() }) { Icon(Icons.Filled.Close, "Stop") }
+        }
+    }
+}
+
+/** "Next episode in 10 s": Play now / Cancel (Esc cancels too). */
+@Composable
+private fun NextEpisodeBar(state: DesktopState, n: NextUp) {
+    val look = LocalLook.current
+    Surface(color = look.panel, contentColor = MaterialTheme.colorScheme.onSurface) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Next episode in ${n.left} s", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text(n.show.title + " · " + uk.berrie.tv.data.Series.episodeCode(n.episode) + (n.episode.title.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                    style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Button(onClick = { state.playNext() }) { Icon(Icons.Filled.PlayArrow, null); Text(" Play now") }
+            TextButton(onClick = { state.cancelNext() }) { Text("Cancel (Esc)") }
         }
     }
 }

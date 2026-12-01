@@ -64,10 +64,9 @@ object Players {
             .readTimeout(if (live) 20 else 30, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val req = chain.request()
-                val token = api?.token
-                if (api != null && token != null && api.ownsUrl(req.url.toString()))
-                    chain.proceed(req.newBuilder().header("Authorization", "Bearer $token").build())
-                else chain.proceed(req)
+                val headers = api?.mediaHeaders(req.url.toString()) ?: emptyMap()   // the token (and the Adult key)
+                if (headers.isEmpty()) chain.proceed(req)
+                else chain.proceed(req.newBuilder().apply { headers.forEach { (k, v) -> header(k, v) } }.build())
             }
             .build()
 
