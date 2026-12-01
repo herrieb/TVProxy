@@ -47,6 +47,10 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.BrandingWatermark
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Replay10
@@ -142,6 +146,9 @@ fun main() {
         Window(
             onCloseRequest = { saveWindow(); state.shutdown(); exitApplication() },
             state = windowState, title = "Berrie TV", icon = painterResource("icon.png"),
+            onKeyEvent = { e ->
+                if (e.type == KeyEventType.KeyDown && e.key == Key.Spacebar && state.playing != null && state.videoShown) { state.pause(); true } else false
+            },
             onPreviewKeyEvent = { e ->
                 if (e.type != KeyEventType.KeyDown) return@Window false
                 when (e.key) {
@@ -164,7 +171,26 @@ fun main() {
                 window.addWindowFocusListener(l)
                 onDispose { window.removeWindowFocusListener(l) }
             }
-            LaunchedEffect(windowState.placement, windowState.size, windowState.position) { saveWindow() }
+            LaunchedEffect(windowState.placement, windowState.size, windowState.position) { if (!state.mini) saveWindow() }
+            // the mini player: the same window (mpv is drawn in it), small, always on top, bottom right
+            var beforeMini by remember { mutableStateOf<Triple<WindowPlacement, DpSize, WindowPosition>?>(null) }
+            LaunchedEffect(state.mini) {
+                if (state.mini) {
+                    beforeMini = Triple(windowState.placement, windowState.size, windowState.position)
+                    windowState.placement = WindowPlacement.Floating
+                    window.minimumSize = java.awt.Dimension(320, 200)
+                    val b = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+                    val (x, y) = MiniPlayer.position(b.x, b.y, b.width, b.height)
+                    windowState.size = DpSize(MiniPlayer.WIDTH.dp, (MiniPlayer.HEIGHT + MiniPlayer.BAR).dp)
+                    windowState.position = WindowPosition(x.dp, y.dp)
+                    window.isAlwaysOnTop = true
+                } else beforeMini?.let { (placement, size, position) ->
+                    window.isAlwaysOnTop = false
+                    window.minimumSize = java.awt.Dimension(960, 600)
+                    windowState.size = size; windowState.position = position; windowState.placement = placement
+                    beforeMini = null
+                }
+            }
             // logos and film covers kept on disk (600 MB: all ~6,000 provider covers), so they show at once next time
             setSingletonImageLoaderFactory { ctx ->
                 ImageLoader.Builder(ctx).components { add(OkHttpNetworkFetcherFactory()) }
@@ -195,6 +221,7 @@ private data class Dest(val label: String, val on: ImageVector, val off: ImageVe
 
 private val DESTS = mapOf(
     Nav.TODAY to Dest("Today", Icons.Filled.WbSunny, Icons.Outlined.WbSunny),
+    Nav.SEARCH to Dest("Search", Icons.Filled.Search, Icons.Outlined.Search),
     Nav.LIVE to Dest("Live", Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
     Nav.GUIDE to Dest("Guide", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
     Nav.RECORDINGS to Dest("Recordings", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
@@ -221,8 +248,11 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
     LaunchedEffect(state.fullscreenToggle) { if (state.fullscreenToggle > 0) setFullscreen(!fullscreen) }
     LaunchedEffect(state.fullscreenExit) { if (state.fullscreenExit > 0) setFullscreen(false) }
 
-    val videoShown = expanded && playing != null
-    val videoOnly = videoShown && fullscreen
+    val miniOn = state.mini && playing != null
+    LaunchedEffect(playing == null) { if (playing == null) state.mini = false }
+    val videoShown = (expanded || miniOn) && playing != null
+    val videoOnly = videoShown && (fullscreen || miniOn)
+    LaunchedEffect(videoShown) { state.videoShown = videoShown }
     // the aurora behind everything; it holds still while the picture is shown, and the video area itself is plain black
     AuroraBackground(Modifier.fillMaxSize(), animate = !videoShown) {
     if (state.loading) return@AuroraBackground
@@ -258,8 +288,9 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Box(Modifier.weight(1f).fillMaxWidth().then(if (videoShown) Modifier.background(Color.Black) else Modifier)) {
-                    if (!(expanded && playing != null)) when (tab) {
+                    if (!videoShown) when (tab) {
                         Nav.TODAY -> TodayScreen(state) { wanted = Nav.RECORDINGS }
+                        Nav.SEARCH -> SearchScreen(state)
                         Nav.LIVE -> LiveScreen(state) { g -> guideFor = g; wanted = Nav.GUIDE }
                         Nav.GUIDE -> GuideScreen(state, guideFor)
                         Nav.RECORDINGS -> RecordingsScreen(state)
@@ -275,11 +306,12 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                         if (videoShown && state.channelList && playing?.mode == "live") ChannelPanel(state, playing) { state.channelList = false }
                     }
                     state.mpvError?.let { err ->
-                        if (expanded && playing != null) Text(err, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color.Black).padding(24.dp))
+                        if (videoShown) Text(err, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color.Black).padding(24.dp))
                     }
                 }
                 // the next episode: under the picture (Compose cannot draw over mpv), also in full screen
                 state.nextUp?.let { NextEpisodeBar(state, it) }
+                if (miniOn && playing != null) MiniBar(state, playing)
                 if (playing != null && !videoOnly) PlayerBar(state, playing, expanded, fullscreen, { expanded = it }, setFullscreen)
             }
         }
@@ -288,6 +320,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
     }
     }
     state.soon?.let { u -> SoonDialog(state, u) { state.soon = null } }
+    ReminderDialog(state)
     state.update?.let { rel -> UpdateDialog(state, rel) { state.update = null } }
     if (state.askErrorReports) AlertDialog(
         onDismissRequest = { state.setErrorReports(false) },
@@ -372,10 +405,28 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
                 IconButton(onClick = { state.seek(-10) }) { Icon(Icons.Filled.Replay10, "10 s back") }
                 IconButton(onClick = { state.seek(30) }) { Icon(Icons.Filled.Forward30, "30 s forward") }
             }
-            IconButton(onClick = { state.pause() }) { Icon(if (p.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, "Pause") }
+            IconButton(onClick = { state.pause() }) { Icon(if (p.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (p.paused) "Play (Space)" else "Pause (Space)") }
             IconButton(onClick = { state.audioTrack() }) { Icon(Icons.AutoMirrored.Filled.VolumeUp, "Audio track") }
+            SubtitleButton(state)
+            CastButton(state, p)
+            IconButton(onClick = { if (fullscreen) setFullscreen(false); state.toggleMini() }) { Icon(Icons.Filled.BrandingWatermark, "Mini player") }
             IconButton(onClick = { setExpanded(!expanded) }) { Icon(Icons.Filled.PictureInPictureAlt, if (expanded) "Hide the picture (keeps playing)" else "Show the picture") }
             IconButton(onClick = { if (!expanded) setExpanded(true); setFullscreen(!fullscreen) }) { Icon(if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, "Full screen") }
+            IconButton(onClick = { state.stop() }) { Icon(Icons.Filled.Close, "Stop") }
+            ClockText(Modifier.padding(start = 8.dp))
+        }
+    }
+}
+
+/** Under the picture of the mini player: play/pause, back to the full window, stop. */
+@Composable
+private fun MiniBar(state: DesktopState, p: Playing) {
+    val look = LocalLook.current
+    Surface(color = look.glass, contentColor = MaterialTheme.colorScheme.onSurface) {
+        Row(Modifier.fillMaxWidth().height(MiniPlayer.BAR.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(p.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            IconButton(onClick = { state.pause() }) { Icon(if (p.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (p.paused) "Play" else "Pause") }
+            IconButton(onClick = { state.mini = false }) { Icon(Icons.Filled.OpenInFull, "Back to the full window") }
             IconButton(onClick = { state.stop() }) { Icon(Icons.Filled.Close, "Stop") }
         }
     }

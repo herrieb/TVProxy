@@ -266,6 +266,7 @@ private fun WeatherCard(w: Weather) {
 /** What Watch / Record / Cancel do for a programme (a match or a film tonight). */
 private data class ProgrammeActions(
     val title: String, val ids: List<Long>, val on: Boolean, val programId: Long?, val end: Double, val rec: ItemRecording?,
+    val start: Double = 0.0,
 )
 
 /** Watch (when on), Record / Cancel recording / Stop recording, or the recording mark. */
@@ -280,6 +281,8 @@ private fun ActionButtons(state: DesktopState, a: ProgrammeActions, after: () ->
         }
         RecordAction.NONE -> TodayLogic.recordMark(a.rec)?.let { Text(it, color = Tone.live, modifier = Modifier.padding(top = 10.dp)) }
     }
+    if (!a.on && a.programId != null && a.start > now)
+        RemindButton(state, uk.berrie.tv.data.Programme(a.programId, a.ids.firstOrNull() ?: 0, a.start, a.end, a.title))
 }
 
 @Composable
@@ -300,9 +303,9 @@ private fun TipCard(state: DesktopState, t: Today, modifier: Modifier) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
                 when {
                     h != null -> Button(onClick = { state.playHighlight(h) }) { PlayIcon(); Text("Watch") }
-                    m != null -> ActionButtons(state, ProgrammeActions(m.teams, m.channelIds, m.live, m.programId, m.end, m.recording))
+                    m != null -> ActionButtons(state, ProgrammeActions(m.teams, m.channelIds, m.live, m.programId, m.end, m.recording, m.start))
                     f != null -> ActionButtons(state, ProgrammeActions(f.title, listOfNotNull(f.channelId), TodayLogic.isOn(f.start, f.end, Fmt.now()),
-                        f.programId, f.end, f.recording))
+                        f.programId, f.end, f.recording, f.start))
                 }
             }
         }
@@ -377,14 +380,14 @@ private fun PickDialog(state: DesktopState, pick: TodayPick, onDismiss: () -> Un
             val m = t?.matches?.firstOrNull { it.programId != null && it.programId == pick.m.programId } ?: pick.m
             P(listOf(m.competition, Fmt.dayTime(m.start) + "–" + Fmt.time(m.end), m.channels.joinToString(", ") { it.name })
                 .filter { it.isNotBlank() }.joinToString(" · "), "", "",
-                ProgrammeActions(m.teams, m.channelIds, m.live || TodayLogic.isOn(m.start, m.end, now), m.programId, m.end, m.recording))
+                ProgrammeActions(m.teams, m.channelIds, m.live || TodayLogic.isOn(m.start, m.end, now), m.programId, m.end, m.recording, m.start))
         }
         is TodayPick.F -> {
             val f = t?.films?.firstOrNull { it.programId != null && it.programId == pick.f.programId } ?: pick.f
             P(listOfNotNull(f.channel, Fmt.time(f.start) + "–" + Fmt.time(f.end), f.genre.ifBlank { null }, rating(f.rating)).joinToString(" · "),
                 f.overview, f.poster,
                 ProgrammeActions(f.title + if (f.year.isNotBlank()) " (${f.year})" else "", listOfNotNull(f.channelId),
-                    TodayLogic.isOn(f.start, f.end, now), f.programId, f.end, f.recording))
+                    TodayLogic.isOn(f.start, f.end, now), f.programId, f.end, f.recording, f.start))
         }
     }
     AlertDialog(

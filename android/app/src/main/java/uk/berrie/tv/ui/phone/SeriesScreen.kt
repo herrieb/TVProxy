@@ -26,6 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -37,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +96,8 @@ fun SeriesList(state: AppState, shows: List<SeriesShow>, query: String, onQuery:
 @Composable
 fun ShowPage(state: AppState, show: SeriesShow, back: () -> Unit) {
     val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val downloads by uk.berrie.tv.download.Downloads.items.collectAsState()
     val settings by state.settings.collectAsState()
     val season = Series.seasonFor(show, settings.seriesSeasons[show.id])
     val eps = remember(show, season) { Series.episodesOf(show, season) }
@@ -124,14 +129,21 @@ fun ShowPage(state: AppState, show: SeriesShow, back: () -> Unit) {
                         modifier = Modifier.padding(start = 14.dp).weight(1f))
                 }
             }
+            item(key = "details") {
+                val details = uk.berrie.tv.ui.common.rememberDetails(state, showId = show.id)
+                Box(Modifier.padding(horizontal = 16.dp)) { DetailsExtras(state, details, null, null) }
+            }
             if (eps.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Tv, "No episodes in this season") }
-            items(eps, key = { it.id }) { ep -> EpisodeRow(ep) { PlayerActivity.episode(ctx, show, ep) } }
+            items(eps, key = { it.id }) { ep ->
+                EpisodeRow(ep, download = { scope.launch { state.say(uk.berrie.tv.download.Downloads.startFilm(ctx, state, Series.episodeFilm(show, ep), show.id)) } },
+                    downloaded = downloads[state.api?.baseUrl?.let { uk.berrie.tv.download.Downloads.filmIdFor(it, ep.id) }]) { PlayerActivity.episode(ctx, show, ep) }
+            }
         }
     }
 }
 
 @Composable
-private fun EpisodeRow(ep: SeriesEpisode, onClick: () -> Unit) {
+private fun EpisodeRow(ep: SeriesEpisode, download: () -> Unit, downloaded: uk.berrie.tv.download.Downloads.Info?, onClick: () -> Unit) {
     val pos = Series.resumeAt(ep)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).glass(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
         .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -142,6 +154,12 @@ private fun EpisodeRow(ep: SeriesEpisode, onClick: () -> Unit) {
             when {
                 ep.watched -> Icon(Icons.Filled.CheckCircle, "Watched", tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
                 pos != null -> Text(Fmt.duration(pos), style = MaterialTheme.typography.labelSmall, color = Tone.muted, modifier = Modifier.padding(start = 8.dp))
+            }
+            // download to this device (for offline); the state once there
+            when {
+                downloaded?.done == true -> Icon(Icons.Filled.DownloadDone, "On this device", tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
+                downloaded != null && !downloaded.failed -> Text(downloaded.progress, style = MaterialTheme.typography.labelSmall, color = Tone.muted, modifier = Modifier.padding(start = 8.dp))
+                else -> IconButton(onClick = download, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.Download, "Download", modifier = Modifier.size(20.dp)) }
             }
         }
         if (pos != null) Box(Modifier.padding(top = 8.dp)) {

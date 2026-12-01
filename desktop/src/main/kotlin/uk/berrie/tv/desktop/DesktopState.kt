@@ -239,6 +239,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                 refreshAll()
                 sendPending()
                 askErrorReports = settings.errorReports.isEmpty()
+                scope.launch { hello(); refreshReminders() }
             }
             null
         } catch (e: ApiException) {
@@ -256,6 +257,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         stopRadio()
         api = null; me = null; groups = emptyList(); library = null; upcoming = null; films = null; stations = null; nowNext = emptyMap()
         series = null; today = null; continueItems = null; adult = AdultInfo(); todayAt = 0
+        reminders = emptyList(); remindersAvailable = false; castAvailable = false
     }
 
     /**
@@ -374,6 +376,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         scope.launch { delay(8_000); checkUpdate(false) }
         scope.launch { while (isActive) { delay(1_000); checkStart() } }
         scope.launch { while (isActive) { delay(Favourites.TICK * 1000L); countWatch() } }
+        moreLoops()
     }
 
     // --- group tabs and watch time ----------------------------------------------------------------
@@ -536,7 +539,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         scope.launch {
             val p = playing
             when (event) {
-                "start-file" -> { startArmed = true; startData() }     // what follows belongs to the file just loaded
+                "start-file" -> { startArmed = true; fileLoaded = false; startData() }     // what follows belongs to the file just loaded
+                "file-loaded" -> fileLoaded = true
                 "playback-restart" -> pictureRuns()
                 "property-change" -> if (p != null) {
                     val v = o["data"]
@@ -597,6 +601,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val url = v.streams.ts.ifBlank { v.streams.direct }
         if (url.isBlank()) { say("This channel has no stream"); return@launch }
         if (playing?.group != null && playing?.group?.key != g.key) lastKey = playing?.group?.key
+        clearSubtitles()
         playing = Playing("live", "${g.number}  ${g.name}", v.quality.ifBlank { "" }, group = g, variantId = v.id)
         startWatch = StartWatch(g, v, tried + v.id)
         startArmed = false; liveStarted = false; cacheBytes = -1
@@ -661,14 +666,15 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     fun lastChannel() { lastKey?.let { k -> groups.firstOrNull { it.key == k }?.let { playLive(it) } } }
 
-    fun playRecording(r: Recording, startByte: Long = 0, offset: Double = 0.0, resume: Boolean = false) = scope.launch {
+    fun playRecording(r: Recording, startByte: Long = 0, offset: Double = 0.0, resume: Boolean = false, atS: Double? = null) = scope.launch {
         cancelNext()
         stopRadio()
         saveProgress()
         val src = orderedSources(r).firstOrNull()
         if (src == null) { say("This recording is not reachable from here (only on srv01 at home)"); return@launch }
         val url = skipUrl(src, startByte)
-        val startS = if (resume && startByte == 0L) (r.resumeAt ?: 0.0) else 0.0
+        val startS = atS ?: if (resume && startByte == 0L) (r.resumeAt ?: 0.0) else 0.0
+        clearSubtitles()
         playing = Playing("recording", r.title, r.channel, recording = r, recordingId = r.id, startByte = startByte,
             offset = if (startByte > 0) offset else 0.0, duration = r.durationS)
         withMpv { it.load(url, headersFor(url), startS, live = false, bufferS = settings.bufferS) }
@@ -689,7 +695,9 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         stopRadio()
         saveProgress()
         playing = Playing("film", f.title, f.group, film = f, duration = Films.lengthOf(f), showId = showId)
+        fileLoaded = false
         withMpv { it.load(url, headersFor(url), startS, live = false, bufferS = settings.bufferS) }
+        loadSubtitles(f)
     }
 
     /** An episode of a series (a provider film), at [startS] (null: where it was left); the next one follows at its end. */
@@ -703,6 +711,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         stopRadio()
         saveProgress()
         val url = a.adultStreamUrl(item.id)
+        clearSubtitles()
         playing = Playing("adult", item.title, "Adult", duration = item.durationS)
         withMpv { it.load(url, headersFor(url), 0.0, live = false, bufferS = settings.bufferS) }
     }
@@ -773,6 +782,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         stopRadio()
         val a = api ?: return@launch
         val url = a.liveUrl(id, fromStart)
+        clearSubtitles()
         playing = Playing("reclive", "$title · recording", "A few seconds behind live", recordingId = id)
         withMpv { it.load(url, headersFor(url), 0.0, live = !fromStart, bufferS = settings.bufferS) }
     }
@@ -799,6 +809,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         scope.launch { saveProgress(current = p) }
         mpv?.stopPlayback()
         playing = null
+        clearSubtitles()
     }
 
     fun shutdown() { mpv?.stop(); radioMpv?.stop() }
@@ -948,6 +959,196 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         updateSettings { it.copy(notified = seen.toList().takeLast(100)) }
     }
 
+
+    // --- more features (docs/MORE-FEATURES.md): subtitles, reminders, cast, mini player ---------------
+
+    /** True while the picture is on screen (Space then pauses). Set by the window. */
+    var videoShown by mutableStateOf(false)
+    /** The mini player: a small always-on-top window with only the picture (the window does the resizing). */
+    var mini by mutableStateOf(false)
+
+    fun toggleMini() { mini = !mini && playing != null }
+
+    /** The subtitles of the film playing (empty: none / not available) and the language on ("" = off). */
+    var subtitles by mutableStateOf<List<uk.berrie.tv.data.SubtitleItem>>(emptyList()); private set
+    var subtitleOn by mutableStateOf(""); private set
+    private val subtitleTracks = HashMap<String, Long>()
+    /** mpv has opened the file playing (sub-add needs that). */
+    @Volatile private var fileLoaded = false
+    private var subtitlesFor: String? = null
+
+    private val accountKey get() = AccountKey.of(api?.baseUrl ?: settings.server, me?.account?.id)
+
+    private fun clearSubtitles() { subtitles = emptyList(); subtitleOn = ""; subtitleTracks.clear(); subtitlesFor = null }
+
+    /** The subtitles of [f] (nl, en, tr); the language used last is turned on by itself when this film has it. */
+    private suspend fun loadSubtitles(f: Film) {
+        clearSubtitles()
+        if (f.archive || mode(f) == null) return
+        subtitlesFor = f.id
+        val list = guard(quiet = true) { a -> if (f.vod != null) a.subtitles(vod = f.vod) else a.subtitles(film = f.id) }
+        if (subtitlesFor != f.id || list == null || !list.available) return
+        subtitles = uk.berrie.tv.data.Subtitles.perLanguage(list.items)
+        val auto = uk.berrie.tv.data.Subtitles.auto(list.items, settings.subtitleLang[accountKey]) ?: return
+        // a subtitle can only be added to a loaded file
+        for (i in 0 until 120) { if (fileLoaded || subtitlesFor != f.id) break; delay(250) }
+        if (subtitlesFor == f.id && fileLoaded) showSubtitle(auto, remember = false)
+    }
+
+    private fun mode(f: Film): String? = if (f.vod != null) "vod" else if (f.kind == "films") "film" else null
+
+    /** Turns subtitle [item] on (null: off) and remembers the language for this account. */
+    fun chooseSubtitle(item: uk.berrie.tv.data.SubtitleItem?) = scope.launch {
+        if (item == null) {
+            runCatching { mpv?.set("sid", "no") }
+            subtitleOn = ""
+            updateSettings { it.copy(subtitleLang = it.subtitleLang + (accountKey to uk.berrie.tv.data.Subtitles.OFF)) }
+        } else showSubtitle(item, remember = true)
+    }
+
+    private suspend fun showSubtitle(item: uk.berrie.tv.data.SubtitleItem, remember: Boolean) {
+        val a = api ?: return
+        val m = mpv?.takeIf { it.running } ?: return
+        try {
+            val known = subtitleTracks[item.id]
+            if (known != null) m.set("sid", known)
+            else {
+                // a signed link (no header needed); else the plain URL with the token in the header fields of the film
+                val url = runCatching { a.mediaLink(a.subtitlePath(item.id)) }.getOrNull() ?: a.subtitleUrl(item.id)
+                m.command("sub-add", url, "select", uk.berrie.tv.data.Subtitles.label(item.lang), item.lang)
+                (Mpv.double(m.command("get_property", "sid")))?.toLong()?.let { subtitleTracks[item.id] = it }
+            }
+            subtitleOn = item.lang
+            if (remember) updateSettings { it.copy(subtitleLang = it.subtitleLang + (accountKey to item.lang)) }
+        } catch (e: Exception) {
+            say("Subtitles not available now")
+        }
+    }
+
+    /** The default language for films not playing yet (Details → Subtitles): remembered for this account. */
+    fun preferSubtitle(lang: String) = updateSettings { it.copy(subtitleLang = it.subtitleLang + (accountKey to lang)) }
+    fun preferredSubtitle(): String = settings.subtitleLang[accountKey] ?: ""
+
+    // reminders (GET/POST/DELETE /reminders): 2 minutes before the start a dialog "Watch / Close"
+
+    var reminders by mutableStateOf<List<uk.berrie.tv.data.ServerReminder>>(emptyList()); private set
+    /** False when the server has no /reminders (the Remind me buttons are hidden). */
+    var remindersAvailable by mutableStateOf(false); private set
+    var reminderDue by mutableStateOf<uk.berrie.tv.data.ServerReminder?>(null)
+    private val remindersShown = HashSet<Long>()
+
+    suspend fun refreshReminders() {
+        val a = api ?: return
+        try {
+            val l = a.reminders().items
+            remindersAvailable = true
+            if (l != reminders) reminders = l
+        } catch (e: ApiException) {
+            if (e.status == 404 || e.status == 405) remindersAvailable = false
+        } catch (_: Exception) { }
+    }
+
+    fun hasReminder(programId: Long) = reminders.any { it.programId == programId }
+
+    /** Remind me (or not any more); returns the new state, null when it did not work. */
+    suspend fun toggleReminder(programId: Long, title: String, start: Double, end: Double, channelId: Long, channel: String): Boolean? {
+        val on = !hasReminder(programId)
+        guard { a -> if (on) a.addReminder(programId) else a.deleteReminder(programId); true } ?: return null
+        reminders = if (on) reminders + uk.berrie.tv.data.ServerReminder(programId, channelId, channel, title, start, end)
+            else reminders.filter { it.programId != programId }
+        say(if (on) "Reminder: 2 minutes before “$title” starts" else "Reminder removed")
+        scope.launch { refreshReminders() }
+        return on
+    }
+
+    private fun checkReminders() {
+        if (reminderDue != null) return
+        val due = uk.berrie.tv.data.ReminderLogic.due(reminders, Fmt.now(), remindersShown).firstOrNull() ?: return
+        remindersShown += due.programId
+        reminderDue = due
+        notify(due.title, uk.berrie.tv.data.ReminderLogic.startsText(due, Fmt.now()) + (due.channel.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""))
+    }
+
+    /** Programmes of the search and Today: recorded at once (the mark shows straight away). */
+    fun recordProgrammeId(programId: Long, title: String, done: (Long) -> Unit = {}) = scope.launch {
+        guard { it.record(CreateRecording(programId = programId, timeZone = ZoneId.systemDefault().id)) }?.let { r ->
+            done(r.recording.id)
+            say(listOf("Scheduled: $title", r.note).filter { s -> s.isNotBlank() }.joinToString(" · ")); refreshUpcoming()
+        }
+    }
+
+    // cast: "Play on…" another device of this account, and what others send to this computer
+
+    /** False until the server answered /devices/hello (the Play on… buttons are hidden). */
+    var castAvailable by mutableStateOf(false); private set
+
+    val deviceId: String get() = settings.deviceId.ifBlank {
+        val id = uk.berrie.tv.data.CastLogic.newDeviceId()
+        updateSettings { it.copy(deviceId = id) }
+        id
+    }
+
+    private fun deviceName(): String {
+        val host = runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("Computer")
+        return "$host (${if (Mpv.isWindows) "Windows" else "Ubuntu"})"
+    }
+
+    private suspend fun hello() {
+        val a = api ?: return
+        castAvailable = try {
+            a.hello(uk.berrie.tv.data.DeviceHello(deviceId, deviceName(), "desktop", true, playing?.title ?: "")); true
+        } catch (_: Exception) { false }
+    }
+
+    suspend fun castDevices(): List<uk.berrie.tv.data.CastDevice> = guard(quiet = true) { it.castDevices(deviceId) } ?: emptyList()
+
+    fun castTo(d: uk.berrie.tv.data.CastDevice, item: uk.berrie.tv.data.CastItem, positionS: Double) = scope.launch {
+        guard { it.cast(uk.berrie.tv.data.CastRequest(d.deviceId, item, positionS, fromDeviceId = deviceId)) }?.let { say("Playing on ${d.name}") }
+    }
+
+    /** What another device sent to this one: started at once, with "From …". */
+    private suspend fun pollCast(): Long {
+        val a = api ?: return CastLogic_POLL
+        if (!castAvailable) return CastLogic_POLL
+        val n = try { a.castNext(deviceId) } catch (e: ApiException) { return if (e.status == 404) 10 * 60_000L else CastLogic_POLL } catch (_: Exception) { return CastLogic_POLL }
+        val item = n.item ?: return CastLogic_POLL
+        say("From " + n.from.ifBlank { "another device" })
+        playCast(item, n.positionS)
+        return CastLogic_POLL
+    }
+
+    fun playCast(item: uk.berrie.tv.data.CastItem, pos: Double) {
+        mini = false
+        when (item.kind) {
+            "live" -> item.channelId?.let { id -> groupOf(id)?.let { g -> playLive(g, g.variants.firstOrNull { it.id == id }) } } ?: say("This channel is not in your channel list")
+            "film" -> films?.items?.firstOrNull { it.id == item.filmId }?.let { playFilm(it, pos) } ?: say("This film is not reachable from here")
+            "provider", "episode" -> {
+                val vod = item.vod ?: return
+                val show = item.showId?.let { sid -> series?.items?.firstOrNull { it.id == sid } }
+                val ep = show?.let { s -> Series.episodes(s).firstOrNull { it.vod == vod } }
+                if (show != null && ep != null) playEpisode(show, ep, pos)
+                else playFilm(films?.items?.firstOrNull { it.vod == vod } ?: Film(id = "p$vod", kind = "provider", title = "Film", vod = vod), pos, item.showId)
+            }
+            "recording" -> item.recordingId?.let { id ->
+                scope.launch {
+                    if (library?.any { it.id == id } != true) refreshLibrary()
+                    library?.firstOrNull { it.id == id }?.let { playRecording(it, atS = pos) } ?: say("This recording is not here (yet)")
+                }
+            }
+            "radio" -> stations?.firstOrNull { it.id == item.stationId }?.let { playRadio(it) }
+        }
+    }
+
+    private fun moreLoops() {
+        scope.launch { while (isActive) { if (api != null) hello(); delay(uk.berrie.tv.data.CastLogic.HELLO_EVERY_MS) } }
+        scope.launch { delay(3_000); while (isActive) { delay(pollCast()) } }
+        scope.launch { while (isActive) { if (api != null) refreshReminders(); delay(5 * 60_000L) } }
+        scope.launch { while (isActive) { delay(20_000); checkReminders() } }
+    }
+
+    /** What the radio station played before (newest first; empty when the server has no history). */
+    suspend fun radioHistory(id: Long): List<uk.berrie.tv.data.RadioSong> = guard(quiet = true) { it.radioHistory(id) }?.items ?: emptyList()
+
     // --- updates -------------------------------------------------------------------------------------------
 
     suspend fun checkUpdate(manual: Boolean) {
@@ -958,6 +1159,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     }
 
     companion object {
+        private const val CastLogic_POLL = uk.berrie.tv.data.CastLogic.POLL_EVERY_MS
         /** Today is asked again this often while it is open. */
         const val TODAY_EVERY_MS = 5 * 60_000L
         /** Seconds before the next episode starts. */

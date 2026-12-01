@@ -234,9 +234,9 @@ class ActionReceiver : BroadcastReceiver() {
     }
 }
 
-/** "Remind me" (G5): a local alarm 5 minutes before the programme. */
+/** "Remind me": a local alarm 2 minutes before the programme (exact when allowed, else inexact). */
 object Reminders {
-    const val LEAD_S = 5 * 60
+    const val LEAD_S = uk.berrie.tv.data.ReminderLogic.BEFORE_S.toInt()
 
     private fun pending(ctx: Context, r: Reminder, flags: Int): PendingIntent? =
         PendingIntent.getBroadcast(ctx, (r.programmeId % 100_000).toInt(),
@@ -246,7 +246,10 @@ object Reminders {
         val at = ((r.start - LEAD_S) * 1000).toLong()
         if (at < System.currentTimeMillis() - 60_000) return
         val am = ctx.getSystemService(AlarmManager::class.java)
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(ctx, r, PendingIntent.FLAG_UPDATE_CURRENT)!!)
+        val pi = pending(ctx, r, PendingIntent.FLAG_UPDATE_CURRENT)!!
+        val exact = android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        if (exact) runCatching { am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) }.onFailure { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) }
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
 
     fun unschedule(ctx: Context, r: Reminder) {
@@ -273,7 +276,9 @@ class ReminderReceiver : BroadcastReceiver() {
             val list = store.reminders.first()
             list.firstOrNull { it.programmeId == id }?.let { r ->
                 val code = 6000 + (r.programmeId % 1000).toInt()
-                Notify.post(ctx, code, Notify.CH_REMINDERS, "${r.title} starts at ${Fmt.time(r.start)}", r.channel,
+                Notify.post(ctx, code, Notify.CH_REMINDERS, "${r.title} starts at ${Fmt.time(r.start)}",
+                    uk.berrie.tv.data.ReminderLogic.startsText(uk.berrie.tv.data.ServerReminder(r.programmeId, 0, r.channel, r.title, r.start), Fmt.now()) +
+                        (if (r.channel.isNotBlank()) " · ${r.channel}" else ""),
                     Notify.open(ctx, "tvproxy://play/live?key=${Uri.encode(r.channelKey)}", code),
                     listOf("Watch" to Notify.open(ctx, "tvproxy://play/live?key=${Uri.encode(r.channelKey)}", code + 1)))
                 store.setReminders(list - r)

@@ -93,6 +93,23 @@ object Players {
             .createMediaSource(MediaItem.fromUri(url))
     }
 
+    /**
+     * A film with an external subtitle ([subtitle]: a WebVTT file on the device) and/or from the
+     * device ([cacheKey]: a downloaded film, read through [Downloads.dataSourceFactory]).
+     */
+    fun film(context: Context, api: Api?, url: String, subtitle: MediaItem.SubtitleConfiguration?, cacheKey: String? = null): MediaSource {
+        val upstream: androidx.media3.datasource.DataSource.Factory =
+            if (cacheKey != null) uk.berrie.tv.download.Downloads.dataSourceFactory()
+            else OkHttpDataSource.Factory(httpFor(api, live = false)).setUserAgent("TVProxy-Android")
+        // file:// (the subtitle) from the device, http(s) through [upstream]
+        val ds = androidx.media3.datasource.DefaultDataSource.Factory(context, upstream)
+        val item = MediaItem.Builder().setUri(url).apply {
+            cacheKey?.let { setCustomCacheKey(it) }
+            subtitle?.let { setSubtitleConfigurations(listOf(it)) }
+        }.build()
+        return androidx.media3.exoplayer.source.DefaultMediaSourceFactory(ds, DefaultExtractorsFactory()).createMediaSource(item)
+    }
+
     /** A (partly) downloaded recording: the device first, the network for the rest; [startByte] = jump point. */
     fun cached(uri: String, key: String, startByte: Long): MediaSource {
         val extractors = DefaultExtractorsFactory()

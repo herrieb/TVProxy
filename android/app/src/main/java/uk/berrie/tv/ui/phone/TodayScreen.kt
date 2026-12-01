@@ -358,18 +358,18 @@ private fun PickSheet(state: AppState, pick: TodayPick, onDismiss: () -> Unit) {
     // the item as it is now (its recording mark changes after Record / Cancel)
     val now = Fmt.now()
     data class P(val title: String, val sub: String, val overview: String, val poster: String, val ids: List<Long>, val on: Boolean,
-                 val programId: Long?, val end: Double, val rec: ItemRecording?)
+                 val programId: Long?, val end: Double, val rec: ItemRecording?, val start: Double = 0.0)
     val p = when (pick) {
         is TodayPick.M -> {
             val m = today?.matches?.firstOrNull { it.programId != null && it.programId == pick.m.programId } ?: pick.m
             P(m.title, listOf(m.competition, Fmt.dayTime(m.start) + "–" + Fmt.time(m.end), m.channels.joinToString(", ") { it.name })
-                .filter { it.isNotBlank() }.joinToString(" · "), "", "", m.channelIds, m.live, m.programId, m.end, m.recording)
+                .filter { it.isNotBlank() }.joinToString(" · "), "", "", m.channelIds, m.live, m.programId, m.end, m.recording, m.start)
         }
         is TodayPick.F -> {
             val f = today?.films?.firstOrNull { it.programId != null && it.programId == pick.f.programId } ?: pick.f
             P(f.title + if (f.year.isNotBlank()) " (${f.year})" else "",
                 listOfNotNull(f.channel, Fmt.time(f.start) + "–" + Fmt.time(f.end), f.genre.ifBlank { null }, f.rating?.let { "★ $it" }).joinToString(" · "),
-                f.overview, f.poster, listOfNotNull(f.channelId), TodayLogic.isOn(f.start, f.end, now), f.programId, f.end, f.recording)
+                f.overview, f.poster, listOfNotNull(f.channelId), TodayLogic.isOn(f.start, f.end, now), f.programId, f.end, f.recording, f.start)
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -391,6 +391,16 @@ private fun PickSheet(state: AppState, pick: TodayPick, onDismiss: () -> Unit) {
                         scope.launch { state.say(TodayActions.cancel(state, p.programId!!, p.rec!!, p.title)) }
                     }) { Text(if (p.rec?.state == "recording") "Stop recording" else "Cancel recording", color = Tone.live) }
                     RecordAction.NONE -> {}
+                }
+                // Remind me: 2 minutes before the start
+                val reminders by state.reminders.collectAsState()
+                val pid = p.programId
+                val ch = p.ids.firstOrNull()
+                if (pid != null && ch != null && p.start > now + 60) {
+                    val on = reminders.any { it.programmeId == pid }
+                    OutlinedButton(onClick = { scope.launch { state.say(state.toggleReminder(uk.berrie.tv.data.Programme(pid, ch, p.start, p.end, p.title))) } }) {
+                        Text(if (on) "Reminder on" else "Remind me")
+                    }
                 }
                 OutlinedButton(onClick = onDismiss) { Text("Close") }
             }

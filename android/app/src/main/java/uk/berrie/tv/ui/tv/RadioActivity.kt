@@ -130,12 +130,29 @@ class RadioActivity : ComponentActivity() {
                 val (title, artist) = Radio.split(now)
                 if (mode == VisMode.DIMMED) DimCard(station, title.ifBlank { station.name }, artist.ifBlank { if (title.isNotBlank()) station.name else "" })
                 else InfoCard(station, title, artist, loading, error, Modifier.align(Alignment.BottomStart))
+                // "Played before" (list only on the TV), not in the dimmed mode (burn-in)
+                val history = uk.berrie.tv.ui.common.rememberSongHistory(app, station.id, now)
+                if (mode != VisMode.DIMMED && history.size > 1) PlayedBefore(history.drop(1).take(8), Modifier.align(Alignment.CenterEnd))
             }
             notice?.let { t ->
                 Text(t, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.align(Alignment.TopEnd).padding(40.dp)
                         .background(Color.Black.copy(alpha = .6f), RoundedCornerShape(12.dp)).padding(horizontal = 18.dp, vertical = 10.dp))
                 LaunchedEffect(noticeAt) { delay(1800); notice = null }
+            }
+        }
+    }
+
+    /** What the station played before: time, artist – song. */
+    @Composable
+    private fun PlayedBefore(items: List<uk.berrie.tv.data.RadioSong>, modifier: Modifier) {
+        Column(modifier.padding(end = 56.dp).widthIn(max = 460.dp).background(Color(0xCC0D1220), RoundedCornerShape(20.dp)).padding(18.dp)) {
+            Text("Played before", color = Palette.cyan, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            items.forEach { s ->
+                Row(Modifier.padding(top = 6.dp)) {
+                    Text(uk.berrie.tv.ui.common.Fmt.time(s.at), color = Palette.muted, fontSize = 15.sp, modifier = Modifier.padding(end = 12.dp))
+                    Text(uk.berrie.tv.data.SongLogic.line(s), color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

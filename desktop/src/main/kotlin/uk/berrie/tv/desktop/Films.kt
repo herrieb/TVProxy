@@ -384,9 +384,10 @@ private fun FilmCard(f: Film, onClick: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FilmDialog(state: DesktopState, f: Film, onDismiss: () -> Unit) {
+internal fun FilmDialog(state: DesktopState, f: Film, onDismiss: () -> Unit) {
     val playable = state.filmPlayable(f)
     val pos = Films.resumeAt(f)
+    val details = if (f.archive) null else rememberDetails(state, film = f)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(f.title) },
@@ -396,6 +397,7 @@ private fun FilmDialog(state: DesktopState, f: Film, onDismiss: () -> Unit) {
                 val sub = Films.infoLine(f, group = true)
                 if (sub.isNotEmpty()) Text(sub, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (f.overview.isNotBlank()) Text(f.overview, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
+                DetailsPart(details, showOverview = f.overview.isBlank())
                 if (!playable && !f.provider) Text("Only available at home: this film is on srv01, which is not reachable from here.", color = Tone.warn, modifier = Modifier.padding(top = 8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
                     if (pos != null) {
@@ -404,6 +406,7 @@ private fun FilmDialog(state: DesktopState, f: Film, onDismiss: () -> Unit) {
                     } else {
                         Button(enabled = playable, onClick = { onDismiss(); state.playFilm(f) }) { Icon(Icons.Filled.PlayArrow, null); Text(" Play") }
                     }
+                    DetailsButtons(state, details, uk.berrie.tv.data.CastLogic.film(f), pos ?: 0.0)
                 }
             }
             // films: the poster on the right (the archived recordings have none)

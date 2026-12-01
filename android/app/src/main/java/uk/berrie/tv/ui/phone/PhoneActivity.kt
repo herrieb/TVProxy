@@ -95,6 +95,8 @@ class PhoneActivity : ComponentActivity() {
         const val RADIO = 6
         /** The locked Adult section: opened from More (only when the server offers it). */
         const val ADULT = 7
+        /** Search everything: opened from More (and the Guide's Search). */
+        const val SEARCH = 8
     }
     private var startTab by mutableIntStateOf(0)
     private var startUpcoming by mutableStateOf(false)
@@ -137,6 +139,7 @@ class PhoneActivity : ComponentActivity() {
             "upcoming" -> { startTab = RECORDINGS; startUpcoming = true }
             "films" -> startTab = FILMS
             "radio" -> startTab = RADIO
+            "search" -> startTab = SEARCH
             "soon" -> {
                 fun q(k: String) = uri.getQueryParameter(k) ?: ""
                 soon = Soon(q("id").toLongOrNull() ?: -1, q("title"), q("channel"), q("channel_id").toLongOrNull() ?: -1,
@@ -238,7 +241,7 @@ class PhoneActivity : ComponentActivity() {
                         // (in place of the flat indicator) so the layout stays the same
                         val shown by animateFloatAsState(if (tab == i) 1f else 0f, label = "nav")
                         NavigationBarItem(
-                            selected = tab == i || ((tab == RADIO || tab == ADULT) && i == dests.lastIndex), onClick = { tab = i },
+                            selected = tab == i || ((tab == RADIO || tab == ADULT || tab == SEARCH) && i == dests.lastIndex), onClick = { tab = i },
                             alwaysShowLabel = false,     // six destinations: the label of the chosen one
                             icon = {
                                 Icon(if (tab == i) d.selected else d.unselected, d.label,
@@ -278,13 +281,14 @@ class PhoneActivity : ComponentActivity() {
                         FILMS -> FilmsScreen(state)
                         RADIO -> RadioScreen(state) { tab = MORE }
                         ADULT -> AdultScreen(state) { tab = MORE }
-                        else -> MoreScreen(state, openRadio = { tab = RADIO }, openAdult = { tab = ADULT })
+                        SEARCH -> SearchScreen(state, back = { tab = MORE })
+                        else -> MoreScreen(state, openRadio = { tab = RADIO }, openAdult = { tab = ADULT }, openSearch = { tab = SEARCH })
                     }
                 }
                 // the radio's play bar, on every screen while it plays
                 RadioBar()
             }
-            androidx.activity.compose.BackHandler(enabled = tab == RADIO) { tab = MORE }
+            androidx.activity.compose.BackHandler(enabled = tab == RADIO || tab == SEARCH) { tab = MORE }
         }
         soon?.let { s -> SoonDialog(state, s) { soon = null } }
         uk.berrie.tv.ui.common.ErrorReportsDialog(state)

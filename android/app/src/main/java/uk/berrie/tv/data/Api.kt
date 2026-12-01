@@ -281,6 +281,63 @@ class Api(
     /** The video itself (Range); needs the token and the Adult key as headers (mediaHeaders). */
     fun adultStreamUrl(id: Long) = "$apiRoot/adult/stream/$id"
 
+    // --- details, subtitles, search, reminders, cast, song history (docs/MORE-FEATURES.md) ---
+    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+
+    /** TMDB details of a home film ([film]), a provider film ([vod]) or a show ([show]); null when unknown (404). */
+    suspend fun details(film: String? = null, vod: Long? = null, show: String? = null): Details? {
+        val q = when {
+            vod != null -> "vod=$vod"
+            show != null -> "show=" + enc(show)
+            film != null -> "film=" + enc(film)
+            else -> return null
+        }
+        return try { get<Details>("/details?$q") } catch (e: ApiException) { if (e.status == 404) null else throw e }
+    }
+
+    /** The subtitles of a film (nl, en, tr); a server without the feature gives an empty list. */
+    suspend fun subtitles(film: String? = null, vod: Long? = null): SubtitleList {
+        val q = when {
+            vod != null -> "vod=$vod"
+            film != null -> "film=" + enc(film)
+            else -> return SubtitleList()
+        }
+        return get("/subtitles?$q")
+    }
+
+    fun subtitlePath(id: String) = "/subtitles/" + enc(id) + ".vtt"
+    fun subtitleUrl(id: String) = apiRoot + subtitlePath(id)
+
+    /** The WebVTT text of subtitle [id] (503 SUBTITLE_LIMIT when OpenSubtitles' daily limit is reached). */
+    suspend fun subtitleVtt(id: String): String = withContext(Dispatchers.IO) {
+        http.newCall(request(subtitlePath(id)).header("Accept", "text/vtt").get().build()).await().use { r ->
+            val body = r.body?.string() ?: ""
+            if (!r.isSuccessful) fail(r, body)
+            body
+        }
+    }
+
+    /** A signed link for a media [path] (players that cannot send headers): `/vod/1`, `/subtitles/1.vtt`, … */
+    suspend fun mediaLink(path: String): String = get<MediaLink>("/media-link?path=" + enc(path)).url
+
+    /** One search over channels, guide, films, series and radio (at least 2 letters). */
+    suspend fun searchAll(q: String): SearchResult = get("/search?q=" + enc(q))
+
+    suspend fun reminders(): ServerReminderList = get("/reminders")
+    suspend fun addReminder(programId: Long) = callNoBody(request("/reminders").post(bodyOf(ReminderBody(programId))).build())
+    suspend fun deleteReminder(programId: Long) = callNoBody(request("/reminders/$programId").delete().build())
+
+    /** "This device can play": every minute while the app is open. */
+    suspend fun hello(body: DeviceHello) = callNoBody(request("/devices/hello").post(bodyOf(body)).build())
+    /** The other devices of this account that can play (an older server's device list gives none: no device_id). */
+    suspend fun castDevices(self: String): List<CastDevice> =
+        get<CastDeviceList>("/devices?self=" + enc(self)).items.filter { it.deviceId.isNotBlank() && it.deviceId != self }
+    suspend fun cast(body: CastRequest) = callNoBody(request("/cast").post(bodyOf(body)).build())
+    suspend fun castNext(deviceId: String): CastNext = get("/cast/next?device_id=" + enc(deviceId))
+
+    /** What a radio station played before, newest first. */
+    suspend fun radioHistory(id: Long): RadioHistory = get("/radio/$id/history")
+
     /** A provider film, with Range (the token goes as a header; players that cannot send one use mediaLink). */
     fun vodUrl(channelId: Long) = "$apiRoot/vod/$channelId"
 

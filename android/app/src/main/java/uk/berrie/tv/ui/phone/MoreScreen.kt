@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Downloading
@@ -103,7 +104,7 @@ import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.common.Tone
 
 @Composable
-fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Unit = {}) {
+fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Unit = {}, openSearch: () -> Unit = {}) {
     val me = state.me ?: return
     val manager = me.account.isManager
     val settings by state.settings.collectAsState()
@@ -133,6 +134,13 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             // the radio stations
             GroupCard {
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text("Search") },
+                    supportingContent = { Text("Channels, the guide, films, series and radio") },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(onClick = openSearch),
+                )
                 ListItem(
                     leadingContent = { Icon(Icons.Filled.Radio, null, tint = MaterialTheme.colorScheme.primary) },
                     headlineContent = { Text("Radio") },
@@ -258,9 +266,10 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                         leadingContent = { Icon(if (d.done) Icons.Filled.DownloadDone else Icons.Filled.Downloading, null,
                             tint = if (d.done) Tone.ok else if (d.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) },
                         headlineContent = { Text(d.meta.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.clickable(enabled = d.done || d.active) { uk.berrie.tv.ui.common.DownloadPlay.play(ctx, state, d) },
                         supportingContent = {
                             Text(when {
-                                d.done -> "On this device · ${Fmt.bytes(d.bytes)}"
+                                d.done -> (if (d.meta.isFilm) "Film" else "Recording") + " · on this device · ${Fmt.bytes(d.bytes)} · tap to play"
                                 d.failed -> "Failed"
                                 else -> "Downloading ${d.progress}" + if (d.meta.where == "live") " · while it records" else ""
                             })
@@ -271,7 +280,7 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                         colors = transparent(),
                     )
                 }
-                if (downloads.isEmpty()) Text("Download a recording from its page to watch it without a connection, or with a big buffer.",
+                if (downloads.isEmpty()) Text("Download a film, an episode or a recording from its page to watch it without a connection, or with a big buffer.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }

@@ -33,6 +33,8 @@ data class DesktopSettings(
     val filmGenre: String = "",              // the chosen genre of the Provider tab ("*" or "" = all)
     val lastRadio: Long? = null,             // the last radio station played (first in Today's radio row)
     val seriesSeasons: Map<String, Int> = emptyMap(),   // the season chosen per show (Films → Series)
+    val deviceId: String = "",               // this computer for "Play on…" (random, kept here)
+    val subtitleLang: Map<String, String> = emptyMap(), // per account (AccountKey): the subtitle language used last, "off"
 )
 
 @Serializable

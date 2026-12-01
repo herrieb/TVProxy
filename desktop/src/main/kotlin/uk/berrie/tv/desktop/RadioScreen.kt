@@ -86,8 +86,8 @@ import kotlin.math.sin
 private val VRed = Color(0xFFE52521)
 private val VRedLight = Color(0xFFFF6B5E)
 private val VBlue = Color(0xFF049CD8)
-private val VBlueLight = Color(0xFF7FD3FF)
-private val VDark = Color(0xFF0D1220)
+internal val VBlueLight = Color(0xFF7FD3FF)
+internal val VDark = Color(0xFF0D1220)
 
 /** A station's logo, or its initials on the red-to-blue gradient when it has none. */
 @Composable
@@ -171,6 +171,9 @@ fun RadioPlayer(state: DesktopState, r: RadioPlaying) {
                 }
             }
         }
+        // what the station played before (not in Dimmed: only the logo and the song there)
+        if (mode != VisMode.DIMMED) PlayedBefore(state, r.station.id, r.now,
+            Modifier.align(Alignment.TopEnd).padding(top = 72.dp, end = 40.dp, bottom = 40.dp))
         IconButton(onClick = { state.stopRadio() }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
             Icon(Icons.Filled.Close, "Stop", tint = Color.White.copy(alpha = if (mode == VisMode.DIMMED) 0.25f else 0.8f))
         }

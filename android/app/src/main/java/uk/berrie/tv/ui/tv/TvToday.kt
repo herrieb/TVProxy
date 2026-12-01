@@ -306,6 +306,7 @@ internal fun MatchPage(state: AppState, match: Match, back: () -> Unit) {
         .filter { it.isNotBlank() }.joinToString(" · "), TodayLogic.recordMark(m.recording) ?: "") {
         TvButton(TvStyle.Primary, onClick = { TodayActions.watch(ctx, state, m.channelIds) }) { Text("▶ Watch") }
         RecordButtons(state, m.programId, m.end, m.recording, m.title, primary = false)
+        m.programId?.let { id -> m.channels.firstOrNull()?.let { c -> RemindButton(state, uk.berrie.tv.data.Programme(id, c.channelId, m.start, m.end, m.title)) } }
         TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
     }
 }
@@ -325,6 +326,7 @@ internal fun TonightPage(state: AppState, film: TonightFilm, back: () -> Unit) {
         listOfNotNull(TodayLogic.recordMark(f.recording), f.overview.ifBlank { null }).joinToString("\n\n"), side = side, bodyLines = 9) {
         if (on) TvButton(TvStyle.Primary, onClick = { TodayActions.watch(ctx, state, listOfNotNull(f.channelId)) }) { Text("▶ Watch") }
         RecordButtons(state, f.programId, f.end, f.recording, f.title, primary = !on)
+        f.programId?.let { id -> f.channelId?.let { c -> RemindButton(state, uk.berrie.tv.data.Programme(id, c, f.start, f.end, f.title)) } }
         TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
     }
 }
@@ -360,6 +362,7 @@ internal fun ShowPage(state: AppState, id: String, back: () -> Unit) {
     val eps = remember(show, season) { Series.episodesOf(show, season) }
     val next = Series.firstUnwatched(eps) ?: eps.firstOrNull()
     val focus = remember { FocusRequester() }
+    val trailer = uk.berrie.tv.data.DetailsLogic.trailerUrl(uk.berrie.tv.ui.common.rememberDetails(state, showId = show.id))
     Row(Modifier.fillMaxSize().padding(12.dp)) {
         Column(Modifier.width(260.dp)) {
             FilmPoster(TodayActions.posterFilm(show.id, show.title, show.poster), show.poster.ifBlank { null }, Modifier.width(220.dp), corner = 14.dp, badges = false)
@@ -370,6 +373,7 @@ internal fun ShowPage(state: AppState, id: String, back: () -> Unit) {
         Column(Modifier.weight(1f).padding(start = 24.dp)) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
                 item(key = "back") { TvButton(TvStyle.Secondary, onClick = back) { Text("◀ Back") } }
+                trailer?.let { url -> item(key = "trailer") { TvButton(TvStyle.Secondary, onClick = { uk.berrie.tv.ui.common.openUrl(ctx, url) }) { Text("Trailer") } } }
                 items(show.seasons, key = { it.season }) { s -> TvChoice(s.season == season, "Season ${s.season}") { state.rememberSeason(show.id, s.season) } }
             }
             if (eps.isEmpty()) Text("No episodes in this season", color = Palette.muted, modifier = Modifier.padding(12.dp))

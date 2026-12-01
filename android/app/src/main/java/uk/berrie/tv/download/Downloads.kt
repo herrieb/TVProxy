@@ -62,7 +62,14 @@ object Downloads {
 
     @Serializable
     data class Meta(val title: String, val server: String, val recordingId: Long, val where: String,
-                    val size: Long? = null, val channel: String = "", val start: Double = 0.0)
+                    val size: Long? = null, val channel: String = "", val start: Double = 0.0,
+                    /** "recording" or "film" (films and episodes: [film] is the Film as JSON, [showId] its show). */
+                    val kind: String = "recording", val film: String = "", val showId: String? = null) {
+        val isFilm get() = kind == "film"
+        fun film(): uk.berrie.tv.data.Film? = if (isFilm) runCatching { json.decodeFromString(uk.berrie.tv.data.Film.serializer(), film) }.getOrNull() else null
+        /** One notification per download. */
+        val notifyCode get() = NOTIFICATION_ID + 1 + (if (isFilm) (film.hashCode() and 0x7fffffff) % 500 else (recordingId % 500).toInt())
+    }
 
     data class Info(val id: String, val meta: Meta, val state: Int, val percent: Float, val bytes: Long, val total: Long,
                     val uri: String = "", val key: String = "") {
@@ -116,10 +123,10 @@ object Downloads {
                 refresh()
                 val meta = meta(download) ?: return
                 when (download.state) {
-                    Download.STATE_COMPLETED -> Notify.post(app, NOTIFICATION_ID + 1 + (meta.recordingId % 500).toInt(), Notify.CH_RECORDINGS,
+                    Download.STATE_COMPLETED -> Notify.post(app, meta.notifyCode, Notify.CH_RECORDINGS,
                         "Downloaded: ${meta.title}", "On this device (${uk.berrie.tv.ui.common.Fmt.bytes(download.bytesDownloaded)}); plays without a connection.", openApp())
-                    Download.STATE_FAILED -> Notify.post(app, NOTIFICATION_ID + 1 + (meta.recordingId % 500).toInt(), Notify.CH_RECORDINGS,
-                        "Download failed: ${meta.title}", "Try again from the recording.", openApp())
+                    Download.STATE_FAILED -> Notify.post(app, meta.notifyCode, Notify.CH_RECORDINGS,
+                        "Download failed: ${meta.title}", "Try again from More → Downloads.", openApp())
                 }
             }
             override fun onDownloadRemoved(manager: DownloadManager, download: Download) = refresh()
@@ -207,6 +214,44 @@ object Downloads {
         DownloadService.sendAddDownload(context, RecordingDownloadService::class.java, request, false)
         refresh()
         return "Downloading while it records; watch it from the start with a growing buffer"
+    }
+
+    fun filmIdFor(server: String, filmId: String) = "film|${server.trimEnd('/')}|$filmId"
+
+    /** The download of film/episode [f] on the current server, if any. */
+    fun ofFilm(state: AppState, f: uk.berrie.tv.data.Film): Info? {
+        val server = state.api?.baseUrl ?: return null
+        return _items.value[filmIdFor(server, f.id)]
+    }
+
+    /**
+     * Downloads a film or an episode (with Range/resume, one at a time, Wi-Fi only by default): a
+     * provider film through this server (/vod, the token as a header), a home film from srv01.
+     * Refused when the device has less than the size + 500 MB free. Returns a message.
+     */
+    suspend fun startFilm(context: Context, state: AppState, f: uk.berrie.tv.data.Film, showId: String? = null): String {
+        val api = state.api ?: return "Not signed in"
+        val src = state.orderedSources(f).firstOrNull() ?: return "This film is not reachable from here"
+        val size = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                val req = okhttp3.Request.Builder().url(src.url).head().apply { api.mediaHeaders(src.url).forEach { (k, v) -> header(k, v) } }.build()
+                okHttp.newCall(req).execute().use { r -> r.header("Content-Length")?.toLongOrNull()?.takeIf { r.isSuccessful && it > 0 } }
+            }.getOrNull()
+        } ?: src.size
+        if (!uk.berrie.tv.data.DownloadLogic.enoughSpace(freeBytes(), size))
+            return "Not enough space on this device: ${size?.let { uk.berrie.tv.ui.common.Fmt.bytes(it) + " + 500 MB" } ?: "500 MB"} needed, ${uk.berrie.tv.ui.common.Fmt.bytes(freeBytes())} free"
+        val id = filmIdFor(api.baseUrl, f.id)
+        val meta = Meta(f.title, api.baseUrl, 0, src.where, size, f.group, System.currentTimeMillis() / 1000.0, kind = "film",
+            film = json.encodeToString(uk.berrie.tv.data.Film.serializer(), f), showId = showId)
+        val request = DownloadRequest.Builder(id, Uri.parse(src.url))
+            .setCustomCacheKey(id)
+            .setData(json.encodeToString(Meta.serializer(), meta).toByteArray())
+            .build()
+        manager(context)
+        DownloadService.sendAddDownload(context, RecordingDownloadService::class.java, request, false)
+        refresh()
+        val wifi = state.settings.value.downloadWifiOnly && state.isMetered()
+        return if (wifi) "Download waits for Wi-Fi (setting: download only on Wi-Fi)" else "Downloading “${f.title}”; see More → Downloads"
     }
 
     fun ofId(state: AppState, recordingId: Long): Info? = state.api?.baseUrl?.let { _items.value[idFor(it, recordingId)] }

@@ -291,6 +291,9 @@ private fun FilmSheet(state: AppState, f: Film, onDismiss: () -> Unit) {
                 if (!f.archive) FilmPoster(f, poster, Modifier.padding(start = 16.dp).width(110.dp), badges = false, titleSize = 13.sp)
             }
             if (f.overview.isNotBlank()) Text(f.overview, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
+            val details = uk.berrie.tv.ui.common.rememberDetails(state, f)
+            if (f.overview.isBlank() && !details?.overview.isNullOrBlank()) Text(details!!.overview, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
+            DetailsExtras(state, details, f, uk.berrie.tv.data.CastLogic.film(f), download = true)
             if (!playable && !f.provider) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 12.dp)) {
                 Text("Only at home: this film is on srv01, which is not reachable from here.", modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
             }

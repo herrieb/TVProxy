@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -63,11 +64,18 @@ fun RadioScreen(state: AppState, back: () -> Unit) {
     val list = stations
     val countries = remember(list) { Radio.countries(list ?: emptyList()) }
     var chosen by remember { mutableStateOf<String?>(null) }
+    var showHistory by remember { mutableStateOf(false) }
     val country = countries.firstOrNull { it == (chosen ?: settings.radioTab) } ?: countries.firstOrNull()
 
     Column(Modifier.fillMaxSize()) {
+        val nowTitle by RadioPlayer.now.collectAsState()
+        val history = uk.berrie.tv.ui.common.rememberSongHistory(state, playing?.id, nowTitle)
         AppBar("Radio", subtitle = list?.let { "${it.size} stations" },
-            navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
+            navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            actions = {
+                if (history.isNotEmpty()) IconButton(onClick = { showHistory = true }) { Icon(Icons.Filled.History, "Played before") }
+            })
+        if (showHistory) SongHistorySheet(playing?.name ?: "", history) { showHistory = false }
         if (list == null) { EmptyState(Icons.Filled.Radio, "Loading…"); return@Column }
         if (list.isEmpty() || country == null) { EmptyState(Icons.Filled.Radio, "No stations. Add them on the website: Admin → Radio."); return@Column }
         if (countries.size > 1) {
@@ -103,6 +111,32 @@ fun RadioScreen(state: AppState, back: () -> Unit) {
                         textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
                         color = if (on) Color.White else MaterialTheme.colorScheme.onSurface)
                 }
+            }
+        }
+    }
+}
+
+/** "Played before": time, artist – song; Spotify or YouTube finds the song. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SongHistorySheet(station: String, items: List<uk.berrie.tv.data.RadioSong>, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text("Played before on $station", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.padding(bottom = 24.dp)) {
+            items(items.size) { i ->
+                val s = items[i]
+                androidx.compose.material3.ListItem(
+                    leadingContent = { Text(uk.berrie.tv.ui.common.Fmt.time(s.at), style = MaterialTheme.typography.labelLarge) },
+                    headlineContent = { Text(uk.berrie.tv.data.SongLogic.line(s), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    trailingContent = {
+                        Row {
+                            androidx.compose.material3.TextButton(onClick = { uk.berrie.tv.ui.common.openUrl(ctx, uk.berrie.tv.data.SongLogic.spotifyUrl(s)) }) { Text("Spotify") }
+                            androidx.compose.material3.TextButton(onClick = { uk.berrie.tv.ui.common.openUrl(ctx, uk.berrie.tv.data.SongLogic.youtubeUrl(s)) }) { Text("YouTube") }
+                        }
+                    },
+                    colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
             }
         }
     }

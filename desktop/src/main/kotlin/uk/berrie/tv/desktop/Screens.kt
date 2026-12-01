@@ -416,15 +416,14 @@ fun GuideScreen(state: DesktopState, initial: ChannelGroup?) {
     val days = remember { guideDays() }
     Column(Modifier.fillMaxSize()) {
         TopBar("Guide") {
-            Segmented(listOf("Grid", "Channel", "Search"), tab, { tab = it })
+            Segmented(listOf("Grid", "Channel"), tab, { tab = it })
         }
-        if (tab != 2) LazyRow(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(days.size) { i -> Pill(day == i, { day = i }) { Text(days[i].first) } }
         }
         when (tab) {
             0 -> GuideGrid(state, days[day]) { details = it }
-            1 -> ChannelDay(state, selected ?: state.groups.firstOrNull { it.favorite } ?: state.groups.firstOrNull(), days[day], { selected = it }) { details = it }
-            else -> GuideSearch(state) { details = it }
+            else -> ChannelDay(state, selected ?: state.groups.firstOrNull { it.favorite } ?: state.groups.firstOrNull(), days[day], { selected = it }) { details = it }
         }
     }
     details?.let { p -> ProgrammeDialog(state, p) { details = null } }
@@ -548,22 +547,6 @@ private fun ChannelDay(state: DesktopState, g: ChannelGroup?, day: Triple<String
 }
 
 @Composable
-private fun GuideSearch(state: DesktopState, onProgramme: (Programme) -> Unit) {
-    var q by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Programme>?>(null) }
-    LaunchedEffect(q) {
-        if (q.trim().length < 2) { results = null; return@LaunchedEffect }
-        delay(400)
-        results = state.guard { it.search(q.trim()) }?.items ?: emptyList()
-    }
-    Column(Modifier.padding(horizontal = 24.dp)) {
-        SearchField(q, { q = it }, "PSV, Formule 1, Champions League…", Modifier.width(480.dp).padding(vertical = 8.dp))
-        if (q.trim().length < 2) Empty(Icons.Filled.CalendarMonth, "Search the coming 7 days of the guide")
-        else ProgrammeList(state, results, null, true, onProgramme)
-    }
-}
-
-@Composable
 private fun ProgrammeList(state: DesktopState, items: List<Programme>?, group: ChannelGroup?, showChannel: Boolean, onClick: (Programme) -> Unit) {
     when {
         items == null -> Empty(Icons.Filled.CalendarMonth, "Loading…")
@@ -631,6 +614,7 @@ fun ProgrammeDialog(state: DesktopState, p: Programme, onDismiss: () -> Unit) {
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RemindButton(state, p, g?.name ?: "")
                 if (p.end > now) FilledTonalButton(onClick = { onDismiss(); state.record(p) }) {
                     Icon(Icons.Filled.FiberManualRecord, null, Modifier.size(18.dp), tint = Tone.live); Text("  Record")
                 }

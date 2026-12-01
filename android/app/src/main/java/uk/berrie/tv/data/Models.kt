@@ -568,3 +568,150 @@ data class AdultRefreshBody(val category: String)
 
 @Serializable
 data class AdultRefreshReport(val categories: Int = 0, val videos: Int = 0, val failed: List<String> = emptyList())
+
+// --- more features (docs/MORE-FEATURES.md): details, subtitles, search, reminders, cast, song history ---
+
+@Serializable
+data class CastMember(val name: String = "", val character: String = "", val photo: String = "")
+
+@Serializable
+data class Trailer(val youtube: String = "", val url: String = "", val name: String = "")
+
+/** GET /details?film=|vod=|show= (TMDB, cached on the Pi). */
+@Serializable
+data class Details(
+    @SerialName("tmdb_id") val tmdbId: Long? = null,
+    val kind: String = "movie",                  // "movie" | "tv"
+    val title: String = "",
+    val year: String = "",
+    val overview: String = "",
+    val rating: Double? = null,
+    @SerialName("runtime_min") val runtimeMin: Int? = null,
+    val genres: List<String> = emptyList(),
+    val director: String = "",
+    val cast: List<CastMember> = emptyList(),
+    val trailer: Trailer? = null,
+    val subtitles: Boolean = false,
+    val poster: String = "",
+)
+
+@Serializable
+data class SubtitleItem(val id: String, val lang: String = "", val name: String = "", val release: String = "", val downloads: Long = 0)
+
+/** GET /subtitles?film=|vod= : `available` false with reason NO_KEY when the Pi has no OpenSubtitles key. */
+@Serializable
+data class SubtitleList(val available: Boolean = false, val reason: String = "", val items: List<SubtitleItem> = emptyList())
+
+@Serializable
+data class MediaLink(val url: String, val expires: Double = 0.0)
+
+@Serializable
+data class SearchChannel(@SerialName("channel_id") val channelId: Long, val name: String = "")
+
+/** A programme of GET /search: as /guide/search items, plus its recording and whether a reminder is set. */
+@Serializable
+data class SearchProgramme(
+    val id: Long,
+    @SerialName("channel_id") val channelId: Long,
+    val start: Double,
+    val end: Double,
+    val title: String,
+    val description: String = "",
+    val channel: String = "",
+    val recording: ItemRecording? = null,
+    val reminder: Boolean = false,
+) {
+    fun programme() = Programme(id, channelId, start, end, title, description)
+}
+
+@Serializable
+data class SearchFilm(val id: String, val vod: Long? = null, val title: String = "", val year: String = "", val poster: String = "")
+
+@Serializable
+data class SearchShow(val id: String, val title: String = "", val year: String = "", val poster: String = "")
+
+@Serializable
+data class SearchStation(val id: Long, val name: String = "", val logo: String = "")
+
+/** GET /search?q= : one search over channels, guide, films, series and radio. */
+@Serializable
+data class SearchResult(
+    val channels: List<SearchChannel> = emptyList(),
+    val programmes: List<SearchProgramme> = emptyList(),
+    val films: List<SearchFilm> = emptyList(),
+    val series: List<SearchShow> = emptyList(),
+    val radio: List<SearchStation> = emptyList(),
+) {
+    val empty get() = channels.isEmpty() && programmes.isEmpty() && films.isEmpty() && series.isEmpty() && radio.isEmpty()
+}
+
+/** A reminder kept on the Pi (per viewer, future only). */
+@Serializable
+data class ServerReminder(
+    @SerialName("program_id") val programId: Long,
+    @SerialName("channel_id") val channelId: Long = 0,
+    val channel: String = "",
+    val title: String = "",
+    val start: Double = 0.0,
+    val end: Double = 0.0,
+)
+
+@Serializable
+data class ServerReminderList(val items: List<ServerReminder> = emptyList())
+
+@Serializable
+data class ReminderBody(@SerialName("program_id") val programId: Long)
+
+/** POST /devices/hello, every minute while the app is open. */
+@Serializable
+data class DeviceHello(
+    @SerialName("device_id") val deviceId: String,
+    val name: String,
+    val kind: String,                            // "webos" | "androidtv" | "phone" | "desktop"
+    @SerialName("can_play") val canPlay: Boolean,
+    /** What it plays now ("NL: ESPN 1"), shown in the others' Play on… list. */
+    val playing: String = "",
+)
+
+@Serializable
+data class CastDevice(
+    @SerialName("device_id") val deviceId: String = "",
+    val name: String = "",
+    val kind: String = "",
+    @SerialName("seen_at") val seenAt: Double = 0.0,
+    val playing: String = "",
+)
+
+@Serializable
+data class CastDeviceList(val items: List<CastDevice> = emptyList())
+
+/** What to play on another device (one of the kinds of POST /cast). */
+@Serializable
+data class CastItem(
+    val kind: String,                            // live | film | provider | episode | recording | radio
+    @SerialName("channel_id") val channelId: Long? = null,
+    @SerialName("film_id") val filmId: String? = null,
+    val vod: Long? = null,
+    @SerialName("show_id") val showId: String? = null,
+    @SerialName("recording_id") val recordingId: Long? = null,
+    @SerialName("station_id") val stationId: Long? = null,
+)
+
+@Serializable
+data class CastRequest(
+    @SerialName("device_id") val deviceId: String,
+    val item: CastItem,
+    @SerialName("position_s") val positionS: Double = 0.0,
+    /** This device (its hello name becomes "from" on the other one). */
+    @SerialName("from_device_id") val fromDeviceId: String? = null,
+)
+
+/** GET /cast/next: what another device sent to this one (taken once). */
+@Serializable
+data class CastNext(val item: CastItem? = null, @SerialName("position_s") val positionS: Double = 0.0, val from: String = "")
+
+@Serializable
+data class RadioSong(val title: String = "", val artist: String = "", val raw: String = "", val at: Double = 0.0)
+
+@Serializable
+data class RadioHistory(val items: List<RadioSong> = emptyList())

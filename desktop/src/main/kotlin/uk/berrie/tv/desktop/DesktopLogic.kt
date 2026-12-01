@@ -37,6 +37,7 @@ object MpvHeaders {
 /** The sections in the navigation rail, top to bottom (Settings last, at the bottom). */
 object Nav {
     const val TODAY = "today"
+    const val SEARCH = "search"
     const val LIVE = "live"
     const val GUIDE = "guide"
     const val RECORDINGS = "recordings"
@@ -47,7 +48,7 @@ object Nav {
 
     /** Adult only when the server says it is available (GET /adult). */
     fun sections(adultAvailable: Boolean): List<String> =
-        listOfNotNull(TODAY, LIVE, GUIDE, RECORDINGS, FILMS, RADIO, ADULT.takeIf { adultAvailable }, SETTINGS)
+        listOfNotNull(TODAY, SEARCH, LIVE, GUIDE, RECORDINGS, FILMS, RADIO, ADULT.takeIf { adultAvailable }, SETTINGS)
 
     /** The section shown: [wanted] while it is there, else Today (the Adult section went away). */
     fun shown(wanted: String, adultAvailable: Boolean): String = if (wanted in sections(adultAvailable)) wanted else TODAY
@@ -78,4 +79,35 @@ object PinPad {
 
     /** The steps of Change PIN. */
     fun changeTitle(step: Int) = when (step) { 0 -> "Current PIN"; 1 -> "New PIN"; else -> "New PIN again" }
+}
+
+/** The mini player: a small always-on-top window in the bottom-right corner of the screen. */
+object MiniPlayer {
+    const val WIDTH = 480
+    const val HEIGHT = 270
+    /** The control row under the picture (Compose cannot draw over mpv's window). */
+    const val BAR = 44
+    const val MARGIN = 24
+
+    /** Top-left of the mini window inside the usable screen area ([sx], [sy], [sw], [sh]: without the task bar). */
+    fun position(sx: Int, sy: Int, sw: Int, sh: Int, w: Int = WIDTH, h: Int = HEIGHT + BAR, margin: Int = MARGIN): Pair<Int, Int> =
+        (sx + sw - w - margin).coerceAtLeast(sx) to (sy + sh - h - margin).coerceAtLeast(sy)
+}
+
+/** Remembered per account on this computer (the subtitle language). */
+object AccountKey {
+    fun of(server: String, accountId: Long?): String = server.trimEnd('/') + "|" + (accountId ?: 0)
+}
+
+/** What the player plays, as an item for "Play on…" (null: cannot be sent, e.g. the Adult section). */
+object CastOf {
+    fun playing(p: Playing?): uk.berrie.tv.data.CastItem? = when (p?.mode) {
+        "live" -> p.variantId.takeIf { it > 0 }?.let { uk.berrie.tv.data.CastLogic.live(it) }
+        "film" -> p.film?.let { uk.berrie.tv.data.CastLogic.film(it, p.showId) }
+        "recording", "reclive" -> p.recordingId.takeIf { it > 0 }?.let { uk.berrie.tv.data.CastLogic.recording(it) }
+        else -> null
+    }
+
+    /** Where the player is (seconds), for a film or a recording; 0 for live. */
+    fun position(p: Playing?): Double = when (p?.mode) { "film", "recording" -> p.offset + p.pos; else -> 0.0 }
 }

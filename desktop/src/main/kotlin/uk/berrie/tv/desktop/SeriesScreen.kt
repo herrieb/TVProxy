@@ -81,6 +81,7 @@ fun SeriesGrid(state: DesktopState, shows: List<SeriesShow>, query: String, open
 /** A show: poster, title, year, rating, overview, the season buttons (remembered per show) and the episodes of that season. */
 @Composable
 fun ShowPage(state: DesktopState, show: SeriesShow, back: () -> Unit) {
+    val details = rememberDetails(state, show = show)
     val season = Series.seasonFor(show, state.settings.seriesSeasons[show.id])
     val eps = remember(show, season) { Series.episodesOf(show, season) }
     val list = rememberLazyListState()
@@ -114,6 +115,13 @@ fun ShowPage(state: DesktopState, show: SeriesShow, back: () -> Unit) {
                         Text(show.title, style = MaterialTheme.typography.headlineSmall)
                         Text(Series.infoLine(show), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                         if (show.overview.isNotBlank()) Text(show.overview, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
+                        DetailsPart(details, showOverview = show.overview.isBlank())
+                        androidx.compose.foundation.layout.Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Play on…: the episode to watch next
+                            val next = Series.firstUnwatched(Series.episodes(show)) ?: Series.episodes(show).firstOrNull()
+                            DetailsButtons(state, details, next?.vod?.let { uk.berrie.tv.data.CastItem("episode", vod = it, showId = show.id) },
+                                next?.let { Series.resumeAt(it) } ?: 0.0)
+                        }
                     }
                 }
             }

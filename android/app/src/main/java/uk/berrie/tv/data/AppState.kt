@@ -108,7 +108,7 @@ class AppState(private val context: Context) {
 
     val reminders: StateFlow<List<Reminder>> = sessions.reminders.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    /** Remind me 5 minutes before [p] (G5); a second call removes the reminder. Returns the message to show. */
+    /** Remind me 2 minutes before [p] (kept on the Pi too, when it has /reminders); a second call removes the reminder. Returns the message to show. */
     suspend fun toggleReminder(p: Programme): String {
         val g = groupOf(p.channelId)
         val list = sessions.reminders.first()
@@ -116,12 +116,15 @@ class AppState(private val context: Context) {
         return if (existing != null) {
             sessions.setReminders(list - existing)
             uk.berrie.tv.notify.Reminders.unschedule(context, existing)
+            launch { guard(quiet = true) { it.deleteReminder(p.id) } }
             "Reminder removed"
         } else {
             val r = Reminder(p.id, g?.key ?: "", p.start, p.title, g?.name ?: "")
             sessions.setReminders(list + r)
             uk.berrie.tv.notify.Reminders.schedule(context, r)
-            if (uk.berrie.tv.notify.Notify.allowed(context)) "You get a notification 5 minutes before the start"
+            launch { guard(quiet = true) { it.addReminder(p.id) } }
+            if (isTv(context)) "A reminder shows 2 minutes before the start"
+            else if (uk.berrie.tv.notify.Notify.allowed(context)) "You get a notification 2 minutes before the start"
             else "Reminder saved, but notifications are off for Berrie TV in the phone settings"
         }
     }
@@ -327,8 +330,9 @@ class AppState(private val context: Context) {
         listOf(
             async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },
             async { refreshLibrary() }, async { refreshUpcoming() }, async { refreshFilms() }, async { refreshRadio() },
-            async { refreshSeries() }, async { refreshAdult() },
+            async { refreshSeries() }, async { refreshAdult() }, async { sendPendingProgress() },
         ).awaitAll()
+        refreshReminders()
         probeHome()
     }
 
@@ -402,7 +406,11 @@ class AppState(private val context: Context) {
     /** Saves where the user is in film [f] (PUT /films/{id}/progress). */
     fun saveFilmProgress(f: Film, positionS: Double, durationS: Double, watched: Boolean) {
         rememberFilmProgress(f.id, FilmProgress(positionS, durationS, if (watched) 1 else 0, System.currentTimeMillis() / 1000.0))
-        launch { guard { it.putFilmProgress(f.id, positionS, durationS, watched) } }
+        launch {
+            val r = attempt { it.putFilmProgress(f.id, positionS, durationS, watched) }
+            // offline (a downloaded film): kept on the device, sent when online again
+            if ((r.exceptionOrNull() as? ApiException)?.code == "NETWORK") keepOfflineProgress(f.id, positionS, durationS, watched)
+        }
     }
 
     suspend fun refreshUpcoming() {
@@ -485,16 +493,18 @@ class AppState(private val context: Context) {
     fun onForeground() {
         foreground = true
         startSync()
+        startCast()
         if (api != null && session.value is SessionState.SignedIn) {
             startEvents()
             scope.launch { refreshStatus(); refreshNowNext() }
             // back in the foreground: the lists may have changed meanwhile
-            if (lastLists > 0) scope.launch { refreshLists() }
+            if (lastLists > 0) scope.launch { refreshLists(); refreshReminders(); sendPendingProgress() }
         }
     }
 
     fun onBackground() {
         foreground = false
+        castJob?.cancel(); castJob = null
         stopEvents()
         syncJob?.cancel(); syncJob = null
     }
@@ -561,6 +571,119 @@ class AppState(private val context: Context) {
     /** The season chosen on a show's page (remembered per show). */
     fun rememberSeason(showId: String, season: Int) = scope.launch {
         runCatching { sessions.update { it.copy(seriesSeasons = it.seriesSeasons + (showId to season)) } }
+    }
+
+
+    // --- more features (docs/MORE-FEATURES.md): reminders, cast, subtitles, offline progress ---
+
+    /**
+     * The reminders kept on the Pi (per viewer): when the server has /reminders, the device's list
+     * follows it (so a reminder set on the TV rings on the phone too); without it, only the device's.
+     */
+    suspend fun refreshReminders() {
+        val list = guard(quiet = true) { it.reminders() }?.items ?: return
+        val local = sessions.reminders.first()
+        val wanted = list.map { r -> Reminder(r.programId, groupOf(r.channelId)?.key ?: local.firstOrNull { it.programmeId == r.programId }?.channelKey ?: "",
+            r.start, r.title, r.channel.ifBlank { groupOf(r.channelId)?.name ?: "" }) }
+        if (wanted == local) return
+        local.filter { l -> wanted.none { it.programmeId == l.programmeId } }.forEach { uk.berrie.tv.notify.Reminders.unschedule(context, it) }
+        sessions.setReminders(wanted)
+        if (!isTv(context)) wanted.forEach { uk.berrie.tv.notify.Reminders.schedule(context, it) }
+    }
+
+    private val _reminderDue = MutableStateFlow<Reminder?>(null)
+    /** Android TV: the reminder to show as a dialog now ("Starts in 2 min — Watch / Close"). */
+    val reminderDue = _reminderDue.asStateFlow()
+    private val remindersShown = HashSet<Long>()
+    fun closeReminder() { _reminderDue.value = null }
+
+    private suspend fun checkReminders() {
+        if (!isTv(context) || _reminderDue.value != null) return
+        val list = sessions.reminders.first()
+        val due = ReminderLogic.due(list.map { ServerReminder(it.programmeId, 0, it.channel, it.title, it.start) }, System.currentTimeMillis() / 1000.0, remindersShown)
+            .firstOrNull() ?: return
+        remindersShown += due.programId
+        _reminderDue.value = list.firstOrNull { it.programmeId == due.programId }
+    }
+
+    /** This device for Play on… (null until read). */
+    @Volatile var deviceId: String? = null
+        private set
+    private val _castIncoming = MutableStateFlow<CastNext?>(null)
+    /** Something another device sent to play here (handled by [uk.berrie.tv.ui.common.CastPlay]). */
+    val castIncoming = _castIncoming.asStateFlow()
+    fun castHandled() { _castIncoming.value = null }
+    /** Play on…: what another device sent here starts at once (declared after [_castIncoming]: init order). */
+    @Suppress("unused")
+    private val castWatch = scope.launch {
+        _castIncoming.collect { n -> if (n != null) { castHandled(); uk.berrie.tv.ui.common.CastPlay.play(context, this@AppState, n) } }
+    }
+    private var castJob: Job? = null
+    /** What the player shows now ("" when nothing): sent with the hello, shown in the others' Play on… list. */
+    @Volatile var playingNow: String = ""
+
+    private fun deviceName() = (Build.MANUFACTURER.replaceFirstChar { it.uppercase() } + " " + Build.MODEL).trim()
+
+    /** While the app is open: "I can play" every minute, and every 4 s: is there something for me? */
+    private fun startCast() {
+        if (castJob?.isActive == true) return
+        castJob = scope.launch {
+            val id = runCatching { sessions.deviceId() }.getOrNull() ?: return@launch
+            deviceId = id
+            var helloAt = 0L
+            var supported = false
+            var tick = 0
+            while (isActive && foreground) {
+                if (api != null && session.value is SessionState.SignedIn) {
+                    if (System.currentTimeMillis() - helloAt >= CastLogic.HELLO_EVERY_MS) {
+                        helloAt = System.currentTimeMillis()
+                        supported = guard(quiet = true) { it.hello(DeviceHello(id, deviceName(), if (isTv(context)) "androidtv" else "phone", true, playingNow)) } != null
+                    }
+                    // a server without /cast: nothing to ask
+                    if (supported) guard(quiet = true) { it.castNext(id) }?.takeIf { it.item != null }?.let { _castIncoming.value = it }
+                    if (tick++ % 5 == 0) checkReminders()
+                }
+                delay(CastLogic.POLL_EVERY_MS)
+            }
+        }
+    }
+
+    /** The other devices of this account that can play (empty when the server has no /devices/hello yet). */
+    suspend fun castDevices(): List<CastDevice> {
+        val id = deviceId ?: runCatching { sessions.deviceId() }.getOrNull()?.also { deviceId = it } ?: return emptyList()
+        return guard(quiet = true) { it.castDevices(id) } ?: emptyList()
+    }
+
+    /** Sends [item] to [device] (at [positionS]); returns the message to show. */
+    suspend fun castTo(device: CastDevice, item: CastItem, positionS: Double = 0.0): String {
+        if (deviceId == null) deviceId = runCatching { sessions.deviceId() }.getOrNull()
+        return attempt { it.cast(CastRequest(device.deviceId, item, positionS, fromDeviceId = deviceId)) }
+            .fold({ "Playing on ${device.name}" }, { "Could not send it to ${device.name}: ${it.message}" })
+    }
+
+    /** The key of the subtitle language memory: per account on this device. */
+    fun subtitleAccount(): String = "${api?.baseUrl ?: ""}|${me?.account?.id ?: 0}"
+    suspend fun subtitleLang(): String? = sessions.subtitleLang(subtitleAccount())
+    fun setSubtitleLang(lang: String) = scope.launch { runCatching { sessions.setSubtitleLang(subtitleAccount(), lang) } }
+
+    /** Progress of a downloaded film/recording watched offline: kept here, sent when online again. */
+    fun keepOfflineProgress(key: String, positionS: Double, durationS: Double, watched: Boolean) = scope.launch {
+        val p = DownloadLogic.PendingProgress(key, positionS, durationS, watched, System.currentTimeMillis() / 1000.0)
+        runCatching { sessions.setPendingProgress(DownloadLogic.merge(sessions.pendingProgress(), p)) }
+    }
+
+    /** Sends the progress kept offline ("p123"/film id: /films/<id>/progress, "r45": /progress/45). */
+    private suspend fun sendPendingProgress() {
+        val list = runCatching { sessions.pendingProgress() }.getOrDefault(emptyList())
+        if (list.isEmpty()) return
+        val left = list.filter { p ->
+            val sent = guard(quiet = true) { a ->
+                if (p.key.startsWith("r:")) a.saveProgress(p.key.removePrefix("r:").toLong(), ProgressBody(p.positionS, 0, p.durationS, p.watched))
+                else a.putFilmProgress(p.key, p.positionS, p.durationS, p.watched)
+            }
+            sent == null
+        }
+        runCatching { sessions.setPendingProgress(left) }
     }
 
     companion object {

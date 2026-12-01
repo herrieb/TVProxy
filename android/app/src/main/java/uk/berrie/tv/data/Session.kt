@@ -93,6 +93,9 @@ class SessionStore(private val context: Context) {
     private val kWatch = stringPreferencesKey("watch_time")
     private val kLastStation = longPreferencesKey("last_station")
     private val kSeriesSeasons = stringPreferencesKey("series_seasons")
+    private val kDeviceId = stringPreferencesKey("cast_device_id")
+    private val kSubLang = stringPreferencesKey("subtitle_lang")
+    private val kPending = stringPreferencesKey("pending_progress")
 
     // Tink AEAD; its keyset is wrapped by a key in the Android Keystore.
     private val aead: Aead by lazy {
@@ -208,4 +211,27 @@ class SessionStore(private val context: Context) {
     /** What the background check already notified about (ids and flags), as text. */
     suspend fun notifyState(): String = context.store.data.first()[kNotifyState] ?: ""
     suspend fun setNotifyState(s: String) = context.store.edit { it[kNotifyState] = s }
+
+    /** A random id of this device for Play on… (POST /devices/hello), made once and kept. */
+    suspend fun deviceId(): String {
+        context.store.data.first()[kDeviceId]?.let { return it }
+        val id = CastLogic.newDeviceId()
+        context.store.edit { it[kDeviceId] = id }
+        return id
+    }
+
+    /** The subtitle language used last, per account ("server|account id"): "nl", "en", "tr", "off" or null. */
+    suspend fun subtitleLang(account: String): String? = runCatching {
+        json.decodeFromString<Map<String, String>>(context.store.data.first()[kSubLang] ?: "{}")[account]
+    }.getOrNull()
+    suspend fun setSubtitleLang(account: String, lang: String) = context.store.edit { p ->
+        val m = runCatching { json.decodeFromString<Map<String, String>>(p[kSubLang] ?: "{}") }.getOrDefault(emptyMap())
+        p[kSubLang] = json.encodeToString(m + (account to lang))
+    }
+
+    /** Progress of downloaded films/recordings watched offline, sent when online again. */
+    suspend fun pendingProgress(): List<DownloadLogic.PendingProgress> = runCatching {
+        json.decodeFromString<List<DownloadLogic.PendingProgress>>(context.store.data.first()[kPending] ?: "[]")
+    }.getOrDefault(emptyList())
+    suspend fun setPendingProgress(list: List<DownloadLogic.PendingProgress>) = context.store.edit { it[kPending] = json.encodeToString(list) }
 }

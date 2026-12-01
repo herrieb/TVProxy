@@ -278,7 +278,7 @@ private fun TvMain(state: AppState) {
     val message by state.message.collectAsState()
     val adult by state.adult.collectAsState()
     // the tabs; the locked Adult section only when the server offers it
-    val tabs = listOfNotNull("Today", "Channels", "Guide", "Recordings", "Upcoming", "Films", "Radio", if (adult.available) "Adult" else null, "Settings")
+    val tabs = listOfNotNull("Today", "Channels", "Guide", "Recordings", "Upcoming", "Films", "Radio", "Search", if (adult.available) "Adult" else null, "Settings")
 
     LaunchedEffect(message) { if (message != null) { delay(4000); state.say(null) } }
     // overscan-safe margins
@@ -311,6 +311,7 @@ private fun TvMain(state: AppState) {
                     "Upcoming" -> UpcomingTab(state) { page = it }
                     "Films" -> FilmsTab(state) { page = it }
                     "Radio" -> RadioTab(state)
+                    "Search" -> TvSearchTab(state) { page = it }
                     "Adult" -> AdultTab(state)
                     else -> SettingsTab(state)
                 }
@@ -329,6 +330,8 @@ private fun TvMain(state: AppState) {
     }
     if (page != TvPage.Main) BackHandler { page = TvPage.Main }
     uk.berrie.tv.ui.common.ErrorReportsDialog(state)
+    // a reminder: "Starts in 2 min — Watch / Close"
+    uk.berrie.tv.ui.common.ReminderDueDialog(state)
 }
 
 @Composable
@@ -336,7 +339,8 @@ private fun StatusStrip(state: AppState) {
     val status by state.status.collectAsState()
     val serverTz = state.me?.server?.timeZone
     var clock by remember { mutableStateOf("") }
-    LaunchedEffect(serverTz) { while (true) { clock = Fmt.withServerTime(Fmt.now(), serverTz); delay(15_000) } }
+    // the time, top right, updated on the minute
+    LaunchedEffect(serverTz) { while (true) { clock = Fmt.withServerTime(Fmt.now(), serverTz); delay(uk.berrie.tv.data.Clock.msToNextMinute() + 50) } }
     val (color, text) = statusText(status)
     Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -844,20 +848,38 @@ private fun FilmPage(state: AppState, film: Film, back: () -> Unit) {
     // films: the poster on the right (the archived recordings have none)
     val side: (@Composable () -> Unit)? =
         if (f.archive) null else ({ FilmPoster(f, poster, Modifier.width(220.dp), corner = 14.dp, titleSize = 20.sp, badges = false) })
+    // TMDB details (facts, director, cast, trailer) and the subtitles: only what the server has
+    val d = uk.berrie.tv.ui.common.rememberDetails(state, f)
+    val subs = uk.berrie.tv.ui.common.rememberSubtitles(state, f)
+    var castOpen by remember { mutableStateOf(false) }
+    var subsOpen by remember { mutableStateOf(false) }
+    val castItem = uk.berrie.tv.data.CastLogic.film(f)
     DetailFrame(f.title,
-        listOfNotNull(Films.infoLine(f, group = true).takeIf { it.isNotEmpty() }, if (watched) "✓ watched" else null).joinToString(" · "),
-        listOf(if (!playable && !f.provider) "Only at home: this film is on srv01, which is not reachable from here." else "", f.overview).filter { it.isNotBlank() }.joinToString("\n\n"),
+        listOfNotNull(Films.infoLine(f, group = true).takeIf { it.isNotEmpty() }, d?.let { uk.berrie.tv.data.DetailsLogic.facts(it) }?.takeIf { it.isNotBlank() },
+            if (watched) "✓ watched" else null).joinToString(" · "),
+        listOf(if (!playable && !f.provider && uk.berrie.tv.download.Downloads.ofFilm(state, f)?.done != true) "Only at home: this film is on srv01, which is not reachable from here." else "",
+            f.overview.ifBlank { d?.overview ?: "" },
+            d?.director?.takeIf { it.isNotBlank() }?.let { "Director: $it" } ?: "",
+            d?.cast?.takeIf { it.isNotEmpty() }?.joinToString(", ") { c -> c.name + (c.character.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") }?.let { "With: $it" } ?: "",
+        ).filter { it.isNotBlank() }.joinToString("\n\n"),
         side = side,
-        bodyLines = 9) {
+        bodyLines = 12) {
         if (resume != null) {
             TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id, resume) }, enabled = playable) { Text("Resume at ${Fmt.duration(resume)}") }
             TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id) }, enabled = playable) { Text("▶ From the start") }
         } else TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id) }, enabled = playable) { Text("▶ Play") }
+        uk.berrie.tv.data.DetailsLogic.trailerUrl(d)?.let { url ->
+            TvButton(TvStyle.Secondary, onClick = { if (!uk.berrie.tv.ui.common.openUrl(ctx, url)) state.say("No app to open the trailer") }) { Text("Trailer") }
+        }
+        if (subs.available && subs.items.isNotEmpty()) TvButton(TvStyle.Secondary, onClick = { subsOpen = true }) { Text("Subtitles") }
+        if (castItem != null) TvButton(TvStyle.Secondary, onClick = { castOpen = true }) { Text("Play on…") }
         TvButton(TvStyle.Secondary, onClick = { val len = Films.lengthS(f); state.saveFilmProgress(f, if (watched) 0.0 else len, len, !watched) }) {
             Text(if (watched) "Mark as not watched" else "Mark as watched")
         }
         TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
     }
+    if (castOpen && castItem != null) uk.berrie.tv.ui.common.CastDialog(state, castItem, { resume ?: 0.0 }, onDismiss = { castOpen = false })
+    if (subsOpen) uk.berrie.tv.ui.common.SubtitleLanguageDialog(state, subs) { subsOpen = false }
 }
 
 @Composable
@@ -870,6 +892,17 @@ private fun ProgrammePage(state: AppState, p: Programme, back: () -> Unit) {
     DetailFrame(p.title, "${g?.name ?: ""} · ${Fmt.day(p.start)} ${Fmt.withServerTime(p.start, state.me?.server?.timeZone)}–${Fmt.time(p.end)}", p.description) {
         if (p.start <= now && p.end > now && g != null) TvButton(TvStyle.Primary, onClick = { PlayerActivity.live(ctx, g.key) }) { Text("Watch") }
         if (p.end > now && !done) TvButton(TvStyle.Primary, onClick = { scope.launch { state.say(Actions.record(state, p)); done = true } }) { Text("Record") }
+        RemindButton(state, p)
         TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
     }
+}
+
+/** Remind me / Reminder on for a programme that has not started (2 minutes before: a dialog on the TV). */
+@Composable
+internal fun RemindButton(state: AppState, p: Programme) {
+    val reminders by state.reminders.collectAsState()
+    if (p.start <= Fmt.now() + 60) return
+    val scope = rememberCoroutineScope()
+    val on = reminders.any { it.programmeId == p.id }
+    TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(state.toggleReminder(p)) } }) { Text(if (on) "🔔 Reminder on" else "Remind me") }
 }

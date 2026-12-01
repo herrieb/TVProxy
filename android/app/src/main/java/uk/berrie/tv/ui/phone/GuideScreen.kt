@@ -140,7 +140,7 @@ fun GuideScreen(state: AppState, initialKey: String?) {
         when (tab) {
             0 -> GuideGrid(state, groups, settings.hiddenGroups, days[day], upcoming) { details = it }
             1 -> ChannelDay(state, groups, selected, days[day], upcoming, onSelect = { selected = it }) { details = it }
-            else -> SearchGuide(state, query, { query = it }, upcoming) { details = it }
+            else -> SearchScreen(state, withBar = false)     // one search over everything (GET /search)
         }
     }
     details?.let { p -> ProgrammeSheet(state, p) { details = null } }

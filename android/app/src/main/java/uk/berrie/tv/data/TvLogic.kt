@@ -489,3 +489,151 @@ object AdultPin {
     /** "12:34" for a video's length, "" without one. */
     fun duration(seconds: Double): String = if (seconds > 0) Continue.clock(seconds) else ""
 }
+
+// --- more features (docs/MORE-FEATURES.md) ------------------------------------------------------
+
+/** Film details: the facts line and which id to ask /details with. */
+object DetailsLogic {
+    /** "1972 · 2 h 55 min · Drama, Crime · ★ 8.7" */
+    fun facts(d: Details): String = listOfNotNull(
+        d.year.takeIf { it.isNotBlank() },
+        d.runtimeMin?.takeIf { it > 0 }?.let { runtime(it) },
+        d.genres.takeIf { it.isNotEmpty() }?.joinToString(", "),
+        d.rating?.takeIf { it > 0 }?.let { "★ " + "%.1f".format(java.util.Locale.ROOT, it) },
+    ).joinToString(" · ")
+
+    fun runtime(min: Int): String = if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min"
+
+    /** The trailer to open: the YouTube url (or one made from the key), null without a trailer. */
+    fun trailerUrl(d: Details?): String? = d?.trailer?.let { t ->
+        t.url.takeIf { it.isNotBlank() } ?: t.youtube.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
+    }
+
+    /** A provider film / episode is asked by its vod, a home film by its id; archived recordings have no details. */
+    fun canAsk(f: Film): Boolean = f.vod != null || (!f.archive && f.kind == "films")
+}
+
+/** Subtitles: the languages in the menu and the one turned on by itself. */
+object Subtitles {
+    val ORDER = listOf("nl", "en", "tr")
+    private val NAMES = mapOf("nl" to "NL", "en" to "EN", "tr" to "TR")
+
+    /** "NL", "EN", … for the menu. */
+    fun label(lang: String): String = NAMES[lang.lowercase()] ?: lang.uppercase()
+
+    /** The best subtitle per language (the server sorts by downloads), in the order nl, en, tr, then others. */
+    fun perLanguage(items: List<SubtitleItem>): List<SubtitleItem> =
+        items.groupBy { it.lang.lowercase() }.map { (_, l) -> l.maxByOrNull { it.downloads } ?: l.first() }
+            .sortedBy { ORDER.indexOf(it.lang.lowercase()).let { i -> if (i < 0) ORDER.size else i } }
+
+    /** The subtitle to turn on by itself: the language used last ([remembered]) when this film has it. */
+    fun auto(items: List<SubtitleItem>, remembered: String?): SubtitleItem? {
+        if (remembered.isNullOrBlank() || remembered == OFF) return null
+        return perLanguage(items).firstOrNull { it.lang.equals(remembered, ignoreCase = true) }
+    }
+
+    /** Remembered as "off" when the viewer turned subtitles off. */
+    const val OFF = "off"
+}
+
+/** Reminders 2 minutes before the start: "Starts in 2 min — Watch / Close". */
+object ReminderLogic {
+    const val BEFORE_S = 120.0
+
+    /** The reminders to show now: starting within [BEFORE_S] (or started less than a minute ago), not shown yet. */
+    fun due(items: List<ServerReminder>, now: Double, shown: Set<Long>): List<ServerReminder> =
+        items.filter { it.programId !in shown && it.start - now <= BEFORE_S && now - it.start < 60 }
+
+    /** "Starts in 2 min" / "Starts now" */
+    fun startsText(r: ServerReminder, now: Double): String {
+        val min = kotlin.math.ceil((r.start - now) / 60.0).toInt()
+        return if (min <= 0) "Starts now" else "Starts in $min min"
+    }
+
+    /** When the alarm for [r] goes off (seconds). */
+    fun alarmAt(r: ServerReminder): Double = r.start - BEFORE_S
+
+    /** A reminder kept on the device (an older server without /reminders) in the server's shape. */
+    fun of(p: Programme, channel: String) = ServerReminder(p.id, p.channelId, channel, p.title, p.start, p.end)
+}
+
+/** Search everything: at least 2 letters. */
+object SearchLogic {
+    const val MIN = 2
+    fun valid(q: String) = q.trim().length >= MIN
+
+    /** A search programme marked with a new reminder / recording at once (before the next search). */
+    fun withReminder(r: SearchResult, programId: Long, on: Boolean) =
+        r.copy(programmes = r.programmes.map { if (it.id == programId) it.copy(reminder = on) else it })
+
+    fun withRecording(r: SearchResult, programId: Long, rec: ItemRecording?) =
+        r.copy(programmes = r.programmes.map { if (it.id == programId) it.copy(recording = rec) else it })
+}
+
+/** Play on another device of the same account. */
+object CastLogic {
+    const val HELLO_EVERY_MS = 60_000L
+    const val POLL_EVERY_MS = 4_000L
+
+    fun live(channelId: Long) = CastItem("live", channelId = channelId)
+    fun recording(id: Long) = CastItem("recording", recordingId = id)
+    fun radio(stationId: Long) = CastItem("radio", stationId = stationId)
+
+    /** A film: a provider film by its vod (an episode with its show), a home film by its id. */
+    fun film(f: Film, showId: String? = null): CastItem? = when {
+        f.vod != null && showId != null -> CastItem("episode", vod = f.vod, showId = showId)
+        f.vod != null -> CastItem("provider", vod = f.vod)
+        f.archive || f.provider -> null
+        else -> CastItem("film", filmId = f.id)
+    }
+
+    /** "Living room TV · TV", with what it plays. */
+    fun kindLabel(kind: String) = when (kind) {
+        "webos" -> "LG TV"; "androidtv" -> "Android TV"; "phone" -> "Phone"; "desktop" -> "Computer"; else -> kind
+    }
+
+    /** A random id kept on the device. */
+    fun newDeviceId(): String = java.util.UUID.randomUUID().toString().replace("-", "").take(20)
+}
+
+/** Radio "Played before": artist and song, and where to look the song up. */
+object SongLogic {
+    /** (artist, song): the server's fields, else split from the raw "Artist - Song". */
+    fun parts(s: RadioSong): Pair<String, String> {
+        if (s.title.isNotBlank() || s.artist.isNotBlank()) return s.artist to s.title
+        val (title, artist) = Radio.split(s.raw)
+        return artist to title
+    }
+
+    fun line(s: RadioSong): String = parts(s).let { (a, t) -> listOf(a, t).filter { it.isNotBlank() }.joinToString(" – ").ifBlank { s.raw } }
+
+    private fun query(s: RadioSong) = parts(s).let { (a, t) -> "$a $t".trim().ifBlank { s.raw } }
+
+    fun spotifyUrl(s: RadioSong): String = "https://open.spotify.com/search/" + java.net.URLEncoder.encode(query(s), "UTF-8").replace("+", "%20")
+    fun youtubeUrl(s: RadioSong): String = "https://www.youtube.com/results?search_query=" + java.net.URLEncoder.encode(query(s), "UTF-8")
+}
+
+/** Downloads (Android phone): room on the device and the progress kept while offline. */
+object DownloadLogic {
+    const val RESERVE = 500L * 1024 * 1024
+
+    /** Room for a file of [size] bytes: the size + 500 MB must be free (an unknown size: only the reserve). */
+    fun enoughSpace(free: Long, size: Long?): Boolean = free >= (size ?: 0L) + RESERVE
+
+    /** Progress saved offline, one per film/recording: the newest wins. */
+    @Serializable
+    data class PendingProgress(val key: String, val positionS: Double, val durationS: Double, val watched: Boolean, val at: Double)
+
+    fun merge(list: List<PendingProgress>, p: PendingProgress): List<PendingProgress> {
+        val old = list.firstOrNull { it.key == p.key }
+        return if (old != null && old.at > p.at) list else list.filter { it.key != p.key } + p
+    }
+}
+
+/** The clock on a TV screen: "HH:MM", 24 h, local time; [msToNextMinute] to update on the minute. */
+object Clock {
+    fun text(nowMs: Long = System.currentTimeMillis(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
+        java.time.Instant.ofEpochMilli(nowMs).atZone(zone).let { "%02d:%02d".format(it.hour, it.minute) }
+
+    fun msToNextMinute(nowMs: Long = System.currentTimeMillis()): Long = 60_000L - (nowMs % 60_000L)
+}

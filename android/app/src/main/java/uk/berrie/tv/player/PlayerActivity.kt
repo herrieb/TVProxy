@@ -38,6 +38,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -129,6 +132,7 @@ class PlayerActivity : ComponentActivity() {
         private const val ADULT = "adult_json"
 
         private const val VARIANT = "variant_id"
+        private const val PIP_TOGGLE = "uk.berrie.tv.PIP_TOGGLE"
         private const val FOLLOW = "follow_recording"
 
         /** Show "who gets the stream?" this long before a recording starts. */
@@ -226,6 +230,16 @@ class PlayerActivity : ComponentActivity() {
         return true
     }
     private var nowS by mutableStateOf(Fmt.now())
+    /** Paused by the viewer (films, recordings): the bar stays with "Paused". */
+    private var paused by mutableStateOf(false)
+    /** The subtitles of the film playing, and the one on (null: off). */
+    private var subs by mutableStateOf(uk.berrie.tv.data.SubtitleList())
+    private var subtitle by mutableStateOf<uk.berrie.tv.data.SubtitleItem?>(null)
+    private var subtitleFile: java.io.File? = null
+    private var subJob: Job? = null
+    private var showCast by mutableStateOf(false)
+    /** Playing a download of this film from the device. */
+    private var filmDownload: uk.berrie.tv.download.Downloads.Info? = null
 
     private var triedDirect = false
     private var sources: List<Source> = emptyList()
@@ -254,7 +268,38 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch { startLoop() }
         lifecycleScope.launch { watchTimeLoop() }
         RadioPlayer.stop(this)          // TV and the radio do not play at once
+        if (!isTv) androidx.core.content.ContextCompat.registerReceiver(this, pipReceiver,
+            android.content.IntentFilter(PIP_TOGGLE), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
     }
+
+    /** The play/pause button of the picture-in-picture window. */
+    private val pipReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { togglePlay() }
+    }
+
+    private fun togglePlay() {
+        val p = player ?: return
+        if (p.playWhenReady) p.pause() else {
+            if (p.playbackState == Player.STATE_IDLE) p.prepare()
+            p.play()
+        }
+    }
+
+    private fun pipParams(): PictureInPictureParams {
+        val playing = player?.playWhenReady == true
+        val action = android.app.RemoteAction(
+            android.graphics.drawable.Icon.createWithResource(this, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play),
+            if (playing) "Pause" else "Play", if (playing) "Pause" else "Play",
+            android.app.PendingIntent.getBroadcast(this, 7, Intent(PIP_TOGGLE).setPackage(packageName), android.app.PendingIntent.FLAG_IMMUTABLE),
+        )
+        return PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).setActions(listOf(action)).apply {
+            if (android.os.Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(!isTv && playing && mode != "adult")
+        }.build()
+    }
+
+    private fun updatePip() { if (!isTv) runCatching { setPictureInPictureParams(pipParams()) } }
+
+    private fun enterPip() { runCatching { enterPictureInPictureMode(pipParams()) } }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -264,6 +309,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun handle(i: Intent) {
         error = null
+        subJob?.cancel(); subs = uk.berrie.tv.data.SubtitleList(); subtitle = null; subtitleFile = null; filmDownload = null
         cancelNext(); showId = null
         when (i.getStringExtra(MODE)) {
             "recording" -> {
@@ -440,11 +486,63 @@ class PlayerActivity : ComponentActivity() {
         startByte = 0; baseOffset = 0.0
         sources = app.orderedSources(f)
         sourceIndex = 0
-        if (sources.isEmpty()) {
+        filmDownload = uk.berrie.tv.download.Downloads.ofFilm(app, f)?.takeIf { !it.failed }
+        if (subtitle != null && subs.items.none { it.id == subtitle?.id }) subtitle = null
+        if (sources.isEmpty() && filmDownload?.done != true) {
             error = if (f.provider) "Cannot play this film: not signed in to the server" else "Only at home: this film is on srv01, which is not reachable from here"
             return
         }
         startSource((startS * 1000).toLong())
+        loadSubtitles(f)
+    }
+
+    /** The film's subtitles; the language used last goes on by itself when this film has it. */
+    private fun loadSubtitles(f: uk.berrie.tv.data.Film) {
+        subJob?.cancel()
+        subs = uk.berrie.tv.data.SubtitleList(); subtitle = null; subtitleFile = null
+        if (!uk.berrie.tv.data.DetailsLogic.canAsk(f)) return
+        subJob = lifecycleScope.launch {
+            val l = app.guard(quiet = true) { if (f.vod != null) it.subtitles(vod = f.vod) else it.subtitles(film = f.id) } ?: return@launch
+            if (film?.id != f.id) return@launch
+            subs = l
+            uk.berrie.tv.data.Subtitles.auto(l.items, app.subtitleLang())?.let { setSubtitle(it, remember = false) }
+        }
+    }
+
+    /** Turns subtitle [item] on (null: off): fetched to the device first, so a failure never stops the film. */
+    private fun setSubtitle(item: uk.berrie.tv.data.SubtitleItem?, remember: Boolean = true) {
+        if (remember) app.setSubtitleLang(item?.lang?.lowercase() ?: uk.berrie.tv.data.Subtitles.OFF)
+        val f = film ?: return
+        if (item == null) {
+            subtitle = null; subtitleFile = null
+            player?.let { p -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
+            startSource(player?.currentPosition ?: 0)
+            return
+        }
+        lifecycleScope.launch {
+            val r = app.attempt { it.subtitleVtt(item.id) }
+            val text = r.getOrNull()
+            if (text == null || film?.id != f.id) {
+                if (remember) Toast.makeText(this@PlayerActivity, "Subtitles not available: ${r.exceptionOrNull()?.message ?: ""}", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val file = java.io.File(cacheDir, "subs").apply { mkdirs() }.resolve(item.id.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".vtt")
+            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { file.writeText(text) } }.onFailure { return@launch }
+            subtitle = item; subtitleFile = file
+            player?.let { p ->
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage(item.lang).build()
+            }
+            startSource(player?.currentPosition ?: 0)
+        }
+    }
+
+    private fun subtitleConfig(): androidx.media3.common.MediaItem.SubtitleConfiguration? {
+        val s = subtitle ?: return null
+        val file = subtitleFile ?: return null
+        return androidx.media3.common.MediaItem.SubtitleConfiguration.Builder(android.net.Uri.fromFile(file))
+            .setMimeType(androidx.media3.common.MimeTypes.TEXT_VTT).setLanguage(s.lang).setLabel(s.name.ifBlank { s.lang })
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
     }
 
     /** A video of the Adult section: through this server, seekable (MP4), no progress. */
@@ -488,9 +586,21 @@ class PlayerActivity : ComponentActivity() {
 
     private fun startSource(positionMs: Long) {
         film?.let { f ->
+            val dl = filmDownload?.takeIf { sourceIndex == 0 && mode == "film" }
+            if (dl != null) {          // downloaded (or downloading): from the device, the network only for the rest
+                val p = ensurePlayer(live = false)
+                p.setMediaSource(Players.film(this, app.api, dl.uri, subtitleConfig(), dl.key), positionMs)
+                p.prepare(); p.play()
+                return
+            }
             val src = sources.getOrNull(sourceIndex) ?: return
             val p = ensurePlayer(live = false)
-            p.setMediaSource(if (f.nativeSeek) Players.file(app.api, src.url) else Players.source(app.api, src.url, live = false), positionMs)
+            val sub = subtitleConfig()
+            p.setMediaSource(when {
+                f.nativeSeek && sub != null -> Players.film(this, app.api, src.url, sub)
+                f.nativeSeek -> Players.file(app.api, src.url)
+                else -> Players.source(app.api, src.url, live = false)
+            }, positionMs)
             p.prepare(); p.play()
             return
         }
@@ -533,6 +643,14 @@ class PlayerActivity : ComponentActivity() {
         p.prepare(); p.play()
     }
 
+    /** What "Play on…" sends: the channel, the film/episode or the recording playing (null: cannot be sent). */
+    private fun castItem(): uk.berrie.tv.data.CastItem? = when (mode) {
+        "live" -> variant?.id?.let { uk.berrie.tv.data.CastLogic.live(it) }
+        "film" -> film?.let { uk.berrie.tv.data.CastLogic.film(it, showId) }
+        "recording" -> recording?.let { uk.berrie.tv.data.CastLogic.recording(it.id) }
+        else -> null
+    }
+
     private fun positionS(): Double = baseOffset + (player?.currentPosition ?: 0L) / 1000.0
 
     private fun saveProgress(ended: Boolean = false) {
@@ -552,7 +670,12 @@ class PlayerActivity : ComponentActivity() {
         val dur = r.durationS.takeIf { it > 0 } ?: ((player?.duration ?: 0L) / 1000.0)
         val watched = ended || (dur > 0 && pos >= dur * 0.95)
         if (pos < 5 && !watched) return
-        app.launch { app.guard { it.saveProgress(r.id, ProgressBody(pos, startByte, dur, watched)) } }
+        app.launch {
+            val res = app.attempt { it.saveProgress(r.id, ProgressBody(pos, startByte, dur, watched)) }
+            // offline (a download): kept on the device, sent when online again
+            if ((res.exceptionOrNull() as? uk.berrie.tv.data.ApiException)?.code == "NETWORK" && startByte == 0L)
+                app.keepOfflineProgress("r:${r.id}", pos, dur, watched)
+        }
     }
 
     private suspend fun progressLoop() {
@@ -572,6 +695,16 @@ class PlayerActivity : ComponentActivity() {
 
     private val listener = object : Player.Listener {
         override fun onRenderedFirstFrame() { startWatch?.started = true }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            paused = !playWhenReady
+            // paused: the bar stays (with "Paused") until playing again
+            playerView?.let { v ->
+                v.controllerShowTimeoutMs = if (!playWhenReady) 0 else 5000
+                if (!playWhenReady && !inPip) v.showController()
+            }
+            updatePip()
+        }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             // a channel without video (radio in the channel list): playing counts as "the picture runs"
@@ -623,6 +756,11 @@ class PlayerActivity : ComponentActivity() {
                     lifecycleScope.launch { app.refreshStatus() }
                 }
                 "recording", "film", "adult" -> {
+                    if (mode == "film" && filmDownload != null && sourceIndex == 0 && sources.isNotEmpty()) {
+                        filmDownload = null            // the download did not play: the network
+                        startSource(player?.currentPosition ?: 0L)
+                        return
+                    }
                     if (sourceIndex + 1 < sources.size) {
                         val pos = player?.currentPosition ?: 0L
                         sourceIndex++
@@ -644,7 +782,7 @@ class PlayerActivity : ComponentActivity() {
     // --- keys (D-pad, remote, number keys) ------------------------------------------
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-        if (e.action == KeyEvent.ACTION_DOWN && !showList && !showOptions) {
+        if (e.action == KeyEvent.ACTION_DOWN && !showList && !showOptions && !showCast && app.reminderDue.value == null) {
             val live = mode == "live"
             when (e.keyCode) {
                 KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> if (live) { zap(1); return true }
@@ -656,6 +794,10 @@ class PlayerActivity : ComponentActivity() {
                     if (vod && !controllerVisible) { player?.seekBack(); return true }
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (vod && !controllerVisible) { player?.seekForward(); return true }
+                // OK pauses / plays (films, episodes, recordings); the bar shows "Paused"
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
+                    if (vod && !controllerVisible && nextUp == null && error == null) { togglePlay(); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (vod) { togglePlay(); return true }
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_INFO -> { showOptions = true; return true }
                 KeyEvent.KEYCODE_LAST_CHANNEL -> if (live) { lastChannel(); return true }
                 KeyEvent.KEYCODE_GUIDE -> if (live) { showList = true; return true }
@@ -669,9 +811,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (!isTv && player?.isPlaying == true) {
-            runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
-        }
+        if (!isTv && player?.isPlaying == true && mode != "adult") enterPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -682,6 +822,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (!inPip) app.playingNow = ""
         saveProgress()
         if (!inPip) player?.pause()
         if (isFinishing || !inPip) {
@@ -692,6 +833,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        app.playingNow = title
         val p = player ?: return
         if (p.playbackState == Player.STATE_IDLE && busyRec == null) {
             when (mode) {
@@ -703,6 +845,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (!isTv) runCatching { unregisterReceiver(pipReceiver) }
         session?.release(); session = null
         player?.release(); player = null
         super.onDestroy()
@@ -714,6 +857,8 @@ class PlayerActivity : ComponentActivity() {
     private fun Screen() {
         val status by app.status.collectAsState()
         val nowNext by app.nowNext.collectAsState()
+        // what plays here, for the other devices' Play on… list
+        LaunchedEffect(title) { app.playingNow = title }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
                 factory = { ctx ->
@@ -768,6 +913,11 @@ class PlayerActivity : ComponentActivity() {
                 if (!offerDelete()) finish()
             }
             askDelete?.let { dl -> DeleteDownloadDialog(dl) }
+            if (showCast) castItem()?.let { item ->
+                uk.berrie.tv.ui.common.CastDialog(app, item, { if (vod) positionS() else 0.0 }, onDismiss = { showCast = false },
+                    onSent = { if (!isTv) { saveProgress(); finish() } })    // the phone stops playing
+            }
+            if (isTv) uk.berrie.tv.ui.common.ReminderDueDialog(app)
         }
     }
 
@@ -808,11 +958,16 @@ class PlayerActivity : ComponentActivity() {
                 }
                 if (sub.isNotBlank()) Text(sub, color = Palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            if (paused && vod) Text("Paused", color = Palette.cyan, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp))
+            // Android TV: the time, top right (only while the bar shows)
+            if (isTv) Text(uk.berrie.tv.ui.common.rememberClock(), color = Color.White, fontSize = 20.sp, modifier = Modifier.padding(horizontal = 12.dp))
             if (!isTv) {
                 if (mode == "live") IconButton(onClick = { showList = true }) { Icon(Icons.Filled.List, "Channels", tint = Color.White) }
-                IconButton(onClick = {
-                    runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
-                }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture-in-picture", tint = Color.White) }
+                if (vod) IconButton(onClick = { togglePlay() }) {
+                    Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (paused) "Play" else "Pause", tint = Color.White)
+                }
+                if (castItem() != null) IconButton(onClick = { showCast = true }) { Icon(Icons.Filled.Cast, "Play on…", tint = Color.White) }
+                IconButton(onClick = { enterPip() }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture-in-picture", tint = Color.White) }
                 IconButton(onClick = { showOptions = true }) { Icon(Icons.Filled.Settings, "Options", tint = Color.White) }
             }
         }
@@ -1010,6 +1165,18 @@ class PlayerActivity : ComponentActivity() {
                     if (mode == "film") {
                         Section("Jump to")
                         Opt("▶ From the start") { showOptions = false; player?.seekTo(0) }
+                        if (subs.items.isNotEmpty()) {
+                            Section("Subtitles")
+                            Opt((if (subtitle == null) "● " else "   ") + "Off") { showOptions = false; setSubtitle(null) }
+                            uk.berrie.tv.data.Subtitles.perLanguage(subs.items).forEach { st ->
+                                Opt((if (subtitle?.lang == st.lang) "● " else "   ") + uk.berrie.tv.data.Subtitles.label(st.lang) +
+                                    (st.name.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")) { showOptions = false; setSubtitle(st) }
+                            }
+                        }
+                    }
+                    if (castItem() != null) {
+                        Section("Play on another device")
+                        Opt("📺 Play on…") { showOptions = false; showCast = true }
                     }
                     if (mode == "live") group?.let { g ->
                         if (g.variants.size > 1) {
