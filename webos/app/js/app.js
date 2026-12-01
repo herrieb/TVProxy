@@ -1794,14 +1794,31 @@
     }
     else sub = 'A few seconds behind live';
     var jumps = p.mode === 'recording' && !seeking ? (p.rec.markers || []).map(function (m) { return btn('▶ ' + m.label, function () { playRecording(p.rec, m.byte, Math.max(0, m.at - p.rec.start), 0); }); }) : null;
-    ov.appendChild(h('div', { class: 'osd layer' }, h('div', { class: 't', text: p.title }), h('div', { class: 'sub', text: sub }),
+    if (jumps && jumps.length) jumps.unshift(btn(video.paused ? '\u25B6 Play' : '\u275A\u275A Pause', function () { togglePause(); }));
+    var canPause = p.mode !== 'live';
+    var pp = canPause ? h('div', { class: 'pp' + (video.paused ? ' paused' : ''), text: video.paused ? '\u25B6' : '\u275A\u275A',
+      onclick: function () { togglePause(); } }) : null;
+    ov.appendChild(h('div', { class: 'osd layer' + (canPause ? ' with-pp' : '') }, pp, h('div', { class: 't', text: p.title }),
+      h('div', { class: 'sub', text: (canPause && video.paused ? 'Paused \u00B7 OK to play   ' : '') + sub }),
       video.readyState < 3 && !video.paused ? h('div', { class: 'sub', text: 'Loading…' }) : null,
       p.mode === 'recording' && p.rec.duration_s ? h('div', { class: 'bar' }, h('div', { style: { width: Math.min(100, 100 * (p.seekTo !== undefined ? p.seekTo : position()) / p.rec.duration_s) + '%' } })) : null,
       p.mode === 'adult' && p.item.duration_s ? h('div', { class: 'bar' }, h('div', { style: { width: Math.min(100, 100 * (p.seekTo !== undefined ? p.seekTo : (video.currentTime || 0)) / p.item.duration_s) + '%' } })) : null,
       jumps && jumps.length ? h('div', { style: { marginTop: '20px' } }, jumps) : null));
     if (jumps && jumps.length) Nav.refresh();
     clearTimeout(osdTimer);
+    // paused: the bar stays, so you can see it is paused and where
+    if (canPause && video.paused) return;
     osdTimer = setTimeout(function () { var o = ov.querySelector('.osd'); if (o && S.playing) o.remove(); Nav.refresh(); }, 5000);
+  }
+
+  /** Films, series, recordings: pause or play, with the bar showing it. */
+  function togglePause() {
+    var p = S.playing; if (!p) return;
+    if (video.paused) { var r = video.play(); if (r && r.catch) r.catch(function () {}); }
+    else { video.pause(); if (p.mode === 'recording') saveProgress(false); }
+    var keep = Nav.currentId();
+    renderOsd(true);
+    if (keep) Nav.refresh(keep);
   }
 
   /** The channel list over the picture: tabs per group, starting on the group of the channel playing. */
@@ -1903,12 +1920,16 @@
       if (k >= 48 && k <= 57 && p.mode === 'live') { numberKey(k - 48); return; }
       if (k === K.RED || k === K.GREEN) { playerOptions(); return; }
       if (k === K.OK && p.mode === 'live') { channelList(); return; }
-      if (k === K.OK && !ov.querySelector('.osd .f')) { renderOsd(true); return; }
+      if (k === K.OK && !ov.querySelector('.osd .f')) { togglePause(); return; }
       if ((p.mode === 'recording' || p.mode === 'adult') && (k === K.REW || k === K.FF || ((k === K.LEFT || k === K.RIGHT) && !ov.querySelector('.osd .f')))) {
         seekBy(k === K.LEFT || k === K.REW ? -SEEK_STEP : SEEK_STEP); e.preventDefault(); return;
       }
-      if (k === K.PAUSE || (k === K.PLAY && !video.paused)) { video.pause(); renderOsd(true); return; }
-      if (k === K.PLAY) { video.play(); return; }
+      if (k === K.PAUSE || k === K.PLAY) {
+        if (p.mode === 'live') { if (k === K.PAUSE || !video.paused) video.pause(); else video.play(); renderOsd(true); }
+        else if ((k === K.PAUSE) !== video.paused || (k === K.PLAY && !video.paused)) togglePause();
+        else renderOsd(true);
+        return;
+      }
       if (k === K.STOP) { stopVideo(); return; }
       if (k === K.INFO || k === K.UP || k === K.DOWN) { renderOsd(true); }
       if (k === 46 || k === K.BACKSPACE) return;

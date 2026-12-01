@@ -511,7 +511,7 @@ class AdultService:
         except RuntimeError:
             return item.get("stream_url") or ""
         if url:
-            async def _save(conn):
+            def _save(conn):
                 conn.execute("UPDATE adult_items SET stream_url=?, stream_at=? WHERE id=?",
                              (url, time.time(), item_id))
             await self.store._run(_save)

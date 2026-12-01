@@ -144,6 +144,35 @@ partial file deleted; auto-record will not schedule it again
 Save every ~15 s while playing and on pause/stop. Progress is per account, so it
 follows the user from phone to TV.
 
+## The locked section (Adult)
+
+A separate part of the app, behind a PIN that is set on the website
+(Admin → Adult). The PIN is asked for once; the server gives the device a key
+that goes in the header `X-Adult-Key` on every request below. The key is good
+for 12 hours and belongs to that one device.
+
+### `GET /adult` → `{"available": true, "unlocked": false, "categories": []}`
+`available` is false when no category is switched on or no PIN is set: the app
+then hides the menu item. The categories only come with a key.
+
+### `POST /adult/unlock {"pin": "1234"}` → `{"key": "<exp>.<signature>", "expires": 1796178846}`
+403 `WRONG_PIN` when the PIN is not right.
+
+### `GET /adult/items?category=<id>&page=1` → `{"category": {"id", "name"}, "items": [{id, title, duration_s, category, poster}], "total"}`
+100 videos per category are kept on the server, in the order of the site. An
+empty category is filled in the background.
+
+### `GET /adult/search?q=…` → `{"items": [...]}`
+The titles of the videos that are already on the server (at least 2 letters).
+
+### `POST /adult/refresh {"category": "<id>"}` → `{"categories": 1, "videos": 100, "failed": []}`
+Fetches the videos of that category again. Without a category it fills all of
+them: **M** only.
+
+### `GET /adult/stream/{id}` — the video (Range supported)
+The `<video>` element cannot send a header, so ask for a signed link first:
+`GET /media-link?path=/adult/stream/<id>` (with the key in `X-Adult-Key`).
+
 ## Auto-record
 
 ### `GET /autorecord/rules` → `{"items": [{id, name, kind, priority, enabled, before_min, after_min, viewer_id, description}]}`
