@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.14.0';
+  var VERSION = '1.14.1';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -809,12 +809,14 @@
 
   function loadAdult() {
     if (!S.token) return Promise.resolve();
+    var was = !!S.adult.available;
     return api('GET', '/adult').then(function (r) {
       S.adult.available = !!r.available;
       S.adult.unlocked = !!r.unlocked;
       S.adult.categories = r.categories || [];
-      changed(['adult']);
-    }, function () { S.adult.available = false; S.adult.categories = []; });
+      // switched on or off on the website: the menu item comes or goes on every page
+      if (was !== S.adult.available) changed(null); else changed(['adult']);
+    }, function () { /* keep what we had (offline) */ });
   }
 
   /** A four-digit PIN pad in a dialog: [got](pin, reset) is called with the four digits. */
@@ -1871,7 +1873,7 @@
   }, 30000);
   setInterval(function () { if (S.token) { loadUpcoming(); loadNowNext(); if (S.view === 'recordings') loadLibrary(); } }, 60000);
   // the rest now and then: usually "304, nothing changed"
-  setInterval(function () { if (S.token) { loadChannels(); loadLibrary(); loadFilms(); loadRadio(); } }, 15 * 60000);
+  setInterval(function () { if (S.token) { loadChannels(); loadLibrary(); loadFilms(); loadRadio(); loadAdult(); } }, 15 * 60000);
 
   // --- keys ----------------------------------------------------------------------------------------------------
 

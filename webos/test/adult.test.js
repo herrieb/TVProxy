@@ -177,3 +177,13 @@ test('the PIN can be changed in the app: the current one, then the new one twice
   assert.strictEqual(state.pin, '5209');
   assert.strictEqual(d.querySelectorAll('#overlay .scrim').length, 0, 'the dialog is closed');
 });
+
+test('switched on later on the website: the menu item appears without restarting the app', async () => {
+  const { w, d, state } = bootAdult({ available: false });
+  await settle(); await settle(); await settle();
+  assert.ok(!menuItem(d, 'Adult'), 'no item while it is off');
+  state.available = true;
+  d.dispatchEvent(new w.Event('webOSRelaunch'));
+  await settle(); await settle(); await settle();
+  assert.ok(menuItem(d, 'Adult'), 'the item came on the Today page');
+});
