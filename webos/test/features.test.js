@@ -507,3 +507,24 @@ test('up in a scrolled list goes to the row above (out of sight), not to the but
   w.Nav.handle({ keyCode: 38 });
   assert.strictEqual(w.Nav.currentId(), 'tab');          // past the top of the list: the tabs
 });
+
+test('live TV, the channel list and radio have a tab per group', async () => {
+  const base = fixture('channels').items[0];
+  const items = ['NL Sport', 'NL Sport', 'TR Sport', 'UK News'].map((grp, i) => ({ ...base, id: 500 + i, number: i + 1, slug: 's' + i,
+    name: 'Ch ' + i, base_name: 'ch ' + i, favorite: false, group: grp }));
+  const { w, d } = boot({ routes: { '/channels': () => ({ items, total: items.length, offset: 0 }),
+    '/radio': () => ({ items: [{ id: 1, name: 'NPO 3FM', country: 'Nederland', stream_url: 'https://x/a', logo: '', hls: false },
+      { id: 2, name: 'Power FM', country: 'Türkiye', stream_url: 'https://x/b', logo: '', hls: false }] }) } });
+  await settle(200);
+  const tabs = () => [...d.querySelectorAll('#app .grouptabs .btn')].map((b) => b.textContent);
+  const rows = () => [...d.querySelectorAll('#app .page .ch.f .name')].map((n) => n.textContent);
+  assert.deepStrictEqual(tabs(), ['NL Sport', 'TR Sport', 'UK News']);
+  assert.deepStrictEqual(rows(), ['Ch 0', 'Ch 1']);
+  [...d.querySelectorAll('#app .grouptabs .btn')][2].click(); await settle();
+  assert.deepStrictEqual(rows(), ['Ch 3']);
+  assert.strictEqual(JSON.parse(w.localStorage.getItem('tvproxy.liveTab')), 'UK News');
+  d.querySelector('[data-id="menu-radio"]').click(); await settle();
+  assert.deepStrictEqual(tabs(), ['Nederland', 'Türkiye']);
+  [...d.querySelectorAll('#app .grouptabs .btn')][1].click(); await settle();
+  assert.deepStrictEqual([...d.querySelectorAll('#app .station .st-name')].map((n) => n.textContent), ['Power FM']);
+});

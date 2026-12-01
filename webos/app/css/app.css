@@ -165,3 +165,9 @@ body.radio-dim #radio { background: #000; }
 /* the pointer: the button under it lights up (it gets the focus), and a press is visible */
 .f { cursor: pointer; }
 .f.pressed, .f:active { transform: scale(.96) !important; filter: brightness(1.25); transition: transform .06s, filter .06s; }
+
+/* group tabs: one row, scrolling sideways with the focus */
+.grouptabs { overflow: hidden; white-space: nowrap; padding: 6px 4px; margin: 0 -4px 16px; }
+.grouptabs .btn { flex: none; }
+.chlist .grouptabs { position: absolute; left: 24px; right: 24px; top: 36px; }
+.chlist .grouptabs .btn { font-size: 24px; padding: 12px 26px; }

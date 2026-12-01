@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.7.1';
+  var VERSION = '1.8.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -19,6 +19,7 @@
     upcoming: null, homeOk: {}, playing: null, guideKey: null, guideDay: 0, guideItems: null, lastKey: null,
     quality: store.get('quality', 'auto'), followId: null, warned: store.get('warned', []),
     hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: store.get('reminders', []),
+    liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), clTab: null,
     guideTab: 'channel', searchQ: '', searchItems: null, gridFilter: 'fav', gridItems: {}, gridLoaded: null,
   };
 
@@ -339,20 +340,40 @@
     do list._more(); while (shown < want && shown < entries.length);
   }
 
+  /** A row of tabs (scrolls sideways when there are many); tabs: [{key, label}], the chosen one marked. */
+  function groupTabs(prefix, tabs, chosen, choose) {
+    return h('div', { class: 'tabs grouptabs', 'data-scroll': true },
+      tabs.map(function (t, i) {
+        return btn(t.label, function () { choose(t.key); }, t.key === chosen ? 'on' : '', prefix + i);
+      }));
+  }
+  /** The channel groups as tabs: Favourites first (when there are any), then the groups in their order. */
+  function channelTabs() {
+    var favs = S.groups.filter(function (g) { return g.favorite; }), tabs = [], by = {};
+    if (favs.length) { tabs.push({ key: '\u2605', label: '\u2605 Favourites' }); by['\u2605'] = favs; }
+    visibleGroups().forEach(function (g) {
+      if (!by[g.group]) { by[g.group] = []; tabs.push({ key: g.group, label: g.group }); }
+      by[g.group].push(g);
+    });
+    return { tabs: tabs, by: by };
+  }
+  function pickTab(tabs, wanted) {
+    for (var i = 0; i < tabs.length; i++) if (tabs[i].key === wanted) return wanted;
+    return tabs.length ? tabs[0].key : null;
+  }
+
   function visibleGroups() { return S.groups.filter(function (g) { return S.hidden.indexOf(g.group) < 0; }); }
 
   function liveView() {
-    var favs = S.groups.filter(function (g) { return g.favorite; });
-    var byGroup = {}, order = [];
-    visibleGroups().forEach(function (g) { if (!byGroup[g.group]) { byGroup[g.group] = []; order.push(g.group); } byGroup[g.group].push(g); });
-    var list = h('div', { class: 'scroll', style: { top: '250px' } });
+    var ct = channelTabs(), tab = pickTab(ct.tabs, S.liveTab);
+    if (tab && tab !== S.liveTab) { S.liveTab = tab; store.set('liveTab', tab); }   // stays put when a tab appears
+    var list = h('div', { class: 'scroll', style: { top: '330px' } });
     if (!S.groups.length) list.appendChild(h('div', { class: 'sub', text: 'Loading channels…' }));
-    var entries = [];
-    if (favs.length) { entries.push({ section: 'Favourites' }); favs.forEach(function (g) { entries.push({ g: g, id: 'ch-' + g.key }); }); }
-    order.forEach(function (name) { entries.push({ section: name }); byGroup[name].forEach(function (g) { entries.push({ g: g, id: 'ch-' + g.key }); }); });
-    lazyFill(list, entries, function (e) { return e.section ? h('div', { class: 'section', text: e.section }) : channelRow(e.g); }, Nav.currentId());
+    var entries = (ct.by[tab] || []).map(function (g) { return { g: g, id: 'ch-' + g.key }; });
+    lazyFill(list, entries, function (e) { return channelRow(e.g); }, Nav.currentId());
     return [h('div', { class: 'title', text: 'Live TV' }), statusBar(),
-      h('div', { class: 'sub', style: { margin: '-8px 0 0 8px' } }, h('span', { style: { color: '#ff5252' }, text: '● ' }), 'Red button: options for a channel (favourite, record now, guide, quality)'),
+      groupTabs('lt-', ct.tabs, tab, function (key) { S.liveTab = key; store.set('liveTab', key); render(); }),
+      h('div', { class: 'sub', style: { position: 'absolute', bottom: '8px', right: '64px', fontSize: '20px' } }, h('span', { style: { color: '#ff5252' }, text: '● ' }), 'Red: options for a channel'),
       list];
   }
 
@@ -645,14 +666,16 @@
       : h('div', { class: (cls || 'st-logo') + ' st-initials', text: st.name.replace(/[^A-Za-z0-9ÇĞİÖŞÜçğıöşü% ]/g, '').split(' ').map(function (w) { return w.charAt(0); }).join('').slice(0, 3) });
   }
   function radioView() {
-    var list = h('div', { class: 'scroll', style: { top: '140px' } });
+    var list = h('div', { class: 'scroll', style: { top: '240px' } }), tabsRow = null;
     if (!S.stations) list.appendChild(h('div', { class: 'sub', text: 'Loading…' }));
     else if (!S.stations.length) list.appendChild(h('div', { class: 'sub', text: 'No stations. Add them on the website: Admin → Radio.' }));
     else {
       var groups = [], by = {};
       S.stations.forEach(function (st) { var g = st.country || 'Radio'; if (!by[g]) { by[g] = []; groups.push(g); } by[g].push(st); });
-      groups.forEach(function (g) {
-        list.appendChild(h('div', { class: 'section', text: g }));
+      var tab = pickTab(groups.map(function (g) { return { key: g }; }), S.radioTab);
+      tabsRow = groupTabs('rt-', groups.map(function (g) { return { key: g, label: g }; }), tab,
+        function (key) { S.radioTab = key; store.set('radioTab', key); render(); });
+      [tab].forEach(function (g) {
         var row = h('div', { class: 'stations' });
         by[g].forEach(function (st) {
           var on = S.radio && S.radio.station.id === st.id;
@@ -662,7 +685,7 @@
         list.appendChild(row);
       });
     }
-    return [h('div', { class: 'title', text: 'Radio' }), list];
+    return [h('div', { class: 'title', text: 'Radio' }), tabsRow, list];
   }
 
   var radioAudio = document.getElementById('radio-audio');
@@ -1081,18 +1104,25 @@
     osdTimer = setTimeout(function () { var o = ov.querySelector('.osd'); if (o && S.playing) o.remove(); Nav.refresh(); }, 5000);
   }
 
-  function channelList() {
+  /** The channel list over the picture: tabs per group, starting on the group of the channel playing. */
+  function channelList(tabKey) {
     var ov = document.getElementById('overlay'); ov.innerHTML = '';
-    var list = h('div', { class: 'chlist layer scroll', style: { left: '0', right: 'auto', top: '0', bottom: '0', position: 'absolute' } });
-    var playingKey = S.playing && S.playing.group ? 'cl-' + S.playing.group.key : null;
-    lazyFill(list, S.groups.map(function (g) { return { g: g, id: 'cl-' + g.key }; }), function (e) {
+    var ct = channelTabs(), playing = S.playing && S.playing.group;
+    if (tabKey === undefined) tabKey = playing ? (playing.favorite && S.liveTab === '\u2605' ? '\u2605' : playing.group) : S.liveTab;
+    var tab = pickTab(ct.tabs, tabKey);
+    var layer = h('div', { class: 'chlist layer' });
+    var list = h('div', { class: 'scroll', style: { left: '24px', right: '24px', top: '130px' } });
+    var playingKey = playing ? 'cl-' + playing.key : null;
+    lazyFill(list, (ct.by[tab] || []).map(function (g) { return { g: g, id: 'cl-' + g.key }; }), function (e) {
       var g = e.g, nn = nowFor(g);
-      return (h('div', { class: 'ch f', 'data-id': 'cl-' + g.key, 'data-autofocus': S.playing && S.playing.group === g ? true : null,
+      return h('div', { class: 'ch f', 'data-id': 'cl-' + g.key, 'data-autofocus': playing === g ? true : null,
         onclick: function () { ov.innerHTML = ''; playLive(g); } },
         h('div', { class: 'num', text: g.number }), h('div', { class: 'grow' }, h('div', { class: 'name ellipsis', text: g.name }),
-          nn && nn.now ? h('div', { class: 'now ellipsis', text: nn.now.title }) : null)));
+          nn && nn.now ? h('div', { class: 'now ellipsis', text: nn.now.title }) : null));
     }, playingKey);
-    ov.appendChild(list);
+    layer.appendChild(groupTabs('ct-', ct.tabs, tab, function (key) { channelList(key); Nav.refresh(Nav.currentId()); }));
+    layer.appendChild(list);
+    ov.appendChild(layer);
     Nav.refresh();
   }
 

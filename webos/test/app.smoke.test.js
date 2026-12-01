@@ -80,7 +80,7 @@ test('every screen renders with real data, and the player starts and stops', asy
   const { w, d, calls, errors } = boot();
   await settle(); await settle();
   assert.match(text(d), /NL: ESPN 1/);                                   // grouped channel name
-  assert.match(text(d), /Red button: options/);
+  assert.match(text(d), /Red: options/);
   // channel options (red button) on the focused row
   const row = d.querySelector('[data-id^="ch-"]');
   w.Nav.focus(row);
