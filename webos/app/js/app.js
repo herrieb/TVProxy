@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.5.1';
+  var VERSION = '1.6.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -148,7 +148,7 @@
   // --- data --------------------------------------------------------------------------------------
 
   function loadAll() {
-    return Promise.all([loadChannels(), loadNowNext(), loadStatus(), loadLibrary(), loadUpcoming(), loadFilms()]);
+    return Promise.all([loadChannels(), loadNowNext(), loadStatus(), loadLibrary(), loadUpcoming(), loadFilms(), loadRadio()]);
   }
   function loadChannels() { return guard('GET', '/channels?limit=5000').then(function (r) { if (r) { S.channels = r.items; S.groups = groupChannels(r.items); render(); } }); }
   function loadNowNext() { return guard('GET', '/guide/now').then(function (r) { if (r) { S.nowNext = {}; r.items.forEach(function (n) { S.nowNext[n.channel_id] = n; }); render(); } }); }
@@ -167,6 +167,7 @@
       probeHome(); render();
     }, function () { S.films = []; });
   }
+  function loadRadio() { return guard('GET', '/radio').then(function (r) { if (r) { S.stations = r.items || []; render(); } }); }
   function loadUpcoming() {
     var manager = S.me && (S.me.account.role === 'owner' || S.me.account.role === 'admin');
     return guard('GET', '/upcoming' + (manager ? '?all=1' : '')).then(function (r) { if (r) { S.upcoming = r.items; render(); checkSoon(); } });
@@ -214,6 +215,7 @@
     if (S.view === 'guide') page = guideView();
     else if (S.view === 'recordings') page = recordingsView();
     else if (S.view === 'films') page = filmsView();
+    else if (S.view === 'radio') page = radioView();
     else if (S.view === 'settings') page = settingsView();
     else page = liveView();
     app.appendChild(h('div', { class: 'shell' }, menu(), h('div', { class: 'page' }, page)));
@@ -226,7 +228,7 @@
         onclick: function () { S.view = view; render(); Nav.refresh('menu-' + view); } }, label);
     }
     return h('div', { class: 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'TVProxy' })),
-      item('live', 'Live TV'), item('guide', 'Guide'), item('recordings', 'Recordings'), item('films', 'Films'), h('div', { class: 'spacer' }), item('settings', 'Settings'));
+      item('live', 'Live TV'), item('guide', 'Guide'), item('recordings', 'Recordings'), item('films', 'Films'), item('radio', 'Radio'), h('div', { class: 'spacer' }), item('settings', 'Settings'));
   }
 
   function statusText(s) {
@@ -543,6 +545,128 @@
     }
     return [h('div', { class: 'title', text: 'Films' }), tabs, list];
   }
+  // --- radio --------------------------------------------------------------------------------------
+  // The stations come from the website (Admin → Radio). The TV plays them straight from the
+  // station; "now playing" comes from the server (it reads the song title inside the stream).
+
+  function stationLogo(st, cls) {
+    return st.logo ? h('img', { class: cls || 'st-logo', src: st.logo, alt: '' })
+      : h('div', { class: (cls || 'st-logo') + ' st-initials', text: st.name.replace(/[^A-Za-z0-9ÇĞİÖŞÜçğıöşü% ]/g, '').split(' ').map(function (w) { return w.charAt(0); }).join('').slice(0, 3) });
+  }
+  function radioView() {
+    var list = h('div', { class: 'scroll', style: { top: '140px' } });
+    if (!S.stations) list.appendChild(h('div', { class: 'sub', text: 'Loading…' }));
+    else if (!S.stations.length) list.appendChild(h('div', { class: 'sub', text: 'No stations. Add them on the website: Admin → Radio.' }));
+    else {
+      var groups = [], by = {};
+      S.stations.forEach(function (st) { var g = st.country || 'Radio'; if (!by[g]) { by[g] = []; groups.push(g); } by[g].push(st); });
+      groups.forEach(function (g) {
+        list.appendChild(h('div', { class: 'section', text: g }));
+        var row = h('div', { class: 'stations' });
+        by[g].forEach(function (st) {
+          var on = S.radio && S.radio.station.id === st.id;
+          row.appendChild(h('div', { class: 'station f' + (on ? ' on' : ''), 'data-id': 'st-' + st.id, onclick: function () { playRadio(st); } },
+            stationLogo(st), h('div', { class: 'st-name ellipsis', text: st.name })));
+        });
+        list.appendChild(row);
+      });
+    }
+    return [h('div', { class: 'title', text: 'Radio' }), list];
+  }
+
+  var radioAudio = document.getElementById('radio-audio');
+  var viz = null, nowTimer = null, dimTimer = null;
+  function vizMode() { return store.get('vizMode', 'bars'); }
+  function playRadio(st, corsOff) {
+    if (S.playing) stopVideoQuiet();
+    S.radio = { station: st, title: '', cors: !corsOff };
+    document.body.classList.add('radio');
+    radioAudio.pause();
+    if (corsOff) radioAudio.removeAttribute('crossorigin'); else radioAudio.setAttribute('crossorigin', 'anonymous');
+    radioAudio.src = st.stream_url;
+    radioAudio.load();
+    var pr = radioAudio.play(); if (pr && pr.catch) pr.catch(function () {});
+    if (!viz && window.Visualizer) viz = window.Visualizer(document.getElementById('viz'));
+    if (viz) { if (!corsOff) viz.attach(radioAudio); viz.mode(vizMode()); viz.start(); viz.resume(); }
+    renderRadio();
+    clearInterval(nowTimer);
+    loadNow(); nowTimer = setInterval(loadNow, 15000);
+  }
+  function loadNow() {
+    var r = S.radio; if (!r) return;
+    api('GET', '/radio/' + r.station.id + '/now').then(function (n) {
+      if (S.radio !== r) return;
+      if (n.title !== r.title) { r.title = n.title || ''; renderRadio(); }
+    }, function () {});
+  }
+  radioAudio.addEventListener('error', function () {
+    var r = S.radio; if (!r) return;
+    // a station that does not allow the visualizer to read it: play it anyway (made-up visualizer)
+    if (r.cors) { playRadio(r.station, true); return; }
+    report('player', 'Cannot play radio ' + r.station.name, (radioAudio.error && radioAudio.error.message) || '', r.station.stream_url.slice(0, 80));
+    toast('Cannot play ' + r.station.name);
+  });
+  radioAudio.addEventListener('playing', function () { renderRadio(); });
+  radioAudio.addEventListener('waiting', function () { renderRadio(); });
+  function stopRadio() {
+    if (!S.radio) return;
+    var id = S.radio.station.id;
+    S.radio = null;
+    clearInterval(nowTimer); clearInterval(dimTimer);
+    radioAudio.pause(); radioAudio.removeAttribute('src'); radioAudio.load();
+    if (viz) viz.stop();
+    document.body.classList.remove('radio');
+    document.getElementById('radio-info').innerHTML = '';
+    S.view = 'radio'; render(); Nav.refresh('st-' + id);
+  }
+  function zapRadio(step) {
+    var list = S.stations || [], r = S.radio; if (!r || !list.length) return;
+    var i = 0; for (var j = 0; j < list.length; j++) if (list[j].id === r.station.id) i = j;
+    playRadio(list[(i + step + list.length) % list.length]);
+  }
+  /** "Artist - Title" -> ['Artist', 'Title'] (as most stations send it). */
+  function splitSong(t) {
+    var m = /^(.+?)\s+-\s+(.+)$/.exec(t || '');
+    return m ? [m[1], m[2]] : ['', t || ''];
+  }
+  function renderRadio() {
+    var r = S.radio, box = document.getElementById('radio-info'); if (!r) return;
+    var song = splitSong(r.title), dim = vizMode() === 'dim';
+    var loading = radioAudio.readyState < 3 && !radioAudio.paused;
+    document.body.classList.toggle('radio-dim', dim);
+    box.innerHTML = '';
+    if (dim) {
+      box.appendChild(h('div', { class: 'dim-card', id: 'dim-card' }, stationLogo(r.station, 'dim-logo'),
+        h('div', { class: 'dim-title', text: song[1] || r.station.name }),
+        h('div', { class: 'dim-artist', text: song[0] || (song[1] ? r.station.name : '') })));
+      moveDim();
+      clearInterval(dimTimer); dimTimer = setInterval(moveDim, 30000);
+      return;
+    }
+    clearInterval(dimTimer);
+    box.appendChild(h('div', { class: 'radio-card' }, stationLogo(r.station, 'rc-logo'),
+      h('div', { class: 'grow' },
+        h('div', { class: 'rc-station', text: r.station.name + (loading ? '  ·  tuning in…' : '') }),
+        h('div', { class: 'rc-title ellipsis', text: song[1] || (r.title ? r.title : 'Live') }),
+        h('div', { class: 'rc-artist ellipsis', text: song[0] || r.station.country || '' }),
+        h('div', { class: 'rc-hint', text: 'CH ▲▼ station   ◀ ▶ ' + (viz ? viz.name() : '') + '   Back stop' }))));
+  }
+  /** Dimmed: the logo and the song wander slowly over the screen (no burn-in). */
+  function moveDim() {
+    var c = document.getElementById('dim-card'); if (!c) return;
+    c.style.left = (120 + Math.floor(Math.random() * 900)) + 'px';
+    c.style.top = (120 + Math.floor(Math.random() * 460)) + 'px';
+  }
+  function radioKey(k) {
+    if (k === K.CH_UP || k === K.UP) { zapRadio(1); return true; }
+    if (k === K.CH_DOWN || k === K.DOWN) { zapRadio(-1); return true; }
+    if ((k === K.LEFT || k === K.RIGHT) && viz) { store.set('vizMode', viz.next(k === K.RIGHT ? 1 : -1)); renderRadio(); toast(viz.name()); return true; }
+    if (k === K.OK || k === K.INFO) { renderRadio(); return true; }
+    if (k === K.PAUSE || k === K.PLAY) { if (radioAudio.paused) radioAudio.play(); else radioAudio.pause(); return true; }
+    if (k === K.STOP) { stopRadio(); return true; }
+    return false;
+  }
+
   function stateText(u) {
     return { recording: 'Recording now', waiting: 'Waiting for the stream', conflict: 'Not recorded (conflict)', skipped: 'Skipped', planned: 'Will be planned' }[u.state] || 'Scheduled';
   }
@@ -680,6 +804,7 @@
   var osdTimer, progressTimer, digits = '', digitTimer;
 
   function playUrl(url, startS) {
+    if (S.radio) { var keep = S.view; stopRadio(); S.view = keep; }
     document.body.classList.add('playing');
     video.pause();
     video.removeAttribute('src'); video.load();
@@ -926,9 +1051,13 @@
     var k = e.keyCode;
     var ov = document.getElementById('overlay');
     var hasDialog = !!ov.querySelector('.scrim');
+    if (S.radio && !hasDialog && !(k === K.BACK || k === K.ESC || k === K.BACKSPACE)) {
+      if (radioKey(k)) { e.preventDefault(); return; }
+    }
     if (k === K.BACK || k === K.ESC || (k === K.BACKSPACE && !(Nav.current() && Nav.current().tagName === 'INPUT'))) {
       e.preventDefault();
       if (hasDialog) { closeDialog(); return; }
+      if (S.radio) { stopRadio(); return; }
       if (ov.querySelector('.chlist')) { ov.innerHTML = ''; return; }
       if (S.playing) { stopVideo(); return; }
       if (S.view !== 'live' && S.view !== 'login') { S.view = 'live'; render(); return; }

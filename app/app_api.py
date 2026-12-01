@@ -253,8 +253,8 @@ async def _cors_headers(request: web.Request, response: web.StreamResponse) -> N
 @web.middleware
 async def app_auth_middleware(request: web.Request, handler):
     sub = request.path[len("/api/app/v1"):] if request.path.startswith("/api/app/v1") else request.path
-    if sub.rstrip("/") in PUBLIC_PATHS:
-        return await handler(request)
+    if sub.rstrip("/") in PUBLIC_PATHS or re.fullmatch(r"/radio/\d+/logo", sub):
+        return await handler(request)      # (radio logos are public pictures: a TV's <img> sends no header)
     auth = request.headers.get("Authorization", "")
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
     signed_device = None if token else _signed_device_id(request, sub)
@@ -1070,11 +1070,27 @@ async def app_film_progress_put(request: web.Request) -> web.Response:
 
 async def app_radio(request: web.Request) -> web.Response:
     items = await _run(_db_path(request), radio_mod.stations)
+    public = await _public_url(request)
     for it in items:
         it.pop("sort", None)
         it.pop("enabled", None)
+        it["logo"] = f"{public}/api/app/v1/radio/{it['id']}/logo?v={radio_mod.logo_version(it)}" if it["logo_url"] else ""
     etag = hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:20]
     return _etag_response(request, {"items": items}, etag)
+
+
+async def app_radio_logo(request: web.Request) -> web.Response:
+    """The station's logo, fetched once from logo_url and kept on the server."""
+    sid = _int(request.match_info["id"], 0)
+    st = await _run(_db_path(request), radio_mod.get, sid)
+    if not st or not st["logo_url"]:
+        return _error("NOT_FOUND", "No logo", 404)
+    got = await radio_mod.logo_file(st, Path(os.environ.get("TVPROXY_RADIO_LOGOS", "/var/lib/tv-proxy/radio-logos")))
+    if not got:
+        return _error("NOT_FOUND", "The logo could not be fetched", 404)
+    path, ctype = got
+    return web.FileResponse(path, headers={"Content-Type": ctype, "Cache-Control": "public, max-age=604800",
+                                           "Access-Control-Allow-Origin": "*"})
 
 
 async def app_radio_now(request: web.Request) -> web.Response:
@@ -1436,6 +1452,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/films", app_films)
     r.add_get("/radio", app_radio)
     r.add_get("/radio/{id}/now", app_radio_now)
+    r.add_get("/radio/{id}/logo", app_radio_logo)
     r.add_put("/films/{id}/progress", app_film_progress_put)
     r.add_get("/autorecord/rules", app_rules)
     r.add_patch("/autorecord/rules/{id}", app_rule_patch)

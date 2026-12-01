@@ -134,3 +134,30 @@ body.playing #app { display: none; }
 .poster-card.focused { transform: scale(1.06); }
 .dialog-poster { float: right; width: 200px; height: 300px; object-fit: cover; border-radius: 14px; margin: 0 0 16px 28px; }
 .overview { font-size: 24px; line-height: 1.4; color: var(--on-surface); max-height: 240px; overflow: hidden; }
+
+/* radio: the station list, and the player (visualizer under a glass card) */
+.stations { display: flex; flex-wrap: wrap; }
+.station { width: 200px; margin: 0 20px 22px 0; padding: 16px; border-radius: 24px; background: var(--glass); border-color: var(--glass-edge); text-align: center; }
+.station.on { box-shadow: 0 0 0 3px var(--red), 0 8px 26px rgba(229,37,33,.4); }
+.st-logo { width: 140px; height: 140px; border-radius: 22px; object-fit: contain; background: #fff; display: block; margin: 0 auto; }
+.st-initials { display: flex; align-items: center; justify-content: center; font-size: 46px; font-weight: 800; color: #fff; background: linear-gradient(135deg, #ef3b2f, #0670b3); }
+.st-name { font-size: 24px; font-weight: 600; margin-top: 12px; }
+#radio { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: none; z-index: 5; background: #0d1220; }
+body.radio #radio { display: block; }
+body.radio #app { display: none; }
+#viz { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+.radio-card { position: absolute; left: 64px; right: 64px; bottom: 56px; display: flex; align-items: center; padding: 30px 40px; border-radius: 36px;
+  background: rgba(10,14,28,.62); border: 1px solid rgba(255,255,255,.12); box-shadow: 0 24px 80px rgba(0,0,0,.5); }
+.rc-logo { width: 150px; height: 150px; border-radius: 26px; object-fit: contain; background: #fff; margin-right: 40px; flex: none; }
+.rc-logo.st-initials { font-size: 54px; }
+.rc-station { font-size: 26px; color: var(--muted); letter-spacing: .04em; }
+.rc-title { font-size: 56px; font-weight: 700; line-height: 1.15; margin-top: 4px; }
+.rc-artist { font-size: 36px; color: var(--primary); margin-top: 2px; }
+.rc-hint { font-size: 20px; color: var(--muted); margin-top: 14px; }
+body.radio-dim #viz { opacity: 0; }
+body.radio-dim #radio { background: #000; }
+.dim-card { position: absolute; width: 720px; text-align: center; transition: left 6s ease, top 6s ease; opacity: .55; }
+.dim-logo { width: 200px; height: 200px; border-radius: 34px; object-fit: contain; background: #fff; display: block; margin: 0 auto 26px; }
+.dim-logo.st-initials { display: flex; font-size: 70px; }
+.dim-title { font-size: 54px; font-weight: 700; color: #e6e9f0; }
+.dim-artist { font-size: 36px; color: #9fb4c8; margin-top: 8px; }

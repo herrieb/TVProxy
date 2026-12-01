@@ -10,7 +10,9 @@ it; the answer is kept for 20 seconds, so many listeners cost one read.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
+from pathlib import Path
 import sqlite3
 import time
 
@@ -61,6 +63,28 @@ DEFAULT_STATIONS = [
 ]
 
 
+# Logos checked by eye on 2026-12-01; stations without one show their initials until a
+# logo address is filled in on the website.
+DEFAULT_LOGOS = {
+    "NPO Radio 1": "https://www.nporadio1.nl/svg/npo_radio1_logo.svg",
+    "NPO Radio 2": "https://www.nporadio2.nl/apple-touch-icon.png",
+    "NPO 3FM": "https://www.npo3fm.nl/apple-touch-icon.png",
+    "Qmusic": "https://upload.wikimedia.org/wikipedia/commons/7/70/Qmusic_logo.svg",
+    "Radio Veronica": "https://cmde4gpbhib.b-cdn.net/w_320,h_320,q_85/4k3hucsw1kfn-radio-veronica-programma-thumbnail.jpg",
+    "Sky Radio": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/12/Sky_Radio_logo_2019.svg/250px-Sky_Radio_logo_2019.svg.png",
+    "Radio 10": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/19/Radio_10_logo_2019.svg/250px-Radio_10_logo_2019.svg.png",
+    "Kempen FM": "https://www.kempenfm.nl/wp-content/uploads/2018/08/cropped-Logo-copy-192x192.png",
+    "BNR Nieuwsradio": "https://static.bnr.nl/assets/bnr-next/logo.png",
+    "Power FM": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_37.png?v=20",
+    "Süper FM": "https://mediacdns.karnaval.com/media/station_media/1/default_images/meta_image.png?v=1.1",
+    "Metro FM": "https://mediacdns.karnaval.com/media/station_media/2/logos/meta_image.png",
+    "Virgin Radio Türkiye": "https://mediacdns.karnaval.com/media/station_media/15/logos/meta_image.png?v=110924010456",
+    "Kral FM": "https://cdn1.kralmuzik.com.tr/media/content/19-05/17/kralfm.png",
+    "Kral Pop": "https://upload.wikimedia.org/wikipedia/tr/9/9f/Kral_Pop_logosu.png",
+    "Radyo Fenomen": "https://cdn.radyofenomen.com/artwork/logo20.png",
+}
+
+
 def ensure(db: sqlite3.Connection) -> None:
     """The tables, and the default list once (removing stations later is kept)."""
     db.executescript(SCHEMA)
@@ -68,8 +92,8 @@ def ensure(db: sqlite3.Connection) -> None:
         return
     now = time.time()
     for i, (name, country, url, home) in enumerate(DEFAULT_STATIONS):
-        db.execute("INSERT INTO radio_stations (name, country, stream_url, homepage, sort, created_at) VALUES (?,?,?,?,?,?)",
-                   (name, country, url, home, (i + 1) * 10, now))
+        db.execute("INSERT INTO radio_stations (name, country, stream_url, logo_url, homepage, sort, created_at) "
+                   "VALUES (?,?,?,?,?,?,?)", (name, country, url, DEFAULT_LOGOS.get(name, ""), home, (i + 1) * 10, now))
     db.execute("INSERT INTO radio_meta (k, v) VALUES ('seeded', ?)", (str(now),))
     db.commit()
 
@@ -202,3 +226,46 @@ async def now_playing(url: str) -> str:
             title = hit[1]
         _NOW[url] = (time.time(), title)
         return title
+
+
+# --- logos: fetched once from the address on the website, kept on the server ----------------------
+
+IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/svg+xml": ".svg", "image/webp": ".webp",
+               "image/gif": ".gif", "image/x-icon": ".ico", "image/vnd.microsoft.icon": ".ico"}
+
+
+def logo_version(st: dict) -> str:
+    """Changes when the logo address changes (so the apps fetch the new picture)."""
+    return hashlib.sha1(st.get("logo_url", "").encode()).hexdigest()[:8]
+
+
+async def logo_file(st: dict, folder: Path) -> tuple[Path, str] | None:
+    """(file, content type) of the station's logo; downloaded the first time (max 2 MB)."""
+    base = f"{st['id']}-{logo_version(st)}"
+    for ctype, ext in IMAGE_TYPES.items():
+        f = folder / (base + ext)
+        if f.is_file():
+            return f, ctype
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
+            async with s.get(st["logo_url"], allow_redirects=True, headers={"User-Agent": "TVProxy/1.0 (radio logos)"}) as r:
+                ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                data = await r.content.read(2 * 1024 * 1024 + 1)
+                if r.status != 200 or ctype not in IMAGE_TYPES or not data or len(data) > 2 * 1024 * 1024:
+                    return None
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob(f"{st['id']}-*"):
+        old.unlink(missing_ok=True)
+    f = folder / (base + IMAGE_TYPES[ctype])
+    tmp = f.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(f)
+    return f, ctype
+
+
+def set_logo(db, sid: int, url: str) -> None:
+    ensure(db)
+    db.execute("UPDATE radio_stations SET logo_url=? WHERE id=?", (url, sid))
+    db.commit()

@@ -106,3 +106,32 @@ async def test_the_website_list_is_what_the_apps_get(admin, icy_station):
     items = (await (await client.get(f"{API}/radio", headers=auth)).json())["items"]
     assert "Test FM" not in {i["name"] for i in items}
     assert (await client.get(f"{API}/radio/{test_fm['id']}/now", headers=auth)).status == 404
+
+
+async def test_the_logo_is_fetched_once_and_served_without_a_token(admin, tmp_path, monkeypatch):
+    client, stores = admin
+    monkeypatch.setenv("TVPROXY_RADIO_LOGOS", str(tmp_path))
+    calls = []
+    async def pic(request):
+        calls.append(1)
+        return web.Response(body=b"\x89PNG" + b"x" * 100, content_type="image/png")
+    app = web.Application(); app.router.add_get("/logo.png", pic)
+    server = TestServer(app); await server.start_server()
+    try:
+        page = await (await client.get("/admin/radio")).text()
+        token = re.search(r'name="_csrf" value="([^"]+)"', page).group(1)
+        await client.post("/admin/radio", data={"_csrf": token, "name": "Logo FM", "stream_url": "https://x/s.mp3",
+                                                "logo_url": f"http://127.0.0.1:{server.port}/logo.png"})
+        r = await client.post(f"{API}/login", json={"email": "twan@x.nl", "password": "geheim1", "device_name": "TV"})
+        auth = {"Authorization": "Bearer " + (await r.json())["token"]}
+        items = (await (await client.get(f"{API}/radio", headers=auth)).json())["items"]
+        st = next(i for i in items if i["name"] == "Logo FM")
+        path = "/" + st["logo"].split("/", 3)[3]
+        for _ in range(2):
+            r = await client.get(path)                     # no token: an <img> sends none
+            assert r.status == 200 and r.headers["Content-Type"] == "image/png"
+            assert (await r.read()).startswith(b"\x89PNG")
+        assert len(calls) == 1
+        assert next(i for i in items if i["name"] == "Radio 538")["logo"] == ""
+    finally:
+        await server.close()
