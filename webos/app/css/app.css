@@ -161,3 +161,7 @@ body.radio-dim #radio { background: #000; }
 .dim-logo.st-initials { display: flex; font-size: 70px; }
 .dim-title { font-size: 54px; font-weight: 700; color: #e6e9f0; }
 .dim-artist { font-size: 36px; color: #9fb4c8; margin-top: 8px; }
+
+/* the pointer: the button under it lights up (it gets the focus), and a press is visible */
+.f { cursor: pointer; }
+.f.pressed, .f:active { transform: scale(.96) !important; filter: brightness(1.25); transition: transform .06s, filter .06s; }

@@ -28,7 +28,7 @@ const opened = [];
  * its scripts) in a fresh window. routes: {"/upcoming": () => body} overrides.
  */
 function boot(opts = {}) {
-  const { token = 'tok', store = {}, routes = {}, homeReachable = false, scripts = ['logic.js', 'nav.js', 'app.js'] } = opts;
+  const { token = 'tok', store = {}, routes = {}, homeReachable = false, scripts = ['logic.js', 'cache.js', 'nav.js', 'app.js'] } = opts;
   const html = fs.readFileSync(path.join(APP, 'index.html'), 'utf8').replace(/<script[^>]*><\/script>/g, '');
   const dom = new JSDOM(html, { url: 'http://tv.local/index.html', pretendToBeVisual: true, runScripts: 'outside-only' });
   const w = dom.window;
@@ -42,7 +42,7 @@ function boot(opts = {}) {
     calls.push({ method: o.method || 'GET', url: String(url), body });
     if (String(url).endsWith('/health')) { if (homeReachable) return { ok: true, status: 0 }; throw new TypeError('unreachable'); }
     const p = String(url).replace(/^https?:\/\/[^/]+\/api\/app\/v1/, '');
-    const reply = (status, b) => ({ ok: status < 300, status, text: async () => JSON.stringify(b), json: async () => b });
+    const reply = (status, b) => ({ ok: status < 300, status, headers: { get: () => null }, text: async () => JSON.stringify(b), json: async () => b });
     for (const k of Object.keys(routes)) if (p === k || p.startsWith(k + '?') || p.startsWith(k + '/')) return reply(200, routes[k](body, p));
     if (p === '/login') return reply(201, fixture('login'));
     if (p.startsWith('/media-link')) return reply(200, { url: 'https://tv.example/api/app/v1' + decodeURIComponent(p.split('path=')[1]) + '&dev=1&exp=9&sig=x', expires: 9 });

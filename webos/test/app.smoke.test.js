@@ -38,7 +38,7 @@ function boot({ token = 'tok', settings = {}, homeReachable = false } = {}) {
     calls.push([opts.method || 'GET', url, opts.body]);
     if (String(url).endsWith('/health')) { if (homeReachable) return { ok: true, status: 0 }; throw new TypeError('unreachable'); }
     const p = String(url).replace(/^https?:\/\/[^/]+\/api\/app\/v1/, '');
-    const reply = (status, body) => ({ ok: status < 300, status, text: async () => JSON.stringify(body), json: async () => body });
+    const reply = (status, body) => ({ ok: status < 300, status, headers: { get: () => null }, text: async () => JSON.stringify(body), json: async () => body });
     if (p === '/login') return reply(201, fixture('login'));
     if (p.startsWith('/media-link')) return reply(200, { url: 'https://tv.example/api/app/v1/recordings/1/file?dev=1&exp=9&sig=x', expires: 9 });
     if (p.startsWith('/progress') || p.startsWith('/errors') || p.startsWith('/favorites') || p === '/recordings') return reply(200, { channel_ids: [], ok: true, note: '', recording: {} });
@@ -49,7 +49,7 @@ function boot({ token = 'tok', settings = {}, homeReachable = false } = {}) {
   if (token) w.localStorage.setItem('tvproxy.token', JSON.stringify(token));
   w.localStorage.setItem('tvproxy.errorReports', JSON.stringify(settings.errorReports || 'no'));
   for (const [k, v] of Object.entries(settings)) w.localStorage.setItem('tvproxy.' + k, JSON.stringify(v));
-  for (const f of ['logic.js', 'nav.js', 'app.js']) w.eval(fs.readFileSync(path.join(APP, 'js', f), 'utf8'));
+  for (const f of ['logic.js', 'cache.js', 'nav.js', 'app.js']) w.eval(fs.readFileSync(path.join(APP, 'js', f), 'utf8'));
   opened.push(w);
   return { dom, w, d: w.document, calls, errors };
 }

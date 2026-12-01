@@ -437,3 +437,55 @@ test('pop-ups are drawn above the menu and the page (stacking order)', () => {
   assert.strictEqual(z('#app'), 0, '#app makes its own layer');
   assert.ok(z('#overlay') > z('.shell'), 'the overlay is above the menu and page');
 });
+
+// --- speed: lists kept on the TV, built in pieces, menu and page as zones --------------------
+
+test('the changes from the server are merged into the copy on the TV, in the new order', () => {
+  const { w } = boot({ scripts: ['cache.js'] });
+  const old = [{ id: 1, n: 'a' }, { id: 2, n: 'b' }, { id: 3, n: 'c' }];
+  const got = w.Cache.merge(old, { changed: [{ id: 2, n: 'B' }, { id: 4, n: 'd' }], removed: [1], order: [4, 2, 3] });
+  assert.strictEqual(JSON.stringify(got.map((x) => x.n)), '["d","B","c"]');
+  assert.strictEqual(w.Cache.merge(old, { changed: [], removed: [], order: [9] }), null);   // does not fit: whole list
+});
+
+test('a long channel list is built in pieces, the next piece when the focus comes near the end', async () => {
+  const base = fixture('channels').items[0];
+  const items = Array.from({ length: 300 }, (_, i) => ({ ...base, id: 1000 + i, number: i + 1, slug: 'c' + i,
+    name: 'Channel ' + i, base_name: 'channel ' + i, favorite: false, group: 'Group ' + Math.floor(i / 100) }));
+  const { w, d, errors } = boot({ routes: { '/channels': () => ({ items, total: items.length, offset: 0 }) } });
+  await settle(200);
+  const rows = () => d.querySelectorAll('#app .ch.f').length;
+  const before = rows();
+  assert.ok(before > 0 && before < 100, 'only a piece: ' + before);
+  const all = d.querySelectorAll('#app .ch.f');
+  w.Nav.focus(all[all.length - 3]);
+  assert.ok(rows() > before, 'the next piece is built');
+  assert.deepStrictEqual(errors, []);
+});
+
+test('left from the page goes to the menu item of the page, right goes back to the same row', async () => {
+  const { w, d } = boot();
+  await settle(200);
+  const rects = {};
+  [...d.querySelectorAll('#app .menu .f')].forEach((el, i) => { rects[el.getAttribute('data-id')] = [0, 100 + i * 80, 300, 70]; });
+  [...d.querySelectorAll('#app .page .f')].forEach((el, i) => { rects[el.getAttribute('data-id')] = [400, 100 + i * 120, 1400, 110]; });
+  layout(w, rects);
+  const rows = [...d.querySelectorAll('#app .page .ch.f')];
+  w.Nav.focus(rows[1]);
+  w.Nav.handle({ keyCode: 37 });
+  assert.strictEqual(w.Nav.currentId(), 'menu-live');
+  w.Nav.handle({ keyCode: 40 });
+  assert.strictEqual(w.Nav.currentId(), 'menu-guide');          // up/down stay in the menu
+  w.Nav.handle({ keyCode: 39 });
+  assert.strictEqual(w.Nav.currentId(), rows[1].getAttribute('data-id'));
+});
+
+test('a press on OK or with the pointer shows briefly', async () => {
+  const { w, d } = boot();
+  await settle(200);
+  const row = d.querySelector('#app .page .ch.f');
+  row.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true }));
+  assert.strictEqual(w.Nav.current(), row);                      // the pointer moves the focus
+  row.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }));
+  assert.ok(row.classList.contains('pressed'));
+});

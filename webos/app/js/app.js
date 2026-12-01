@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.6.0';
+  var VERSION = '1.7.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -26,6 +26,7 @@
 
   function h(tag, attrs) {
     var el = document.createElement(tag);
+    if (tag === 'img') el.setAttribute('loading', 'lazy');     // only when it comes into view
     if (attrs) for (var k in attrs) {
       var v = attrs[k];
       if (v === null || v === undefined || v === false) continue;
@@ -75,8 +76,10 @@
   // --- API -------------------------------------------------------------------------------
 
   function ApiError(status, code, message, viewers) { this.status = status; this.code = code; this.message = message; this.viewers = viewers || []; }
-  function api(method, path, body) {
+  function api(method, path, body, opts) {
+    opts = opts || {};
     var headers = { 'Accept': 'application/json' };
+    for (var hk in (opts.headers || {})) headers[hk] = opts.headers[hk];
     if (S.token) headers.Authorization = 'Bearer ' + S.token;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     var ctrl = new AbortController();
@@ -84,6 +87,7 @@
     return fetch(S.server + '/api/app/v1' + path, { method: method, headers: headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctrl.signal })
       .then(function (r) {
         clearTimeout(timer);
+        if (r.status === 304) return opts.raw ? { status: 304 } : null;
         if (r.status === 204) return null;
         return r.text().then(function (text) {
           var data = null;
@@ -93,7 +97,7 @@
             if (r.status >= 500) report('server', 'HTTP ' + r.status + ' on ' + method + ' ' + path.split('?')[0], text.slice(0, 500));
             throw new ApiError(r.status, err ? err.code : 'HTTP_' + r.status, err ? err.message : 'The server answered ' + r.status, err && err.viewers);
           }
-          return data;
+          return opts.raw ? { status: r.status, etag: r.headers.get('ETag'), data: data } : data;
         });
       }, function () {
         clearTimeout(timer);
@@ -147,30 +151,95 @@
 
   // --- data --------------------------------------------------------------------------------------
 
-  function loadAll() {
-    return Promise.all([loadChannels(), loadNowNext(), loadStatus(), loadLibrary(), loadUpcoming(), loadFilms(), loadRadio()]);
+  // The lists are kept on the TV (cache.js): at start the app shows its copy at once, then asks
+  // the Pi (the master) with the copy's ETag and ?delta=1: "304 nothing changed", only the
+  // changed items, or the whole list. Checked again now and then, and when the app comes back.
+
+  var renderQueued = false;
+  /** Redraw once (several lists arriving together = one redraw), and only when the page shows that data. */
+  function changed(views) {
+    if (S.playing || renderQueued || (views && views.indexOf(S.view) < 0)) return;
+    renderQueued = true;
+    setTimeout(function () { renderQueued = false; if (!S.playing) render(); }, 0);
   }
-  function loadChannels() { return guard('GET', '/channels?limit=5000').then(function (r) { if (r) { S.channels = r.items; S.groups = groupChannels(r.items); render(); } }); }
-  function loadNowNext() { return guard('GET', '/guide/now').then(function (r) { if (r) { S.nowNext = {}; r.items.forEach(function (n) { S.nowNext[n.channel_id] = n; }); render(); } }); }
-  function loadStatus() { return api('GET', '/status').then(function (s) { S.status = s; updateStatus(); checkFollow(); }, function () {}); }
-  function loadLibrary() { return guard('GET', '/library').then(function (r) { if (r) { S.library = r.items; probeHome(); render(); } }); }
-  /** Films and archived recordings on the home server (Media locations on the website). */
-  function loadFilms() {
-    return guard('GET', '/films').then(function (r) {
-      if (!r) return;
-      S.filmsAvailable = r.available !== false; S.filmsReason = r.reason || '';
-      S.films = (r.items || []).map(function (f) {
-        return { id: f.id, film: true, kind: f.kind, title: f.title, group: f.group, state: f.state, convert: f.progress_convert || 0,
-          container: f.container, duration_s: f.duration_s || 0, start: f.start, sources: f.sources || [], progress: f.progress, markers: [],
-          posters: f.posters || [], overview: f.overview || '', year: f.year || '', rating: f.rating || null };
+  function filmOf(f) {
+    return { id: f.id, film: true, kind: f.kind, title: f.title, group: f.group, state: f.state, convert: f.progress_convert || 0,
+      container: f.container, duration_s: f.duration_s || 0, start: f.start, sources: f.sources || [], progress: f.progress, markers: [],
+      posters: f.posters || [], overview: f.overview || '', year: f.year || '', rating: f.rating || null };
+  }
+  var LISTS = {
+    channels: { path: '/channels?limit=5000', id: 'id', apply: function (items) { S.channels = items; S.groups = groupChannels(items); changed(['live', 'guide', 'settings']); } },
+    nownext: { path: '/guide/now', id: 'channel_id', apply: function (items) { S.nowNext = {}; items.forEach(function (n) { S.nowNext[n.channel_id] = n; }); patchNowNext(); } },
+    library: { path: '/library', id: 'id', apply: function (items) { S.library = items; probeHome(); changed(['recordings']); } },
+    films: { path: '/films', id: 'id', apply: function (items, extra) {
+      S.filmsAvailable = extra.available !== false; S.filmsReason = extra.reason || '';
+      S.films = items.map(filmOf); probeHome(); changed(['films', 'recordings']);
+    } },
+    radio: { path: '/radio', id: 'id', apply: function (items) { S.stations = items; changed(['radio']); } },
+  };
+  var copies = {}, syncing = {};
+  function cacheOwner() { return S.server + '|' + String(S.token || '').slice(-16); }
+  /** The copies on the TV, shown at once (the guide's "now" only when it is recent). */
+  function loadCopies() {
+    return Promise.all(Object.keys(LISTS).map(function (name) {
+      return Cache.get(name).then(function (c) {
+        if (!c || c.owner !== cacheOwner() || !c.items) return;
+        if (name === 'nownext' && !(c.extra && now() - c.extra.at < 600)) { c.etag = null; copies[name] = c; return; }
+        copies[name] = c; LISTS[name].apply(c.items, c.extra || {});
       });
-      probeHome(); render();
-    }, function () { S.films = []; });
+    }));
   }
-  function loadRadio() { return guard('GET', '/radio').then(function (r) { if (r) { S.stations = r.items || []; render(); } }); }
+  var BODY_KEYS = ['items', 'changed', 'removed', 'order', 'delta', 'base'];
+  function sync(name) {
+    if (syncing[name]) return syncing[name];
+    var L = LISTS[name], c = copies[name], headers = {};
+    if (c && c.etag) headers['If-None-Match'] = c.etag;
+    var p = api('GET', L.path + (L.path.indexOf('?') >= 0 ? '&' : '?') + 'delta=1', undefined, { headers: headers, raw: true }).then(function (res) {
+      if (res.status === 304) return false;
+      var body = res.data || {}, items = body.items || [];
+      if (body.delta) {
+        items = c ? Cache.merge(c.items, body, L.id) : null;
+        if (!items) { copies[name] = null; syncing[name] = null; return sync(name); }   // copy did not fit: whole list
+      }
+      var extra = {}; for (var k in body) if (BODY_KEYS.indexOf(k) < 0) extra[k] = body[k];
+      copies[name] = { owner: cacheOwner(), etag: res.etag, items: items, extra: extra };
+      Cache.set(name, copies[name]);
+      L.apply(items, extra);
+      return true;
+    }).catch(function (e) {
+      if (e.status === 401 && S.token) { signedOut('Signed out: ' + e.message); return false; }
+      if (!c) { if (name === 'films') { S.films = []; changed(['films']); } toast(e.message || String(e)); }
+      return false;                         // a copy is there: keep showing it, try again later
+    }).then(function (r) { syncing[name] = null; return r; });
+    syncing[name] = p;
+    return p;
+  }
+  /** The guide's now/next changed: only the channel rows on screen are rebuilt, not the page. */
+  function patchNowNext() {
+    if (S.view !== 'live' || S.playing) return;
+    var rows = document.querySelectorAll('#app .ch[data-id^="ch-"]'), by = {}, cur = Nav.current();
+    S.groups.forEach(function (g) { by[g.key] = g; });
+    for (var i = 0; i < rows.length; i++) {
+      var g = by[rows[i].getAttribute('data-id').slice(3)];
+      if (!g) continue;
+      var row = channelRow(g);
+      rows[i].parentNode.replaceChild(row, rows[i]);
+      if (rows[i] === cur) Nav.focus(row, true);
+    }
+  }
+
+  function loadAll() {
+    return Promise.all([sync('channels'), sync('nownext'), loadStatus(), sync('library'), loadUpcoming(), sync('films'), sync('radio')]);
+  }
+  function loadChannels() { return sync('channels'); }
+  function loadNowNext() { return sync('nownext'); }
+  function loadStatus() { return api('GET', '/status').then(function (s) { S.status = s; updateStatus(); checkFollow(); }, function () {}); }
+  function loadLibrary() { return sync('library'); }
+  function loadFilms() { return sync('films'); }
+  function loadRadio() { return sync('radio'); }
   function loadUpcoming() {
     var manager = S.me && (S.me.account.role === 'owner' || S.me.account.role === 'admin');
-    return guard('GET', '/upcoming' + (manager ? '?all=1' : '')).then(function (r) { if (r) { S.upcoming = r.items; render(); checkSoon(); } });
+    return guard('GET', '/upcoming' + (manager ? '?all=1' : '')).then(function (r) { if (r) { S.upcoming = r.items; changed(['recordings', 'guide']); checkSoon(); } });
   }
   function origin(u) { return Logic.origin(u); }
   /** Is srv01 (home) reachable from here? Then recordings come from there: faster, and no load on the Pi. */
@@ -188,12 +257,14 @@
   // --- session ---------------------------------------------------------------------------------
 
   function signedOut(why) {
-    S.token = null; store.set('token', null); S.me = null; stopVideo(); S.view = 'login'; render(); if (why) toast(why);
+    S.token = null; store.set('token', null); S.me = null; copies = {}; Cache.clear(); stopVideo(); S.view = 'login'; render(); if (why) toast(why);
   }
   function start() {
     if (!S.token) { S.view = 'login'; render(); return; }
+    S.view = 'live';
+    loadCopies().then(function () { changed(null); });
     api('GET', '/me').then(function (me) {
-      S.me = me; S.view = 'live'; render();
+      S.me = me; changed(null);
       loadAll().then(function () {
         if (S.startLast && !S.playing) { var g = S.groups.filter(function (x) { return x.key === store.get('lastChannel', ''); })[0]; if (g) playLive(g); }
       });
@@ -218,16 +289,21 @@
     else if (S.view === 'radio') page = radioView();
     else if (S.view === 'settings') page = settingsView();
     else page = liveView();
-    app.appendChild(h('div', { class: 'shell' }, menu(), h('div', { class: 'page' }, page)));
+    app.appendChild(h('div', { class: 'shell' }, menu(), h('div', { class: 'page', 'data-zone': 'page' }, page)));
     if (!document.querySelector('#overlay .scrim')) Nav.refresh(keep);
   }
 
   function menu() {
     function item(view, label) {
       return h('div', { class: 'item f' + (S.view === view ? ' active' : ''), 'data-id': 'menu-' + view,
-        onclick: function () { S.view = view; render(); Nav.refresh('menu-' + view); } }, label);
+        onclick: function () {
+          S.view = view; render(); Nav.refresh('menu-' + view);
+          var list = { recordings: 'library', films: 'films', radio: 'radio' }[view];
+          if (list) sync(list);                      // a quick "anything new?" (usually 304)
+          if (view === 'recordings') loadUpcoming(); // the page that changes most: always checked
+        } }, label);
     }
-    return h('div', { class: 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'TVProxy' })),
+    return h('div', { class: 'menu', 'data-zone': 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'TVProxy' })),
       item('live', 'Live TV'), item('guide', 'Guide'), item('recordings', 'Recordings'), item('films', 'Films'), item('radio', 'Radio'), h('div', { class: 'spacer' }), item('settings', 'Settings'));
   }
 
@@ -250,6 +326,19 @@
       g.variants.length > 1 ? h('div', { class: 'sub', text: g.variants.map(function (v) { return v.quality || 'SD'; }).join(' ') }) : null);
   }
 
+  /** A long list in pieces of 40 (nav.js asks for the next piece near the end); far enough to hold keepId. */
+  var CHUNK = 40;
+  function lazyFill(list, entries, build, keepId) {
+    var shown = 0, want = CHUNK;
+    if (keepId) for (var i = 0; i < entries.length; i++) if (entries[i].id === keepId) { want = i + CHUNK; break; }
+    list.setAttribute('data-lazy', '');
+    list._more = function () {
+      var end = Math.min(entries.length, shown + CHUNK);
+      for (; shown < end; shown++) list.appendChild(build(entries[shown]));
+    };
+    do list._more(); while (shown < want && shown < entries.length);
+  }
+
   function visibleGroups() { return S.groups.filter(function (g) { return S.hidden.indexOf(g.group) < 0; }); }
 
   function liveView() {
@@ -258,8 +347,10 @@
     visibleGroups().forEach(function (g) { if (!byGroup[g.group]) { byGroup[g.group] = []; order.push(g.group); } byGroup[g.group].push(g); });
     var list = h('div', { class: 'scroll', style: { top: '250px' } });
     if (!S.groups.length) list.appendChild(h('div', { class: 'sub', text: 'Loading channels…' }));
-    if (favs.length) { list.appendChild(h('div', { class: 'section', text: 'Favourites' })); favs.forEach(function (g) { list.appendChild(channelRow(g)); }); }
-    order.forEach(function (name) { list.appendChild(h('div', { class: 'section', text: name })); byGroup[name].forEach(function (g) { list.appendChild(channelRow(g)); }); });
+    var entries = [];
+    if (favs.length) { entries.push({ section: 'Favourites' }); favs.forEach(function (g) { entries.push({ g: g, id: 'ch-' + g.key }); }); }
+    order.forEach(function (name) { entries.push({ section: name }); byGroup[name].forEach(function (g) { entries.push({ g: g, id: 'ch-' + g.key }); }); });
+    lazyFill(list, entries, function (e) { return e.section ? h('div', { class: 'section', text: e.section }) : channelRow(e.g); }, Nav.currentId());
     return [h('div', { class: 'title', text: 'Live TV' }), statusBar(),
       h('div', { class: 'sub', style: { margin: '-8px 0 0 8px' } }, h('span', { style: { color: '#ff5252' }, text: '● ' }), 'Red button: options for a channel (favourite, record now, guide, quality)'),
       list];
@@ -993,13 +1084,14 @@
   function channelList() {
     var ov = document.getElementById('overlay'); ov.innerHTML = '';
     var list = h('div', { class: 'chlist layer scroll', style: { left: '0', right: 'auto', top: '0', bottom: '0', position: 'absolute' } });
-    S.groups.forEach(function (g) {
-      var nn = nowFor(g);
-      list.appendChild(h('div', { class: 'ch f', 'data-id': 'cl-' + g.key, 'data-autofocus': S.playing && S.playing.group === g ? true : null,
+    var playingKey = S.playing && S.playing.group ? 'cl-' + S.playing.group.key : null;
+    lazyFill(list, S.groups.map(function (g) { return { g: g, id: 'cl-' + g.key }; }), function (e) {
+      var g = e.g, nn = nowFor(g);
+      return (h('div', { class: 'ch f', 'data-id': 'cl-' + g.key, 'data-autofocus': S.playing && S.playing.group === g ? true : null,
         onclick: function () { ov.innerHTML = ''; playLive(g); } },
         h('div', { class: 'num', text: g.number }), h('div', { class: 'grow' }, h('div', { class: 'name ellipsis', text: g.name }),
           nn && nn.now ? h('div', { class: 'now ellipsis', text: nn.now.title }) : null)));
-    });
+    }, playingKey);
     ov.appendChild(list);
     Nav.refresh();
   }
@@ -1043,7 +1135,9 @@
     }
   }
   setInterval(function () { if (S.token) loadStatus(); }, 15000);
-  setInterval(function () { if (S.token) { loadUpcoming(); loadNowNext(); if (S.view === 'films') loadFilms(); } }, 60000);
+  setInterval(function () { if (S.token) { loadUpcoming(); loadNowNext(); if (S.view === 'recordings') loadLibrary(); } }, 60000);
+  // the rest now and then: usually "304, nothing changed"
+  setInterval(function () { if (S.token) { loadChannels(); loadLibrary(); loadFilms(); loadRadio(); } }, 15 * 60000);
 
   // --- keys ----------------------------------------------------------------------------------------------------
 
@@ -1093,6 +1187,7 @@
   document.addEventListener('webOSRelaunch', function () { if (S.token) loadAll(); });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { saveProgress(false); if (S.playing && S.playing.mode !== 'recording') stopVideo(); else video.pause(); }
+    else if (S.token) loadAll();             // back in the app: check what changed meanwhile
   });
 
   // for the tests (node + jsdom): run the timer work now instead of waiting for it
