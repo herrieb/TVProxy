@@ -714,3 +714,24 @@ async def test_a_cut_off_picture_is_not_cached(tmp_path, monkeypatch):
         assert got and got[0].read_bytes() == jpg
     finally:
         await server.close()
+
+
+async def test_a_picture_that_arrives_in_pieces_is_read_whole(tmp_path, monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    monkeypatch.setenv("TVPROXY_IMG_CACHE", str(tmp_path))
+    jpg = b"\xff\xd8" + b"x" * 300_000 + b"\xff\xd9"
+    async def slow(request):
+        resp = web.StreamResponse(headers={"Content-Type": "image/jpeg", "Content-Length": str(len(jpg))})
+        await resp.prepare(request)
+        for i in range(0, len(jpg), 50_000):
+            await resp.write(jpg[i:i + 50_000])
+            await asyncio.sleep(0.05)
+        return resp
+    srv = web.Application(); srv.router.add_get("/p.jpg", slow)
+    server = TestServer(srv); await server.start_server()
+    try:
+        got = await app_api.fetch_img("b" * 32, str(server.make_url("/p.jpg")))
+        assert got and got[0].read_bytes() == jpg
+    finally:
+        await server.close()

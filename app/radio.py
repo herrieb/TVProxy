@@ -375,8 +375,15 @@ async def logo_file(st: dict, folder: Path) -> tuple[Path, str] | None:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
             async with s.get(st["logo_url"], allow_redirects=True, headers={"User-Agent": "TVProxy/1.0 (radio logos)"}) as r:
                 ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                data = await r.content.read(2 * 1024 * 1024 + 1)
-                if r.status != 200 or ctype not in IMAGE_TYPES or not data or len(data) > 2 * 1024 * 1024:
+                data = bytearray()          # the whole body (content.read(n) gives only what has arrived)
+                async for chunk in r.content.iter_chunked(64 * 1024):
+                    data += chunk
+                    if len(data) > 2 * 1024 * 1024:
+                        break
+                data = bytes(data)
+                length = r.headers.get("Content-Length")
+                if r.status != 200 or ctype not in IMAGE_TYPES or not data or len(data) > 2 * 1024 * 1024 \
+                        or (length and length.isdigit() and int(length) != len(data)):
                     return None
     except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
         return None

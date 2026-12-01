@@ -201,6 +201,16 @@ def img_complete(data: bytes, ctype: str, length: str | None) -> bool:
     return True
 
 
+async def _read_all(r, limit: int) -> bytes:
+    """The whole body up to [limit] bytes (content.read(n) gives only what has arrived so far)."""
+    buf = bytearray()
+    async for chunk in r.content.iter_chunked(64 * 1024):
+        buf += chunk
+        if len(buf) >= limit:
+            break
+    return bytes(buf)
+
+
 _IMG_LOCKS: dict[str, asyncio.Lock] = {}
 _IMG_FETCHES = asyncio.Semaphore(6)       # at most 6 pictures fetched from outside at once
 
@@ -230,7 +240,7 @@ async def fetch_img(sig: str, url: str) -> tuple[Path, str] | None:
                     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
                         async with s.get(url, headers={"User-Agent": "Mozilla/5.0 (Berrie TV image cache)"}) as r:
                             ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                            data = await r.content.read(3 * 1024 * 1024 + 1)
+                            data = await _read_all(r, 3 * 1024 * 1024 + 1)
                             if r.status == 404:
                                 why = "404"
                                 break
@@ -273,16 +283,19 @@ async def warm_posters(db_path: str, every: float = 6 * 3600) -> None:
                 return [r[0] for r in db.execute(
                     f"SELECT DISTINCT logo_url FROM channels WHERE enabled=1 AND NOT ({_NOT_VOD}) AND logo_url != ''")]
             todo = [u for u in (_real_poster(x) for x in await _run(db_path, urls)) if u]
+            todo = [(sig, u) for sig, u in ((_img_sig(db_path, u), u) for u in todo) if not _img_cached(sig)]
             done = 0
-            for u in todo:
-                sig = _img_sig(db_path, u)
-                if _img_cached(sig):
-                    continue
-                if await fetch_img(sig, u):
-                    done += 1
-                await asyncio.sleep(0.2)
+
+            async def worker():
+                nonlocal done
+                while todo:
+                    sig, u = todo.pop()
+                    if await fetch_img(sig, u):
+                        done += 1
+            total = len(todo)
+            await asyncio.gather(*(worker() for _ in range(4)))     # 4 at a time: the TV's own requests still get through
             if done:
-                logger.info("posters cached new=%d total=%d", done, len(todo))
+                logger.info("posters cached new=%d of %d", done, total)
         except asyncio.CancelledError:
             raise
         except Exception:                       # never stop the server over a picture
