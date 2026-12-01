@@ -21,7 +21,7 @@ MPV_SIZE=33966106
 [ -d "$WINJDK/jmods" ] || { echo "Windows JDK (Temurin 17.0.21.1+2) missing in $TOOLS"; exit 1; }
 
 echo "== jar"
-(cd "$ROOT" && nice -n 15 ./gradlew --no-daemon -q windowsJar)
+(cd "$ROOT" && nice -n 15 ./gradlew --no-daemon -q windowsJar ${GRADLE_ARGS:-})
 
 echo "== runtime (jlink with the Windows jmods)"
 rm -rf "$IMG"; mkdir -p "$IMG/app"

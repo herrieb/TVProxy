@@ -175,9 +175,29 @@ def test_belgium_and_roslo_reach_an_existing_list_once_in_their_place():
     mine = ["Kempen FM", "Roslo Radio", "BNR Nieuwsradio", "MNM", "Studio Brussel", "Power FM"]
     assert [s["name"] for s in got if s["name"] in mine] == mine
     names = [s["name"] for s in got]
-    assert len(names) == 6 + 23                                     # and the stations of v4
+    assert len(names) == 6 + 23 + 7                                 # and the stations of v4 and v5
     assert names.index("Klara") < names.index("Power FM") and names.index("Alem FM") > names.index("Power FM")
     assert {s["name"]: s["country"] for s in got}["MNM"] == "België"
     assert all(s["logo_url"].startswith("builtin:") for s in got if s["name"] in ("MNM", "Studio Brussel", "Roslo Radio"))
     radio.delete(db, next(s["id"] for s in got if s["name"] == "MNM"))
     assert "MNM" not in {s["name"] for s in radio.stations(db)}
+
+
+def test_v5_turkish_stations_come_first_in_the_chosen_order():
+    db = sqlite3.connect(":memory:")
+    db.executescript(radio.SCHEMA)
+    for i, (name, c) in enumerate([("NPO Radio 1", "Nederland"), ("Power FM", "Türkiye"), ("Süper FM", "Türkiye"),
+                                   ("Virgin Radio Türkiye", "Türkiye"), ("TRT FM", "Türkiye")]):
+        db.execute("INSERT INTO radio_stations (name, country, stream_url, sort, created_at) VALUES (?,?,?,?,1)",
+                   (name, c, "https://x/" + name, (i + 1) * 10))
+    db.executemany("INSERT INTO radio_meta VALUES (?, '1')", [(k,) for k in ("seeded", "v2", "v3", "v4")])
+    db.commit()
+    got = radio.stations(db)
+    tr = [s["name"] for s in got if s["country"] == "Türkiye"]
+    assert tr == ["Slow Türk", "Kafa Radyo", "Virgin Radio Türkiye", "Power FM", "PowerTürk", "Pal FM", "Pal Nostalji",
+                  "Radyo 45'lik", "Fenomen Türk", "Süper FM", "TRT FM"]
+    assert [s["name"] for s in got][0] == "NPO Radio 1"
+    assert all(s["logo_url"].startswith("builtin:") for s in got if s["name"] in dict(radio.ADDED)["v5"])
+    # once: moving one afterwards stays
+    radio.move(db, next(s["id"] for s in got if s["name"] == "TRT FM"), -1)
+    assert [s["name"] for s in radio.stations(db) if s["country"] == "Türkiye"][-2:] == ["TRT FM", "Süper FM"]

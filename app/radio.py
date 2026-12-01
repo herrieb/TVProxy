@@ -71,7 +71,14 @@ DEFAULT_STATIONS = [
     ("Willy", "België", "https://icecast-qmusicbe-cdp.triple-it.nl/willy.mp3", "https://willy.radio"),
     ("Nostalgie", "België", "https://stream.rcs.revma.com/5gd04cwptg0uv", "https://www.nostalgie.be"),
     ("Radio Contact", "België", "https://radiocontact.ice.infomaniak.ch/radiocontact-mp3-192.mp3", "https://www.radiocontact.be"),
+    ("Slow Türk", "Türkiye", "https://stream.radyotvonline.net/hls/play/slowturk.m3u8", "https://www.slowturk.com.tr"),
+    ("Kafa Radyo", "Türkiye", "https://moondigitaledge.radyotvonline.net/kafaradyo/playlist.m3u8", "https://kafaradyo.com"),
     ("Power FM", "Türkiye", "https://listen.powerapp.com.tr/powerfmadver/mpeg/icecast.audio", "https://www.powerapp.com.tr/radios/powerfm"),
+    ("PowerTürk", "Türkiye", "https://listen.powerapp.com.tr/powerturk/mpeg/icecast.audio", "https://www.powerapp.com.tr/radios/powerturk"),
+    ("Pal FM", "Türkiye", "https://ssl4.radyotvonline.com/radyohome/palfmhome.stream/playlist.m3u8", "https://www.palfm.com.tr"),
+    ("Pal Nostalji", "Türkiye", "https://moondigitaledge.radyotvonline.net/palnostalji/playlist.m3u8", "https://www.palnostalji.com.tr"),
+    ("Radyo 45'lik", "Türkiye", "https://stream.radyo45lik.com:4545/", "https://www.radyo45lik.com"),
+    ("Fenomen Türk", "Türkiye", "https://live.radyofenomen.com/fenomenturk/128/icecast.audio", "https://www.radyofenomen.com"),
     ("Power Pop", "Türkiye", "https://listen.powerapp.com.tr/powerpop/mpeg/icecast.audio", "https://www.powerapp.com.tr"),
     ("Süper FM", "Türkiye", "https://playerservices.streamtheworld.com/api/livestream-redirect/SUPER_FM.mp3", "https://www.superfm.com.tr"),
     ("Metro FM", "Türkiye", "https://playerservices.streamtheworld.com/api/livestream-redirect/METRO_FM.mp3", "https://www.metrofm.com.tr"),
@@ -143,7 +150,12 @@ ADDED = [("v2", ["Arrow Classic Rock"]), ("v3", ["Roslo Radio", "MNM", "Studio B
          ("v4", ["NPO Klassiek", "NPO Radio 5", "NPO FunX", "Qmusic Non-Stop", "Joe", "Radio 10 80's Hits",
                  "Sky Radio 80's Hits", "538 Dance Department", "KINK", "Radio Decibel", "Radio 1", "Radio 2", "Klara",
                  "Qmusic België", "Joe België", "Willy", "Nostalgie", "Radio Contact", "Radyo Eksen", "Alem FM",
-                 "Radyo Viva", "Radyo Mydonose", "NTV Radyo"])]
+                 "Radyo Viva", "Radyo Mydonose", "NTV Radyo"]),
+         ("v5", ["Slow Türk", "Kafa Radyo", "PowerTürk", "Pal FM", "Pal Nostalji", "Radyo 45'lik", "Fenomen Türk"])]
+
+# v5 also puts these Turkish stations first, in this order (the user's choice, 2026-12-01)
+V5_TR_FIRST = ["Slow Türk", "Kafa Radyo", "Virgin Radio Türkiye", "Power FM", "PowerTürk", "Pal FM", "Pal Nostalji",
+               "Radyo 45'lik", "Fenomen Türk"]
 
 
 def _added(db: sqlite3.Connection, done: set, now: float) -> None:
@@ -171,8 +183,24 @@ def _added(db: sqlite3.Connection, done: set, now: float) -> None:
             db.execute("INSERT INTO radio_stations (name, country, stream_url, logo_url, homepage, sort, created_at) "
                        "VALUES (?,?,?,?,?,?,?)", (name, country, url, builtin_logo(name), home, sort, now))
             names.add(name)
+        if version == "v5":
+            _put_first(db, "Türkiye", V5_TR_FIRST)
         db.execute("INSERT INTO radio_meta (k, v) VALUES (?, ?)", (version, str(now)))
         db.commit()
+
+
+def _put_first(db: sqlite3.Connection, country: str, names: list[str]) -> None:
+    """The stations of [country] in [names] first (in that order), the others after them as they were;
+    they keep the places (sort values) the country already had."""
+    rows = db.execute("SELECT id, name, sort FROM radio_stations WHERE country=? ORDER BY sort, id", (country,)).fetchall()
+    rank = {n: i for i, n in enumerate(names)}
+    ordered = sorted(rows, key=lambda r: (rank.get(r[1], len(names)), r[2], r[0]))
+    slots = sorted(r[2] for r in rows)
+    for i in range(1, len(slots)):          # equal sort values: make room so the order holds
+        if slots[i] <= slots[i - 1]:
+            slots[i] = slots[i - 1] + 1
+    for r, sort in zip(ordered, slots):
+        db.execute("UPDATE radio_stations SET sort=? WHERE id=?", (sort, r[0]))
 
 
 def _row(r) -> dict:
