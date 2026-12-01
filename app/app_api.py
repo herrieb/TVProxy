@@ -27,6 +27,7 @@ import secrets
 import shutil
 import sqlite3
 import time
+from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import quote, urlsplit, parse_qs, parse_qsl
 
@@ -117,6 +118,99 @@ def _etag_response(request: web.Request, payload, etag: str) -> web.Response:
     if request.headers.get("If-None-Match") == tag:
         return web.Response(status=304, headers={"ETag": tag})
     return web.json_response(payload, headers={"ETag": tag, "Cache-Control": "private, no-cache"})
+
+
+# --- "only what changed": lists the apps keep on the device ----------------------------------------
+# The app sends the ETag of the copy it has (If-None-Match) and ?delta=1. Same list: 304, nothing
+# sent. Changed, and this server still knows what that copy held: only the changed items, the ids
+# that are gone and the new order. Otherwise (e.g. after a restart): the whole list.
+
+_SNAPSHOTS: "OrderedDict[str, dict]" = OrderedDict()
+SNAPSHOT_KEEP = 40
+
+
+def _delta_response(request: web.Request, scope: str, items: list, extra: dict, etag: str,
+                    idkey: str = "id") -> web.Response:
+    tag = f'"{etag}"'
+    sent = request.headers.get("If-None-Match", "")
+    if sent == tag:
+        return web.Response(status=304, headers={"ETag": tag})
+    who = f"{request.path}|{scope}"
+    digests = {it[idkey]: hashlib.sha1(json.dumps(it, sort_keys=True, default=str).encode()).hexdigest()[:16]
+               for it in items}
+    _SNAPSHOTS[f"{who}|{etag}"] = digests
+    _SNAPSHOTS.move_to_end(f"{who}|{etag}")
+    while len(_SNAPSHOTS) > SNAPSHOT_KEEP:
+        _SNAPSHOTS.popitem(last=False)
+    headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+    old = _SNAPSHOTS.get(f"{who}|{sent.strip(chr(34))}") if sent and request.query.get("delta") == "1" else None
+    if old is not None:
+        changed = [it for it in items if old.get(it[idkey]) != digests[it[idkey]]]
+        removed = [k for k in old if k not in digests]
+        return web.json_response({"delta": True, "base": sent.strip('"'), "changed": changed, "removed": removed,
+                                  "order": [it[idkey] for it in items], **extra}, headers=headers)
+    return web.json_response({"items": items, **extra}, headers=headers)
+
+
+def _scope(request: web.Request) -> str:
+    """Whose list it is (the items differ per viewer and account)."""
+    v = request.get("viewer") or {}
+    a = request.get("account") or {}
+    return f"{v.get('id', '')}|{a.get('id', '')}"
+
+
+# --- channel logos, kept on this server and on the device ------------------------------------------
+
+def _img_sig(db_path: str, url: str) -> str:
+    from .admin import server_secret
+    return hmac.new(server_secret(db_path), b"img|" + url.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _img_url(public: str, db_path: str, url: str) -> str:
+    """The logo through this server: fetched once, then 'keep for a year' for the device.
+    Signed, so the endpoint only ever fetches addresses this server handed out."""
+    if not url or not url.startswith(("http://", "https://")):
+        return url or ""
+    return f"{public}/api/app/v1/img/{_img_sig(db_path, url)}?u={quote(url, safe='')}"
+
+
+IMG_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+             "image/svg+xml": ".svg", "image/x-icon": ".ico", "image/vnd.microsoft.icon": ".ico"}
+
+
+async def app_img(request: web.Request) -> web.Response:
+    import aiohttp
+    url = request.query.get("u", "")
+    sig = request.match_info["sig"]
+    if not url or not hmac.compare_digest(sig, _img_sig(_db_path(request), url)):
+        return _error("NOT_FOUND", "Unknown image", 404)
+    folder = Path(os.environ.get("TVPROXY_IMG_CACHE", "/var/lib/tv-proxy/img-cache"))
+    cached = {"Cache-Control": "public, max-age=31536000, immutable", "Access-Control-Allow-Origin": "*"}
+    for ctype, ext in IMG_TYPES.items():
+        f = folder / (sig + ext)
+        if f.is_file():
+            return web.FileResponse(f, headers={**cached, "Content-Type": ctype})
+    miss = folder / (sig + ".miss")
+    if miss.is_file() and time.time() - miss.stat().st_mtime < 6 * 3600:
+        return _error("NOT_FOUND", "The image could not be fetched", 404)
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
+            async with s.get(url, headers={"User-Agent": "Mozilla/5.0 (TVProxy image cache)"}) as r:
+                ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                data = await r.content.read(3 * 1024 * 1024 + 1)
+                ok = r.status == 200 and ctype in IMG_TYPES and 0 < len(data) <= 3 * 1024 * 1024
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+        ok, data, ctype = False, b"", ""
+    folder.mkdir(parents=True, exist_ok=True)
+    if not ok:
+        miss.touch()
+        return _error("NOT_FOUND", "The image could not be fetched", 404)
+    f = folder / (sig + IMG_TYPES[ctype])
+    tmp = folder / (sig + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(f)
+    miss.unlink(missing_ok=True)
+    return web.Response(body=data, headers={**cached, "Content-Type": ctype})
 
 
 def _int(value, default=None):
@@ -253,7 +347,7 @@ async def _cors_headers(request: web.Request, response: web.StreamResponse) -> N
 @web.middleware
 async def app_auth_middleware(request: web.Request, handler):
     sub = request.path[len("/api/app/v1"):] if request.path.startswith("/api/app/v1") else request.path
-    if sub.rstrip("/") in PUBLIC_PATHS or re.fullmatch(r"/radio/\d+/logo", sub):
+    if sub.rstrip("/") in PUBLIC_PATHS or re.fullmatch(r"/radio/\d+/logo|/img/[0-9a-f]{32}", sub):
         return await handler(request)      # (radio logos are public pictures: a TV's <img> sends no header)
     auth = request.headers.get("Authorization", "")
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
@@ -467,12 +561,13 @@ async def app_channels(request: web.Request) -> web.Response:
     relay = os.environ.get("TVPROXY_MEDIA_RELAY", "") in ("1", "true", "yes")
     code = viewer.get("short_code") if viewer.get("short_enabled", 1) else ""
     token = quote(viewer["token"], safe="")
+    db_path = _db_path(request)
     items = []
     for n, c in enumerate(rows, offset + 1):
         slug = quote(c["slug"], safe="")
         items.append({
             "id": c["id"], "number": n, "slug": c["slug"], "name": c["display_name"],
-            "group": c.get("description") or "Other", "logo": c.get("logo_url") or "",
+            "group": c.get("description") or "Other", "logo": _img_url(public, db_path, c.get("logo_url") or ""),
             "base_name": _base_name(c["display_name"]), "quality": _quality(c["display_name"]),
             "quality_rank": _quality_rank(c["display_name"]), "favorite": c["id"] in favourites,
             "streams": {
@@ -481,8 +576,8 @@ async def app_channels(request: web.Request) -> web.Response:
                 "direct": f"{public}/live/{slug}.m3u8?token={token}",
             },
         })
-    etag = hashlib.sha256(f"{stamp}|{total}|{offset}|{limit}|{sorted(favourites)}|{code}|{relay}".encode()).hexdigest()[:20]
-    return _etag_response(request, {"items": items, "total": total, "offset": offset}, etag)
+    etag = hashlib.sha256(f"img2|{stamp}|{total}|{offset}|{limit}|{sorted(favourites)}|{code}|{relay}".encode()).hexdigest()[:20]
+    return _delta_response(request, _scope(request), items, {"total": total, "offset": offset}, etag)
 
 
 async def app_favorites(request: web.Request) -> web.Response:
@@ -552,7 +647,9 @@ async def app_guide_now(request: web.Request) -> web.Response:
             slot["now"] = _programme_json(r)
         elif r["start_at"] > now and slot["next"] is None:
             slot["next"] = _programme_json(r)
-    return web.json_response({"items": list(out.values()), "at": now})
+    items = list(out.values())
+    etag = hashlib.sha256(json.dumps(items, sort_keys=True, default=str).encode()).hexdigest()[:20]
+    return _delta_response(request, _scope(request), items, {"at": now}, etag, idkey="channel_id")
 
 
 async def app_guide_search(request: web.Request) -> web.Response:
@@ -738,7 +835,7 @@ async def app_library(request: web.Request) -> web.Response:
                                                               "watched", "updated_at")},
         })
     etag = hashlib.sha256(json.dumps(items, sort_keys=True, default=str).encode()).hexdigest()[:20]
-    return _etag_response(request, {"items": items}, etag)
+    return _delta_response(request, _scope(request), items, {}, etag)
 
 
 def _upcoming_db(db, viewer_id: int, all_viewers: bool, now: float):
@@ -1045,7 +1142,7 @@ async def app_films(request: web.Request) -> web.Response:
     known, prog = await _run(_db_path(request), db_part)
     items = home_media.app_items(data, known, prog)
     etag = hashlib.sha256(json.dumps(items, sort_keys=True, default=str).encode()).hexdigest()[:20]
-    return _etag_response(request, {"items": items, "available": True}, etag)
+    return _delta_response(request, _scope(request), items, {"available": True}, etag)
 
 
 async def app_film_progress_put(request: web.Request) -> web.Response:
@@ -1076,7 +1173,7 @@ async def app_radio(request: web.Request) -> web.Response:
         it.pop("enabled", None)
         it["logo"] = f"{public}/api/app/v1/radio/{it['id']}/logo?v={radio_mod.logo_version(it)}" if it["logo_url"] else ""
     etag = hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:20]
-    return _etag_response(request, {"items": items}, etag)
+    return _delta_response(request, "", items, {}, etag)
 
 
 async def app_radio_logo(request: web.Request) -> web.Response:
@@ -1453,6 +1550,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/radio", app_radio)
     r.add_get("/radio/{id}/now", app_radio_now)
     r.add_get("/radio/{id}/logo", app_radio_logo)
+    r.add_get("/img/{sig}", app_img)
     r.add_put("/films/{id}/progress", app_film_progress_put)
     r.add_get("/autorecord/rules", app_rules)
     r.add_patch("/autorecord/rules/{id}", app_rule_patch)

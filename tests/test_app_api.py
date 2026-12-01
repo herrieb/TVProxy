@@ -538,3 +538,57 @@ async def test_cors_for_the_webos_app(app):
     r = await client.get(f"{API}/me", headers={"Origin": "null"})                 # errors too, so the app can read them
     assert r.status == 401 and r.headers["Access-Control-Allow-Origin"] == "*"
     assert "Access-Control-Allow-Origin" not in (await client.get("/admin/login")).headers   # only the App API
+
+
+# ---- lists kept on the device: only what changed -----------------------------------------------
+
+async def test_channels_send_only_what_changed(app):
+    client, stores, data, token = app
+    r = await client.get(f"{API}/channels?limit=5000&delta=1", headers=H(token))
+    first = await r.json()
+    assert "delta" not in first and len(first["items"]) == 3
+    tag = r.headers["ETag"]
+    assert (await client.get(f"{API}/channels?limit=5000&delta=1", headers={**H(token), "If-None-Match": tag})).status == 304
+    npo = next(c for c in first["items"] if c["name"] == "NL: NPO 1")
+    espn_hd = next(c for c in first["items"] if c["name"] == "NL: ESPN 1 HD")
+    d = db(stores)
+    d.execute("UPDATE channels SET display_name='NL: NPO 1 HD', updated_at=updated_at+100 WHERE id=?", (npo["id"],))
+    d.execute("UPDATE channels SET enabled=0, updated_at=updated_at+100 WHERE id=?", (espn_hd["id"],))
+    d.commit()
+    r = await client.get(f"{API}/channels?limit=5000&delta=1", headers={**H(token), "If-None-Match": tag})
+    body = await r.json()
+    assert body["delta"] is True and body["base"] == tag.strip('"')
+    assert [c["name"] for c in body["changed"]] == ["NL: NPO 1 HD"]
+    assert body["removed"] == [espn_hd["id"]]
+    assert len(body["order"]) == 2 and body["total"] == 2
+    # an unknown copy (e.g. after a restart of the server): the whole list
+    r = await client.get(f"{API}/channels?limit=5000&delta=1", headers={**H(token), "If-None-Match": '"abc"'})
+    assert len((await r.json())["items"]) == 2
+
+
+async def test_channel_logos_go_through_the_server_cache(app, tmp_path, monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    client, stores, data, token = app
+    monkeypatch.setenv("TVPROXY_IMG_CACHE", str(tmp_path))
+    hits = []
+    async def logo(request):
+        hits.append(1)
+        return web.Response(body=b"\x89PNG....", content_type="image/png")
+    srv = web.Application(); srv.router.add_get("/l.png", logo)
+    server = TestServer(srv); await server.start_server()
+    try:
+        d = db(stores)
+        d.execute("UPDATE channels SET logo_url=?", (f"http://127.0.0.1:{server.port}/l.png",))
+        d.commit()
+        items = (await (await client.get(f"{API}/channels", headers=H(token))).json())["items"]
+        url = items[0]["logo"]
+        assert "/api/app/v1/img/" in url
+        path = "/" + url.split("/", 3)[3]
+        for _ in range(2):
+            r = await client.get(path)                         # no token: an <img> sends none
+            assert r.status == 200 and "immutable" in r.headers["Cache-Control"]
+        assert len(hits) == 1
+        assert (await client.get(path.split("?")[0] + "?u=http%3A%2F%2Fevil.example%2Fx.png")).status == 404
+    finally:
+        await server.close()
