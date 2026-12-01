@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.9.1';
+  var VERSION = '1.10.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -19,7 +19,7 @@
     upcoming: null, homeOk: {}, playing: null, guideKey: null, guideDay: 0, guideItems: null, lastKey: null,
     quality: store.get('quality', 'auto'), followId: null, warned: store.get('warned', []),
     hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: store.get('reminders', []),
-    filmQ: '', liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), clTab: null,
+    watch: store.get('watch', {}), filmQ: '', liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), clTab: null,
     guideTab: 'channel', searchQ: '', searchItems: null, gridFilter: 'fav', gridItems: {}, gridLoaded: null,
   };
 
@@ -356,13 +356,19 @@
   }
   /** The channel groups as tabs: Favourites first (when there are any), then the groups in their order. */
   function channelTabs() {
-    var favs = S.groups.filter(function (g) { return g.favorite; }), tabs = [], by = {};
-    if (favs.length) { tabs.push({ key: '\u2605', label: '\u2605 Favourites' }); by['\u2605'] = favs; }
+    var favs = S.groups.filter(function (g) { return g.favorite; }), tabs = [], by = {}, sections = {};
+    if (favs.length) {
+      // most watched first (on this TV, lately), then NL and TR in the order of their remotes
+      var parts = Logic.orderFavourites(favs, S.watch, now());
+      tabs.push({ key: '\u2605', label: '\u2605 Favourites' });
+      by['\u2605'] = []; sections['\u2605'] = [];
+      parts.forEach(function (p) { sections['\u2605'].push({ title: p.title, at: by['\u2605'].length }); by['\u2605'] = by['\u2605'].concat(p.items); });
+    }
     visibleGroups().forEach(function (g) {
       if (!by[g.group]) { by[g.group] = []; tabs.push({ key: g.group, label: g.group }); }
       by[g.group].push(g);
     });
-    return { tabs: tabs, by: by };
+    return { tabs: tabs, by: by, sections: sections };
   }
   function pickTab(tabs, wanted) {
     for (var i = 0; i < tabs.length; i++) if (tabs[i].key === wanted) return wanted;
@@ -376,8 +382,12 @@
     if (tab && tab !== S.liveTab) { S.liveTab = tab; store.set('liveTab', tab); }   // stays put when a tab appears
     var list = h('div', { class: 'scroll', style: { top: '330px' } });
     if (!S.groups.length) list.appendChild(h('div', { class: 'sub', text: 'Loading channels…' }));
-    var entries = (ct.by[tab] || []).map(function (g) { return { g: g, id: 'ch-' + g.key }; });
-    lazyFill(list, entries, function (e) { return channelRow(e.g); }, Nav.currentId());
+    var entries = [], heads = ct.sections[tab] || [];
+    (ct.by[tab] || []).forEach(function (g, i) {
+      heads.forEach(function (sct) { if (sct.at === i && heads.length > 1) entries.push({ section: sct.title }); });
+      entries.push({ g: g, id: 'ch-' + g.key });
+    });
+    lazyFill(list, entries, function (e) { return e.section ? h('div', { class: 'section', text: e.section }) : channelRow(e.g); }, Nav.currentId());
     return [h('div', { class: 'title', text: 'Live TV' }), statusBar(),
       groupTabs('lt-', ct.tabs, tab, function (key) { S.liveTab = key; store.set('liveTab', key); render(); }),
       h('div', { class: 'sub', style: { position: 'absolute', bottom: '8px', right: '64px', fontSize: '20px' } }, h('span', { style: { color: '#ff5252' }, text: '● ' }), 'Red: options for a channel'),
@@ -1212,6 +1222,13 @@
     }
   }
   setInterval(function () { if (S.token) loadStatus(); }, 15000);
+  // watch time per channel (for "most watched" in the favourites): 30 s at a time while live TV plays
+  setInterval(function () {
+    var p = S.playing;
+    if (!p || p.mode !== 'live' || video.paused || video.readyState < 2) return;
+    Logic.addWatch(S.watch, p.group.key, 30, now());
+    store.set('watch', S.watch);
+  }, 30000);
   setInterval(function () { if (S.token) { loadUpcoming(); loadNowNext(); if (S.view === 'recordings') loadLibrary(); } }, 60000);
   // the rest now and then: usually "304, nothing changed"
   setInterval(function () { if (S.token) { loadChannels(); loadLibrary(); loadFilms(); loadRadio(); } }, 15 * 60000);

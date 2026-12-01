@@ -54,6 +54,65 @@
       .sort(function (a, b) { return a.start - b.start; });
   }
 
+  // --- favourites: the most watched first, then NL and TR in the order of a Dutch / Turkish remote ---
+
+  // NL: the order of KPN Digitenne (1 NPO 1 ... 10 RTL 8), then RTL Z, SBS9 and the sports channels.
+  var NL_ORDER = ['npo1', 'npo2', 'npo3', 'rtl4', 'rtl5', 'sbs6', 'rtl7', 'net5', 'veronica', 'rtl8', 'rtlz', 'sbs9',
+    'npopolitiekennieuws', 'npo1extra', 'npo2extra', 'espn', 'espn1', 'espn2', 'espn3', 'espn4', 'ziggosport', 'ziggosport1',
+    'ziggosport2', 'ziggosport3', 'ziggosport4', 'ziggosport5', 'ziggosport6', 'viaplay', 'viaplaytv'];
+  // TR: no fixed numbering; the usual order of the big national channels, then news and sports.
+  var TR_ORDER = ['trt1', 'atv', 'showtv', 'startv', 'kanald', 'now', 'nowtv', 'foxtv', 'tv8', 'kanal7', 'beyaztv', 'teve2', 'tv360',
+    'trthaber', 'cnnturk', 'ntv', 'haberturk', 'trtspor', 'trtsporyildiz', 'aspor', 'beinsports1', 'beinsports2', 'beinsports3',
+    'beinsports4', 'beinsports5', 'beinsportsmax1', 'beinsportsmax2', 'ssport', 'ssport2', 'tivibuspor', 'tivibuspor1', 'tivibuspor2'];
+  var HALF_LIFE = 14 * 86400;
+
+  function plain(t) {
+    t = String(t || '').toLowerCase();
+    if (t.normalize) t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return t.replace(/ı/g, 'i');
+  }
+  /** "NL: NPO 1 HD" -> "npo1", "TR: Show TV" -> "showtv". */
+  function orderKey(name) { return plain(cleanName(name)).replace(/^(nl|tr|be|uk)\s*[:|]\s*/, '').replace(/[^a-z0-9]/g, ''); }
+  function countryOf(g) {
+    var n = String(g.name || ''), grp = String(g.group || '');
+    if (/^NL\s*[:|]/i.test(n) || /^netherland/i.test(grp)) return 'nl';
+    if (/^TR\s*[:|]/i.test(n) || /^t(ü|u)rk/i.test(grp)) return 'tr';
+    return '';
+  }
+
+  /** Watch time with a 14-day half-life, so the top follows what is watched lately. */
+  function watchScore(watch, key, at) {
+    var w = watch && watch[key];
+    return w ? w.s * Math.pow(0.5, Math.max(0, at - w.at) / HALF_LIFE) : 0;
+  }
+  function addWatch(watch, key, seconds, at) {
+    watch[key] = { s: watchScore(watch, key, at) + seconds, at: at };
+    return watch;
+  }
+
+  /** The favourites in order, as sections: most watched (5, at least 5 min), Nederland, Türkiye, other. */
+  function orderFavourites(favs, watch, at) {
+    var top = favs.filter(function (g) { return watchScore(watch, g.key, at) >= 300; })
+      .sort(function (a, b) { return watchScore(watch, b.key, at) - watchScore(watch, a.key, at); }).slice(0, 5);
+    var rest = favs.filter(function (g) { return top.indexOf(g) < 0; });
+    function byOrder(list, order) {
+      return list.slice().sort(function (a, b) {
+        var ia = order.indexOf(orderKey(a.name)), ib = order.indexOf(orderKey(b.name));
+        if (ia < 0) ia = 9999; if (ib < 0) ib = 9999;
+        return (ia - ib) || (a.number - b.number);
+      });
+    }
+    var out = [];
+    if (top.length) out.push({ title: 'Most watched', items: top });
+    var nl = byOrder(rest.filter(function (g) { return countryOf(g) === 'nl'; }), NL_ORDER);
+    var tr = byOrder(rest.filter(function (g) { return countryOf(g) === 'tr'; }), TR_ORDER);
+    var other = rest.filter(function (g) { return !countryOf(g); }).sort(function (a, b) { return a.number - b.number; });
+    if (nl.length) out.push({ title: 'Nederland', items: nl });
+    if (tr.length) out.push({ title: 'Türkiye', items: tr });
+    if (other.length) out.push({ title: 'Other', items: other });
+    return out;
+  }
+
   function origin(u) { var m = /^(https?:\/\/[^/]+)/.exec(u || ''); return m ? m[1] : null; }
 
   /** Sources in the order to try: srv01 (home) when it answers, then the server. */
@@ -102,6 +161,7 @@
 
   var L = { cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, plannedFor: plannedFor,
-    seekTarget: seekTarget, seekByte: seekByte, recSize: recSize };
+    seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
+    orderFavourites: orderFavourites, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey };
   if (typeof module !== 'undefined' && module.exports) module.exports = L; else root.Logic = L;
 })(this);

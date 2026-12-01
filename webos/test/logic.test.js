@@ -50,3 +50,23 @@ test('planned marks in the guide', () => {
   assert.strictEqual(L.plannedFor([{ start: 900, end: 4600, channel_id: 5, title: 'x' }], [1, 2], p), null);
   assert.strictEqual(L.plannedFor([{ start: 5000, end: 6000, channel_id: 2, title: 'x' }], [1, 2], p), null);
 });
+
+test('favourites: the 5 most watched lately first, then NL and TR in the order of their remotes', () => {
+  const g = (name, group, number) => ({ key: name.toLowerCase(), name, group, number });
+  const favs = [g('NL: RTL 4', 'Netherland - General', 40), g('NL: NPO 1', 'Netherland - General', 41), g('NL: ESPN 1', 'Netherland - Sport', 10),
+    g('TR: Show TV', 'Türkiye - Ulusal', 90), g('TR: TRT 1', 'Türkiye - Ulusal', 95), g('TR: ATV', 'Türkiye - Ulusal', 91),
+    g('NL: Unknown TV', 'Netherland - General', 5), g('DE: ZDF', 'Germany', 200)];
+  const now = 1e9, day = 86400;
+  let watch = {};
+  watch = L.addWatch(watch, 'tr: atv', 3600, now - 30 * day);   // much, but a month ago: halved twice
+  watch = L.addWatch(watch, 'nl: espn 1', 1200, now);
+  watch = L.addWatch(watch, 'tr: show tv', 200, now);            // under 5 minutes: not in the top
+  const parts = L.orderFavourites(favs, watch, now);
+  const names = (t) => parts.find((p) => p.title === t).items.map((x) => x.name);
+  assert.deepStrictEqual(parts.map((p) => p.title), ['Most watched', 'Nederland', 'Türkiye', 'Other']);
+  assert.deepStrictEqual(names('Most watched'), ['NL: ESPN 1', 'TR: ATV']);      // 1200 s now > 3600 s a month ago (~837)
+  assert.deepStrictEqual(names('Nederland'), ['NL: NPO 1', 'NL: RTL 4', 'NL: Unknown TV']);
+  assert.deepStrictEqual(names('Türkiye'), ['TR: TRT 1', 'TR: Show TV']);
+  assert.deepStrictEqual(names('Other'), ['DE: ZDF']);
+  assert.strictEqual(L.orderKey('NL: NPO 1 HD'), 'npo1');
+});
