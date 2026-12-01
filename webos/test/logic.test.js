@@ -70,3 +70,11 @@ test('favourites: the 5 most watched lately first, then NL and TR in the order o
   assert.deepStrictEqual(names('Other'), ['DE: ZDF']);
   assert.strictEqual(L.orderKey('NL: NPO 1 HD'), 'npo1');
 });
+
+test('the quality setting also finds "HD 50" when HD is chosen; auto is the best (FHD first)', () => {
+  const g = { variants: [{ id: 1, quality: 'FHD 50' }, { id: 2, quality: 'HD 50' }, { id: 3, quality: '4K' }] };
+  assert.strictEqual(L.pick(g, 'HD').id, 2);
+  assert.strictEqual(L.pick(g, '4K').id, 3);
+  assert.strictEqual(L.pick(g, 'SD').id, 1);          // not there: the best one
+  assert.strictEqual(L.pick(g, 'auto').id, 1);
+});

@@ -31,7 +31,8 @@
   /** The variant to play: "auto" = the best one, else the asked quality when there is one. */
   function pick(g, quality) {
     if (quality && quality !== 'auto') {
-      var q = g.variants.filter(function (c) { return (c.quality || '').toUpperCase() === quality.toUpperCase(); })[0];
+      // "FHD 50" (50 frames/s) counts as FHD
+      var q = g.variants.filter(function (c) { return (c.quality || '').toUpperCase().split(' ')[0] === quality.toUpperCase(); })[0];
       if (q) return q;
     }
     return g.variants[0];
