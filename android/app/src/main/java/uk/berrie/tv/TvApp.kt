@@ -45,10 +45,11 @@ class TvApp : Application(), ImageLoaderFactory {
         })
     }
 
-    // channel logos: small memory cache (the S9 has 4 GB), 50 MB on disk
+    // channel logos and film covers: small memory cache (the S9 has 4 GB), 600 MB on disk (all ~6,000
+    // provider covers, 78 kB each), so they show at once the next time
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.10).build() }
-        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("logos")).maxSizeBytes(50L * 1024 * 1024).build() }
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(600L * 1024 * 1024).build() }
         .crossfade(false)
         .build()
 }

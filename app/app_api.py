@@ -178,39 +178,116 @@ IMG_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "im
              "image/svg+xml": ".svg", "image/x-icon": ".ico", "image/vnd.microsoft.icon": ".ico"}
 
 
-async def app_img(request: web.Request) -> web.Response:
+def _img_folder() -> Path:
+    return Path(os.environ.get("TVPROXY_IMG_CACHE", "/var/lib/tv-proxy/img-cache"))
+
+
+def _img_cached(sig: str) -> tuple[Path, str] | None:
+    for ctype, ext in IMG_TYPES.items():
+        f = _img_folder() / (sig + ext)
+        if f.is_file():
+            return f, ctype
+    return None
+
+
+def img_complete(data: bytes, ctype: str, length: str | None) -> bool:
+    """The whole picture arrived: the length the server announced, and the end marker of a JPEG/PNG."""
+    if not data or (length and length.isdigit() and int(length) != len(data)):
+        return False
+    if ctype == "image/jpeg":
+        return data.rstrip(b"\0\r\n")[-2:] == b"\xff\xd9"
+    if ctype == "image/png":
+        return b"IEND" in data[-16:]
+    return True
+
+
+_IMG_LOCKS: dict[str, asyncio.Lock] = {}
+_IMG_FETCHES = asyncio.Semaphore(6)       # at most 6 pictures fetched from outside at once
+
+
+async def fetch_img(sig: str, url: str) -> tuple[Path, str] | None:
+    """The picture in the cache (fetched once, whole, two tries); None when it cannot be had.
+    A failure is remembered for 30 min (a 404 for 6 h), so a missing picture is not asked for again and again."""
     import aiohttp
+    got = _img_cached(sig)
+    if got:
+        return got
+    folder = _img_folder()
+    miss = folder / (sig + ".miss")
+    if miss.is_file():
+        age = time.time() - miss.stat().st_mtime
+        if age < (6 * 3600 if miss.read_text(errors="ignore").startswith("404") else 1800):
+            return None
+    lock = _IMG_LOCKS.setdefault(sig, asyncio.Lock())
+    async with lock:
+        got = _img_cached(sig)
+        if got:
+            return got
+        why = "error"
+        async with _IMG_FETCHES:
+            for attempt in range(2):
+                try:
+                    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
+                        async with s.get(url, headers={"User-Agent": "Mozilla/5.0 (Berrie TV image cache)"}) as r:
+                            ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                            data = await r.content.read(3 * 1024 * 1024 + 1)
+                            if r.status == 404:
+                                why = "404"
+                                break
+                            if r.status == 200 and ctype in IMG_TYPES and len(data) <= 3 * 1024 * 1024 \
+                                    and img_complete(data, ctype, r.headers.get("Content-Length")):
+                                folder.mkdir(parents=True, exist_ok=True)
+                                f = folder / (sig + IMG_TYPES[ctype])
+                                tmp = folder / (sig + ".tmp")
+                                tmp.write_bytes(data)
+                                tmp.replace(f)
+                                miss.unlink(missing_ok=True)
+                                return f, ctype
+                except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+                    pass
+                await asyncio.sleep(1)
+        folder.mkdir(parents=True, exist_ok=True)
+        miss.write_text(why)
+        return None
+
+
+async def app_img(request: web.Request) -> web.StreamResponse:
     url = request.query.get("u", "")
     sig = request.match_info["sig"]
     if not url or not hmac.compare_digest(sig, _img_sig(_db_path(request), url)):
         return _error("NOT_FOUND", "Unknown image", 404)
-    folder = Path(os.environ.get("TVPROXY_IMG_CACHE", "/var/lib/tv-proxy/img-cache"))
-    cached = {"Cache-Control": "public, max-age=31536000, immutable", "Access-Control-Allow-Origin": "*"}
-    for ctype, ext in IMG_TYPES.items():
-        f = folder / (sig + ext)
-        if f.is_file():
-            return web.FileResponse(f, headers={**cached, "Content-Type": ctype})
-    miss = folder / (sig + ".miss")
-    if miss.is_file() and time.time() - miss.stat().st_mtime < 6 * 3600:
+    got = await fetch_img(sig, url)
+    if not got:
         return _error("NOT_FOUND", "The image could not be fetched", 404)
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
-            async with s.get(url, headers={"User-Agent": "Mozilla/5.0 (TVProxy image cache)"}) as r:
-                ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                data = await r.content.read(3 * 1024 * 1024 + 1)
-                ok = r.status == 200 and ctype in IMG_TYPES and 0 < len(data) <= 3 * 1024 * 1024
-    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
-        ok, data, ctype = False, b"", ""
-    folder.mkdir(parents=True, exist_ok=True)
-    if not ok:
-        miss.touch()
-        return _error("NOT_FOUND", "The image could not be fetched", 404)
-    f = folder / (sig + IMG_TYPES[ctype])
-    tmp = folder / (sig + ".tmp")
-    tmp.write_bytes(data)
-    tmp.replace(f)
-    miss.unlink(missing_ok=True)
-    return web.Response(body=data, headers={**cached, "Content-Type": ctype})
+    return web.FileResponse(got[0], headers={"Cache-Control": "public, max-age=31536000, immutable",
+                                             "Access-Control-Allow-Origin": "*", "Content-Type": got[1]})
+
+
+async def warm_posters(db_path: str, every: float = 6 * 3600) -> None:
+    """Fetches the covers of all provider films into the cache in the background (a few at a time),
+    so the Films screen does not wait for TMDB. Again every 6 hours for new films."""
+    await asyncio.sleep(60)
+    while True:
+        try:
+            def urls(db):
+                return [r[0] for r in db.execute(
+                    f"SELECT DISTINCT logo_url FROM channels WHERE enabled=1 AND NOT ({_NOT_VOD}) AND logo_url != ''")]
+            todo = [u for u in (_real_poster(x) for x in await _run(db_path, urls)) if u]
+            done = 0
+            for u in todo:
+                sig = _img_sig(db_path, u)
+                if _img_cached(sig):
+                    continue
+                if await fetch_img(sig, u):
+                    done += 1
+                await asyncio.sleep(0.2)
+            if done:
+                logger.info("posters cached new=%d total=%d", done, len(todo))
+        except asyncio.CancelledError:
+            raise
+        except Exception:                       # never stop the server over a picture
+            logger.exception("poster warm-up failed")
+        await asyncio.sleep(every)
 
 
 def _int(value, default=None):
@@ -1179,8 +1256,11 @@ def vod_genre(group: str) -> str:
 
 
 def _real_poster(url: str) -> str:
-    """The provider's cover; a bare TMDB folder ('…/w600_and_h900_bestv2') is none."""
-    return url if url and re.search(r"/[^/]+\.(jpe?g|png|webp)(\?.*)?$", url, re.I) else ""
+    """The provider's cover; a bare TMDB folder ('…/w600_and_h900_bestv2') is none. TMDB covers in
+    342 px wide (78 kB instead of 150 kB: still sharp on a TV, twice as fast)."""
+    if not url or not re.search(r"/[^/]+\.(jpe?g|png|webp)(\?.*)?$", url, re.I):
+        return ""
+    return re.sub(r"^(https://image\.tmdb\.org/t/p/)[^/]+/", r"\1w342/", url)
 
 
 def provider_films(db, allowed: list[int], progress: dict, img) -> list[dict]:

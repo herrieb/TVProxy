@@ -100,6 +100,8 @@ import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
 import coil3.ImageLoader
+import coil3.disk.DiskCache
+import okio.Path.Companion.toOkioPath
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.sun.jna.Native
@@ -159,7 +161,12 @@ fun main() {
                 onDispose { window.removeWindowFocusListener(l) }
             }
             LaunchedEffect(windowState.placement, windowState.size, windowState.position) { saveWindow() }
-            setSingletonImageLoaderFactory { ctx -> ImageLoader.Builder(ctx).components { add(OkHttpNetworkFetcherFactory()) }.build() }
+            // logos and film covers kept on disk (600 MB: all ~6,000 provider covers), so they show at once next time
+            setSingletonImageLoaderFactory { ctx ->
+                ImageLoader.Builder(ctx).components { add(OkHttpNetworkFetcherFactory()) }
+                    .diskCache { DiskCache.Builder().directory(java.io.File(store.dir, "images").toOkioPath()).maxSizeBytes(600L * 1024 * 1024).build() }
+                    .build()
+            }
             AppTheme(state.settings.theme) {
                 App(state, fullscreen = windowState.placement == WindowPlacement.Fullscreen) { on ->
                     windowState.placement = if (on) WindowPlacement.Fullscreen else WindowPlacement.Floating

@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.13.0';
+  var VERSION = '1.13.1';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -640,10 +640,20 @@
     var ok = (f.posters || []).filter(function (u) { return S.homeOk[origin(u)] === true; });
     return ok[0] || null;
   }
+  /** A cover that shows only once it is whole (the title underneath until then); tried again twice when it fails. */
+  function posterImg(src) {
+    var tries = 0, img = h('img', { src: src, alt: '', class: 'cover' });
+    img.addEventListener('load', function () { img.className = 'cover ok'; });
+    img.addEventListener('error', function () {
+      if (++tries > 2) { img.style.display = 'none'; return; }
+      setTimeout(function () { img.src = src + (src.indexOf('?') < 0 ? '?' : '&') + 'r=' + tries; }, tries * 5000);
+    });
+    return img;
+  }
   function filmCard(f) {
     var pos = resumeAt(f), ready = f.state === 'ready', poster = posterOf(f);
     return h('div', { class: 'poster-card f', 'data-id': 'f-' + f.id, onclick: function () { if (ready) recordingDialog(f); else toast(f.title + ' is still being converted'); } },
-      h('div', { class: 'poster' }, poster ? h('img', { src: poster, alt: '', loading: 'lazy' }) : h('div', { class: 'poster-none', text: f.title }),
+      h('div', { class: 'poster' }, h('div', { class: 'poster-none', text: f.title }), poster ? posterImg(poster) : null,
         f.state === 'converting' ? h('div', { class: 'poster-badge', text: 'converting ' + Math.round(f.convert * 100) + '%' })
           : f.state === 'queued' ? h('div', { class: 'poster-badge', text: 'waiting to convert' })
           : f.progress && f.progress.watched ? h('div', { class: 'poster-badge ok', text: '✓ watched' }) : null,

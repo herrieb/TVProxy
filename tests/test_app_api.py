@@ -574,7 +574,7 @@ async def test_channel_logos_go_through_the_server_cache(app, tmp_path, monkeypa
     hits = []
     async def logo(request):
         hits.append(1)
-        return web.Response(body=b"\x89PNG....", content_type="image/png")
+        return web.Response(body=b"\x89PNG....IEND\xaeB`\x82", content_type="image/png")
     srv = web.Application(); srv.router.add_get("/l.png", logo)
     server = TestServer(srv); await server.start_server()
     try:
@@ -680,3 +680,37 @@ def test_vod_titles():
     assert app_api.vod_title("Unhinged") == ("Unhinged", "")
     assert app_api.vod_title("Batman.Knightfall.Part.1.Knightfall.2026") == ("Batman Knightfall Part 1 Knightfall", "2026")
     assert app_api.vod_genre("Movies: Turkish") == "Turkish"
+
+
+def test_images_are_only_kept_when_whole():
+    jpg = b"\xff\xd8" + b"x" * 100 + b"\xff\xd9"
+    assert app_api.img_complete(jpg, "image/jpeg", str(len(jpg)))
+    assert not app_api.img_complete(jpg[:60], "image/jpeg", None)               # cut off
+    assert not app_api.img_complete(jpg, "image/jpeg", str(len(jpg) + 10))     # shorter than announced
+    assert app_api.img_complete(b"\x89PNG....IEND\xaeB`\x82", "image/png", None)
+    assert app_api._real_poster("https://image.tmdb.org/t/p/w600_and_h900_bestv2/abc.jpg") == \
+        "https://image.tmdb.org/t/p/w342/abc.jpg"
+    assert app_api._real_poster("https://image.tmdb.org/t/p/w600_and_h900_bestv2") == ""
+
+
+async def test_a_cut_off_picture_is_not_cached(tmp_path, monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    monkeypatch.setenv("TVPROXY_IMG_CACHE", str(tmp_path))
+    jpg = b"\xff\xd8" + b"x" * 100 + b"\xff\xd9"
+    hits = []
+    async def cut(request):
+        hits.append(1)
+        body = jpg[:50] if len(hits) < 3 else jpg       # the first two tries cut off
+        return web.Response(body=body, content_type="image/jpeg")
+    srv = web.Application(); srv.router.add_get("/p.jpg", cut)
+    server = TestServer(srv); await server.start_server()
+    try:
+        url = str(server.make_url("/p.jpg"))
+        assert await app_api.fetch_img("a" * 32, url) is None
+        assert not list(tmp_path.glob("*.jpg"))
+        (tmp_path / ("a" * 32 + ".miss")).unlink()
+        got = await app_api.fetch_img("a" * 32, url)
+        assert got and got[0].read_bytes() == jpg
+    finally:
+        await server.close()

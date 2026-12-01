@@ -1470,6 +1470,8 @@ async def _run() -> None:
     session = aiohttp.ClientSession(connector=connector, timeout=timeout)
 
     epg_task = asyncio.create_task(run_daily(DB_PATH))
+    from .app_api import warm_posters
+    poster_task = asyncio.create_task(warm_posters(DB_PATH))
     app = _make_app(stores, session)
     runner = web.AppRunner(app, access_log=None, handle_signals=False)
     await runner.setup()
@@ -1485,7 +1487,8 @@ async def _run() -> None:
         await stop.wait()
     finally:
         epg_task.cancel()
-        await asyncio.gather(epg_task, return_exceptions=True)
+        poster_task.cancel()
+        await asyncio.gather(epg_task, poster_task, return_exceptions=True)
         await runner.cleanup()
         await session.close()
 
