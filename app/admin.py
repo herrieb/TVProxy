@@ -591,6 +591,7 @@ def make_admin_subapp(stores: dict) -> web.Application:
     sub.router.add_post("/media/locations/{key}/delete", admin_media_delete)
     sub.router.add_post("/media/scan", admin_media_scan)
     sub.router.add_post("/media/tmdb", admin_media_tmdb)
+    sub.router.add_post("/media/opensubtitles", admin_media_opensubtitles)
     sub.router.add_get("/errors", admin_errors_get)
     sub.router.add_post("/errors/{id}/delete", admin_errors_delete)
     sub.router.add_post("/errors/clear", admin_errors_clear)
@@ -2695,15 +2696,28 @@ def _tmdb_form(csrf: str, home_set: bool, pi_set: bool, home: bool = True) -> st
             + f'</div></div><p class="muted">{where}</p></form>')
 
 
+def _subs_form(csrf: str, is_set: bool) -> str:
+    """The OpenSubtitles key (subtitles in the apps, docs/MORE-FEATURES.md 2), kept on this server."""
+    return ('<h2>Subtitles (OpenSubtitles)</h2>'
+            f'<form method="post" action="/admin/media/opensubtitles">{csrf}<div class="grid">'
+            '<div><label>OpenSubtitles API key (opensubtitles.com → API consumers)</label>'
+            f'<input type="password" name="key" autocomplete="off" placeholder="{"set (leave empty to keep it)" if is_set else "not set"}"></div>'
+            '<div style="align-self:end"><button class="primary" type="submit">Save</button> '
+            + ('<button type="submit" name="clear" value="1" class="danger">Remove the key</button>' if is_set else "")
+            + f'</div></div><p class="muted">Subtitles in the apps: {"on" if is_set else "off (no key)"}. '
+            'Downloads are limited per day by OpenSubtitles.</p></form>')
+
+
 async def admin_media_get(request: web.Request) -> web.Response:
     from . import home_media
     csrf = await _emit_csrf_field(request)
     flash = _flash_consume(request.app)
     pi_set = bool(await request.app["settings_store"].get("tmdb_key"))
+    subs_set = bool(await request.app["settings_store"].get("opensubtitles_key"))
     if not home_media.configured():
         return _render(request, "Media locations", "/admin/media", flash +
                        '<p class="muted">No home server is configured (TVPROXY_HOME_FILES_URLS).</p>'
-                       '<h2>TMDB</h2>' + _tmdb_form(csrf, False, pi_set, home=False))
+                       '<h2>TMDB</h2>' + _tmdb_form(csrf, False, pi_set, home=False) + _subs_form(csrf, subs_set))
     browse_path = request.query.get("browse", "")
     try:
         home_media.forget()
@@ -2712,7 +2726,7 @@ async def admin_media_get(request: web.Request) -> web.Response:
     except home_media.HomeUnreachable as exc:
         return _render(request, "Media locations", "/admin/media", flash +
                        f'<div class="msg err">The home server does not answer: {_html_escape(str(exc))}</div>'
-                       '<h2>TMDB</h2>' + _tmdb_form(csrf, False, pi_set, home=False))
+                       '<h2>TMDB</h2>' + _tmdb_form(csrf, False, pi_set, home=False) + _subs_form(csrf, subs_set))
     locs = data.get("locations", [])
     items = data.get("items", [])
     counts: dict[str, dict] = {}
@@ -2790,7 +2804,7 @@ async def admin_media_get(request: web.Request) -> web.Response:
         '<h2>Posters</h2><p class="muted">Films get a poster from their folder (poster.jpg, folder.jpg, cover.jpg), '
         'else from TMDB (themoviedb.org: only the title and year are sent) when a key is set, else a still from the film. '
         f'{with_poster} of {len(films)} films have one.</p>'
-        + _tmdb_form(csrf, bool(st.get("tmdb_set")), pi_set))
+        + _tmdb_form(csrf, bool(st.get("tmdb_set")), pi_set) + _subs_form(csrf, subs_set))
     ready = [it for it in items if it["state"] == "ready"]
     lib_rows = "".join(
         f'<tr><td>{_html_escape(it["title"])}' + (f' <span class="muted">({_html_escape(str(it["year"]))})</span>' if it.get("year") else "")
@@ -2845,6 +2859,18 @@ async def admin_media_scan(request: web.Request) -> web.Response:
     except home_media.HomeUnreachable as exc:
         _flash_set(request.app, "err", f"The home server does not answer ({exc})")
     home_media.forget()
+    raise web.HTTPFound("/admin/media")
+
+
+async def admin_media_opensubtitles(request: web.Request) -> web.Response:
+    data = await request.post()
+    key = "" if data.get("clear") else str(data.get("key", "")).strip()
+    if not key and not data.get("clear"):
+        _flash_set(request.app, "ok", "Nothing changed (no key entered).")
+        raise web.HTTPFound("/admin/media")
+    await request.app["settings_store"].set("opensubtitles_key", key)
+    _flash_set(request.app, "ok", "OpenSubtitles key saved: subtitles are on in the apps." if key
+               else "OpenSubtitles key removed.")
     raise web.HTTPFound("/admin/media")
 
 

@@ -396,7 +396,7 @@ PUBLIC_PATHS = {"/login", ""}
 # still signed in. The device token itself never appears in a URL.
 
 MEDIA_LINK_TTL = 6 * 3600
-_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+|/adult/stream/\d+)$")
+_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+|/adult/stream/\d+|/subtitles/\d+\.vtt)$")
 _LINK_PARAMS = ("dev", "exp", "sig")
 
 
@@ -578,6 +578,10 @@ async def app_logout(request: web.Request) -> web.Response:
 
 
 async def app_devices(request: web.Request) -> web.Response:
+    if "self" in request.query or "cast" in request.query:      # the cast list (docs/MORE-FEATURES.md, 4)
+        from . import more as more_mod
+        return await more_mod.cast_devices(request)
+
     def q(db):
         sql = ("SELECT d.id, d.name, d.platform, d.created_at, d.last_seen_at, d.last_ip, d.app_version, "
                "d.account_id, a.email, v.name AS viewer FROM app_devices d "
@@ -1447,6 +1451,9 @@ async def app_radio_now(request: web.Request) -> web.Response:
     if not st or not st["enabled"]:
         return _error("NOT_FOUND", "Unknown station", 404)
     title = await radio_mod.now_playing(st["stream_url"])
+    if title:
+        from . import more as more_mod
+        await _run(_db_path(request), more_mod.remember_song, sid, title, time.time())
     return web.json_response({"id": sid, "title": title, "at": time.time()})
 
 
@@ -1938,6 +1945,8 @@ def init_schema(db_path: str) -> None:
         db.execute(markers_mod.DB_SCHEMA)
         db.executescript(errors_mod.SCHEMA)
         tmdb_mod.init_schema(db)
+        from . import more as more_mod
+        more_mod.init_schema(db)
         db.commit()
     finally:
         db.close()
@@ -2004,6 +2013,8 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/adult/search", app_adult_search)
     r.add_post("/adult/refresh", app_adult_refresh)
     r.add_get("/adult/stream/{id}", app_adult_stream)
+    from . import more as more_mod
+    more_mod.routes(r)
     r.add_get("/desktop/latest", desktop_latest)
     r.add_get("/desktop/download/{file}", desktop_download)
     return app

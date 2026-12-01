@@ -90,3 +90,21 @@ else polls, so this costs nothing extra. `GET /radio/<id>/history` → `{"items"
 Apps: the radio screen shows "Played before" (time, artist – song); phone/desktop: tap → Spotify search
 (`https://open.spotify.com/search/<artist song>`) or YouTube (`https://www.youtube.com/results?search_query=…`),
 TV: list only.
+
+## Server notes (as built, 1 Dec 2026)
+- **`GET /devices` keeps its old meaning** (the device-management list of signed-in devices) unless the query has
+  `self` (or `cast`): `GET /devices?self=<device_id>` is the cast list above. `GET /cast/devices[?self=…]` is the
+  same cast list. Apps: always send `?self=<own device_id>`.
+- `POST /devices/hello` may also send `"playing": "NL: ESPN 1"` (shown in the list, else `""`). The device_id is
+  4–80 characters of letters, digits, `_ . : -`.
+- `POST /cast` may also send `"from_device_id": "<own device_id>"`: `from` is then the name from that device's hello
+  (else the signed-in device name). 404 `NOT_FOUND` when the target has not said hello in the last 3 minutes;
+  422 for an unknown kind or a missing id (`channel_id` / `film_id` / `vod` / `recording_id` / `station_id`).
+- `POST /reminders` → 201 `{"item": {…as in the list…}}`; 404 unknown programme, 422 already started.
+  `DELETE /reminders/<program_id>` → 204.
+- `/search` programme items also have `"channel": "NL: ESPN 1 FHD"`. Matching: every word typed is the start of a
+  word in the title (accents and case folded). Programmes: titles only, from now to 7 days ahead.
+- `/details` also has `"poster"` (through `/img`). `subtitles` is true when the server has an OpenSubtitles key.
+- `/subtitles`: with a key but no TMDB match → `{"available": true, "reason": "NOT_FOUND", "items": []}`;
+  OpenSubtitles down → `reason: "UPSTREAM"`. Only ids from a `/subtitles` list can be fetched as `.vtt`.
+- `/radio/<id>/history`: `title`/`artist` split at the first " - " (no " - " → artist `""`).
