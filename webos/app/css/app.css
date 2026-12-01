@@ -250,3 +250,28 @@ body.radio-dim #radio { background: #000; }
 .prog.ep { align-items: center; }
 .prog.ep .bar { width: 420px; }
 .next-count { color: var(--primary); font-weight: 700; }
+
+/* 1.15: the clock, search, details & cast, radio history */
+.clock { position: absolute; top: 6px; right: 64px; font-size: 30px; font-weight: 600; color: var(--on-surface); letter-spacing: .03em; z-index: 3; }
+#radio-info .clock { top: 36px; right: 64px; font-size: 34px; }
+.osd .osd-clock { position: absolute; top: 30px; right: 40px; font-size: 32px; font-weight: 600; color: var(--on-surface); }
+.osd .t { padding-right: 360px; }
+.details { display: flex; height: 560px; padding-top: 8px; }
+.poster.big { width: 340px; height: 510px; flex: none; margin-right: 48px; }
+.poster.big img { width: 340px; height: 510px; }
+.d-body { min-width: 0; }
+.d-title { font-size: 52px; font-weight: 600; margin-bottom: 8px; }
+.d-overview { margin: 22px 0 26px; max-height: 202px; }
+.cast-row .cast-card { width: 190px; margin-right: 18px; padding: 10px; border-radius: 20px; background: var(--glass); text-align: center; }
+.cast-card.focused { transform: scale(1.06); }
+.cast-photo { position: relative; width: 120px; height: 120px; margin: 0 auto 10px; border-radius: 60px; overflow: hidden; background: rgba(255,255,255,.12); }
+.cast-photo img { position: absolute; left: 0; top: 0; width: 120px; height: 120px; object-fit: cover; }
+.cast-photo img.cover { opacity: 0; } .cast-photo img.cover.ok { opacity: 1; }
+.cast-initials { line-height: 120px; font-size: 40px; color: var(--muted); }
+.cast-name { font-size: 22px; font-weight: 600; }
+.radio-history { position: absolute; right: 64px; top: 110px; width: 680px; padding: 24px 30px; border-radius: 28px;
+  background: rgba(10,14,28,.62); border: 1px solid rgba(255,255,255,.12); }
+.rh-title { font-size: 24px; color: var(--primary); font-weight: 600; margin-bottom: 8px; }
+.rh-row { display: flex; font-size: 24px; line-height: 1.6; }
+.rh-time { width: 90px; flex: none; color: var(--muted); }
+.rh-song { flex: 1; min-width: 0; }

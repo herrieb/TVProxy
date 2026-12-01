@@ -141,7 +141,9 @@ test('the tip: Record (the film is later), and the best film of the day plays th
   d.querySelector('[data-id="tip-rec"]').click(); await settle(); await settle();
   assert.strictEqual(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/recordings')).pop().body.program_id, 4433);
   assert.match(d.querySelector('.tip').textContent, /⏺ planned/);
-  d.querySelector('[data-id="hl-p555"]').click(); await settle(); await settle();
+  d.querySelector('[data-id="hl-p555"]').click(); await settle(); await settle();   // its details page
+  assert.ok(calls.some((c) => c.url.endsWith('/details?vod=555')));
+  d.querySelector('[data-id="d-play"]').click(); await settle(); await settle();
   assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/vod/555'))));
 });
 

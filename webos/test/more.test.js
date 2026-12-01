@@ -1,0 +1,243 @@
+'use strict';
+// 1.15: the clock, search everything, details & trailer, subtitles, cast, reminders from Today, radio history
+// (docs/MORE-FEATURES.md), in jsdom (see helpers.js).
+const test = require('node:test');
+const assert = require('node:assert');
+const { boot, closeAll, settle, key, overlayText, button } = require('./helpers');
+
+test.afterEach(closeAll);
+const now = () => Date.now() / 1000;
+const BACK = 461, RED = 403;
+const L = require('../app/js/logic.js');
+const hhmm = (d) => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+
+const FILM = { id: 'p555', kind: 'provider', vod: 555, title: 'The Godfather', year: '1972', group: 'Drama', state: 'ready',
+  container: 'mkv', duration_s: 10500, sources: [], posters: [], poster: '', progress: null, overview: 'A family.' };
+const DETAILS = { tmdb_id: 238, kind: 'movie', title: 'The Godfather', year: '1972', overview: 'The aging patriarch…', rating: 8.7,
+  runtime_min: 175, genres: ['Drama', 'Crime'], director: 'Francis Ford Coppola', poster: '',
+  cast: [{ name: 'Marlon Brando', character: 'Don Vito Corleone', photo: '' }, { name: 'Al Pacino', character: 'Michael', photo: '' }],
+  trailer: { youtube: 'UaVTIH8mujA', url: 'https://www.youtube.com/watch?v=UaVTIH8mujA', name: 'Official Trailer' }, subtitles: true };
+const SUBS = { available: true, items: [{ id: '5', lang: 'nl', name: 'Nederlands', release: 'Godfather.NL', downloads: 7 },
+  { id: '2', lang: 'en', name: 'English', release: 'Godfather.EN', downloads: 500 }] };
+
+function bootFilms(extra = {}) {
+  const routes = Object.assign({
+    '/films': () => ({ available: false, reason: 'away', items: [FILM] }),
+    '/details': () => DETAILS,
+    '/subtitles': (body, p) => (p.indexOf('.vtt') >= 0 ? 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHallo\n' : SUBS),
+  }, extra.routes || {});
+  return boot(Object.assign({}, extra, { routes }));
+}
+
+// --- the clock ----------------------------------------------------------------------------------------
+
+test('the clock: HH:MM (24 h) top right on every screen, and in the player bar with "until"', async () => {
+  assert.strictEqual(L.clockText(new Date(2026, 11, 1, 9, 5)), '09:05');
+  assert.strictEqual(L.clockText(new Date(2026, 11, 1, 21, 34)), '21:34');
+  const { d, w, app } = boot();
+  await settle(); await settle();
+  const clock = () => d.querySelector('#app .page .clock');
+  assert.ok(clock(), 'a clock on Today');
+  assert.strictEqual(clock().textContent, hhmm(new Date()));
+  d.querySelector('[data-id="menu-live"]').click(); await settle();
+  assert.strictEqual(clock().textContent, hhmm(new Date()), 'and on Live TV');
+  clock().textContent = '--:--';
+  app.tickClock();
+  assert.strictEqual(clock().textContent, hhmm(new Date()), 'updated by the minute tick');
+  // playing live: the bar has the time and "until" the end of the programme; no clock once the bar is gone
+  const g = app.state.groups.find((x) => x.name === 'NL: ESPN 1');
+  app.state.nowNext[g.ids[0]] = { channel_id: g.ids[0], now: { id: 1, title: 'Match', start: now() - 600, end: now() + 1800 }, next: null };
+  d.querySelector('[data-id="ch-' + g.key + '"]').click(); await settle();
+  const osd = d.querySelector('#overlay .osd .osd-clock');
+  assert.ok(osd, 'the time in the player bar');
+  const end = new Date((now() + 1800) * 1000);
+  assert.strictEqual(osd.textContent, hhmm(new Date()) + ' · until ' + hhmm(end));
+  d.querySelector('#overlay .osd').remove();
+  assert.strictEqual(d.querySelector('#overlay .clock-t'), null, 'nothing over the picture without the bar');
+  key(w, BACK); await settle();
+});
+
+// --- search ---------------------------------------------------------------------------------------------
+
+test('Search: a menu item; one search over channels, guide, films, series and radio', async () => {
+  const t = now();
+  const RES = { channels: [{ channel_id: 3, name: 'NL: NPO 1' }],
+    programmes: [{ id: 701, channel_id: 3, start: t + 3600, end: t + 7200, title: 'PSV - Ajax', description: '', channel: 'NL: NPO 1',
+      recording: { id: 9, state: 'planned' }, reminder: false }],
+    films: [{ id: 'p555', vod: 555, title: 'The Godfather', year: '1972', poster: '' }], series: [], radio: [] };
+  const { d, calls } = bootFilms({ routes: { '/search': () => RES } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-search"]').click(); await settle();
+  const input = d.querySelector('#app [data-id="search-in"]');
+  assert.ok(input, 'the search field');
+  input.value = 'psv';
+  d.querySelector('[data-id="search-go"]').click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.endsWith('/search?q=psv')));
+  const text = d.getElementById('app').textContent;
+  assert.match(text, /Channels/); assert.match(text, /Guide/); assert.match(text, /Films/);
+  assert.match(d.querySelector('[data-id="p-701"]').textContent, /PSV - Ajax\s+·\s+NL: NPO 1/);
+  assert.match(d.querySelector('[data-id="p-701"]').textContent, /planned/);
+  // a programme: Record / Remind me
+  d.querySelector('[data-id="p-701"]').click();
+  assert.ok(button(d, /Remind me/)); assert.ok(button(d, /Record/));
+  key(d.defaultView, BACK);
+  // a film: its details page
+  d.querySelector('#app [data-id="f-p555"]').click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.endsWith('/details?vod=555')));
+  assert.match(d.getElementById('app').textContent, /Francis Ford Coppola/);
+  key(d.defaultView, BACK); await settle();
+  assert.ok(d.querySelector('#app [data-id="search-in"]'), 'Back: the search again');
+});
+
+// --- details & trailer -------------------------------------------------------------------------------------
+
+test('details: facts, cast and the trailer in the YouTube app', async () => {
+  const { d, w, calls } = bootFilms();
+  const launched = [];
+  w.PalmServiceBridge = function () { this.call = (uri, params) => launched.push([uri, JSON.parse(params)]); };
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  d.querySelector('[data-id="f-p555"]').click(); await settle(); await settle();
+  const text = d.getElementById('app').textContent;
+  assert.match(text, /The Godfather \(1972\)/);
+  assert.match(text, /2 h 55 min · ★ 8.7 · Drama, Crime/);
+  assert.match(text, /Director: Francis Ford Coppola/);
+  assert.match(text, /Marlon Brando/); assert.match(text, /Don Vito Corleone/);
+  assert.ok(d.querySelector('[data-id="d-play"]') && d.querySelector('[data-id="d-cast"]') && d.querySelector('[data-id="d-subs"]'));
+  d.querySelector('[data-id="d-trailer"]').click();
+  assert.deepStrictEqual(launched, [['luna://com.webos.applicationManager/launch',
+    { id: 'youtube.leanback.v4', params: { contentTarget: 'https://www.youtube.com/tv?v=UaVTIH8mujA' } }]]);
+  key(w, BACK); await settle();
+  assert.ok(d.querySelector('#app [data-id="f-p555"]'), 'Back: the films');
+  assert.ok(calls.some((c) => c.url.endsWith('/details?vod=555')));
+});
+
+test('details of a show: from the show page, Episodes goes back to it', async () => {
+  const SERIES = { items: [{ id: 's1', title: 'Andor', year: '2022', poster: '', overview: 'Rebels.', rating: 8.4,
+    seasons: [{ season: 1, episodes: [{ id: 'p301', vod: 301, season: 1, episode: 1, title: 'Kassa', container: 'mkv', progress: null }] }] }] };
+  const { d, calls } = bootFilms({ routes: { '/series': () => SERIES, '/details': () => Object.assign({}, DETAILS, { kind: 'tv', title: 'Andor', director: 'Tony Gilroy', trailer: null }) } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  d.querySelector('[data-id="tab-series"]').click(); await settle();
+  d.querySelector('[data-id="f-s1"]').click(); await settle();
+  d.querySelector('[data-id="show-details"]').click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.endsWith('/details?show=s1')));
+  assert.match(d.getElementById('app').textContent, /Created by Tony Gilroy/);
+  assert.ok(!d.querySelector('[data-id="d-trailer"]'), 'no trailer: no button');
+  d.querySelector('[data-id="d-episodes"]').click(); await settle();
+  assert.ok(d.querySelector('[data-id="ep-p301"]'), 'the episodes');
+});
+
+// --- subtitles ------------------------------------------------------------------------------------------------
+
+test('subtitles: in the player options; the language is remembered and switched on for the next film', async () => {
+  const { d, w, calls } = bootFilms({ store: { email: 'twan@x.nl' } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  d.querySelector('[data-id="f-p555"]').click(); await settle(); await settle();
+  d.querySelector('[data-id="d-play"]').click(); await settle(); await settle();
+  key(w, RED); await settle();
+  assert.match(overlayText(d), /Subtitles: Off/);
+  d.querySelector('[data-id="opt-subs"]').click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.endsWith('/subtitles?vod=555')));
+  button(d, /^NL · Godfather.NL/).click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/subtitles/5.vtt'))), 'a signed link');
+  const track = d.querySelector('#video track');
+  assert.ok(track, 'a <track> on the video');
+  assert.strictEqual(track.getAttribute('srclang'), 'nl');
+  assert.strictEqual(track.getAttribute('kind'), 'subtitles');
+  assert.deepStrictEqual(JSON.parse(w.localStorage.getItem('tvproxy.subLang')), { 'twan@x.nl': 'nl' });
+  key(w, BACK); await settle();
+  assert.strictEqual(d.querySelector('#video track'), null, 'gone with the film');
+  // the next film: on by itself
+  d.querySelector('[data-id="d-play"]').click(); await settle(); await settle(); await settle();
+  assert.ok(d.querySelector('#video track'), 'switched on by itself');
+});
+
+test('subtitles without a key on the server: a clear message', async () => {
+  const { d, w } = bootFilms({ routes: { '/subtitles': () => ({ available: false, reason: 'NO_KEY', items: [] }) } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  d.querySelector('[data-id="f-p555"]').click(); await settle(); await settle();
+  d.querySelector('[data-id="d-play"]').click(); await settle(); await settle();
+  key(w, RED); await settle();
+  d.querySelector('[data-id="opt-subs"]').click(); await settle(); await settle();
+  assert.match(overlayText(d), /not set up on the server/);
+});
+
+// --- cast -----------------------------------------------------------------------------------------------------
+
+test('cast: says hello with its own id, plays what another device sends, and sends to another device', async () => {
+  const waiting = { item: null };
+  const { d, w, app, calls } = bootFilms({ routes: {
+    '/cast/next': () => { const r = waiting.item ? { item: waiting.item, position_s: 0, from: "Twan's phone" } : { item: null, position_s: 0, from: '' }; waiting.item = null; return r; },
+    '/devices': () => ({ items: [{ device_id: 'ph-1', name: "Twan's phone", kind: 'phone', seen_at: now(), playing: '' }] }),
+  } });
+  await settle(); await settle();
+  const id = app.deviceId;
+  assert.match(id, /^webos-/);
+  assert.strictEqual(JSON.parse(w.localStorage.getItem('tvproxy.deviceId')), id, 'kept on the TV');
+  const hello = calls.find((c) => c.url.endsWith('/devices/hello'));
+  assert.ok(hello, 'hello at the start');
+  assert.deepStrictEqual(hello.body, { device_id: id, name: 'LG TV', kind: 'webos', can_play: true, playing: '' });
+  // something sent to this TV
+  const g = app.state.groups.find((x) => x.name === 'NL: NPO 1');
+  waiting.item = { kind: 'live', channel_id: g.ids[0] };
+  await app.pollCast(); await settle();
+  assert.ok(calls.some((c) => c.url.endsWith('/cast/next?device_id=' + id)));
+  assert.match(app.state.playing.title, /NPO 1/);
+  assert.match(d.getElementById('toast').textContent, /From Twan's phone/);
+  // and from this TV to the phone
+  key(w, RED); await settle();
+  d.querySelector('[data-id="opt-cast"]').click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.endsWith('/devices?self=' + id)));
+  button(d, /Twan's phone/).click(); await settle();
+  const cast = calls.filter((c) => c.method === 'POST' && c.url.endsWith('/cast')).pop();
+  assert.deepStrictEqual(cast.body, { device_id: 'ph-1', from_device_id: id, item: { kind: 'live', channel_id: g.ids[0] }, position_s: 0 });
+  // a provider film sent: played through the server
+  waiting.item = { kind: 'provider', vod: 555 };
+  await app.pollCast(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/vod/555'))));
+});
+
+test('cast: no polling while the app is in the background', async () => {
+  const { w, app, calls } = boot();
+  await settle(); await settle();
+  Object.defineProperty(w.document, 'hidden', { value: true, configurable: true });
+  const before = calls.filter((c) => c.url.includes('/cast/next')).length;
+  await app.pollCast();
+  assert.strictEqual(calls.filter((c) => c.url.includes('/cast/next')).length, before);
+});
+
+// --- reminders on Today -------------------------------------------------------------------------------------
+
+test('Today: a match later today has Remind me', async () => {
+  const t = now();
+  const T = { date: '', matches: [{ competition: 'Eredivisie', title: 'Ajax – PSV', home: 'Ajax', away: 'PSV', start: t + 7200, end: t + 14000,
+    live: false, channels: [{ channel_id: 3, name: 'NL: NPO 1' }], program_id: 4242, recording: null }], films: [], new_recordings: [] };
+  const { d, calls } = boot({ routes: { '/today': () => T, '/continue': () => ({ items: [] }) } });
+  await settle(); await settle(); await settle();
+  d.querySelector('[data-id="m-4242"]').click();
+  button(d, /Remind me/).click(); await settle();
+  assert.deepStrictEqual(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/reminders')).pop().body, { program_id: 4242 });
+});
+
+// --- radio: played before -------------------------------------------------------------------------------------
+
+test('radio: "Played before" with the time, artist – song', async () => {
+  const at = now() - 300;
+  const { d } = boot({ routes: {                 // (the more specific paths first: the mock matches prefixes)
+    '/radio/1/now': () => ({ id: 1, title: 'ABBA - SOS', at: now() }),
+    '/radio/1/history': () => ({ items: [{ title: 'SOS', artist: 'ABBA', raw: 'ABBA - SOS', at: now() },
+      { title: 'Bohemian Rhapsody', artist: 'Queen', raw: 'Queen - Bohemian Rhapsody', at }] }),
+    '/radio': () => ({ items: [{ id: 1, name: 'NPO 3FM', country: 'Nederland', stream_url: 'https://x/a', logo: '', hls: false }] }),
+  } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-radio"]').click(); await settle();
+  d.querySelector('[data-id="st-1"]').click(); await settle(); await settle(); await settle();
+  const box = d.getElementById('radio-info');
+  assert.match(box.querySelector('.radio-history').textContent, /Played before/);
+  const rows = [...box.querySelectorAll('.rh-row')].map((r) => r.textContent);
+  assert.deepStrictEqual(rows, [hhmm(new Date(at * 1000)) + 'Queen – Bohemian Rhapsody'], 'the song on now is not repeated');
+  assert.ok(box.querySelector('.clock'), 'the clock on the radio screen too');
+});

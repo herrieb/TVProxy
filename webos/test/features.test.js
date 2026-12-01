@@ -103,38 +103,53 @@ test('no warning for a recording more than 5 minutes away', async () => {
 
 // --- reminders ------------------------------------------------------------------------------------
 
-test('a reminder shows when the programme starts, with Watch', async () => {
-  const { app, d } = boot();
+test('a reminder: 2 minutes before the start a dialog with Watch (from the server\'s list)', async () => {
+  const reminders = { items: [] };
+  const { app, d } = boot({ routes: { '/reminders': () => reminders } });
   await settle(); await settle();
   const g = app.state.groups.find((x) => x.name === 'NL: NPO 1');
-  app.state.reminders = [{ id: 99, title: 'Journaal', start: now() + 30, key: g.key, channel: g.name },
-                         { id: 98, title: 'Later', start: now() + 3600, key: g.key, channel: g.name }];
+  reminders.items = [{ program_id: 99, channel_id: g.ids[0], channel: 'NL: NPO 1', title: 'Journaal', start: now() + 100, end: now() + 900 },
+                     { program_id: 98, channel_id: g.ids[0], channel: 'NL: NPO 1', title: 'Later', start: now() + 3600, end: now() + 4000 }];
+  app.state.reminders = reminders.items;
   app.tick(); await settle();
-  assert.match(overlayText(d), /Starting now: Journaal/);
+  assert.match(overlayText(d), /Starts in 2 min — Journaal/);
   assert.doesNotMatch(overlayText(d), /Later/);
-  assert.deepStrictEqual(app.state.reminders.map((r) => r.id), [98]);
   button(d, /^Watch$/).click(); await settle();
   assert.match(app.state.playing.title, /NPO 1/);
+  app.tick(); await settle();
+  assert.doesNotMatch(overlayText(d), /Journaal/, 'shown once');
 });
 
-test('remind me from the guide is saved, and can be removed', async () => {
-  const { app, d } = boot();
+test('remind me from the guide goes to the server, and can be removed', async () => {
+  const reminders = { items: [] };
+  const { app, d, calls } = boot({ routes: { '/reminders': (body, p, h) => reminders } });
   await settle(); await settle();
   const g = app.state.groups[0];
   const p = { id: 77, channel_id: g.ids[0], start: now() + 7200, end: now() + 9000, title: 'Derby', description: '' };
   d.querySelector('[data-id="menu-guide"]').click(); await settle();
   app.state.guideItems = [p];
-  // open the programme from the list
   app.state.guideLoaded = g.key + '|' + (new Date().setHours(0, 0, 0, 0) / 1000);
   d.querySelector('[data-id="menu-guide"]').click(); await settle();
   const row = d.querySelector('[data-id="p-77"]');
   assert.ok(row, 'the programme is listed');
   row.click();
-  button(d, /Remind me/).click();
-  assert.deepStrictEqual(JSON.parse(d.defaultView.localStorage.getItem('tvproxy.reminders')).map((r) => r.id), [77]);
+  reminders.items = [{ program_id: 77, channel_id: g.ids[0], channel: g.name, title: 'Derby', start: p.start, end: p.end }];
+  button(d, /Remind me/).click(); await settle(); await settle();
+  const post = calls.filter((c) => c.method === 'POST' && c.url.endsWith('/reminders')).pop();
+  assert.deepStrictEqual(post.body, { program_id: 77 });
+  assert.match(d.querySelector('[data-id="p-77"]').textContent, /reminder/);
   d.querySelector('[data-id="p-77"]').click();
-  button(d, /Remove reminder/).click();
-  assert.deepStrictEqual(JSON.parse(d.defaultView.localStorage.getItem('tvproxy.reminders')), []);
+  reminders.items = [];
+  button(d, /Remove reminder/).click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/reminders/77')));
+  assert.doesNotMatch(d.querySelector('[data-id="p-77"]').textContent, /reminder/);
+});
+
+test('reminders the TV kept itself (before 1.15) move to the server once', async () => {
+  const { calls, w } = boot({ store: { reminders: [{ id: 55, title: 'X', start: now() + 3600 }, { id: 54, title: 'Old', start: now() - 60 }] } });
+  await settle(); await settle();
+  assert.deepStrictEqual(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/reminders')).map((c) => c.body), [{ program_id: 55 }]);
+  assert.deepStrictEqual(JSON.parse(w.localStorage.getItem('tvproxy.reminders')), []);
 });
 
 // --- error reports (opt-in) -----------------------------------------------------------------------
@@ -395,8 +410,8 @@ test('films: the home server\'s films, converting ones shown, play from home wit
   assert.match(text, /Hidden Figures \(2016\)/);
   assert.match(text, /converting 42%/);
   assert.doesNotMatch(text, /Cambuur/);                                 // in the archive tab
-  d.querySelector('[data-id="f-aaaaaaaaaaaa"]').click();
-  button(d, /^Play$/).click(); await settle();
+  d.querySelector('[data-id="f-aaaaaaaaaaaa"]').click(); await settle();      // the details page
+  button(d, /^▶ Play$/).click(); await settle();
   const video = d.getElementById('video');
   assert.strictEqual(video.getAttribute('src'), 'http://192.168.1.35:8090/T/files/films/hf.mp4');
   Object.defineProperty(video, 'currentTime', { value: 600, writable: true, configurable: true });
@@ -406,7 +421,9 @@ test('films: the home server\'s films, converting ones shown, play from home wit
   key(w, BACK); await settle();
   const put = calls.find((c) => c.method === 'PUT' && c.url.includes('/films/aaaaaaaaaaaa/progress'));
   assert.ok(put && Math.abs(put.body.position_s - 720) < 1, 'resume position saved');
-  d.querySelector('[data-id="f-aaaaaaaaaaaa"]').click();
+  assert.ok(button(d, /Resume at 12 min/), 'back on the details page, with Resume');
+  key(w, BACK); await settle();                                          // Back: the films again
+  d.querySelector('[data-id="f-aaaaaaaaaaaa"]').click(); await settle();
   assert.ok(button(d, /Resume at 12 min/));
 });
 
@@ -431,9 +448,9 @@ test('films: posters, year and rating on the card; the description in the window
   assert.strictEqual(card.querySelector('img').getAttribute('src'), 'http://192.168.1.35:8090/T/posters/aaaaaaaaaaaa.jpg');
   assert.match(card.textContent, /2016 · 2 h 7 min · ★ 8.1/);
   assert.ok(d.querySelector('[data-id="f-bbbbbbbbbbbb"] .poster-none'), 'no poster: the title on a coloured card');
-  card.click();
-  assert.match(overlayText(d), /Three women at NASA/);
-  assert.ok(d.querySelector('#overlay .dialog-poster'));
+  card.click(); await settle();                                          // the details page
+  assert.match(d.getElementById('app').textContent, /Three women at NASA/);
+  assert.ok(d.querySelector('#app .details .poster.big img'));
 });
 
 test('pop-ups are drawn above the menu and the page (stacking order)', () => {
@@ -618,9 +635,9 @@ test('films: the provider\'s films from the playlist in their own tab, with genr
   assert.strictEqual(JSON.stringify(genres), JSON.stringify(['All (4)', 'NL - Kids (2)', 'Action (1)', 'Turkish (1)']));
   d.querySelector('[data-id="fg-1"]').click(); await settle();
   assert.strictEqual(JSON.stringify(titles()), JSON.stringify(['Cars', 'Coco']));
-  d.querySelector('[data-id="f-p51"]').click();
-  assert.doesNotMatch(d.getElementById('overlay') ? d.getElementById('overlay').textContent : '', /Only at home/);
-  button(d, /^Play$/).click(); await settle(); await settle();
+  d.querySelector('[data-id="f-p51"]').click(); await settle();
+  assert.ok(calls.some((c) => c.url.endsWith('/details?vod=51')), 'details asked by the provider id');
+  button(d, /^▶ Play$/).click(); await settle(); await settle();
   assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/vod/51'))));
   assert.match(d.getElementById('video').getAttribute('src'), /\/api\/app\/v1\/vod\/51/);
 });

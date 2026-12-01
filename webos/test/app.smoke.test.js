@@ -96,11 +96,12 @@ test('every screen renders with real data, and the player starts and stops', asy
   assert.match(text(d), /Guide/); assert.match(text(d), /Today/);
   d.querySelector('[data-id="gt-grid"]').click(); await settle(); await settle();
   assert.match(text(d), /Favourites/);
-  d.querySelector('[data-id="gt-search"]').click(); await settle();
+  d.querySelector('[data-id="gt-search"]').click(); await settle();       // the guide's search: now the Search page
+  assert.ok(d.querySelector('[data-id="menu-search"].active'));
   const input = d.querySelector('[data-id="search-in"]');
   input.value = 'PSV';
   d.querySelector('[data-id="search-go"]').click(); await settle(); await settle();
-  assert.ok(calls.some((c) => c[1].includes('/guide/search?q=PSV')));
+  assert.ok(calls.some((c) => c[1].includes('/api/app/v1/search?q=PSV')));
   // recordings: library and the dialog with play / jump points
   d.querySelector('[data-id="menu-recordings"]').click(); await settle();
   const card = d.querySelector('[data-id^="r-"]');
