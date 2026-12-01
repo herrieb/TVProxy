@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.9.0';
+  var VERSION = '1.9.1';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -495,7 +495,7 @@
       btn('★ Favourites', function () { S.gridFilter = 'fav'; render(); }, S.gridFilter === 'fav' ? 'on' : '', 'gf-fav'),
       names.slice(0, 6).map(function (n) { return btn(n, function () { S.gridFilter = n; render(); }, S.gridFilter === n ? 'on' : '', 'gf-' + n); }));
     var width = (to - from) / 60 * GRID_PX_PER_MIN;
-    var box = h('div', { 'data-scroll': true, style: { position: 'absolute', left: '56px', right: '64px', top: '420px', bottom: '0', overflow: 'hidden' } });
+    var box = h('div', { 'data-scroll': true, style: { position: 'absolute', left: '36px', right: '44px', top: '408px', bottom: '0', overflow: 'hidden', padding: '12px 20px' } });
     var inner = h('div', { style: { position: 'relative', width: (260 + width) + 'px' } });
     var head = h('div', { style: { position: 'relative', height: '44px', marginLeft: '260px' } });
     for (var m = 0; m < 8 * 60; m += 30) head.appendChild(h('div', { class: 'sub', style: { position: 'absolute', left: (m * GRID_PX_PER_MIN) + 'px' }, text: fmtTime(from + m * 60) }));
@@ -861,7 +861,7 @@
 
   function groupsDialog() {
     var names = []; S.groups.forEach(function (g) { if (names.indexOf(g.group) < 0) names.push(g.group); });
-    var body = h('div', { class: 'scroll', style: { position: 'relative', left: '0', right: '0', maxHeight: '560px', height: '560px' } });
+    var body = h('div', { class: 'scroll', style: { position: 'relative', left: '0', right: '0', margin: '0 -20px', maxHeight: '580px', height: '580px' } });
     names.forEach(function (n) {
       var shown = S.hidden.indexOf(n) < 0;
       body.appendChild(btn((shown ? '✔ ' : '✕ ') + n, function () {
@@ -1158,7 +1158,7 @@
     if (tabKey === undefined) tabKey = playing ? (playing.favorite && S.liveTab === '\u2605' ? '\u2605' : playing.group) : S.liveTab;
     var tab = pickTab(ct.tabs, tabKey);
     var layer = h('div', { class: 'chlist layer' });
-    var list = h('div', { class: 'scroll', style: { left: '24px', right: '24px', top: '130px' } });
+    var list = h('div', { class: 'scroll', style: { left: '4px', right: '4px', top: '118px' } });
     var playingKey = playing ? 'cl-' + playing.key : null;
     lazyFill(list, (ct.by[tab] || []).map(function (g) { return { g: g, id: 'cl-' + g.key }; }), function (e) {
       var g = e.g, nn = nowFor(g);

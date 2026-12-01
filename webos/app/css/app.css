@@ -40,12 +40,15 @@ body.playing #app { display: none; }
 
 /* focus: one clear ring for the remote */
 .f { outline: none; border: 3px solid transparent; transition: transform .12s, border-color .12s, background .12s; }
-.f.focused { border-color: var(--primary); background-color: rgba(16,24,44,.92); transform: scale(1.04);
+.f.focused { border-color: var(--primary); background-color: rgba(16,24,44,.92);
   box-shadow: 0 0 0 6px rgba(127,211,255,.18), 0 12px 36px rgba(4,156,216,.35);
   -webkit-animation: glow 2.4s ease-in-out infinite; animation: glow 2.4s ease-in-out infinite; }
 @-webkit-keyframes glow { 50% { box-shadow: 0 0 0 10px rgba(127,211,255,.08), 0 12px 44px rgba(4,156,216,.5); } }
 @keyframes glow { 50% { box-shadow: 0 0 0 10px rgba(127,211,255,.08), 0 12px 44px rgba(4,156,216,.5); } }
 .btn.f.focused { background: var(--primary); color: var(--on-primary); }
+/* only small things grow when focused; wide rows keep their size (growing pushed their edges out of the list) */
+.btn.f.focused, .item.f.focused, .station.f.focused, .card.f.focused { transform: scale(1.04); }
+.ch.f.focused, .prog.f.focused { background-color: rgba(11,92,138,.55); }
 
 .shell { display: flex; height: 1080px; position: relative; z-index: 1; }
 .menu { width: 300px; padding: 48px 24px; display: flex; flex-direction: column; position: relative;
@@ -61,7 +64,8 @@ body.playing #app { display: none; }
 .sub { color: var(--muted); font-size: 24px; }
 .status { display: flex; align-items: center; background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 24px; padding: 18px 28px; margin-bottom: 24px; font-size: 26px; }
 .dot { width: 16px; height: 16px; border-radius: 50%; margin-right: 18px; flex: none; }
-.scroll { position: absolute; left: 56px; right: 64px; bottom: 0; overflow: hidden; }
+/* lists: 20px of room around the items, so a focused item's ring and glow are never cut off */
+.scroll { position: absolute; left: 36px; right: 44px; bottom: 0; overflow: hidden; padding: 12px 20px 20px; }
 .section { color: var(--primary); font-size: 26px; font-weight: 600; margin: 28px 8px 12px; }
 .row { display: flex; align-items: center; }
 .grow { flex: 1; min-width: 0; }
@@ -167,9 +171,9 @@ body.radio-dim #radio { background: #000; }
 .f.pressed, .f:active { transform: scale(.96) !important; filter: brightness(1.25); transition: transform .06s, filter .06s; }
 
 /* group tabs: one row, scrolling sideways with the focus */
-.grouptabs { overflow: hidden; white-space: nowrap; padding: 6px 4px; margin: 0 -4px 16px; }
+.grouptabs { overflow: hidden; white-space: nowrap; padding: 14px 20px; margin: -8px -20px 8px; }
 .grouptabs .btn { flex: none; }
-.chlist .grouptabs { position: absolute; left: 24px; right: 24px; top: 36px; }
+.chlist .grouptabs { position: absolute; left: 4px; right: 4px; top: 28px; margin: 0; }
 .chlist .grouptabs .btn { font-size: 24px; padding: 12px 26px; }
 
 /* films: the search field next to the tabs, a letter above each run of titles */
