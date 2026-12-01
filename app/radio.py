@@ -39,11 +39,21 @@ DEFAULT_STATIONS = [
     ("NPO Radio 1", "Nederland", "https://icecast.omroep.nl/radio1-bb-mp3", "https://www.nporadio1.nl"),
     ("NPO Radio 2", "Nederland", "https://icecast.omroep.nl/radio2-bb-mp3", "https://www.nporadio2.nl"),
     ("NPO 3FM", "Nederland", "https://icecast.omroep.nl/3fm-bb-mp3", "https://www.npo3fm.nl"),
+    ("NPO Klassiek", "Nederland", "https://icecast.omroep.nl/radio4-bb-mp3", "https://www.nporadio4.nl"),
+    ("NPO Radio 5", "Nederland", "https://icecast.omroep.nl/radio5-bb-mp3", "https://www.nporadio5.nl"),
+    ("NPO FunX", "Nederland", "https://icecast.omroep.nl/funx-bb-mp3", "https://www.funx.nl"),
     ("Radio 538", "Nederland", "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO538.mp3", "https://www.538.nl"),
     ("Qmusic", "Nederland", "https://stream.qmusic.nl/qmusic/mp3", "https://qmusic.nl"),
+    ("Qmusic Non-Stop", "Nederland", "https://icecast-qmusicnl-cdp.triple-it.nl/Qmusic_nl_nonstop_96.mp3", "https://qmusic.nl"),
+    ("Joe", "Nederland", "https://stream.joe.nl/joe/mp3", "https://www.joe.nl"),
     ("Radio Veronica", "Nederland", "https://playerservices.streamtheworld.com/api/livestream-redirect/VERONICA.mp3", "https://www.radioveronica.nl"),
     ("Sky Radio", "Nederland", "https://playerservices.streamtheworld.com/api/livestream-redirect/SKYRADIO.mp3", "https://www.skyradio.nl"),
     ("Radio 10", "Nederland", "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO10.mp3", "https://www.radio10.nl"),
+    ("Radio 10 80's Hits", "Nederland", "https://playerservices.streamtheworld.com/api/livestream-redirect/TLPSTR18.mp3", "https://www.radio10.nl"),
+    ("Sky Radio 80's Hits", "Nederland", "https://playerservices.streamtheworld.com/api/livestream-redirect/SRGSTR04.mp3", "https://www.skyradio.nl"),
+    ("538 Dance Department", "Nederland", "https://playerservices.streamtheworld.com/api/livestream-redirect/TLPSTR01.mp3", "https://www.538.nl"),
+    ("KINK", "Nederland", "https://playerservices.streamtheworld.com/api/livestream-redirect/KINK.mp3", "https://kink.nl"),
+    ("Radio Decibel", "Nederland", "https://28033.live.streamtheworld.com/RADIODECIBEL.mp3", "https://www.decibel.nl"),
     ("100% NL", "Nederland", "https://stream.100p.nl/100pctnl.mp3", "https://100p.nl"),
     ("SLAM!", "Nederland", "https://stream.slam.nl/slam", "https://www.slam.nl"),
     ("Sublime", "Nederland", "https://playerservices.streamtheworld.com/api/livestream-redirect/SUBLIME.mp3", "https://www.sublime.nl"),
@@ -53,6 +63,14 @@ DEFAULT_STATIONS = [
     ("BNR Nieuwsradio", "Nederland", "https://stream.bnr.nl/bnr_mp3_128_20", "https://www.bnr.nl"),
     ("MNM", "België", "https://icecast.vrtcdn.be/mnm-high.mp3", "https://www.mnm.be"),
     ("Studio Brussel", "België", "https://icecast.vrtcdn.be/stubru-high.mp3", "https://www.stubru.be"),
+    ("Radio 1", "België", "https://icecast.vrtcdn.be/radio1-high.mp3", "https://www.radio1.be"),
+    ("Radio 2", "België", "https://icecast.vrtcdn.be/ra2ant-high.mp3", "https://www.radio2.be"),
+    ("Klara", "België", "https://icecast.vrtcdn.be/klara-high.mp3", "https://www.klara.be"),
+    ("Qmusic België", "België", "https://icecast-qmusicbe-cdp.triple-it.nl/qmusic.mp3", "https://qmusic.be"),
+    ("Joe België", "België", "https://icecast-qmusicbe-cdp.triple-it.nl/joe.mp3", "https://joe.be"),
+    ("Willy", "België", "https://icecast-qmusicbe-cdp.triple-it.nl/willy.mp3", "https://willy.radio"),
+    ("Nostalgie", "België", "https://stream.rcs.revma.com/5gd04cwptg0uv", "https://www.nostalgie.be"),
+    ("Radio Contact", "België", "https://radiocontact.ice.infomaniak.ch/radiocontact-mp3-192.mp3", "https://www.radiocontact.be"),
     ("Power FM", "Türkiye", "https://listen.powerapp.com.tr/powerfmadver/mpeg/icecast.audio", "https://www.powerapp.com.tr/radios/powerfm"),
     ("Power Pop", "Türkiye", "https://listen.powerapp.com.tr/powerpop/mpeg/icecast.audio", "https://www.powerapp.com.tr"),
     ("Süper FM", "Türkiye", "https://playerservices.streamtheworld.com/api/livestream-redirect/SUPER_FM.mp3", "https://www.superfm.com.tr"),
@@ -63,6 +81,11 @@ DEFAULT_STATIONS = [
     ("Kral Pop", "Türkiye", "https://ssldyg.radyotvonline.com/smil/smil:kralpop.smil/playlist.m3u8", "https://www.kralmuzik.com.tr"),
     ("Radyo Fenomen", "Türkiye", "https://live.radyofenomen.com/fenomen/128/icecast.audio", "https://www.radyofenomen.com"),
     ("Radyo D", "Türkiye", "https://moondigitaledge2.radyotvonline.net/radyod/playlist.m3u8", "https://www.radyod.com"),
+    ("Radyo Eksen", "Türkiye", "http://eksenwmp.radyotvonline.com/;stream.mp3", "https://www.radioeksen.com"),
+    ("Alem FM", "Türkiye", "https://turkmedya.radyotvonline.net/alemfmaac", "https://www.alemfm.com"),
+    ("Radyo Viva", "Türkiye", "https://radyoviva.radyotvonline.net/radyovivaaac", "https://www.radyoviva.com.tr"),
+    ("Radyo Mydonose", "Türkiye", "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_MYDONOSE.mp3", "https://www.mydonose.com"),
+    ("NTV Radyo", "Türkiye", "http://ntvrdwmp.radyotvonline.com/", "https://www.ntvradyo.com.tr"),
     ("TRT FM", "Türkiye", "https://trt.radyotvonline.net/trtfm", "https://www.trtdinle.com"),
 ]
 
@@ -74,13 +97,21 @@ LOGO_DIR = Path(__file__).with_name("radio_logos")
 
 
 def _slug(name: str) -> str:
-    folded = name.lower().translate(str.maketrans("çğıöşüİ", "cgiosui"))
+    import unicodedata
+    folded = unicodedata.normalize("NFKD", name.replace("ı", "i").replace("İ", "I").lower())
+    folded = "".join(c for c in folded if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", "-", folded).strip("-")
+
+
+# spin-off channels and sister stations use the logo of the main station
+LOGO_ALIASES = {"qmusic-non-stop": "qmusic", "qmusic-belgie": "qmusic", "joe-belgie": "joe",
+                "radio-10-80-s-hits": "radio-10", "sky-radio-80-s-hits": "sky-radio", "538-dance-department": "radio-538"}
 
 
 def builtin_logo(name: str) -> str:
     """'builtin:<slug>' when TVProxy has a logo for this station name, else ''."""
     slug = _slug(name)
+    slug = LOGO_ALIASES.get(slug, slug)
     return f"builtin:{slug}" if any((LOGO_DIR / (slug + e)).is_file() for e in (".png", ".svg")) else ""
 
 
@@ -108,7 +139,11 @@ def ensure(db: sqlite3.Connection) -> None:
 
 
 # stations added to the default list later: given to existing lists once, per upgrade
-ADDED = [("v2", ["Arrow Classic Rock"]), ("v3", ["Roslo Radio", "MNM", "Studio Brussel"])]
+ADDED = [("v2", ["Arrow Classic Rock"]), ("v3", ["Roslo Radio", "MNM", "Studio Brussel"]),
+         ("v4", ["NPO Klassiek", "NPO Radio 5", "NPO FunX", "Qmusic Non-Stop", "Joe", "Radio 10 80's Hits",
+                 "Sky Radio 80's Hits", "538 Dance Department", "KINK", "Radio Decibel", "Radio 1", "Radio 2", "Klara",
+                 "Qmusic België", "Joe België", "Willy", "Nostalgie", "Radio Contact", "Radyo Eksen", "Alem FM",
+                 "Radyo Viva", "Radyo Mydonose", "NTV Radyo"])]
 
 
 def _added(db: sqlite3.Connection, done: set, now: float) -> None:

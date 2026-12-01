@@ -172,7 +172,11 @@ def test_belgium_and_roslo_reach_an_existing_list_once_in_their_place():
     db.executemany("INSERT INTO radio_meta VALUES (?, '1')", [("seeded",), ("v2",)])
     db.commit()
     got = radio.stations(db)
-    assert [s["name"] for s in got] == ["Kempen FM", "Roslo Radio", "BNR Nieuwsradio", "MNM", "Studio Brussel", "Power FM"]
+    mine = ["Kempen FM", "Roslo Radio", "BNR Nieuwsradio", "MNM", "Studio Brussel", "Power FM"]
+    assert [s["name"] for s in got if s["name"] in mine] == mine
+    names = [s["name"] for s in got]
+    assert len(names) == 6 + 23                                     # and the stations of v4
+    assert names.index("Klara") < names.index("Power FM") and names.index("Alem FM") > names.index("Power FM")
     assert {s["name"]: s["country"] for s in got}["MNM"] == "België"
     assert all(s["logo_url"].startswith("builtin:") for s in got if s["name"] in ("MNM", "Studio Brussel", "Roslo Radio"))
     radio.delete(db, next(s["id"] for s in got if s["name"] == "MNM"))
