@@ -79,6 +79,9 @@ test('without a session: the sign-in screen, and signing in', async () => {
 test('every screen renders with real data, and the player starts and stops', async () => {
   const { w, d, calls, errors } = boot();
   await settle(); await settle();
+  assert.ok(d.querySelector('#app .today'), 'the app opens on Today');
+  assert.match(text(d), /Today/);
+  d.querySelector('[data-id="menu-live"]').click(); await settle();
   assert.match(text(d), /NL: ESPN 1/);                                   // grouped channel name
   assert.match(text(d), /Red: options/);
   // channel options (red button) on the focused row

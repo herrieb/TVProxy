@@ -1361,6 +1361,8 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app["settings_store"] = stores["settings"]
     app["recordings"] = stores["recordings"]
     app["epg"] = stores["epg"]
+    app["adult_store"] = stores["adult_store"]
+    app["adult_service"] = stores["adult_service"]
     app["session"] = session
     from .streams import ActiveStreams
     app["active_streams"] = ActiveStreams()
@@ -1447,6 +1449,10 @@ async def _run() -> None:
         ViewerStore,
     )
     from .admin import SessionRegistry
+    from .adult import AdultService, AdultStore
+
+    adult_store = AdultStore(DB_PATH)
+    adult_service = AdultService(adult_store)
 
     stores = {
         "viewers":     ViewerStore(DB_PATH),
@@ -1458,6 +1464,8 @@ async def _run() -> None:
         "audit":       AuditStore(DB_PATH),
         "settings":    SettingsStore(DB_PATH),
         "epg":         EpgStore(DB_PATH),
+        "adult_store": adult_store,
+        "adult_service": adult_service,
     }
     for s in stores.values():
         if hasattr(s, "init_schema"):
@@ -1472,6 +1480,9 @@ async def _run() -> None:
     epg_task = asyncio.create_task(run_daily(DB_PATH))
     from .app_api import warm_posters
     poster_task = asyncio.create_task(warm_posters(DB_PATH))
+    from .tmdb import warm_tmdb
+    tmdb_task = asyncio.create_task(warm_tmdb(DB_PATH))
+    adult_task = asyncio.create_task(adult_service.warm_up())
     app = _make_app(stores, session)
     runner = web.AppRunner(app, access_log=None, handle_signals=False)
     await runner.setup()
@@ -1488,7 +1499,10 @@ async def _run() -> None:
     finally:
         epg_task.cancel()
         poster_task.cancel()
-        await asyncio.gather(epg_task, poster_task, return_exceptions=True)
+        tmdb_task.cancel()
+        adult_task.cancel()
+        await asyncio.gather(epg_task, poster_task, tmdb_task, adult_task, return_exceptions=True)
+        await adult_service.site.close()
         await runner.cleanup()
         await session.close()
 

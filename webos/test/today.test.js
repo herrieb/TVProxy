@@ -1,0 +1,258 @@
+'use strict';
+// The Today page, continue watching and the series (Films → Series), in jsdom (see helpers.js).
+// /today, /continue and /series are mocked in the shapes of docs/TODAY-SERIES.md.
+const test = require('node:test');
+const assert = require('node:assert');
+const { boot, closeAll, settle, key, overlayText, fixture } = require('./helpers');
+
+test.afterEach(closeAll);
+const now = () => Date.now() / 1000;
+const BACK = 461;
+
+function today() {
+  const t = now();
+  return {
+    date: new Date().toISOString().slice(0, 10), generated_at: t,
+    weather: { place: 'Weert', temp_c: 6.1, min_c: 2.0, max_c: 8.4, code: 61, text: 'Light rain', rain_mm: 3.2, wind_kmh: 18,
+      hours: [{ t: t + 3600, temp_c: 6, code: 3 }, { t: t + 7200, temp_c: 5, code: 71 }] },
+    tip: { kind: 'film', title: 'Meg 2: The Trench', subtitle: 'RTL 7 · 20:30', reason: 'Best-rated film tonight', poster: '', ref: { film: 0 } },
+    matches: [
+      { competition: 'Eredivisie', title: 'Ajax – PSV', home: 'Ajax', away: 'PSV', start: t - 1800, end: t + 5400, live: true,
+        channels: [{ channel_id: 1, name: 'NL: ESPN 1 FHD' }], program_id: 99881, recording: null },
+      { competition: 'Süper Lig', title: 'Fenerbahçe – Galatasaray', home: 'Fenerbahçe', away: 'Galatasaray', start: t + 7200, end: t + 14400, live: false,
+        channels: [{ channel_id: 3, name: 'NL: NPO 1' }], program_id: 99882, recording: { id: 5, state: 'planned' } },
+      { competition: 'F1', title: 'Formule 1: GP Qatar', start: t + 9000, end: t + 16200, live: false,
+        channels: [{ channel_id: 3, name: 'NL: NPO 1' }], program_id: 99883, recording: null },
+    ],
+    films: [{ title: 'Meg 2: The Trench', year: '2023', genre: 'Actie', start: t + 3600, end: t + 10800, channel_id: 3, channel: 'NL: NPO 1',
+      program_id: 4433, poster: 'https://tv.example/api/app/v1/img/meg', rating: 6.6, overview: 'A deep dive.', recording: null }],
+    highlight: { id: 'p555', vod: 555, title: 'The Godfather', year: '1972', poster: '', rating: 8.7, overview: 'A family.', reason: 'Best films: one every day' },
+    new_recordings: [{ id: 1, title: 'F1: GP Qatar', end: t - 3600 }],
+  };
+}
+const CONTINUE = () => ({ items: [
+  { kind: 'provider', id: 'p777', title: 'Heat', subtitle: '', poster: '', position_s: 812, duration_s: 9000, updated_at: now(),
+    vod: 777, film_id: null, recording_id: null, show_id: null },
+  { kind: 'episode', id: 'p102', title: 'The Simpsons', subtitle: 'S01 E02 · Bart the Genius', poster: '', position_s: 300, duration_s: 1320,
+    updated_at: now(), vod: 102, film_id: null, recording_id: null, show_id: 's1' },
+] });
+const ep = (vod, season, episode, title, progress) => ({ id: 'p' + vod, vod, season, episode, title, container: 'mkv', progress: progress || null });
+const SERIES = () => ({ items: [
+  { id: 's1', title: 'The Simpsons', year: '1989', poster: '', overview: 'Springfield.', rating: 8.7, seasons: [
+    { season: 1, episodes: [ep(101, 1, 1, 'Roasting on an Open Fire', { position_s: 1300, duration_s: 1320, watched: 1, updated_at: 0 }),
+      ep(102, 1, 2, 'Bart the Genius', { position_s: 300, duration_s: 1320, watched: 0, updated_at: 0 })] },
+    { season: 2, episodes: [ep(201, 2, 1, 'Bart Gets an F'), ep(202, 2, 2, 'Simpson and Delilah')] }] },
+  { id: 's2', title: 'Andor', year: '2022', poster: '', overview: '', rating: 8.4, seasons: [{ season: 1, episodes: [ep(301, 1, 1, 'Kassa')] }] },
+] });
+function channels() {
+  const c = fixture('channels');
+  c.items = c.items.map((x) => Object.assign({}, x, { favorite: x.id === 3 }));
+  return c;
+}
+const RADIO = () => ({ items: [{ id: 1, name: 'NPO 3FM', country: 'Nederland', stream_url: 'https://x/a', logo: '', hls: false },
+  { id: 2, name: 'Power FM', country: 'Türkiye', stream_url: 'https://x/b', logo: '', hls: false }] });
+
+function bootToday(extra = {}) {
+  const T = today();
+  const ctx = boot(Object.assign({ routes: { '/today': () => T, '/continue': CONTINUE, '/series': SERIES, '/radio': RADIO, '/channels': channels },
+    store: { lastStation: 2 } }, extra));
+  ctx.T = T;
+  return ctx;
+}
+const inDialog = (d, re) => [...d.querySelectorAll('#overlay .btn')].find((b) => re.test(b.textContent));
+const sections = (d) => [...d.querySelectorAll('#app .today .section')].map((s) => s.textContent);
+const video = (d) => d.getElementById('video');
+/** The video's position, settable (jsdom has no media). */
+function seekable(d) { Object.defineProperty(video(d), 'currentTime', { value: 0, writable: true, configurable: true }); }
+
+test('the app opens on Today, with all its rows from /today and /continue', async () => {
+  const { d, calls, app, errors } = bootToday();
+  await settle(); await settle(); await settle();
+  assert.strictEqual(app.state.view, 'today');
+  assert.ok(d.querySelector('[data-id="menu-today"].active'), 'Today is the first menu item, chosen');
+  assert.strictEqual(d.querySelector('#app .menu .item').getAttribute('data-id'), 'menu-today');
+  assert.ok(calls.some((c) => c.url.endsWith('/today')) && calls.some((c) => c.url.endsWith('/continue')));
+  assert.deepStrictEqual(sections(d), ['Continue watching', 'Matches today', 'Live now', 'Films tonight', 'Best film of the day', 'New recordings', 'Radio']);
+  const text = d.getElementById('app').textContent;
+  assert.match(text, /Weert · Light rain/);
+  assert.match(text, /6°/);
+  assert.strictEqual(d.querySelector('.weather .wx-icon').getAttribute('data-kind'), 'rain');
+  assert.match(text, /Tip of the day · Best-rated film tonight/);
+  assert.match(d.querySelector('[data-id="m-99881"]').textContent, /● LIVE/);
+  assert.match(d.querySelector('[data-id="m-99882"]').textContent, /⏺ planned/);
+  assert.doesNotMatch(d.querySelector('[data-id="m-99883"]').textContent, /LIVE|⏺/);
+  assert.match(d.querySelector('[data-id^="tl-"]').textContent, /NPO 1/);                 // favourites with what is on
+  assert.match(d.querySelector('[data-id="ft-4433"]').textContent, /Meg 2.*NPO 1.*★ 6\.6/);
+  assert.match(d.querySelector('[data-id="hl-p555"]').textContent, /The Godfather/);
+  assert.match(d.querySelector('[data-id="nr-1"]').textContent, /F1: GP Qatar/);
+  const radio = [...d.querySelectorAll('[data-id^="tr-"]')].map((x) => x.getAttribute('data-id'));
+  assert.deepStrictEqual(radio, ['tr-2', 'tr-1']);                                        // the last station first
+  assert.ok(d.querySelector('[data-id="c-provider-p777"] .poster-bar'), 'a progress bar on continue watching');
+  assert.ok(d.querySelector('.trow[data-scroll]'), 'rows scroll sideways');
+  assert.deepStrictEqual(errors, []);
+});
+
+test('Today is asked again every 5 minutes while open, and Back from another page returns to it', async () => {
+  const { d, w, calls, app } = bootToday();
+  await settle(); await settle(); await settle();
+  d.querySelector('[data-id="menu-guide"]').click(); await settle();
+  const before = calls.filter((c) => c.url.endsWith('/continue')).length;
+  key(w, BACK); await settle(); await settle();
+  assert.strictEqual(app.state.view, 'today');
+  assert.strictEqual(calls.filter((c) => c.url.endsWith('/continue')).length, before + 1, '/continue each time Today opens');
+});
+
+test('OK on a live match plays its channel; a later match offers Watch / Cancel recording', async () => {
+  const { d, app, calls } = bootToday();
+  await settle(); await settle(); await settle();
+  d.querySelector('[data-id="m-99881"]').click(); await settle();
+  assert.ok(d.body.classList.contains('playing'));
+  assert.strictEqual(app.state.playing.variant.id, 1);
+  key(d.defaultView, BACK); await settle();
+  d.querySelector('[data-id="m-99882"]').click();
+  assert.ok(inDialog(d, /^Watch$/));
+  inDialog(d, /Cancel recording/).click(); await settle();
+  assert.ok(calls.some((c) => c.method === 'POST' && c.url.endsWith('/recordings/5/cancel')));
+  assert.doesNotMatch(d.querySelector('[data-id="m-99882"]').textContent, /⏺/);
+});
+
+test('Record on a match and on a film tonight posts /recordings with the program_id; the marker updates', async () => {
+  const { d, calls } = bootToday();
+  await settle(); await settle(); await settle();
+  d.querySelector('[data-id="m-99883"]').click();
+  inDialog(d, /● Record/).click(); await settle(); await settle();
+  const m = calls.find((c) => c.method === 'POST' && c.url.endsWith('/recordings'));
+  assert.strictEqual(m.body.program_id, 99883);
+  assert.match(d.getElementById('toast').textContent, /Scheduled: Formule 1/);
+  assert.match(d.querySelector('[data-id="m-99883"]').textContent, /⏺ planned/);
+  d.querySelector('[data-id="ft-4433"]').click();
+  assert.match(overlayText(d), /A deep dive/);
+  assert.ok(!inDialog(d, /^Watch$/), 'no Watch: the film is not on yet');
+  inDialog(d, /● Record/).click(); await settle(); await settle();
+  const f = calls.filter((c) => c.method === 'POST' && c.url.endsWith('/recordings')).pop();
+  assert.strictEqual(f.body.program_id, 4433);
+  assert.ok(d.querySelector('[data-id="ft-4433"] .poster-badge.rec'), 'the film shows ⏺');
+});
+
+test('the tip: Record (the film is later), and the best film of the day plays the provider film', async () => {
+  const { d, calls } = bootToday();
+  await settle(); await settle(); await settle();
+  assert.ok(!d.querySelector('[data-id="tip-watch"]'));
+  d.querySelector('[data-id="tip-rec"]').click(); await settle(); await settle();
+  assert.strictEqual(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/recordings')).pop().body.program_id, 4433);
+  assert.match(d.querySelector('.tip').textContent, /⏺ planned/);
+  d.querySelector('[data-id="hl-p555"]').click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/vod/555'))));
+});
+
+test('continue watching resumes at its position; the progress is saved as a provider film', async () => {
+  const { d, w, calls } = bootToday();
+  await settle(); await settle(); await settle();
+  seekable(d);
+  d.querySelector('[data-id="c-provider-p777"]').click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/vod/777'))));
+  video(d).dispatchEvent(new w.Event('loadedmetadata'));
+  assert.strictEqual(video(d).currentTime, 812);
+  key(w, BACK); await settle();
+  const put = calls.find((c) => c.method === 'PUT' && c.url.endsWith('/films/p777/progress'));
+  assert.ok(put && put.body.position_s === 812, 'progress saved');
+});
+
+test('Series: tab after Provider, a show page, the season remembered, an episode plays from /vod with resume', async () => {
+  const mk = (n, title) => ({ id: 'p' + n, kind: 'provider', vod: n, title, year: '2017', group: 'Action', state: 'ready', container: 'mkv',
+    duration_s: 0, sources: [], posters: [], poster: '', progress: null });
+  const { d, w, calls, app } = bootToday({ routes: { '/today': today, '/continue': CONTINUE, '/series': SERIES, '/radio': RADIO,
+    '/films': () => ({ available: false, items: [mk(51, 'Coco')] }) } });
+  await settle(); await settle(); await settle();
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  const tabs = [...d.querySelectorAll('#app .filmbar .tabs .btn')].map((b) => b.textContent);
+  assert.deepStrictEqual(tabs, ['Films', 'Provider', 'Series']);
+  d.querySelector('[data-id="tab-series"]').click(); await settle();
+  assert.deepStrictEqual([...d.querySelectorAll('#app .poster-title')].map((t) => t.textContent), ['Andor', 'The Simpsons']);
+  const q = d.querySelector('[data-id="film-q"]');
+  q.value = 'simp'; q.dispatchEvent(new w.Event('input'));
+  assert.deepStrictEqual([...d.querySelectorAll('#app .poster-title')].map((t) => t.textContent), ['The Simpsons']);
+  d.querySelector('[data-id="f-s1"]').click(); await settle();
+  let text = d.getElementById('app').textContent;
+  assert.match(text, /The Simpsons \(1989\)/); assert.match(text, /★ 8\.7/); assert.match(text, /Springfield\./);
+  assert.match(text, /S01E01/); assert.match(text, /✓ watched/); assert.match(text, /S01E02/);
+  assert.ok(d.querySelector('[data-id="ep-p102"]').hasAttribute('data-autofocus'), 'the focus goes to the first episode not watched');
+  d.querySelector('[data-id="ss-1"]').click(); await settle();
+  text = d.getElementById('app').textContent;
+  assert.match(text, /S02E01 Bart Gets an F|S02E01.*Bart Gets an F/); assert.doesNotMatch(text, /S01E02/);
+  assert.deepStrictEqual(JSON.parse(w.localStorage.getItem('tvproxy.seriesSeason')), { s1: 2 });
+  key(w, BACK); await settle();                                         // Back: the series list
+  assert.strictEqual(app.state.seriesShow, null);
+  d.querySelector('[data-id="f-s1"]').click(); await settle();
+  assert.match(d.getElementById('app').textContent, /S02E01/, 'season 2 remembered');
+  d.querySelector('[data-id="ss-0"]').click(); await settle();
+  seekable(d);
+  d.querySelector('[data-id="ep-p102"]').click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/vod/102'))));
+  video(d).dispatchEvent(new w.Event('loadedmetadata'));
+  assert.strictEqual(video(d).currentTime, 300);
+  assert.match(app.state.playing.title, /The Simpsons · S01E02 · Bart the Genius/);
+  video(d).currentTime = 600;
+  key(w, BACK); await settle();
+  const put = calls.find((c) => c.method === 'PUT' && c.url.endsWith('/films/p102/progress'));
+  assert.ok(put && put.body.position_s === 600, 'progress saved as for provider films');
+  assert.match(d.querySelector('[data-id="ep-p102"]').textContent, /10 min watched/);
+});
+
+test('at the end of an episode the next one starts after a 10 s countdown; Back cancels it', async () => {
+  const { d, w, calls, app } = bootToday();
+  await settle(); await settle(); await settle();
+  // from continue watching: the episode of a known show
+  d.querySelector('[data-id="c-episode-p102"]').click(); await settle(); await settle();
+  assert.ok(app.state.playing.rec.episode, 'played as an episode of its show');
+  video(d).dispatchEvent(new w.Event('ended')); await settle();
+  assert.match(overlayText(d), /Next episode/);
+  assert.match(overlayText(d), /S02E01 · Bart Gets an F/);           // the last of season 1: the first of season 2
+  assert.ok(calls.some((c) => c.method === 'PUT' && c.url.endsWith('/films/p102/progress') && c.body.watched === true));
+  key(w, BACK); await settle(1200);
+  assert.doesNotMatch(overlayText(d), /Next episode/);
+  assert.strictEqual(app.state.playing, null, 'cancelled: nothing plays');
+  // again, and let the countdown run out
+  d.querySelector('[data-id="c-episode-p102"]').click(); await settle(); await settle();
+  video(d).dispatchEvent(new w.Event('ended')); await settle(1100);
+  assert.match(d.querySelector('#overlay .next-count').textContent, /^9$/);
+  await settle(9300);
+  assert.ok(app.state.playing && app.state.playing.rec.id === 'p201', 'the next episode plays');
+  assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/vod/201'))));
+});
+
+test('the weather picture follows the WMO code', () => {
+  const L = require('../app/js/logic.js');
+  assert.deepStrictEqual([0, 2, 3, 45, 61, 81, 73, 86, 95, 99].map(L.weatherKind),
+    ['sun', 'partly', 'cloud', 'fog', 'rain', 'rain', 'snow', 'snow', 'thunder', 'thunder']);
+  assert.strictEqual(L.episodeCode({ season: 1, episode: 3 }), 'S01E03');
+});
+
+test('Today\'s rows: left/right move along a row (it scrolls sideways), down goes to the next row (the list scrolls down)', () => {
+  const { w, d } = boot({ scripts: ['nav.js'] });
+  // list at y 0..500; row 1 with a0 a1 a2 (a2 right of the screen), row 2 with b0 below the list's bottom
+  const rects = { list: [0, 0, 1500, 500], r1: [0, 50, 1500, 300], r2: [0, 600, 1500, 300],
+    a0: [20, 70, 300, 260], a1: [340, 70, 300, 260], a2: [1600, 70, 300, 260], b0: [20, 620, 300, 260] };
+  Object.defineProperty(w.HTMLElement.prototype, 'offsetParent', { get() { return this.ownerDocument.body; } });
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    const r = rects[this.getAttribute('data-id')] || [0, 0, 0, 0];
+    return { left: r[0], top: r[1], width: r[2], height: r[3], right: r[0] + r[2], bottom: r[1] + r[3] };
+  };
+  const mk = (id, parent, cls, attrs) => {
+    const el = d.createElement('div'); el.className = cls || 'f'; el.setAttribute('data-id', id);
+    for (const k of Object.keys(attrs || {})) el.setAttribute(k, attrs[k]);
+    Object.defineProperty(el, 'scrollLeft', { value: 0, writable: true }); Object.defineProperty(el, 'scrollTop', { value: 0, writable: true });
+    parent.appendChild(el); return el;
+  };
+  const list = mk('list', d.getElementById('app'), 'scroll');
+  const r1 = mk('r1', list, 'trow', { 'data-scroll': '' }), r2 = mk('r2', list, 'trow', { 'data-scroll': '' });
+  const a0 = mk('a0', r1); mk('a1', r1); mk('a2', r1); mk('b0', r2);
+  w.Nav.focus(a0);
+  w.Nav.handle({ keyCode: 39 }); assert.strictEqual(w.Nav.currentId(), 'a1');
+  w.Nav.handle({ keyCode: 39 }); assert.strictEqual(w.Nav.currentId(), 'a2');
+  assert.strictEqual(r1.scrollLeft, 400, 'the row scrolled sideways');
+  w.Nav.handle({ keyCode: 37 }); assert.strictEqual(w.Nav.currentId(), 'a1');
+  w.Nav.handle({ keyCode: 40 }); assert.strictEqual(w.Nav.currentId(), 'b0');
+  assert.strictEqual(list.scrollTop, 400, 'the list scrolled down to the row');
+  w.Nav.handle({ keyCode: 38 }); assert.ok(['a0', 'a1'].includes(w.Nav.currentId()));
+});

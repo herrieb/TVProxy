@@ -229,6 +229,7 @@ NAV_ITEMS = [
     ("App",         "/admin/app"),
     ("Media",       "/admin/media"),
     ("Radio",       "/admin/radio"),
+    ("Adult",       "/admin/adult"),
 ]
 
 # Pages an app-only (viewer role) account may open on the site.
@@ -599,6 +600,9 @@ def make_admin_subapp(stores: dict) -> web.Application:
 
     from .admin_autorecord import add_routes as _autorecord_routes
     _autorecord_routes(sub)
+
+    from .admin_adult import add_routes as _adult_routes
+    _adult_routes(sub)
 
     return sub
 
@@ -2326,6 +2330,7 @@ async def admin_settings_get(request: web.Request) -> web.Response:
         return web.Response(status=403, text="Owner only",
                             content_type="text/plain")
     settings = await request.app["settings_store"].get_all()
+    viewers = await request.app["viewers"].list_all()
     flash = _flash_consume(request.app)
     csrf = await _emit_csrf_field(request)
     body = flash + (
@@ -2356,10 +2361,45 @@ async def admin_settings_get(request: web.Request) -> web.Response:
         f'<option value="classic" {"selected" if settings.get("record_page_style", "classic") != "soft" else ""}>Classic (dark)</option>'
         f'<option value="soft" {"selected" if settings.get("record_page_style") == "soft" else ""}>My Recordings (light, with schedule tab)</option>'
         '</select>'
-        '<p><button class="primary" type="submit">Save settings</button></p>'
+        '<label>Weather place (Today page in the apps; empty = no weather)</label>'
+        f'<input name="weather_place" type="text" value="{_html_escape(settings.get("weather_place", ""))}" placeholder="Weert">'
+        + (f'<p class="muted">Found: {_html_escape(settings.get("weather_name", ""))} '
+           f'({_html_escape(settings.get("weather_lat", ""))}, {_html_escape(settings.get("weather_lon", ""))})</p>'
+           if settings.get("weather_lat") else "")
+        + "".join(
+            f'<label>Weather place for {_html_escape(v["name"])} (empty = the place above)</label>'
+            f'<input name="weather_place_v{v["id"]}" type="text" value="{_html_escape(settings.get("weather_place.v%d" % v["id"], ""))}" placeholder="Ankara Çankaya">'
+            + (f'<p class="muted">Found: {_html_escape(settings.get("weather_name.v%d" % v["id"], ""))}</p>'
+               if settings.get(f"weather_lat.v{v['id']}") else "")
+            for v in viewers)
+        + '<p><button class="primary" type="submit">Save settings</button></p>'
         "</form>"
     )
     return _render(request, "Settings", "/admin/settings", body)
+
+
+async def _save_weather_place(request: web.Request, place: str, suffix: str = "") -> str:
+    """Looks a new weather place up once (Open-Meteo geocoding) and keeps name, lat, lon.
+    [suffix] '' = the default place, '.v<id>' = a viewer's own place. Returns a note for the flash message."""
+    import asyncio
+    import aiohttp
+    from . import today
+    store = request.app["settings_store"]
+    k = {n: f"weather_{n}{suffix}" for n in ("place", "name", "lat", "lon")}
+    old = (await store.get(k["place"])) or ""
+    if place == old and (not place or await store.get(k["lat"])):
+        return ""
+    if not place:
+        await store.set_many({k["place"]: "", k["name"]: "", k["lat"]: "", k["lon"]: ""})
+        return " Weather place removed."
+    try:
+        found = await today.geocode(place)
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        return " The weather place could not be looked up now (Open-Meteo does not answer); try again."
+    if not found:
+        return f" Weather place '{place}' was not found."
+    await store.set_many({k["place"]: place, k["name"]: found["name"], k["lat"]: found["lat"], k["lon"]: found["lon"]})
+    return f" Weather: {found['name']} ({found['lat']}, {found['lon']})."
 
 
 async def admin_settings_post(request: web.Request) -> web.Response:
@@ -2375,6 +2415,11 @@ async def admin_settings_post(request: web.Request) -> web.Response:
     ]
     updates = {k: str(data.get(k) or "").strip() for k in keys}
     await request.app["settings_store"].set_many(updates)
+    weather_note = await _save_weather_place(request, str(data.get("weather_place") or "").strip())
+    for v in await request.app["viewers"].list_all():
+        name = f"weather_place_v{v['id']}"
+        if name in data:
+            weather_note += await _save_weather_place(request, str(data.get(name) or "").strip(), f".v{v['id']}")
     # prune audit log
     try:
         days = int(updates["log_retention_days"])
@@ -2383,7 +2428,7 @@ async def admin_settings_post(request: web.Request) -> web.Response:
     pruned = await request.app["audit"].prune_older_than(days)
     await _audit(request, "settings.update", "settings", None,
                  {"pruned_audit_rows": pruned, **updates})
-    _flash_set(request.app, "ok", f"Settings saved (pruned {pruned} old audit rows).")
+    _flash_set(request.app, "ok", f"Settings saved (pruned {pruned} old audit rows).{weather_note}")
     raise web.HTTPFound("/admin/settings")
 
 
@@ -2637,13 +2682,28 @@ def _dur(s) -> str:
     return f"{s // 3600}:{s % 3600 // 60:02d} h" if s >= 3600 else (f"{s // 60} min" if s else "")
 
 
+def _tmdb_form(csrf: str, home_set: bool, pi_set: bool, home: bool = True) -> str:
+    """The TMDB key form: saved on the home server (posters) and on this server (Series, Today)."""
+    any_set = home_set or pi_set
+    where = (f'On the home server: {"set" if home_set else "not set"}; ' if home else "") + \
+        f'on this server (Series, Today in the apps): {"set" if pi_set else "not set"}.'
+    return (f'<form method="post" action="/admin/media/tmdb">{csrf}<div class="grid">'
+            '<div><label>TMDB key (API read access token or API key)</label>'
+            f'<input type="password" name="tmdb" autocomplete="off" placeholder="{"set (leave empty to keep it)" if any_set else "not set"}"></div>'
+            '<div style="align-self:end"><button class="primary" type="submit">Save</button> '
+            + ('<button type="submit" name="clear" value="1" class="danger">Remove the key</button>' if any_set else "")
+            + f'</div></div><p class="muted">{where}</p></form>')
+
+
 async def admin_media_get(request: web.Request) -> web.Response:
     from . import home_media
     csrf = await _emit_csrf_field(request)
     flash = _flash_consume(request.app)
+    pi_set = bool(await request.app["settings_store"].get("tmdb_key"))
     if not home_media.configured():
         return _render(request, "Media locations", "/admin/media", flash +
-                       '<p class="muted">No home server is configured (TVPROXY_HOME_FILES_URLS).</p>')
+                       '<p class="muted">No home server is configured (TVPROXY_HOME_FILES_URLS).</p>'
+                       '<h2>TMDB</h2>' + _tmdb_form(csrf, False, pi_set, home=False))
     browse_path = request.query.get("browse", "")
     try:
         home_media.forget()
@@ -2651,7 +2711,8 @@ async def admin_media_get(request: web.Request) -> web.Response:
         _, folders = await home_media.call("GET", "/browse", params={"path": browse_path})
     except home_media.HomeUnreachable as exc:
         return _render(request, "Media locations", "/admin/media", flash +
-                       f'<div class="msg err">The home server does not answer: {_html_escape(str(exc))}</div>')
+                       f'<div class="msg err">The home server does not answer: {_html_escape(str(exc))}</div>'
+                       '<h2>TMDB</h2>' + _tmdb_form(csrf, False, pi_set, home=False))
     locs = data.get("locations", [])
     items = data.get("items", [])
     counts: dict[str, dict] = {}
@@ -2729,12 +2790,7 @@ async def admin_media_get(request: web.Request) -> web.Response:
         '<h2>Posters</h2><p class="muted">Films get a poster from their folder (poster.jpg, folder.jpg, cover.jpg), '
         'else from TMDB (themoviedb.org: only the title and year are sent) when a key is set, else a still from the film. '
         f'{with_poster} of {len(films)} films have one.</p>'
-        f'<form method="post" action="/admin/media/tmdb">{csrf}<div class="grid">'
-        '<div><label>TMDB key (API read access token or API key)</label>'
-        f'<input type="password" name="tmdb" autocomplete="off" placeholder="{"set (leave empty to keep it)" if st.get("tmdb_set") else "not set"}"></div>'
-        '<div style="align-self:end"><button class="primary" type="submit">Save</button> '
-        + ('<button type="submit" name="clear" value="1" class="danger">Remove the key</button>' if st.get("tmdb_set") else "")
-        + '</div></div></form>')
+        + _tmdb_form(csrf, bool(st.get("tmdb_set")), pi_set))
     ready = [it for it in items if it["state"] == "ready"]
     lib_rows = "".join(
         f'<tr><td>{_html_escape(it["title"])}' + (f' <span class="muted">({_html_escape(str(it["year"]))})</span>' if it.get("year") else "")
@@ -2799,6 +2855,13 @@ async def admin_media_tmdb(request: web.Request) -> web.Response:
     if not key and not data.get("clear"):
         _flash_set(request.app, "ok", "Nothing changed (no key entered).")
         raise web.HTTPFound("/admin/media")
+    # the key on this server too (Series, Today: app/tmdb.py), whatever the home server says
+    from . import tmdb as tmdb_mod
+    await request.app["settings_store"].set("tmdb_key", key)
+    tmdb_mod.WAKE.set()
+    if not home_media.configured():
+        _flash_set(request.app, "ok", "TMDB key saved on this server." if key else "TMDB key removed.")
+        raise web.HTTPFound("/admin/media")
     try:
         status, out = await home_media.call("PUT", "/settings", json_body={"tmdb": key})
         ok = status == 200
@@ -2806,7 +2869,8 @@ async def admin_media_tmdb(request: web.Request) -> web.Response:
         ok = False
     _flash_set(request.app, "ok" if ok else "err",
                ("TMDB key saved on the home server; posters are being fetched." if key else "TMDB key removed.")
-               if ok else "The home server does not answer; the key was not saved.")
+               if ok else "The key was saved on this server, but the home server does not answer: "
+               "it was not saved there.")
     home_media.forget()
     raise web.HTTPFound("/admin/media")
 

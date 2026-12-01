@@ -32,12 +32,15 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit, parse_qs, parse_qsl
 
 from aiohttp import web
+import aiohttp
 
 from . import autorecord as ar
+from . import adult as adult_mod
 from . import errors as errors_mod
 from . import home_media
 from . import radio as radio_mod
 from . import markers as markers_mod
+from . import tmdb as tmdb_mod
 
 logger = logging.getLogger("tvproxy.app_api")
 
@@ -282,7 +285,7 @@ async def warm_posters(db_path: str, every: float = 6 * 3600) -> None:
             def urls(db):
                 # only the films in a viewer's playlist (an empty list = everything, as for the channels)
                 lists = [json.loads(r[0] or "[]") for r in db.execute("SELECT allowed_channels FROM viewers WHERE disabled=0")]
-                q = f"SELECT DISTINCT logo_url FROM channels WHERE enabled=1 AND NOT ({_NOT_VOD}) AND logo_url != ''"
+                q = f"SELECT DISTINCT logo_url FROM channels WHERE enabled=1 AND {_IS_FILM} AND logo_url != ''"
                 if not lists or any(not ids for ids in lists):
                     return [r[0] for r in db.execute(q)]
                 ids = sorted({i for ids in lists for i in ids})
@@ -393,7 +396,7 @@ PUBLIC_PATHS = {"/login", ""}
 # still signed in. The device token itself never appears in a URL.
 
 MEDIA_LINK_TTL = 6 * 3600
-_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+)$")
+_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+|/adult/stream/\d+)$")
 _LINK_PARAMS = ("dev", "exp", "sig")
 
 
@@ -429,6 +432,8 @@ async def app_media_link(request: web.Request) -> web.Response:
     sub, _, query = target.partition("?")
     if not _MEDIA_LINK_PATH.match(sub):
         return _error("BAD_PATH", "Only /recordings/<id>/file or /live can be linked", 400)
+    if sub.startswith("/adult/") and not _adult_unlocked(request):
+        return _error("LOCKED", "The Adult section is locked", 403)
     pairs = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k not in _LINK_PARAMS]
     exp = int(time.time()) + MEDIA_LINK_TTL
     dev = request["device"]["id"]
@@ -653,8 +658,10 @@ async def app_me_viewer(request: web.Request) -> web.Response:
 # ---------------------------------------------------------------------------
 
 # Entries of the playlist that point to the provider's film library ("…/movie/…/123.mkv") are films,
-# not channels: they are left out of Live TV and shown under Films (provider films).
-_NOT_VOD = "upstream_path NOT LIKE '%/movie/%'"
+# not channels: they are left out of Live TV and shown under Films (provider films). Series episodes
+# ("…/series/…") the same: they are under Films -> Series (app/today.py).
+_NOT_VOD = "upstream_path NOT LIKE '%/movie/%' AND upstream_path NOT LIKE '%/series/%'"
+_IS_FILM = "upstream_path LIKE '%/movie/%'"
 
 
 def _channel_rows(db, allowed: list[int], limit: int, offset: int):
@@ -1285,7 +1292,7 @@ def provider_films(db, allowed: list[int], progress: dict, img) -> list[dict]:
     """The films of the provider in this viewer's playlist, once each (a film in two genres
     keeps the first), as Films items: kind 'provider', played via /vod/<channel id>."""
     q = (f"SELECT id, display_name, description, logo_url, upstream_path FROM channels WHERE enabled=1 "
-         f"AND NOT ({_NOT_VOD})")
+         f"AND {_IS_FILM}")
     rows = (db.execute(q + " AND id IN (SELECT value FROM json_each(?)) ORDER BY id", (json.dumps(allowed),))
             if allowed else db.execute(q + " ORDER BY id")).fetchall()
     out, seen = [], set()
@@ -1338,7 +1345,7 @@ async def app_films(request: web.Request) -> web.Response:
 
 
 async def app_vod(request: web.Request) -> web.StreamResponse:
-    """A provider film (an entry of the playlist with a …/movie/… link), passed through with
+    """A provider film or series episode (an entry of the playlist with a …/movie/… or …/series/… link), passed through with
     Range, so the player can seek and resume. Token or signed link (/media-link)."""
     import aiohttp
     cid = _int(request.match_info["id"], 0)
@@ -1351,7 +1358,7 @@ async def app_vod(request: web.Request) -> web.StreamResponse:
                        "JOIN connections k ON k.id=c.connection_id WHERE c.id=?", (cid,)).fetchone()
         return dict(r) if r else None
     ch = await _run(_db_path(request), row)
-    if not ch or not ch["enabled"] or "/movie/" not in ch["upstream_path"]:
+    if not ch or not ch["enabled"] or ("/movie/" not in ch["upstream_path"] and "/series/" not in ch["upstream_path"]):
         return _error("NOT_FOUND", "Unknown film", 404)
     url = ch["upstream_path"]
     if not url.startswith(("http://", "https://")):
@@ -1746,13 +1753,191 @@ async def app_info(request: web.Request) -> web.Response:
                               "login": "/api/app/v1/login", "docs": "docs/APP_API.md"})
 
 
+# ---------------------------------------------------------------------------
+# the locked Adult section
+# ---------------------------------------------------------------------------
+# A separate part of the app, behind a PIN that is set on the website
+# (Admin -> Adult). The catalogue comes from the site, but the TV never talks
+# to it: this server fetches the videos and hands them to the app.
+
+def _adult_store(request: web.Request) -> adult_mod.AdultStore:
+    return request.config_dict["adult_store"]
+
+
+def _adult_service(request: web.Request) -> adult_mod.AdultService:
+    return request.config_dict["adult_service"]
+
+
+def _adult_unlocked(request: web.Request) -> bool:
+    """This device has the PIN (the key it got when it unlocked)."""
+    key = request.headers.get(adult_mod.ADULT_KEY_HEADER, "")
+    if not key:
+        return False
+    return adult_mod.unlock_valid(_db_path(request), request["device"]["id"], key)
+
+
+def _adult_item_json(row: dict, public: str, db_path: str) -> dict:
+    poster = row.get("poster_url") or ""
+    return {
+        "id": row["id"],
+        "title": row.get("title") or "",
+        "duration_s": row.get("duration_s") or 0,
+        "category": row.get("category_id") or "",
+        "poster": _img_url(public, db_path, poster) if poster else "",
+    }
+
+
+async def app_adult(request: web.Request) -> web.Response:
+    """GET /adult: is the section there, is this device unlocked, and the categories."""
+    store = _adult_store(request)
+    categories = await store.categories(enabled_only=True)
+    unlocked = _adult_unlocked(request)
+    return web.json_response({
+        "available": bool(categories) and await store.pin_set(),
+        "unlocked": unlocked,
+        "categories": [{"id": c["id"], "name": c["name"], "count": c["item_count"]}
+                       for c in categories] if unlocked else [],
+    })
+
+
+async def app_adult_unlock(request: web.Request) -> web.Response:
+    """POST /adult/unlock {"pin": "1234"} -> the key this device keeps."""
+    try:
+        data = await request.json()
+    except ValueError:
+        return _error("INVALID_JSON", "The request body must be JSON", 400)
+    pin = str(data.get("pin") or "")
+    if not await _adult_store(request).check_pin(pin):
+        return _error("WRONG_PIN", "That PIN is not right", 403)
+    key = adult_mod.make_unlock_key(_db_path(request), request["device"]["id"])
+    return web.json_response({"key": key, "expires": int(key.split(".")[0])})
+
+
+async def app_adult_pin(request: web.Request) -> web.Response:
+    """POST /adult/pin {"old": "1234", "new": "5678"}: change the PIN from the app (the old one is needed)."""
+    try:
+        data = await request.json()
+    except ValueError:
+        return _error("INVALID_JSON", "The request body must be JSON", 400)
+    store = _adult_store(request)
+    if await store.pin_set() and not await store.check_pin(str(data.get("old") or "")):
+        return _error("WRONG_PIN", "The current PIN is not right", 403)
+    if not await store.set_pin(str(data.get("new") or "")):
+        return _error("BAD_PIN", "The new PIN must be %d digits" % adult_mod.PIN_LENGTH, 400)
+    return web.json_response({"ok": True})
+
+
+async def app_adult_items(request: web.Request) -> web.Response:
+    """GET /adult/items?category=<id>&page=1: the videos in a category."""
+    if not _adult_unlocked(request):
+        return _error("LOCKED", "The Adult section is locked", 403)
+    category_id = request.query.get("category") or ""
+    try:
+        page = max(1, int(request.query.get("page") or 1))
+    except ValueError:
+        page = 1
+    store = _adult_store(request)
+    category = await store.category(category_id)
+    if not category or not category.get("enabled"):
+        return _error("NOT_FOUND", "Unknown category", 404)
+    rows = await store.items(category_id, adult_mod.PER_CATEGORY, (page - 1) * adult_mod.PER_CATEGORY)
+    if not rows and page == 1:
+        asyncio.create_task(_adult_service(request).preload([category_id]))
+    public = await _public_url(request)
+    db_path = _db_path(request)
+    return web.json_response({"category": {"id": category["id"], "name": category["name"]},
+                              "items": [_adult_item_json(r, public, db_path) for r in rows],
+                              "total": category.get("item_count") or len(rows)})
+
+
+async def app_adult_search(request: web.Request) -> web.Response:
+    """GET /adult/search?q=...: the videos whose title matches."""
+    if not _adult_unlocked(request):
+        return _error("LOCKED", "The Adult section is locked", 403)
+    query = (request.query.get("q") or "").strip()
+    if len(query) < 2:
+        return web.json_response({"items": []})
+    rows = await _adult_store(request).search(query)
+    public = await _public_url(request)
+    db_path = _db_path(request)
+    return web.json_response({"items": [_adult_item_json(r, public, db_path) for r in rows]})
+
+
+async def app_adult_refresh(request: web.Request) -> web.Response:
+    """POST /adult/refresh {"category": "<id>"}: fill a category with 100 videos again."""
+    if not _adult_unlocked(request):
+        return _error("LOCKED", "The Adult section is locked", 403)
+    try:
+        data = await request.json()
+    except ValueError:
+        data = {}
+    category_id = str(data.get("category") or "")
+    store = _adult_store(request)
+    if category_id:
+        category = await store.category(category_id)
+        if not category or not category.get("enabled"):
+            return _error("NOT_FOUND", "Unknown category", 404)
+        ids = [category_id]
+    else:
+        if not _require_manager(request):
+            return _error("FORBIDDEN", "Only an owner or admin can refresh everything", 403)
+        ids = [c["id"] for c in await store.categories(enabled_only=True)]
+    service = _adult_service(request)
+    report = {"categories": 0, "videos": 0, "failed": []}
+    try:
+        await service.refresh_categories()
+    except Exception as exc:
+        report["failed"].append("categories (%s)" % type(exc).__name__)
+    report.update(await service.preload(ids))
+    return web.json_response(report, status=200)
+
+
+async def app_adult_stream(request: web.Request) -> web.StreamResponse:
+    """GET /adult/stream/<id>: the video itself, with Range so the TV can seek."""
+    item_id = int(request.match_info["id"])
+    service = _adult_service(request)
+    url = await service.stream_url(item_id)
+    if not url:
+        return _error("NOT_FOUND", "This video cannot be played (it may be gone)", 404)
+    headers = {"User-Agent": "Mozilla/5.0", "Referer": adult_mod.BASE + "/"}
+    if request.headers.get("Range"):
+        headers["Range"] = request.headers["Range"]
+    session = await _adult_service(request).site.session()
+    try:
+        up = await session.get(url, headers=headers, allow_redirects=True)
+    except Exception:
+        return _error("UPSTREAM", "The site does not answer", 502)
+    if up.status not in (200, 206):
+        up.release()
+        return _error("UPSTREAM", "The site answered %s" % up.status, 502)
+    out = web.StreamResponse(status=up.status, headers={
+        "Content-Type": up.headers.get("Content-Type", "video/mp4"),
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+    })
+    for h in ("Content-Length", "Content-Range"):
+        if h in up.headers:
+            out.headers[h] = up.headers[h]
+    await out.prepare(request)
+    try:
+        async for chunk in up.content.iter_chunked(256 * 1024):
+            await out.write(chunk)
+    except (ConnectionResetError, ConnectionError, asyncio.CancelledError, aiohttp.ClientError):
+        pass
+    finally:
+        up.release()
+    return out
+
+
 def init_schema(db_path: str) -> None:
     ar.connect(db_path).close()                 # auto-record tables (also on servers without rules)
+    adult_mod.init_schema(db_path)              # the Adult section
     db = sqlite3.connect(db_path, timeout=10)
     try:
         db.executescript(SCHEMA)
         db.execute(markers_mod.DB_SCHEMA)
         db.executescript(errors_mod.SCHEMA)
+        tmdb_mod.init_schema(db)
         db.commit()
     finally:
         db.close()
@@ -1797,6 +1982,10 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/img/{sig}", app_img)
     r.add_put("/films/{id}/progress", app_film_progress_put)
     r.add_get("/vod/{id}", app_vod)
+    from . import today as today_mod
+    r.add_get("/series", today_mod.app_series)
+    r.add_get("/continue", today_mod.app_continue)
+    r.add_get("/today", today_mod.app_today)
     r.add_get("/autorecord/rules", app_rules)
     r.add_patch("/autorecord/rules/{id}", app_rule_patch)
     r.add_post("/autorecord/skip", app_skip)
@@ -1808,6 +1997,13 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/app/latest", app_latest)
     r.add_get("/app/download/{file}", app_download)
     r.add_get("/media-link", app_media_link)
+    r.add_get("/adult", app_adult)
+    r.add_post("/adult/unlock", app_adult_unlock)
+    r.add_post("/adult/pin", app_adult_pin)
+    r.add_get("/adult/items", app_adult_items)
+    r.add_get("/adult/search", app_adult_search)
+    r.add_post("/adult/refresh", app_adult_refresh)
+    r.add_get("/adult/stream/{id}", app_adult_stream)
     r.add_get("/desktop/latest", desktop_latest)
     r.add_get("/desktop/download/{file}", desktop_download)
     return app

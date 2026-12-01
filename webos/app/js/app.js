@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.13.1';
+  var VERSION = '1.14.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -15,12 +15,15 @@
 
   var S = {
     server: store.get('server', SERVERS[0][0]), token: store.get('token', null), email: store.get('email', ''),
-    me: null, view: 'live', recTab: 'library', groups: [], channels: [], nowNext: {}, status: {}, library: null,
+    me: null, view: 'today', recTab: 'library', groups: [], channels: [], nowNext: {}, status: {}, library: null,
     upcoming: null, homeOk: {}, playing: null, guideKey: null, guideDay: 0, guideItems: null, lastKey: null,
     quality: store.get('quality', 'auto'), followId: null, warned: store.get('warned', []),
     hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: store.get('reminders', []),
     watch: store.get('watch', {}), filmQ: '', liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), filmGenre: store.get('filmGenre', '*'), clTab: null,
     guideTab: 'channel', searchQ: '', searchItems: null, gridFilter: 'fav', gridItems: {}, gridLoaded: null,
+    adult: { available: false, unlocked: false, categories: [], items: null, category: '', q: '', key: null },
+    pinOpen: null,
+    today: null, cont: null, todayAt: 0, series: null, seriesShow: null, radioBack: null,
   };
 
   // --- helpers --------------------------------------------------------------------------
@@ -184,7 +187,15 @@
       S.filmsAvailable = extra.available !== false; S.filmsReason = extra.reason || '';
       S.films = items.map(filmOf); probeHome(); changed(['films', 'recordings']);
     } },
-    radio: { path: '/radio', id: 'id', apply: function (items) { S.stations = items; changed(['radio']); } },
+    radio: { path: '/radio', id: 'id', apply: function (items) { S.stations = items; changed(['radio', 'today']); } },
+    series: { path: '/series', id: 'id', quiet: true, apply: function (items) {
+      S.series = items;
+      if (S.playing && S.playing.rec && S.playing.rec.show) {            // the show playing: its new copy (for the next episode)
+        var fresh = items.filter(function (x) { return x.id === S.playing.rec.show.id; })[0];
+        if (fresh) S.playing.rec.show = fresh;
+      }
+      changed(['films', 'today']);
+    } },
   };
   var copies = {}, syncing = {};
   function cacheOwner() { return S.server + '|' + String(S.token || '').slice(-16); }
@@ -217,6 +228,7 @@
       return true;
     }).catch(function (e) {
       if (e.status === 401 && S.token) { signedOut('Signed out: ' + e.message); return false; }
+      if (!c && L.quiet) { if (name === 'series' && !S.series) S.series = []; return false; }   // not on this server (yet)
       if (!c) { if (name === 'films') { S.films = []; changed(['films']); } toast(e.message || String(e)); }
       return false;                         // a copy is there: keep showing it, try again later
     }).then(function (r) { syncing[name] = null; return r; });
@@ -225,6 +237,7 @@
   }
   /** The guide's now/next changed: only the channel rows on screen are rebuilt, not the page. */
   function patchNowNext() {
+    if (S.view === 'today') { changed(['today']); return; }
     if (S.view !== 'live' || S.playing) return;
     var rows = document.querySelectorAll('#app .ch[data-id^="ch-"]'), by = {}, cur = Nav.current();
     S.groups.forEach(function (g) { by[g.key] = g; });
@@ -238,7 +251,8 @@
   }
 
   function loadAll() {
-    return Promise.all([sync('channels'), sync('nownext'), loadStatus(), sync('library'), loadUpcoming(), sync('films'), sync('radio')]);
+    return Promise.all([sync('channels'), sync('nownext'), loadStatus(), sync('library'), loadUpcoming(), sync('films'), sync('radio'), loadAdult(), sync('series'),
+      S.view === 'today' ? loadToday() : null]);
   }
   function loadChannels() { return sync('channels'); }
   function loadNowNext() { return sync('nownext'); }
@@ -270,7 +284,7 @@
   }
   function start() {
     if (!S.token) { S.view = 'login'; render(); return; }
-    S.view = 'live';
+    S.view = 'today';
     loadCopies().then(function () { changed(null); });
     api('GET', '/me').then(function (me) {
       S.me = me; changed(null);
@@ -279,7 +293,7 @@
       });
       askErrorReports(); sendReports();
     }, function (e) {
-      if (e.status === 401) signedOut(); else { S.view = 'live'; render(); toast(e.message); loadAll(); }
+      if (e.status === 401) signedOut(); else { S.view = 'today'; render(); toast(e.message); loadAll(); }
     });
   }
 
@@ -289,31 +303,56 @@
     if (S.playing) { renderOsd(); return; }
     var keep = Nav.currentId();
     var app = document.getElementById('app');
+    var scrolls = keepScroll(app);
     app.innerHTML = '';
     if (S.view === 'login' || !S.token) { app.appendChild(loginView()); Nav.refresh(keep); return; }
     var page;
-    if (S.view === 'guide') page = guideView();
+    if (S.view === 'today') page = todayView();
+    else if (S.view === 'guide') page = guideView();
     else if (S.view === 'recordings') page = recordingsView();
     else if (S.view === 'films') page = filmsView();
+    else if (S.view === 'adult') page = adultView();
     else if (S.view === 'radio') page = radioView();
     else if (S.view === 'settings') page = settingsView();
     else page = liveView();
     app.appendChild(h('div', { class: 'shell' }, menu(), h('div', { class: 'page', 'data-zone': 'page' }, page)));
+    scrolls();
     if (!document.querySelector('#overlay .scrim')) Nav.refresh(keep);
+  }
+  /** Today's rows keep their scroll position over a redraw (no jumps when new data comes in). */
+  function keepScroll(app) {
+    var was = {}, list = app.querySelector('.today');
+    if (!list) return function () {};
+    was.top = list.scrollTop;
+    var rows = list.querySelectorAll('[data-row]');
+    for (var i = 0; i < rows.length; i++) was[rows[i].getAttribute('data-row')] = rows[i].scrollLeft;
+    return function () {
+      var l2 = app.querySelector('.today'); if (!l2) return;
+      l2.scrollTop = was.top;
+      var r2 = l2.querySelectorAll('[data-row]');
+      for (var j = 0; j < r2.length; j++) { var k = r2[j].getAttribute('data-row'); if (was[k]) r2[j].scrollLeft = was[k]; }
+    };
   }
 
   function menu() {
     function item(view, label) {
       return h('div', { class: 'item f' + (S.view === view ? ' active' : ''), 'data-id': 'menu-' + view,
         onclick: function () {
+          if (view === 'today') { openToday(); return; }
+          if (view === 'films' && S.view === 'films') S.seriesShow = null;     // Films again: the list
           S.view = view; render(); Nav.refresh('menu-' + view);
           var list = { recordings: 'library', films: 'films', radio: 'radio' }[view];
-          if (list) sync(list);                      // a quick "anything new?" (usually 304)
+          if (list) sync(list);
+          if (view === 'films') sync('series');                      // a quick "anything new?" (usually 304)
           if (view === 'recordings') loadUpcoming(); // the page that changes most: always checked
         } }, label);
     }
-    return h('div', { class: 'menu', 'data-zone': 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'Berrie TV' })),
-      item('live', 'Live TV'), item('guide', 'Guide'), item('recordings', 'Recordings'), item('films', 'Films'), item('radio', 'Radio'), h('div', { class: 'spacer' }), item('settings', 'Settings'));
+    var links = [item('today', 'Today'), item('live', 'Live TV'), item('guide', 'Guide'), item('recordings', 'Recordings'),
+      item('films', 'Films'), item('radio', 'Radio')];
+    if (S.adult.available) links.push(item('adult', '🔒 Adult'));
+    links.push(h('div', { class: 'spacer' }));
+    links.push(item('settings', 'Settings'));
+    return h('div', { class: 'menu', 'data-zone': 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'Berrie TV' })), links);
   }
 
   function statusText(s) {
@@ -405,7 +444,7 @@
   /** The channel the focus is on (a row in the live list or the channel list). */
   function focusedGroup() {
     var id = Nav.currentId() || '';
-    var key = id.indexOf('ch-') === 0 ? id.slice(3) : id.indexOf('cl-') === 0 ? id.slice(3) : null;
+    var key = id.indexOf('ch-') === 0 || id.indexOf('cl-') === 0 || id.indexOf('tl-') === 0 ? id.slice(3) : null;
     return key ? S.groups.filter(function (g) { return g.key === key; })[0] || null : null;
   }
 
@@ -708,7 +747,7 @@
     if (keepId && keepId.indexOf('f-') === 0) entries.forEach(function (e) { if (e.films && e.films.some(function (f) { return 'f-' + f.id === keepId; })) where = e.id; });
     lazyFill(list, entries, function (e) {
       if (e.section) return h('div', { class: 'section letter', text: e.section });
-      return h('div', { class: tab !== 'archive' ? 'posters' : 'cards' }, e.films.map(tab !== 'archive' ? filmCard : archiveCard));
+      return h('div', { class: tab !== 'archive' ? 'posters' : 'cards' }, e.films.map(tab === 'series' ? seriesCard : tab !== 'archive' ? filmCard : archiveCard));
     }, where);
   }
   /** Films: the home server's films, the provider's films (from the playlist, with genre buttons), the recordings archive. */
@@ -719,12 +758,18 @@
       archive: all.filter(function (f) { return f.kind === 'recordings'; }) };
     var avail = [{ key: 'films', label: 'Films' }];
     if (kinds.provider.length) avail.push({ key: 'provider', label: 'Provider' });
+    if (S.series && S.series.length) avail.push({ key: 'series', label: 'Series' });
     if (kinds.archive.length) avail.push({ key: 'archive', label: 'Recordings archive' });
     // without films at home (or away from home) the provider's films come first
     var wanted = S.filmTab || (kinds.films.length || !kinds.provider.length ? 'films' : 'provider');
     var tab = pickTab(avail, wanted);
     var tabs = avail.length > 1 ? h('div', { class: 'tabs', style: { display: 'inline-flex', marginRight: '24px' } },
-      avail.map(function (t) { return btn(t.label, function () { S.filmTab = t.key; S.filmQ = ''; render(); }, tab === t.key ? 'on' : '', 'tab-' + t.key); })) : null;
+      avail.map(function (t) { return btn(t.label, function () { S.filmTab = t.key; S.filmQ = ''; S.seriesShow = null; render(); }, tab === t.key ? 'on' : '', 'tab-' + t.key); })) : null;
+    if (tab === 'series') {
+      var show = S.seriesShow ? seriesById(S.seriesShow) : null;
+      if (show) return showView(show);
+      kinds.series = S.series;
+    }
     var list = h('div', { class: 'scroll', style: { top: tab === 'provider' ? '330px' : '250px' } });
     var shown = kinds[tab], genres = null;
     if (tab === 'provider') {
@@ -742,7 +787,7 @@
     else if (!shown.length) list.appendChild(h('div', { class: 'sub', text: 'No films yet. Add a folder on the website: Admin → Media.' }));
     else {
       search = h('input', { class: 'f film-search', type: 'search', value: S.filmQ || '', 'data-id': 'film-q',
-        placeholder: '🔍  Search ' + (tab === 'archive' ? 'recordings' : 'films') + ' (' + shown.length + ')' });
+        placeholder: '🔍  Search ' + (tab === 'archive' ? 'recordings' : tab === 'series' ? 'series' : 'films') + ' (' + shown.length + ')' });
       // as you type: only the list changes (the page stays, so the TV keyboard stays open)
       search.addEventListener('input', function () { S.filmQ = search.value; fillFilms(list, shown, tab, S.filmQ, null); list.scrollTop = 0; });
       search.addEventListener('keydown', function (e) { if (e.keyCode === 13) { search.blur(); var first = list.querySelector('.f'); if (first) Nav.focus(first); } });
@@ -750,6 +795,513 @@
     }
     return [h('div', { class: 'title', text: 'Films' }), h('div', { class: 'filmbar' }, tabs, search), genres, list];
   }
+  // --- the locked section ------------------------------------------------------------------------
+  // Its own menu item with a lock. The PIN is asked for once; the app then keeps
+  // the key the server gives it (until the app is closed).
+
+  var ADULT_KEY = 'X-Adult-Key';
+
+  function adultApi(method, path, body) {
+    var opts = { headers: {} };
+    if (S.adult.key) opts.headers[ADULT_KEY] = S.adult.key;
+    return api(method, path, body, opts);
+  }
+
+  function loadAdult() {
+    if (!S.token) return Promise.resolve();
+    return api('GET', '/adult').then(function (r) {
+      S.adult.available = !!r.available;
+      S.adult.unlocked = !!r.unlocked;
+      S.adult.categories = r.categories || [];
+      changed(['adult']);
+    }, function () { S.adult.available = false; S.adult.categories = []; });
+  }
+
+  /** A four-digit PIN pad in a dialog: [got](pin, reset) is called with the four digits. */
+  function pinDialog(title, text, got) {
+    var pin = '';
+    var dots = h('div', { class: 'pin-dots' });
+    function draw() { dots.textContent = pin.length ? new Array(pin.length + 1).join('●') : ''; }
+    function press(d) {
+      if (pin.length >= 4) return;
+      pin += d; draw();
+      if (pin.length === 4) got(pin, function () { pin = ''; draw(); });
+    }
+    S.pinOpen = press;
+    var pad = h('div', { class: 'keypad' });
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9'].forEach(function (d) {
+      pad.appendChild(btn(d, function () { press(d); }, null, 'pin-' + d));
+    });
+    pad.appendChild(btn('⌫', function () { pin = pin.slice(0, -1); draw(); }, null, 'pin-del'));
+    pad.appendChild(btn('0', function () { press('0'); }, null, 'pin-0'));
+    dialog(title, h('div', null, h('p', { class: 'sub', text: text }), dots, pad),
+      [btn('Cancel', function () { S.pinOpen = null; closeDialog(); }, null, null, true)]);
+  }
+  /** Change the PIN: the current one, then the new one twice. */
+  function adultChangePin() {
+    pinDialog('Change PIN', 'The current PIN.', function (old) {
+      closeDialog();
+      pinDialog('Change PIN', 'The new PIN.', function (pin1) {
+        closeDialog();
+        pinDialog('Change PIN', 'The new PIN once more.', function (pin2, reset) {
+          if (pin2 !== pin1) { reset(); toast('The two PINs are not the same'); return; }
+          adultApi('POST', '/adult/pin', { old: old, 'new': pin1 }).then(function () {
+            closeDialog(); toast('The PIN is changed');
+          }, function (e) { closeDialog(); toast(e.message || 'The PIN was not changed'); });
+        });
+      });
+    });
+  }
+
+  /** The PIN: four digits on the screen (the remote's number keys work too). */
+  function adultUnlock(done) {
+    var pin = '';
+    var dots = h('div', { class: 'pin-dots' });
+    function draw() { dots.textContent = pin.length ? new Array(pin.length + 1).join('●') : ''; }
+    function press(d) {
+      if (pin.length >= 4) return;
+      pin += d; draw();
+      if (pin.length === 4) send();
+    }
+    function send() {
+      adultApi('POST', '/adult/unlock', { pin: pin }).then(function (r) {
+        S.adult.key = r.key; S.adult.unlocked = true;
+        closeDialog();
+        loadAdult().then(done);          // the categories come with the key
+      }, function (e) {
+        pin = ''; draw(); toast(e.message || 'That PIN is not right');
+      });
+    }
+    S.pinOpen = press;
+    var pad = h('div', { class: 'keypad' });
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9'].forEach(function (d) {
+      pad.appendChild(btn(d, function () { press(d); }, null, 'pin-' + d));
+    });
+    pad.appendChild(btn('⌫', function () { pin = pin.slice(0, -1); draw(); }, null, 'pin-del'));
+    pad.appendChild(btn('0', function () { press('0'); }, null, 'pin-0'));
+    dialog('Locked', h('div', null, h('p', { class: 'sub', text: 'The PIN opens this section.' }), dots, pad),
+      [btn('Cancel', function () { S.pinOpen = null; closeDialog(); }, null, null, true)]);
+  }
+
+  function adultItem(item) {
+    return h('div', { class: 'poster-card f', 'data-id': 'a-' + item.id, onclick: function () { playAdult(item); } },
+      h('div', { class: 'poster' }, h('div', { class: 'poster-none', text: item.title }),
+        item.poster ? posterImg(item.poster) : null),
+      h('div', { class: 'poster-title ellipsis', text: item.title }),
+      h('div', { class: 'sub', text: item.duration_s ? fmtDur(item.duration_s) : '' }));
+  }
+
+  function adultFill(list, items) {
+    list.innerHTML = '';
+    if (!items || !items.length) {
+      list.appendChild(h('div', { class: 'sub', text: 'Nothing here yet. Press Refresh.' }));
+      return;
+    }
+    var entries = [];
+    for (var i = 0; i < items.length; i += 12) entries.push({ films: items.slice(i, i + 12), id: 'a-' + items[i].id });
+    lazyFill(list, entries, function (e) { return h('div', { class: 'posters' }, e.films.map(adultItem)); }, Nav.currentId());
+  }
+
+  function adultLoad(category, list) {
+    if (!category) return;
+    adultApi('GET', '/adult/items?category=' + encodeURIComponent(category)).then(function (r) {
+      S.adult.items = r.items || [];
+      S.adult.total = r.total || 0;
+      if (list) adultFill(list, S.adult.items); else render();
+    }, function (e) { toast(e.message); });
+  }
+
+  function adultSearch(q, list) {
+    S.adult.q = q;
+    if (q.length < 2) { if (list) adultFill(list, S.adult.items || []); return; }
+    adultApi('GET', '/adult/search?q=' + encodeURIComponent(q)).then(function (r) {
+      S.adult.items = r.items || [];
+      if (list) adultFill(list, S.adult.items);
+    }, function (e) { toast(e.message); });
+  }
+
+  function adultRefresh(category, list) {
+    toast('Fetching the videos again…');
+    adultApi('POST', '/adult/refresh', { category: category || '' }).then(function (r) {
+      toast((r.videos || 0) + ' videos fetched.');
+      adultLoad(category, list);
+    }, function (e) { toast(e.message); });
+  }
+
+  function playAdult(item) {
+    saveProgress(false);
+    S.playing = { mode: 'adult', item: item, title: item.title, started: false, since: Date.now(), lastData: Date.now() };
+    mediaLink('/adult/stream/' + item.id).then(function (url) { playUrl(url, 0); },
+      function (e) { stopVideo(); toast(e.message); });
+  }
+
+  function adultView() {
+    if (!S.adult.available) {
+      return [h('div', { class: 'title', text: 'Adult' }),
+        h('div', { class: 'sub', text: 'This section is not switched on for this TV.' })];
+    }
+    if (!S.adult.unlocked) {
+      return [h('div', { class: 'title', text: '🔒 Adult' }),
+        h('div', { class: 'card adult-lock' }, h('div', { class: 't', text: 'Locked' }),
+          h('div', { class: 'sub', text: 'The PIN opens this section. It is asked for every time the app starts.' }),
+          btn('Enter the PIN', function () { adultUnlock(function () { render(); }); }, 'primary', 'adult-unlock', true))];
+    }
+    var cats = S.adult.categories || [];
+    var cat = pickTab(cats.map(function (c) { return { key: c.id }; }), S.adult.category);
+    if (cat && cat !== S.adult.category) { S.adult.category = cat; adultLoad(cat); }
+    var tabs = cats.length ? groupTabs('ac-', cats.map(function (c) {
+      return { key: c.id, label: c.name + ' (' + c.count + ')' }; }), cat,
+      function (k) { S.adult.category = k; S.adult.q = ''; S.adult.items = null; render(); adultLoad(k); }) : null;
+    var list = h('div', { class: 'scroll', style: { top: '330px' } });
+    var search = h('input', { class: 'f film-search', type: 'search', value: S.adult.q || '',
+      'data-id': 'adult-q', placeholder: '🔍  Search the videos' });
+    search.addEventListener('input', function () { adultSearch(search.value, list); });
+    search.addEventListener('keydown', function (e) {
+      if (e.keyCode === 13) { search.blur(); var first = list.querySelector('.f'); if (first) Nav.focus(first); }
+    });
+    var bar = h('div', { class: 'filmbar' }, search, btn('Refresh', function () { adultRefresh(S.adult.category, list); }, null, 'adult-refresh'),
+      btn('Change PIN', adultChangePin, null, 'adult-pin'));
+    if (!S.adult.items) list.appendChild(h('div', { class: 'sub', text: 'Loading…' }));
+    else adultFill(list, S.adult.items);
+    return [h('div', { class: 'title', text: '🔒 Adult' }), bar, tabs, list];
+  }
+
+  // --- Today ---------------------------------------------------------------------------------------------
+  // The first page: the weather, a tip, continue watching, today's matches, what is on, the films
+  // tonight, the best film of the day, new recordings and the radio. /today when the page opens and
+  // every 5 minutes while it is open; /continue every time it opens. Redrawn only when something
+  // changed (the focus and the scroll position stay).
+
+  var TODAY_EVERY = 5 * 60000;
+  function tz() { return Intl.DateTimeFormat().resolvedOptions().timeZone; }
+  function todayKey() {
+    var c = {}, t = S.today || {};
+    for (var k in t) if (k !== 'generated_at') c[k] = t[k];
+    return JSON.stringify(c) + '|' + JSON.stringify(S.cont);
+  }
+  function loadToday(contToo) {
+    if (!S.token) return Promise.resolve();
+    var before = S.today ? todayKey() : null;
+    S.todayAt = Date.now();
+    return Promise.all([
+      api('GET', '/today').then(function (r) { S.today = r || {}; }, function (e) {
+        if (e.status === 401 && S.token) { signedOut('Signed out: ' + e.message); return; }
+        if (!S.today) S.today = {};
+      }),
+      contToo === false ? null : api('GET', '/continue').then(function (r) { S.cont = (r && r.items) || []; }, function () { if (!S.cont) S.cont = []; }),
+    ]).then(function () { if (todayKey() !== before) changed(['today']); });
+  }
+  function openToday() {
+    S.view = 'today'; render(); Nav.refresh('menu-today');
+    loadToday();
+  }
+  setInterval(function () {
+    if (S.token && S.view === 'today' && !S.playing && Date.now() - (S.todayAt || 0) >= TODAY_EVERY - 1000) loadToday(false);
+  }, 30000);
+
+  // weather pictures for the WMO codes (drawn here: the TV has no colour emoji)
+  var WX_CLOUD = '<path d="M18 40h28a9 9 0 0 0 0-18 13 13 0 0 0-25-3A10.5 10.5 0 0 0 18 40z" fill="#cfd8e3"/>';
+  var WX = {
+    sun: '<circle cx="32" cy="32" r="12" fill="#ffd54f"/><path d="M32 6v8M32 50v8M6 32h8M50 32h8M13.6 13.6l5.6 5.6M44.8 44.8l5.6 5.6M13.6 50.4l5.6-5.6M44.8 19.2l5.6-5.6" stroke="#ffd54f" stroke-width="4" stroke-linecap="round"/>',
+    partly: '<circle cx="24" cy="22" r="10" fill="#ffd54f"/><path d="M24 4v5M6 22h5M11.3 9.3l3.5 3.5M36.7 9.3l-3.5 3.5" stroke="#ffd54f" stroke-width="3.5" stroke-linecap="round"/>' +
+      '<path d="M22 50h26a9 9 0 0 0 0-18 13 13 0 0 0-25-3A10.5 10.5 0 0 0 22 50z" fill="#cfd8e3"/>',
+    cloud: '<path d="M16 48h32a11 11 0 0 0 0-22 15 15 0 0 0-29-4A12.5 12.5 0 0 0 16 48z" fill="#cfd8e3"/>',
+    fog: '<path d="M10 22h44M6 32h52M12 42h40M18 52h28" stroke="#cfd8e3" stroke-width="5" stroke-linecap="round"/>',
+    rain: WX_CLOUD + '<path d="M23 46l-3 9M33 46l-3 9M43 46l-3 9" stroke="#7fd3ff" stroke-width="4" stroke-linecap="round"/>',
+    snow: WX_CLOUD + '<circle cx="22" cy="50" r="3" fill="#fff"/><circle cx="32" cy="56" r="3" fill="#fff"/><circle cx="42" cy="50" r="3" fill="#fff"/>',
+    thunder: WX_CLOUD + '<path d="M33 40l-9 13h7l-4 10 12-15h-7l4-8z" fill="#ffd54f"/>',
+  };
+  function wxIcon(code, size) {
+    var span = h('span', { class: 'wx-icon', 'data-kind': Logic.weatherKind(code), style: { width: size + 'px', height: size + 'px' } });
+    span.innerHTML = '<svg viewBox="0 0 64 64" width="' + size + '" height="' + size + '">' + WX[Logic.weatherKind(code)] + '</svg>';
+    return span;
+  }
+  function weatherCard(w) {
+    if (!w) return null;
+    var hours = (w.hours || []).filter(function (x) { return x.t >= now() - 1800; }).slice(0, 5);
+    return h('div', { class: 'weather' }, wxIcon(w.code, 84),
+      h('div', { class: 'wx-temp', text: Math.round(w.temp_c) + '°' }),
+      h('div', null, h('div', { class: 'wx-place', text: w.place + (w.text ? ' · ' + w.text : '') }),
+        h('div', { class: 'sub', text: '↓ ' + Math.round(w.min_c) + '°  ↑ ' + Math.round(w.max_c) + '°' +
+          (w.rain_mm ? ' · ' + w.rain_mm + ' mm' : '') + (w.wind_kmh ? ' · ' + Math.round(w.wind_kmh) + ' km/h' : '') })),
+      hours.length ? h('div', { class: 'wx-hours' }, hours.map(function (x) {
+        return h('div', { class: 'wx-hour' }, h('div', { class: 'sub', text: fmtTime(x.t) }), wxIcon(x.code, 40), h('div', { text: Math.round(x.temp_c) + '°' }));
+      })) : null);
+  }
+  function todayDate(T) {
+    var d = T.date ? new Date(T.date + 'T12:00:00') : new Date();
+    if (isNaN(d.getTime())) d = new Date();
+    return d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  }
+
+  /** A row of cards that scrolls sideways with the focus. */
+  function todayRow(list, key, title, items, card) {
+    if (!items || !items.length) return;
+    list.appendChild(h('div', { class: 'section', text: title }));
+    list.appendChild(h('div', { class: 'trow', 'data-scroll': true, 'data-row': key }, items.map(card)));
+  }
+  function recMark(item) { return item.recording ? h('span', { class: 'rec-mark', text: item.recording.state === 'recording' ? '⏺ recording' : item.recording.state === 'completed' ? '⏺ recorded' : '⏺ planned' }) : null; }
+  function isOn(p) { var t = now(); return p.start <= t && p.end > t; }
+
+  /** Record a programme of the Today page (POST /recordings {program_id}), the marker updates. */
+  function recordItem(item) {
+    guard('POST', '/recordings', { program_id: item.program_id, time_zone: tz() }).then(function (r) {
+      if (!r) return;
+      item.recording = { id: r.recording ? r.recording.id : null, state: 'planned' };
+      toast(['Scheduled: ' + item.title, r.note].filter(Boolean).join(' · '));
+      loadUpcoming(); changed(['today']);
+    });
+  }
+  function cancelItem(item) {
+    var id = item.recording && item.recording.id; if (!id) return;
+    api('POST', '/recordings/' + id + '/cancel').then(function () {
+      item.recording = null; toast('“' + item.title + '” will not be recorded'); loadUpcoming(); changed(['today']);
+    }, function (e) { toast(e.message); });
+  }
+  function recordButtons(item, auto) {
+    if (!item.program_id || item.end <= now()) return [];
+    if (item.recording && item.recording.id && item.recording.state !== 'completed') {
+      return [btn(item.recording.state === 'recording' ? 'Stop recording' : 'Cancel recording', function () { closeDialog(); cancelItem(item); }, 'danger', null, auto)];
+    }
+    if (item.recording) return [];
+    return [btn('● Record', function () { closeDialog(); recordItem(item); }, null, null, auto)];
+  }
+  /** Watch the best of the channels a programme is on that is in the viewer's list. */
+  function watchChannel(ids) {
+    for (var i = 0; i < ids.length; i++) {
+      var g = groupOf(ids[i]);
+      if (g) { playLive(g, g.variants.filter(function (v) { return v.id === ids[i]; })[0]); return; }
+    }
+    toast('This channel is not in your channel list');
+  }
+  function matchIds(m) { return (m.channels || []).map(function (c) { return c.channel_id; }); }
+
+  function matchCard(m, i) {
+    return h('div', { class: 'tcard match f' + (m.live ? ' live' : ''), 'data-id': 'm-' + (m.program_id || i), onclick: function () { matchOk(m); } },
+      h('div', { class: 'row' }, h('div', { class: 'm-time', text: fmtTime(m.start) }),
+        m.live ? h('span', { class: 'live-dot', text: '● LIVE' }) : null, h('div', { class: 'grow' }), recMark(m)),
+      h('div', { class: 'm-comp ellipsis', text: m.competition || '' }),
+      h('div', { class: 'm-title', text: m.home && m.away ? m.home + ' – ' + m.away : m.title }),
+      h('div', { class: 'sub ellipsis', text: m.channels && m.channels[0] ? m.channels[0].name : '' }));
+  }
+  function matchOk(m) {
+    if (m.live) { watchChannel(matchIds(m)); return; }
+    var actions = [btn('Watch', function () { closeDialog(); watchChannel(matchIds(m)); }, 'primary')];
+    actions = actions.concat(recordButtons(m, true));
+    actions.push(btn('Close', closeDialog, null, null, actions.length === 1));
+    dialog(m.title, [h('div', { class: 'sub', text: [m.competition, fmtDay(m.start) + ' ' + fmtTime(m.start) + '–' + fmtTime(m.end),
+      (m.channels || []).map(function (c) { return c.name; }).join(', ')].filter(Boolean).join(' · ') }),
+      m.recording ? h('p', { class: 'sub', text: recMark(m).textContent }) : null], actions);
+  }
+
+  function liveCard(g) {
+    var nn = nowFor(g);
+    return h('div', { class: 'tcard live-card f', 'data-id': 'tl-' + g.key, onclick: function () { playLive(g); } },
+      h('div', { class: 'row' }, logo(g.logo), h('div', { class: 'grow ellipsis', style: { fontSize: '26px', fontWeight: 600 }, text: g.name })),
+      nn && nn.now ? [h('div', { class: 'ellipsis', style: { marginTop: '14px' }, text: nn.now.title }),
+        h('div', { class: 'sub', text: 'until ' + fmtTime(nn.now.end) }),
+        h('div', { class: 'bar', style: { width: '100%' } }, h('i', { style: { width: (progressOf(nn) * 100) + '%' } }))]
+        : h('div', { class: 'sub', style: { marginTop: '14px' }, text: 'No guide' }));
+  }
+
+  function filmTonightCard(f, i) {
+    return h('div', { class: 'poster-card f', 'data-id': 'ft-' + (f.program_id || i), onclick: function () { filmTonightOk(f); } },
+      h('div', { class: 'poster' }, h('div', { class: 'poster-none', text: f.title }), f.poster ? posterImg(f.poster) : null,
+        f.recording ? h('div', { class: 'poster-badge rec', text: '⏺' }) : isOn(f) ? h('div', { class: 'poster-badge live', text: '● now' }) : null),
+      h('div', { class: 'poster-title ellipsis', text: f.title }),
+      h('div', { class: 'sub ellipsis', text: fmtTime(f.start) + ' · ' + String(f.channel || '').replace(/^[A-Z]{2}:\s*/, '') }),
+      h('div', { class: 'sub', text: [f.year, f.rating ? '★ ' + f.rating : ''].filter(Boolean).join(' · ') }));
+  }
+  function filmTonightOk(f) {
+    var actions = [];
+    if (isOn(f)) actions.push(btn('Watch', function () { closeDialog(); watchChannel([f.channel_id]); }, 'primary', null, true));
+    actions = actions.concat(recordButtons(f, !actions.length));
+    actions.push(btn('Close', closeDialog, null, null, !actions.length));
+    dialog(f.title + (f.year ? ' (' + f.year + ')' : ''), [f.poster ? h('img', { class: 'dialog-poster', src: f.poster, alt: '' }) : null,
+      h('div', { class: 'sub', text: [f.channel, fmtTime(f.start) + '–' + fmtTime(f.end), f.genre, f.rating ? '★ ' + f.rating : ''].filter(Boolean).join(' · ') }),
+      f.recording ? h('p', { class: 'sub', text: recMark(f).textContent }) : null,
+      f.overview ? h('p', { class: 'overview', text: f.overview }) : null], actions);
+  }
+
+  /** A provider film by its id ("p555"): the one in the films list (with its progress), else made from what is known. */
+  function providerFilm(x) {
+    var f = (S.films || []).filter(function (y) { return y.id === x.id; })[0];
+    if (f) return f;
+    return { id: x.id, film: true, kind: 'provider', vod: x.vod, title: x.title, year: x.year || '', container: '', duration_s: x.duration_s || 0,
+      progress: null, markers: [], sources: [], poster: x.poster || '', overview: x.overview || '', rating: x.rating || null };
+  }
+  function playHighlight(hl) { var f = providerFilm(hl); if (!f.vod) f.vod = hl.vod; playRecording(f, 0, 0, resumeAt(f) || 0); }
+  function highlightCard(hl) {
+    return h('div', { class: 'tcard wide f', 'data-id': 'hl-' + hl.id, onclick: function () { playHighlight(hl); } },
+      h('div', { class: 'poster small' }, h('div', { class: 'poster-none', text: hl.title }), hl.poster ? posterImg(hl.poster) : null),
+      h('div', { class: 'grow' }, h('div', { class: 'hl-title ellipsis', text: hl.title }),
+        h('div', { class: 'sub', text: [hl.year, hl.rating ? '★ ' + hl.rating : '', hl.reason].filter(Boolean).join(' · ') }),
+        hl.overview ? h('div', { class: 'hl-overview', text: hl.overview }) : null));
+  }
+
+  function contCard(c) {
+    var pct = c.duration_s ? Math.min(100, c.position_s / c.duration_s * 100) : 0;
+    return h('div', { class: 'poster-card f', 'data-id': 'c-' + c.kind + '-' + c.id, onclick: function () { playContinue(c); } },
+      h('div', { class: 'poster' }, h('div', { class: 'poster-none', text: c.title }), c.poster ? posterImg(c.poster) : null,
+        pct ? h('div', { class: 'poster-bar' }, h('i', { style: { width: pct + '%' } })) : null),
+      h('div', { class: 'poster-title ellipsis', text: c.title }),
+      h('div', { class: 'sub ellipsis', text: c.subtitle || (c.duration_s ? clock(c.position_s) + ' of ' + clock(c.duration_s) : '') }));
+  }
+  /** Continue watching: at the saved position (an episode with the next one after it). */
+  function playContinue(c) {
+    var pos = c.position_s || 0;
+    if (c.kind === 'episode') {
+      var show = seriesById(c.show_id), ep = show ? episodeById(show, c.id) : null;
+      if (ep) { playEpisode(show, ep, pos); return; }
+    }
+    if (c.kind === 'episode' || c.kind === 'provider') {
+      var f = providerFilm({ id: c.id, vod: c.vod, title: c.title + (c.subtitle && c.kind === 'episode' ? ' · ' + c.subtitle : ''), duration_s: c.duration_s, poster: c.poster });
+      if (!f.vod) f.vod = c.vod;
+      playRecording(f, 0, 0, pos); return;
+    }
+    if (c.kind === 'film') {
+      var hf = (S.films || []).filter(function (y) { return y.id === c.film_id; })[0];
+      if (hf) playFrom(hf, pos); else toast(c.title + ' is not reachable from here');
+      return;
+    }
+    var r = (S.library || []).filter(function (y) { return y.id === c.recording_id; })[0];
+    if (r) playFrom(r, pos); else toast(c.title + ' is not in the recordings any more');
+  }
+
+  function newRecCard(n) {
+    return h('div', { class: 'tcard small f', 'data-id': 'nr-' + n.id, onclick: function () { openRecording(n.id); } },
+      h('div', { class: 't', text: n.title }), h('div', { class: 'sub', text: 'Recorded ' + fmtDay(n.end).toLowerCase() + ' until ' + fmtTime(n.end) }));
+  }
+  function openRecording(id) {
+    var find = function () { return (S.library || []).filter(function (r) { return r.id === id; })[0]; };
+    if (find()) { recordingDialog(find()); return; }
+    sync('library').then(function () { if (find()) recordingDialog(find()); else toast('This recording is not in the library yet'); });
+  }
+
+  function radioCard(st) {
+    return h('div', { class: 'station f', 'data-id': 'tr-' + st.id, onclick: function () { S.radioBack = 'today'; playRadio(st); } },
+      stationLogo(st), h('div', { class: 'st-name ellipsis', text: st.name }));
+  }
+
+  function tipCard(T) {
+    var tip = T.tip; if (!tip) return null;
+    var ref = tip.ref || {}, item = null, actions = [];
+    if (ref.match !== undefined && T.matches) item = T.matches[ref.match];
+    else if (ref.film !== undefined && T.films) item = T.films[ref.film];
+    if (ref.highlight && T.highlight) actions.push(btn('▶ Watch', function () { playHighlight(T.highlight); }, 'primary', 'tip-watch', true));
+    else if (item) {
+      var live = tip.kind === 'match' ? item.live : isOn(item);
+      if (live) actions.push(btn('▶ Watch', function () { if (tip.kind === 'match') watchChannel(matchIds(item)); else watchChannel([item.channel_id]); }, 'primary', 'tip-watch', true));
+      if (item.program_id && item.end > now()) {
+        if (item.recording) actions.push(h('span', { class: 'rec-mark big', text: recMark(item).textContent }));
+        else actions.push(btn('● Record', function () { recordItem(item); }, live ? null : 'primary', 'tip-rec', !live));
+      }
+    }
+    return h('div', { class: 'tip' },
+      tip.poster ? h('div', { class: 'poster small' }, posterImg(tip.poster)) : null,
+      h('div', { class: 'grow' }, h('div', { class: 'tip-label', text: 'Tip of the day' + (tip.reason ? ' · ' + tip.reason : '') }),
+        h('div', { class: 'tip-title ellipsis', text: tip.title }), h('div', { class: 'sub', text: tip.subtitle || '' }),
+        h('div', { class: 'tip-actions' }, actions)));
+  }
+
+  function todayView() {
+    var T = S.today, list = h('div', { class: 'scroll today' });
+    list.appendChild(h('div', { class: 'today-head' }, h('div', { class: 'grow' }, h('div', { class: 'title', text: 'Today' }),
+      h('div', { class: 'today-date', text: todayDate(T || {}) })), T ? weatherCard(T.weather) : null));
+    if (!T) { list.appendChild(h('div', { class: 'sub', text: 'Loading…' })); return [list]; }
+    var tip = tipCard(T); if (tip) list.appendChild(tip);
+    todayRow(list, 'continue', 'Continue watching', S.cont, contCard);
+    todayRow(list, 'matches', 'Matches today', T.matches, matchCard);
+    var favs = S.groups.filter(function (g) { return g.favorite; }), live = [];
+    Logic.orderFavourites(favs, S.watch, now()).forEach(function (p) { live = live.concat(p.items); });
+    todayRow(list, 'live', 'Live now', live.slice(0, 24), liveCard);
+    todayRow(list, 'films', 'Films tonight', T.films, filmTonightCard);
+    todayRow(list, 'highlight', 'Best film of the day', T.highlight ? [T.highlight] : null, highlightCard);
+    todayRow(list, 'recs', 'New recordings', T.new_recordings, newRecCard);
+    var stations = S.stations || [], last = store.get('lastStation', null);
+    var lastSt = stations.filter(function (s) { return s.id === last; })[0];
+    todayRow(list, 'radio', 'Radio', (lastSt ? [lastSt] : []).concat(stations.filter(function (s) { return s !== lastSt; })).slice(0, 10), radioCard);
+    // the focus starts on the content: the tip, else the first card
+    if (!list.querySelector('[data-autofocus]')) { var first = list.querySelector('.f'); if (first) first.setAttribute('data-autofocus', ''); }
+    return [list];
+  }
+
+  // --- series (Films → Series) ------------------------------------------------------------------------
+  // Shows A–Z with search; a show page with a season selector (remembered per show) and its episodes.
+  // Played like provider films (/vod/<vod>, progress PUT /films/p<id>/progress); at the end of an
+  // episode the next one starts after a 10 s countdown (Back cancels).
+
+  function seriesById(id) { return (S.series || []).filter(function (s) { return s.id === id; })[0] || null; }
+  function episodeById(show, id) {
+    var found = null;
+    (show.seasons || []).forEach(function (s) { (s.episodes || []).forEach(function (e) { if (e.id === id) found = e; }); });
+    return found;
+  }
+  function seriesCard(s) {
+    var n = (s.seasons || []).length;
+    return h('div', { class: 'poster-card f', 'data-id': 'f-' + s.id, onclick: function () { openShow(s); } },
+      h('div', { class: 'poster' }, h('div', { class: 'poster-none', text: s.title }), s.poster ? posterImg(s.poster) : null),
+      h('div', { class: 'poster-title ellipsis', text: s.title }),
+      h('div', { class: 'sub', text: [s.year, n + (n === 1 ? ' season' : ' seasons'), s.rating ? '★ ' + s.rating : ''].filter(Boolean).join(' · ') }));
+  }
+  function openShow(s) { S.seriesShow = s.id; render(); Nav.refresh(); }
+  function closeShow() { var id = S.seriesShow; S.seriesShow = null; render(); Nav.refresh('f-' + id); }
+  function seasonOf(show) {
+    var seasons = (show.seasons || []).map(function (s) { return { key: s.season }; });
+    return pickTab(seasons, store.get('seriesSeason', {})[show.id]);
+  }
+  function episodeRec(show, ep) {
+    return { id: ep.id, film: true, kind: 'provider', vod: ep.vod, title: show.title + ' · ' + Logic.episodeCode(ep) + (ep.title ? ' · ' + ep.title : ''),
+      container: ep.container || '', duration_s: (ep.progress && ep.progress.duration_s) || 0, progress: ep.progress, markers: [], sources: [],
+      episode: ep, show: show };
+  }
+  function playEpisode(show, ep, startS) {
+    var r = episodeRec(show, ep);
+    playRecording(r, 0, 0, startS === undefined ? (resumeAt(r) || 0) : startS);
+  }
+  function episodeRow(show, ep) {
+    var p = ep.progress, pos = resumeAt({ progress: p });
+    return h('div', { class: 'prog ep f', 'data-id': 'ep-' + ep.id, onclick: function () { playEpisode(show, ep); } },
+      h('div', { class: 'time', style: { width: '150px' }, text: Logic.episodeCode(ep) }),
+      h('div', { class: 'grow' }, h('div', { class: 'ellipsis', text: ep.title || 'Episode ' + ep.episode }),
+        pos && p.duration_s ? h('div', { class: 'bar' }, h('i', { style: { width: Math.min(100, pos / p.duration_s * 100) + '%' } })) : null),
+      p && p.watched ? badge('✓ watched', 'var(--ok)') : pos ? badge(fmtDur(pos) + ' watched', 'var(--primary)') : null);
+  }
+  function showView(show) {
+    var season = seasonOf(show);
+    var stabs = groupTabs('ss-', (show.seasons || []).map(function (s) { return { key: s.season, label: 'Season ' + s.season }; }), season, function (k) {
+      var m = store.get('seriesSeason', {}); m[show.id] = k; store.set('seriesSeason', m);
+      render(); Nav.refresh('ss-' + (show.seasons || []).map(function (s) { return s.season; }).indexOf(k));
+    });
+    var list = h('div', { class: 'scroll', style: { top: '520px' } });
+    var eps = ((show.seasons || []).filter(function (s) { return s.season === season; })[0] || { episodes: [] }).episodes || [];
+    var next = eps.filter(function (e) { return !(e.progress && e.progress.watched); })[0];
+    eps.forEach(function (ep) { var row = episodeRow(show, ep); if (ep === next) row.setAttribute('data-autofocus', ''); list.appendChild(row); });
+    if (!eps.length) list.appendChild(h('div', { class: 'sub', text: 'No episodes in this season' }));
+    var head = h('div', { class: 'show-head' },
+      h('div', { class: 'poster small' }, h('div', { class: 'poster-none', text: show.title }), show.poster ? posterImg(show.poster) : null),
+      h('div', { class: 'grow' }, h('div', { class: 'row' }, btn('◀', closeShow, null, 'show-back'),
+        h('div', { class: 'show-title ellipsis', text: show.title + (show.year ? ' (' + show.year + ')' : '') })),
+        h('div', { class: 'sub', text: [show.rating ? '★ ' + show.rating : '', (show.seasons || []).length + ' season(s)'].filter(Boolean).join(' · ') }),
+        show.overview ? h('div', { class: 'show-overview', text: show.overview }) : null));
+    return [head, h('div', { class: 'show-seasons' }, stabs), list];
+  }
+
+  /** At the end of an episode: the next one in 10 s (Play now, or Back / Cancel). */
+  var nextTimer = null;
+  function nextUp(show, ep) {
+    var nx = Logic.nextEpisode(show, ep.id);
+    if (!nx) { toast('The end of ' + show.title); return; }
+    var left = 10, count = h('span', { class: 'next-count', text: String(left) });
+    function go() { clearInterval(nextTimer); nextTimer = null; closeDialog(); playEpisode(show, nx); }
+    dialog('Next episode', [h('div', { class: 'sub', text: show.title }),
+      h('div', { style: { fontSize: '34px', margin: '8px 0' }, text: Logic.episodeCode(nx) + (nx.title ? ' · ' + nx.title : '') }),
+      h('p', { class: 'sub' }, 'Starts in ', count, ' s · Back cancels')],
+      [btn('▶ Play now', go, 'primary', 'next-play', true), btn('Cancel', closeDialog, null, 'next-cancel')]);
+    clearInterval(nextTimer);
+    nextTimer = setInterval(function () { left--; count.textContent = String(left); if (left <= 0) go(); }, 1000);
+  }
+
   // --- radio --------------------------------------------------------------------------------------
   // The stations come from the website (Admin → Radio). The TV plays them straight from the
   // station; "now playing" comes from the server (it reads the song title inside the stream).
@@ -787,6 +1339,7 @@
   function playRadio(st, corsOff) {
     if (S.playing) stopVideoQuiet();
     S.radio = { station: st, title: '', cors: !corsOff };
+    store.set('lastStation', st.id);
     document.body.classList.add('radio');
     radioAudio.pause();
     if (corsOff) radioAudio.removeAttribute('crossorigin'); else radioAudio.setAttribute('crossorigin', 'anonymous');
@@ -824,7 +1377,7 @@
     if (viz) viz.stop();
     document.body.classList.remove('radio');
     document.getElementById('radio-info').innerHTML = '';
-    S.view = 'radio'; render(); Nav.refresh('st-' + id);
+    S.view = S.radioBack || 'radio'; S.radioBack = null; render(); Nav.refresh((S.view === 'today' ? 'tr-' : 'st-') + id);
   }
   function zapRadio(step) {
     var list = S.stations || [], r = S.radio; if (!r || !list.length) return;
@@ -990,13 +1543,16 @@
   function dialog(title, body, actions) {
     var ov = document.getElementById('overlay');
     var scrim = h('div', { class: 'scrim' }, h('div', { class: 'dialog' }, h('h2', { text: title }), body, h('div', { class: 'actions' }, actions)));
+    scrim._back = document.querySelector('#overlay .scrim') ? null : Nav.currentId();   // the focus goes back there when it closes
     ov.appendChild(scrim);
     Nav.refresh();
   }
   function closeDialog() {
-    var all = document.querySelectorAll('#overlay .scrim');
-    if (all.length) all[all.length - 1].remove();
-    Nav.refresh();
+    S.pinOpen = null;
+    if (nextTimer) { clearInterval(nextTimer); nextTimer = null; }       // the next-episode countdown: cancelled
+    var all = document.querySelectorAll('#overlay .scrim'), back = null;
+    if (all.length) { back = all[all.length - 1]._back; all[all.length - 1].remove(); }
+    Nav.refresh(back);
   }
   function askErrorReports() {
     if (store.get('errorReports', '') !== '') return;
@@ -1138,6 +1694,7 @@
     document.body.classList.remove('playing');
     document.getElementById('overlay').innerHTML = '';
     render();
+    if (S.view === 'today') loadToday();                 // continue watching changed
   }
   function saveProgress(ended) {
     var p = S.playing;
@@ -1147,6 +1704,7 @@
     if (pos < 5 && !watched) return;
     // remembered here too, so 'Resume' is offered straight away (the list is not loaded again)
     p.rec.progress = { position_s: pos, position_byte: p.byte || 0, duration_s: dur, watched: watched ? 1 : 0, updated_at: now() };
+    if (p.rec.episode) p.rec.episode.progress = p.rec.progress;     // the show page shows it straight away
     if (p.rec.film) { api('PUT', '/films/' + p.rec.id + '/progress', { position_s: pos, duration_s: dur, watched: watched }).catch(function () {}); return; }
     api('PUT', '/progress/' + p.rec.id, { position_s: pos, position_byte: p.byte || 0, duration_s: dur, watched: watched }).catch(function () {});
   }
@@ -1166,8 +1724,9 @@
   });
   video.addEventListener('ended', function () {
     var p = S.playing; if (!p) return;
-    if (p.mode === 'recording') { saveProgress(true); stopVideo(); toast('The end'); }
+    if (p.mode === 'recording') { saveProgress(true); stopVideo(); if (p.rec.episode) nextUp(p.rec.show, p.rec.episode); else toast('The end'); }
     else if (p.mode === 'live') setTimeout(function () { if (S.playing === p) playLive(p.group, p.variant); }, 2000);   // stream closed: reconnect
+    else if (p.mode === 'adult') { stopVideo(); toast('The video has ended'); }
     else { stopVideo(); toast('The recording has ended'); }
   });
   video.addEventListener('waiting', function () { renderOsd(); });
@@ -1190,16 +1749,20 @@
   var SEEK_STEP = 60, seekTimer = null;
   function position() { var p = S.playing; return p ? p.offset + (video.currentTime || 0) : 0; }
   function seekBy(delta) {
-    var p = S.playing; if (!p || p.mode !== 'recording') return;
-    var dur = p.rec.duration_s || 0;
+    var p = S.playing; if (!p || (p.mode !== 'recording' && p.mode !== 'adult')) return;
+    var dur = p.mode === 'adult' ? (p.item.duration_s || 0) : (p.rec.duration_s || 0);
     p.seekTo = Logic.seekTarget(p.seekTo !== undefined ? p.seekTo : position(), delta, dur);
     renderOsd(true, true);
     clearTimeout(seekTimer);
     seekTimer = setTimeout(applySeek, 800);
   }
   function applySeek() {
-    var p = S.playing; if (!p || p.mode !== 'recording' || p.seekTo === undefined) return;
+    var p = S.playing; if (!p || (p.mode !== 'recording' && p.mode !== 'adult') || p.seekTo === undefined) return;
     var t = p.seekTo; delete p.seekTo;
+    if (p.mode === 'adult') {
+      try { video.currentTime = Math.max(0, t); } catch (e) { toast('Cannot jump in this video'); }
+      renderOsd(true, true); return;
+    }
     if (nativeSeek(p.rec)) { try { video.currentTime = Math.max(0, t); } catch (e) { toast('Cannot jump in this film'); } renderOsd(true, true); return; }
     // Start the file again at the matching byte. The TV's own seek (currentTime)
     // does nothing on a TS stream on webOS 6 (found on the 75UP7700: back did not move).
@@ -1222,11 +1785,16 @@
       var at = p.seekTo !== undefined ? p.seekTo : position(), cur = position();
       sub = (p.seekTo !== undefined ? (at >= cur ? '⏩ ' : '⏪ ') + 'to ' : '') + clock(at) + ' of ' + clock(p.rec.duration_s || 0) + '   ◀ ▶ 1 min' + ((p.rec.markers || []).length && seeking ? ' · OK jump points' : '');
     }
+    else if (p.mode === 'adult') {
+      var at2 = p.seekTo !== undefined ? p.seekTo : (video.currentTime || 0);
+      sub = clock(at2) + ' of ' + clock(p.item.duration_s || 0) + '   ◀ ▶ 1 min';
+    }
     else sub = 'A few seconds behind live';
     var jumps = p.mode === 'recording' && !seeking ? (p.rec.markers || []).map(function (m) { return btn('▶ ' + m.label, function () { playRecording(p.rec, m.byte, Math.max(0, m.at - p.rec.start), 0); }); }) : null;
     ov.appendChild(h('div', { class: 'osd layer' }, h('div', { class: 't', text: p.title }), h('div', { class: 'sub', text: sub }),
       video.readyState < 3 && !video.paused ? h('div', { class: 'sub', text: 'Loading…' }) : null,
       p.mode === 'recording' && p.rec.duration_s ? h('div', { class: 'bar' }, h('div', { style: { width: Math.min(100, 100 * (p.seekTo !== undefined ? p.seekTo : position()) / p.rec.duration_s) + '%' } })) : null,
+      p.mode === 'adult' && p.item.duration_s ? h('div', { class: 'bar' }, h('div', { style: { width: Math.min(100, 100 * (p.seekTo !== undefined ? p.seekTo : (video.currentTime || 0)) / p.item.duration_s) + '%' } })) : null,
       jumps && jumps.length ? h('div', { style: { marginTop: '20px' } }, jumps) : null));
     if (jumps && jumps.length) Nav.refresh();
     clearTimeout(osdTimer);
@@ -1320,9 +1888,11 @@
       if (S.radio) { stopRadio(); return; }
       if (ov.querySelector('.chlist')) { ov.innerHTML = ''; return; }
       if (S.playing) { stopVideo(); return; }
-      if (S.view !== 'live' && S.view !== 'login') { S.view = 'live'; render(); return; }
+      if (S.view === 'films' && S.seriesShow) { closeShow(); return; }
+      if (S.view !== 'today' && S.view !== 'login') { openToday(); return; }
       return;   // webOS: the system handles Back on the start screen (leaves the app)
     }
+    if (hasDialog && S.pinOpen && k >= 48 && k <= 57) { S.pinOpen(k - 48); e.preventDefault(); return; }
     if (S.playing && !hasDialog && !ov.querySelector('.chlist') && !ov.querySelector('.busy')) {
       var p = S.playing;
       if (k === K.CH_UP || (p.mode === 'live' && k === K.UP && !ov.querySelector('.osd .f'))) { zap(1); e.preventDefault(); return; }
@@ -1331,7 +1901,7 @@
       if (k === K.RED || k === K.GREEN) { playerOptions(); return; }
       if (k === K.OK && p.mode === 'live') { channelList(); return; }
       if (k === K.OK && !ov.querySelector('.osd .f')) { renderOsd(true); return; }
-      if (p.mode === 'recording' && (k === K.REW || k === K.FF || ((k === K.LEFT || k === K.RIGHT) && !ov.querySelector('.osd .f')))) {
+      if ((p.mode === 'recording' || p.mode === 'adult') && (k === K.REW || k === K.FF || ((k === K.LEFT || k === K.RIGHT) && !ov.querySelector('.osd .f')))) {
         seekBy(k === K.LEFT || k === K.REW ? -SEEK_STEP : SEEK_STEP); e.preventDefault(); return;
       }
       if (k === K.PAUSE || (k === K.PLAY && !video.paused)) { video.pause(); renderOsd(true); return; }
@@ -1345,7 +1915,7 @@
       if (fg) { channelOptions(fg); e.preventDefault(); return; }
     }
     if (ov.querySelector('.chlist') && k === K.RED) { var cg = focusedGroup(); if (cg) { ov.innerHTML = ''; channelOptions(cg); return; } }
-    if (!S.playing && S.view === 'live' && k === K.CH_UP && S.groups.length) { var g = S.groups.filter(function (x) { return x.key === store.get('lastChannel', ''); })[0] || S.groups[0]; playLive(g); return; }
+    if (!S.playing && (S.view === 'live' || S.view === 'today') && k === K.CH_UP && S.groups.length) { var g = S.groups.filter(function (x) { return x.key === store.get('lastChannel', ''); })[0] || S.groups[0]; playLive(g); return; }
     if (Nav.handle(e)) e.preventDefault();
   });
 

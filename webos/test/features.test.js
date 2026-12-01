@@ -2,7 +2,7 @@
 // The features of the webOS app one by one, in jsdom (see helpers.js).
 const test = require('node:test');
 const assert = require('node:assert');
-const { boot, closeAll, settle, key, overlayText, button, fixture } = require('./helpers');
+const { boot, closeAll, settle, key, overlayText, button, fixture, openLive } = require('./helpers');
 
 test.afterEach(closeAll);
 const now = () => Date.now() / 1000;
@@ -167,6 +167,7 @@ test('error reports: asked once; with consent an error is sent, without it nothi
 test('red button: favourite and record now send the right requests', async () => {
   const { w, d, calls, app } = boot();
   await settle(); await settle();
+  await openLive(d);
   const npo = d.querySelector('[data-id^="ch-"][data-id*="npo"]');
   w.Nav.focus(npo); key(w, RED);
   button(d, /Favourite/).click(); await settle();
@@ -189,6 +190,7 @@ test('red button: favourite and record now send the right requests', async () =>
 test('number keys jump to that channel', async () => {
   const { w, d, app } = boot();
   await settle(); await settle();
+  await openLive(d);
   d.querySelector('[data-id^="ch-"]').click(); await settle();
   key(w, 48 + 3);
   assert.match(d.querySelector('.digits').textContent, /3/);
@@ -200,6 +202,7 @@ test('a playback error while a recording has the stream: the busy screen with "w
   const status = Object.assign({}, fixture('status'), { state: 'recording', recording: { id: 2, title: 'Late film', channel: 'NL: NPO 1', start: now(), end: now() + 3600 } });
   const { d, calls } = boot({ routes: { '/status': () => status } });
   await settle(); await settle();
+  await openLive(d);
   d.querySelector('[data-id^="ch-"]').click(); await settle();
   d.getElementById('video').dispatchEvent(new d.defaultView.Event('error'));
   await settle(); await settle();
@@ -229,6 +232,7 @@ test('the position in a recording is saved when you stop (from a jump point: off
 test('channel up and down go through the channels in order, and around', async () => {
   const { w, d, app } = boot();
   await settle(); await settle();
+  await openLive(d);
   const names = app.state.groups.map((g) => g.name);
   d.querySelector('[data-id^="ch-"]').click(); await settle();
   const first = app.state.playing.group.name;
@@ -253,6 +257,7 @@ test('start on the last channel', async () => {
 test('hidden groups are left out of the live list', async () => {
   const { d } = boot({ store: { hiddenGroups: ['Netherland - Sport'] } });
   await settle(); await settle();
+  await openLive(d);
   const sections = [...d.querySelectorAll('#app .section')].map((s) => s.textContent);
   assert.ok(!sections.includes('Netherland - Sport'));
 });
@@ -454,6 +459,7 @@ test('a long channel list is built in pieces, the next piece when the focus come
     name: 'Channel ' + i, base_name: 'channel ' + i, favorite: false, group: 'Group ' + Math.floor(i / 100) }));
   const { w, d, errors } = boot({ routes: { '/channels': () => ({ items, total: items.length, offset: 0 }) } });
   await settle(200);
+  await openLive(d);
   const rows = () => d.querySelectorAll('#app .ch.f').length;
   const before = rows();
   assert.ok(before > 0 && before < 100, 'only a piece: ' + before);
@@ -466,6 +472,7 @@ test('a long channel list is built in pieces, the next piece when the focus come
 test('left from the page goes to the menu item of the page, right goes back to the same row', async () => {
   const { w, d } = boot();
   await settle(200);
+  await openLive(d);
   const rects = {};
   [...d.querySelectorAll('#app .menu .f')].forEach((el, i) => { rects[el.getAttribute('data-id')] = [0, 100 + i * 80, 300, 70]; });
   [...d.querySelectorAll('#app .page .f')].forEach((el, i) => { rects[el.getAttribute('data-id')] = [400, 100 + i * 120, 1400, 110]; });
@@ -483,6 +490,7 @@ test('left from the page goes to the menu item of the page, right goes back to t
 test('a press on OK or with the pointer shows briefly', async () => {
   const { w, d } = boot();
   await settle(200);
+  await openLive(d);
   const row = d.querySelector('#app .page .ch.f');
   row.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true }));
   assert.strictEqual(w.Nav.current(), row);                      // the pointer moves the focus
@@ -516,6 +524,7 @@ test('live TV, the channel list and radio have a tab per group', async () => {
     '/radio': () => ({ items: [{ id: 1, name: 'NPO 3FM', country: 'Nederland', stream_url: 'https://x/a', logo: '', hls: false },
       { id: 2, name: 'Power FM', country: 'Türkiye', stream_url: 'https://x/b', logo: '', hls: false }] }) } });
   await settle(200);
+  await openLive(d);
   const tabs = () => [...d.querySelectorAll('#app .grouptabs .btn')].map((b) => b.textContent);
   const rows = () => [...d.querySelectorAll('#app .page .ch.f .name')].map((n) => n.textContent);
   assert.deepStrictEqual(tabs(), ['NL Sport', 'TR Sport', 'UK News']);
@@ -559,6 +568,7 @@ test('group tabs: favourites, NL Algemeen, NL Sport, TR Sport first, then the us
     favorite: i === 0, group: grp }));
   const { d } = boot({ routes: { '/channels': () => ({ items, total: items.length, offset: 0 }) } });
   await settle(200);
+  await openLive(d);
   const tabs = [...d.querySelectorAll('#app .grouptabs .btn')].map((b) => b.textContent);
   assert.strictEqual(JSON.stringify(tabs), JSON.stringify(['★ Favourites', 'Netherland - Algemeen', 'Netherland - Sport', 'Türkiye - Sport',
     'Netherland - ESPN Play', 'Türkiye', 'Netherland - Kinderen']));
@@ -571,6 +581,7 @@ test('a quality that does not start: quietly the next one (error, or no data for
   const items = [mk(1, '4K', 0), mk(2, 'FHD', 1), mk(3, 'HD', 2)];
   const { w, d, app } = boot({ routes: { '/channels': () => ({ items, total: 3, offset: 0 }), '/status': () => ({ state: 'idle' }) } });
   await settle(200);
+  await openLive(d);
   const video = d.getElementById('video');
   d.querySelector('#app .ch.f').click(); await settle();
   assert.match(video.getAttribute('src'), /s1\.ts$/);                    // auto: 4K first

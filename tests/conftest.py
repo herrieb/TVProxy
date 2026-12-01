@@ -21,6 +21,7 @@ async def full_app(tmp_path):
     import aiohttp
     from aiohttp.test_utils import TestClient, TestServer
     from app import main as main_mod
+    from app.adult import AdultService, AdultStore
     from app.epg import EpgStore
     from app.stores import (AdminUserStore, ApiTokenStore, AuditStore, ChannelStore,
                             ConnectionStore, RecordingStore, SettingsStore, ViewerStore)
@@ -31,6 +32,9 @@ async def full_app(tmp_path):
               "audit": AuditStore(path), "settings": SettingsStore(path), "epg": EpgStore(path)}
     for s in stores.values():
         s.init_schema()
+    adult_store = AdultStore(path)
+    stores["adult_store"] = adult_store
+    stores["adult_service"] = AdultService(adult_store)
 
     async def seed():
         await stores["connections"].create("prov", "http://prov.example/get.php", "", "prov.example", 5, 30)

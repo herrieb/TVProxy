@@ -43,7 +43,11 @@ function boot(opts = {}) {
     if (String(url).endsWith('/health')) { if (homeReachable) return { ok: true, status: 0 }; throw new TypeError('unreachable'); }
     const p = String(url).replace(/^https?:\/\/[^/]+\/api\/app\/v1/, '');
     const reply = (status, b) => ({ ok: status < 300, status, headers: { get: () => null }, text: async () => JSON.stringify(b), json: async () => b });
-    for (const k of Object.keys(routes)) if (p === k || p.startsWith(k + '?') || p.startsWith(k + '/')) return reply(200, routes[k](body, p));
+    for (const k of Object.keys(routes)) if (p === k || p.startsWith(k + '?') || p.startsWith(k + '/')) {
+      const r = routes[k](body, p);
+      // a route may answer with a status of its own: {__status: 403, body: {...}}
+      return r && r.__status ? reply(r.__status, r.body) : reply(200, r);
+    }
     if (p === '/login') return reply(201, fixture('login'));
     if (p.startsWith('/media-link')) return reply(200, { url: 'https://tv.example/api/app/v1' + decodeURIComponent(p.split('path=')[1]) + '&dev=1&exp=9&sig=x', expires: 9 });
     if (p === '/favorites') return reply(200, { channel_ids: body.channel_ids });
@@ -65,6 +69,8 @@ function closeAll() { while (opened.length) opened.pop().close(); }
 const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const key = (w, code) => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { keyCode: code, bubbles: true }));
 const overlayText = (d) => d.getElementById('overlay').textContent;
+/** The app opens on Today: to the Live TV page. */
+const openLive = async (d) => { d.querySelector('[data-id="menu-live"]').click(); await settle(); };
 const button = (d, re) => [...d.querySelectorAll('#overlay .btn, #app .btn')].find((b) => re.test(b.textContent));
 
-module.exports = { boot, closeAll, settle, key, overlayText, button, fixture };
+module.exports = { boot, closeAll, settle, key, overlayText, button, fixture, openLive };

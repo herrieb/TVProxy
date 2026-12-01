@@ -160,7 +160,31 @@
     })[0] || null;
   }
 
-  var L = { cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
+  /** The weather picture for a WMO weather code (Open-Meteo). */
+  function weatherKind(code) {
+    var c = Number(code);
+    if (c === 0) return 'sun';
+    if (c === 1 || c === 2) return 'partly';
+    if (c === 3) return 'cloud';
+    if (c === 45 || c === 48) return 'fog';
+    if ((c >= 71 && c <= 77) || c === 85 || c === 86) return 'snow';
+    if (c >= 95) return 'thunder';
+    if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82)) return 'rain';
+    return 'cloud';
+  }
+
+  /** "S01E03" */
+  function episodeCode(ep) { var p2 = function (n) { return (n < 10 ? '0' : '') + n; }; return 'S' + p2(ep.season) + 'E' + p2(ep.episode); }
+
+  /** The episode after epId in a show (the next one in the season, else the first of the next season); null at the end. */
+  function nextEpisode(show, epId) {
+    var all = [];
+    (show.seasons || []).forEach(function (s) { (s.episodes || []).forEach(function (e) { all.push(e); }); });
+    for (var i = 0; i < all.length; i++) if (all[i].id === epId) return all[i + 1] || null;
+    return null;
+  }
+
+  var L = { weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
     orderFavourites: orderFavourites, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey };

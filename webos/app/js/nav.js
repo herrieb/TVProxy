@@ -65,6 +65,13 @@
         var rx = el.getBoundingClientRect();
         if (rx.left < b.left) box.scrollLeft -= (b.left - rx.left);
         else if (rx.right > b.right) box.scrollLeft += (rx.right - b.right);
+        // a row that scrolls sideways inside a list that scrolls down (Today): the list too
+        if (box.classList.contains('scroll') || !box.parentElement || !box.parentElement.closest) return;
+        var outer = box.parentElement.closest('.scroll');
+        if (!outer) return;
+        var ro = el.getBoundingClientRect(), bo = outer.getBoundingClientRect();
+        if (ro.top < bo.top + 20) outer.scrollTop -= (bo.top + 20 - ro.top);
+        else if (ro.bottom > bo.bottom - 20) outer.scrollTop += (ro.bottom - (bo.bottom - 20));
         return;
       }
       box = box.parentElement;
