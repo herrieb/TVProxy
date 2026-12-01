@@ -47,6 +47,7 @@ DEFAULT_STATIONS = [
     ("100% NL", "Nederland", "https://stream.100p.nl/100pctnl.mp3", "https://100p.nl"),
     ("SLAM!", "Nederland", "https://stream.slam.nl/slam", "https://www.slam.nl"),
     ("Sublime", "Nederland", "https://playerservices.streamtheworld.com/api/livestream-redirect/SUBLIME.mp3", "https://www.sublime.nl"),
+    ("Arrow Classic Rock", "Nederland", "https://stream.gal.io/arrow", "https://www.arrow.nl"),
     ("Kempen FM", "Nederland", "https://mediacp.audiostreamen.nl:2000/stream/8136", "https://www.kempenfm.nl"),
     ("BNR Nieuwsradio", "Nederland", "https://stream.bnr.nl/bnr_mp3_128_20", "https://www.bnr.nl"),
     ("Power FM", "Türkiye", "https://listen.powerapp.com.tr/powerfmadver/mpeg/icecast.audio", "https://www.powerapp.com.tr/radios/powerfm"),
@@ -63,39 +64,59 @@ DEFAULT_STATIONS = [
 ]
 
 
-# Logos checked by eye on 2026-12-01; stations without one show their initials until a
-# logo address is filled in on the website.
-DEFAULT_LOGOS = {
-    "NPO Radio 1": "https://www.nporadio1.nl/svg/npo_radio1_logo.svg",
-    "NPO Radio 2": "https://www.nporadio2.nl/apple-touch-icon.png",
-    "NPO 3FM": "https://www.npo3fm.nl/apple-touch-icon.png",
-    "Qmusic": "https://upload.wikimedia.org/wikipedia/commons/7/70/Qmusic_logo.svg",
-    "Radio Veronica": "https://cmde4gpbhib.b-cdn.net/w_320,h_320,q_85/4k3hucsw1kfn-radio-veronica-programma-thumbnail.jpg",
-    "Sky Radio": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/12/Sky_Radio_logo_2019.svg/250px-Sky_Radio_logo_2019.svg.png",
-    "Radio 10": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/19/Radio_10_logo_2019.svg/250px-Radio_10_logo_2019.svg.png",
-    "Kempen FM": "https://www.kempenfm.nl/wp-content/uploads/2018/08/cropped-Logo-copy-192x192.png",
-    "BNR Nieuwsradio": "https://static.bnr.nl/assets/bnr-next/logo.png",
-    "Power FM": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_37.png?v=20",
-    "Süper FM": "https://mediacdns.karnaval.com/media/station_media/1/default_images/meta_image.png?v=1.1",
-    "Metro FM": "https://mediacdns.karnaval.com/media/station_media/2/logos/meta_image.png",
-    "Virgin Radio Türkiye": "https://mediacdns.karnaval.com/media/station_media/15/logos/meta_image.png?v=110924010456",
-    "Kral FM": "https://cdn1.kralmuzik.com.tr/media/content/19-05/17/kralfm.png",
-    "Kral Pop": "https://upload.wikimedia.org/wikipedia/tr/9/9f/Kral_Pop_logosu.png",
-    "Radyo Fenomen": "https://cdn.radyofenomen.com/artwork/logo20.png",
-}
+# The logos ship with TVProxy (app/radio_logos/, checked by eye on 2026-12-01), so they
+# never depend on the station's site being reachable from the server. Radyo D has none
+# yet (its site only carries the Kanal D logo) and shows its initials.
+LOGO_DIR = Path(__file__).with_name("radio_logos")
+
+
+def _slug(name: str) -> str:
+    folded = name.lower().translate(str.maketrans("çğıöşüİ", "cgiosui"))
+    return re.sub(r"[^a-z0-9]+", "-", folded).strip("-")
+
+
+def builtin_logo(name: str) -> str:
+    """'builtin:<slug>' when TVProxy has a logo for this station name, else ''."""
+    slug = _slug(name)
+    return f"builtin:{slug}" if any((LOGO_DIR / (slug + e)).is_file() for e in (".png", ".svg")) else ""
+
+
+# the addresses the first version seeded: replaced by the built-in logo when still unchanged
+_OLD_LOGOS = {'https://static.bnr.nl/assets/bnr-next/logo.png', 'https://mediacdns.karnaval.com/media/station_media/2/logos/meta_image.png', 'https://mediacdns.karnaval.com/media/station_media/1/default_images/meta_image.png?v=1.1', 'https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_37.png?v=20', 'https://cdn1.kralmuzik.com.tr/media/content/19-05/17/kralfm.png', 'https://www.nporadio2.nl/apple-touch-icon.png', 'https://upload.wikimedia.org/wikipedia/commons/7/70/Qmusic_logo.svg', 'https://upload.wikimedia.org/wikipedia/commons/thumb/1/19/Radio_10_logo_2019.svg/250px-Radio_10_logo_2019.svg.png', 'https://mediacdns.karnaval.com/media/station_media/15/logos/meta_image.png?v=110924010456', 'https://www.kempenfm.nl/wp-content/uploads/2018/08/cropped-Logo-copy-192x192.png', 'https://cdn.radyofenomen.com/artwork/logo20.png', 'https://www.nporadio1.nl/svg/npo_radio1_logo.svg', 'https://upload.wikimedia.org/wikipedia/tr/9/9f/Kral_Pop_logosu.png', 'https://www.npo3fm.nl/apple-touch-icon.png', 'https://cmde4gpbhib.b-cdn.net/w_320,h_320,q_85/4k3hucsw1kfn-radio-veronica-programma-thumbnail.jpg', 'https://upload.wikimedia.org/wikipedia/commons/thumb/1/12/Sky_Radio_logo_2019.svg/250px-Sky_Radio_logo_2019.svg.png'}
+
+
+_READY: set[str] = set()
 
 
 def ensure(db: sqlite3.Connection) -> None:
-    """The tables, and the default list once (removing stations later is kept)."""
+    """The tables, the default list once (stations removed later stay removed), and
+    the upgrades: v2 = built-in logos and the stations added since (Arrow Classic Rock)."""
     db.executescript(SCHEMA)
-    if db.execute("SELECT 1 FROM radio_meta WHERE k='seeded'").fetchone():
-        return
+    done = {r[0] for r in db.execute("SELECT k FROM radio_meta")}
     now = time.time()
-    for i, (name, country, url, home) in enumerate(DEFAULT_STATIONS):
-        db.execute("INSERT INTO radio_stations (name, country, stream_url, logo_url, homepage, sort, created_at) "
-                   "VALUES (?,?,?,?,?,?,?)", (name, country, url, DEFAULT_LOGOS.get(name, ""), home, (i + 1) * 10, now))
-    db.execute("INSERT INTO radio_meta (k, v) VALUES ('seeded', ?)", (str(now),))
-    db.commit()
+    if "seeded" not in done:
+        for i, (name, country, url, home) in enumerate(DEFAULT_STATIONS):
+            db.execute("INSERT INTO radio_stations (name, country, stream_url, logo_url, homepage, sort, created_at) "
+                       "VALUES (?,?,?,?,?,?,?)", (name, country, url, builtin_logo(name), home, (i + 1) * 10, now))
+        db.execute("INSERT INTO radio_meta (k, v) VALUES ('seeded', ?), ('v2', ?)", (str(now), str(now)))
+        db.commit()
+        return
+    if "v2" not in done:
+        for sid, name, logo in db.execute("SELECT id, name, logo_url FROM radio_stations").fetchall():
+            if (not logo or logo in _OLD_LOGOS) and builtin_logo(name):
+                db.execute("UPDATE radio_stations SET logo_url=? WHERE id=?", (builtin_logo(name), sid))
+        names = {r[0] for r in db.execute("SELECT name FROM radio_stations")}
+        order = [d[0] for d in DEFAULT_STATIONS]
+        for name, country, url, home in DEFAULT_STATIONS:
+            if name in ("Arrow Classic Rock",) and name not in names:
+                # just after the station it follows in the default list
+                prev = order[order.index(name) - 1]
+                row = db.execute("SELECT sort FROM radio_stations WHERE name=?", (prev,)).fetchone()
+                sort = (row[0] + 5) if row else 100000
+                db.execute("INSERT INTO radio_stations (name, country, stream_url, logo_url, homepage, sort, created_at) "
+                           "VALUES (?,?,?,?,?,?,?)", (name, country, url, builtin_logo(name), home, sort, now))
+        db.execute("INSERT INTO radio_meta (k, v) VALUES ('v2', ?)", (str(now),))
+        db.commit()
 
 
 def _row(r) -> dict:
@@ -127,7 +148,7 @@ def _clean(data: dict) -> dict:
         raise ValueError("the stream address must start with http:// or https://")
     logo, home = str(data.get("logo_url", "")).strip(), str(data.get("homepage", "")).strip()
     for v in (logo, home):
-        if v and not re.match(r"^https?://\S+$", v):
+        if v and not re.match(r"^https?://\S+$", v) and not (v is logo and re.fullmatch(r"builtin:[a-z0-9-]+", v)):
             raise ValueError("logo and website must be http(s) addresses")
     return {"name": name, "country": str(data.get("country", "")).strip()[:40], "stream_url": url,
             "logo_url": logo, "homepage": home}
@@ -234,13 +255,33 @@ IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/svg+xml": ".svg
                "image/gif": ".gif", "image/x-icon": ".ico", "image/vnd.microsoft.icon": ".ico"}
 
 
+def _builtin_file(logo_url: str) -> Path | None:
+    if not logo_url.startswith("builtin:"):
+        return None
+    slug = logo_url[8:]
+    if not re.fullmatch(r"[a-z0-9-]+", slug):
+        return None
+    for e in (".png", ".svg"):
+        if (LOGO_DIR / (slug + e)).is_file():
+            return LOGO_DIR / (slug + e)
+    return None
+
+
 def logo_version(st: dict) -> str:
-    """Changes when the logo address changes (so the apps fetch the new picture)."""
-    return hashlib.sha1(st.get("logo_url", "").encode()).hexdigest()[:8]
+    """Changes when the logo (address, or the built-in file) changes, so the apps fetch the new picture."""
+    url = st.get("logo_url", "")
+    f = _builtin_file(url)
+    data = url.encode() + (f.read_bytes() if f else b"")
+    return hashlib.sha1(data).hexdigest()[:8]
 
 
 async def logo_file(st: dict, folder: Path) -> tuple[Path, str] | None:
     """(file, content type) of the station's logo; downloaded the first time (max 2 MB)."""
+    f = _builtin_file(st["logo_url"])
+    if f:
+        return f, "image/svg+xml" if f.suffix == ".svg" else "image/png"
+    if st["logo_url"].startswith("builtin:"):
+        return None
     base = f"{st['id']}-{logo_version(st)}"
     for ctype, ext in IMAGE_TYPES.items():
         f = folder / (base + ext)

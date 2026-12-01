@@ -132,6 +132,32 @@ async def test_the_logo_is_fetched_once_and_served_without_a_token(admin, tmp_pa
             assert r.status == 200 and r.headers["Content-Type"] == "image/png"
             assert (await r.read()).startswith(b"\x89PNG")
         assert len(calls) == 1
-        assert next(i for i in items if i["name"] == "Radio 538")["logo"] == ""
+        assert next(i for i in items if i["name"] == "Radyo D")["logo"] == ""
+        r538 = next(i for i in items if i["name"] == "Radio 538")["logo"]
+        r = await client.get("/" + r538.split("/", 3)[3])
+        assert r.status == 200 and r.headers["Content-Type"] == "image/png"
     finally:
         await server.close()
+
+
+def test_an_existing_list_gets_the_built_in_logos_and_arrow_once():
+    db = sqlite3.connect(":memory:")
+    db.executescript(radio.SCHEMA)
+    now = 1.0
+    rows = [("Radio 538", "", 10), ("Kempen FM", "https://www.kempenfm.nl/wp-content/uploads/2018/08/cropped-Logo-copy-192x192.png", 20),
+            ("Sky Radio", "https://example.com/my-own.png", 30), ("Sublime", "", 40), ("Radyo D", "", 50)]
+    for name, logo, sort in rows:
+        db.execute("INSERT INTO radio_stations (name, stream_url, logo_url, sort, created_at) VALUES (?,?,?,?,?)",
+                   (name, "https://x/" + name, logo, sort, now))
+    db.execute("INSERT INTO radio_meta VALUES ('seeded', '1')")
+    db.commit()
+    got = {s["name"]: s for s in radio.stations(db)}
+    assert got["Radio 538"]["logo_url"] == "builtin:radio-538"
+    assert got["Kempen FM"]["logo_url"] == "builtin:kempen-fm"           # the old cropped one replaced
+    assert got["Sky Radio"]["logo_url"] == "https://example.com/my-own.png"  # set by hand: kept
+    assert got["Radyo D"]["logo_url"] == ""
+    order = [s["name"] for s in radio.stations(db)]
+    assert order.index("Arrow Classic Rock") == order.index("Sublime") + 1
+    radio.delete(db, next(s["id"] for s in radio.stations(db) if s["name"] == "Arrow Classic Rock"))
+    assert "Arrow Classic Rock" not in {s["name"] for s in radio.stations(db)}   # not added again
+    assert radio.logo_version({"logo_url": "builtin:kempen-fm"}) != radio.logo_version({"logo_url": "builtin:slam"})
