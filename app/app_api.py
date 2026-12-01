@@ -280,8 +280,13 @@ async def warm_posters(db_path: str, every: float = 6 * 3600) -> None:
     while True:
         try:
             def urls(db):
-                return [r[0] for r in db.execute(
-                    f"SELECT DISTINCT logo_url FROM channels WHERE enabled=1 AND NOT ({_NOT_VOD}) AND logo_url != ''")]
+                # only the films in a viewer's playlist (an empty list = everything, as for the channels)
+                lists = [json.loads(r[0] or "[]") for r in db.execute("SELECT allowed_channels FROM viewers WHERE disabled=0")]
+                q = f"SELECT DISTINCT logo_url FROM channels WHERE enabled=1 AND NOT ({_NOT_VOD}) AND logo_url != ''"
+                if not lists or any(not ids for ids in lists):
+                    return [r[0] for r in db.execute(q)]
+                ids = sorted({i for ids in lists for i in ids})
+                return [r[0] for r in db.execute(q + " AND id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))]
             todo = [u for u in (_real_poster(x) for x in await _run(db_path, urls)) if u]
             todo = [(sig, u) for sig, u in ((_img_sig(db_path, u), u) for u in todo) if not _img_cached(sig)]
             done = 0
