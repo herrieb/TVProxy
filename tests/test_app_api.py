@@ -621,3 +621,61 @@ async def test_the_berrie_tv_logo_and_favicon_are_served(app):
     assert r.status == 200 and "<svg" in await r.text()
     assert (await client.get("/brand/../main.py")).status == 404
     assert (await client.get("/brand/secret.txt")).status == 404
+
+
+# ---- provider films (playlist entries with a …/movie/… link) ---------------
+
+async def test_provider_films_leave_live_tv_and_play_with_range(app):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    client, stores, data, token = app
+    body = bytes(range(256)) * 40
+    async def film(request):
+        rng = request.headers.get("Range", "")
+        if rng:
+            start = int(rng.split("=")[1].split("-")[0])
+            return web.Response(status=206, body=body[start:], headers={
+                "Content-Range": f"bytes {start}-{len(body) - 1}/{len(body)}"})
+        return web.Response(body=body)
+    srv = web.Application(); srv.router.add_get("/movie/u/p/77.mkv", film)
+    server = TestServer(srv); await server.start_server()
+    try:
+        first = (await (await client.get(f"{API}/channels?limit=5000", headers=H(token))).json())["items"]
+        espn = next(c for c in first if c["name"] == "NL: ESPN 1 HD")
+        d = db(stores)
+        d.execute("UPDATE channels SET display_name='NL: Coco - 2017', description='Movies: NL - Kids', "
+                  "logo_url='https://image.tmdb.org/t/p/w600_and_h900_bestv2', upstream_path=?, updated_at=updated_at+1 "
+                  "WHERE id=?", (str(server.make_url("/movie/u/p/77.mkv")), espn["id"]))
+        d.commit()
+        names = [c["name"] for c in (await (await client.get(f"{API}/channels?limit=5000", headers=H(token))).json())["items"]]
+        assert "NL: Coco - 2017" not in names and len(names) == len(first) - 1
+        films = await (await client.get(f"{API}/films", headers=H(token))).json()
+        f = next(x for x in films["items"] if x["kind"] == "provider")
+        assert (f["id"], f["title"], f["year"], f["group"], f["vod"], f["container"], f["poster"]) == \
+            (f"p{espn['id']}", "Coco", "2017", "NL - Kids", espn["id"], "mkv", "")
+        # played from a signed link (a TV's <video> sends no header), with seeking
+        link = await (await client.get(f"{API}/media-link?path=/vod/{espn['id']}", headers=H(token))).json()
+        url = link["url"].split("/api/app/v1", 1)[1]
+        r = await client.get(API + url, headers={"Range": "bytes=1000-"})
+        assert r.status == 206 and r.headers["Content-Range"] == f"bytes 1000-{len(body) - 1}/{len(body)}"
+        assert await r.read() == body[1000:]
+        assert (await client.get(f"{API}/vod/{espn['id']}")).status == 401
+        other = next(c for c in first if c["name"] == "NL: NPO 1")
+        assert (await client.get(f"{API}/vod/{other['id']}", headers=H(token))).status == 404   # not a film
+        # resume
+        assert (await client.put(f"{API}/films/p{espn['id']}/progress", headers=H(token),
+                                 json={"position_s": 600, "duration_s": 5400, "watched": False})).status == 200
+        films = await (await client.get(f"{API}/films", headers=H(token))).json()
+        f = next(x for x in films["items"] if x["kind"] == "provider")
+        assert f["progress"]["position_s"] == 600 and f["duration_s"] == 5400
+    finally:
+        await server.close()
+
+
+def test_vod_titles():
+    assert app_api.vod_title("NL: Coco - 2017") == ("Coco", "2017")
+    assert app_api.vod_title("Blade Runner 2049 (2017)") == ("Blade Runner 2049", "2017")
+    assert app_api.vod_title("Hannibal Rising 2007") == ("Hannibal Rising", "2007")
+    assert app_api.vod_title("2012") == ("2012", "")
+    assert app_api.vod_title("Unhinged") == ("Unhinged", "")
+    assert app_api.vod_genre("Movies: Turkish") == "Turkish"

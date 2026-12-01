@@ -590,3 +590,26 @@ test('a quality that does not start: quietly the next one (error, or no data for
   video.dispatchEvent(new w.Event('error')); await settle(100);
   assert.match(video.getAttribute('src'), /s3\.ts$/);
 });
+
+test('films: the provider\'s films from the playlist in their own tab, with genre buttons; played through the server', async () => {
+  const mk = (n, title, group, extra) => Object.assign({ id: 'p' + n, kind: 'provider', vod: n, title, year: '2017', group, state: 'ready',
+    container: 'mkv', duration_s: 0, sources: [], posters: [], poster: n === 51 ? 'https://tv.example/api/app/v1/img/x?u=c' : '', progress: null }, extra || {});
+  const items = [mk(51, 'Coco', 'NL - Kids'), mk(52, 'Die Hard', 'Action'), mk(53, 'Ayla', 'Turkish'), mk(54, 'Cars', 'NL - Kids')];
+  const { d, calls } = boot({ routes: { '/films': () => ({ available: false, reason: 'home server unreachable', items }) } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  const titles = () => [...d.querySelectorAll('#app .poster-title')].map((t) => t.textContent);
+  // no home films (away from home): the provider tab, without the "cannot be reached" message
+  assert.strictEqual(JSON.stringify(titles()), JSON.stringify(['Ayla', 'Cars', 'Coco', 'Die Hard']));
+  assert.doesNotMatch(d.getElementById('app').textContent, /cannot be reached/);
+  assert.ok(d.querySelector('#app img[src="https://tv.example/api/app/v1/img/x?u=c"]'), 'the cover');
+  const genres = [...d.querySelectorAll('#app .grouptabs .btn')].map((b) => b.textContent);
+  assert.strictEqual(JSON.stringify(genres), JSON.stringify(['All (4)', 'NL - Kids (2)', 'Action (1)', 'Turkish (1)']));
+  d.querySelector('[data-id="fg-1"]').click(); await settle();
+  assert.strictEqual(JSON.stringify(titles()), JSON.stringify(['Cars', 'Coco']));
+  d.querySelector('[data-id="f-p51"]').click();
+  assert.doesNotMatch(d.getElementById('overlay') ? d.getElementById('overlay').textContent : '', /Only at home/);
+  button(d, /^Play$/).click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/vod/51'))));
+  assert.match(d.getElementById('video').getAttribute('src'), /\/api\/app\/v1\/vod\/51/);
+});

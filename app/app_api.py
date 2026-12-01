@@ -298,7 +298,7 @@ PUBLIC_PATHS = {"/login", ""}
 # still signed in. The device token itself never appears in a URL.
 
 MEDIA_LINK_TTL = 6 * 3600
-_MEDIA_LINK_PATH = re.compile(r"^/recordings/\d+/(file|live)$")
+_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+)$")
 _LINK_PARAMS = ("dev", "exp", "sig")
 
 
@@ -557,18 +557,23 @@ async def app_me_viewer(request: web.Request) -> web.Response:
 # channels, favourites, guide
 # ---------------------------------------------------------------------------
 
+# Entries of the playlist that point to the provider's film library ("…/movie/…/123.mkv") are films,
+# not channels: they are left out of Live TV and shown under Films (provider films).
+_NOT_VOD = "upstream_path NOT LIKE '%/movie/%'"
+
+
 def _channel_rows(db, allowed: list[int], limit: int, offset: int):
     if allowed:
-        rows = db.execute("SELECT * FROM channels WHERE enabled=1 AND id IN (SELECT value FROM json_each(?)) "
+        rows = db.execute(f"SELECT * FROM channels WHERE enabled=1 AND {_NOT_VOD} AND id IN (SELECT value FROM json_each(?)) "
                           "ORDER BY id LIMIT ? OFFSET ?", (json.dumps(allowed), limit, offset)).fetchall()
-        total = db.execute("SELECT COUNT(*) FROM channels WHERE enabled=1 AND id IN "
+        total = db.execute(f"SELECT COUNT(*) FROM channels WHERE enabled=1 AND {_NOT_VOD} AND id IN "
                            "(SELECT value FROM json_each(?))", (json.dumps(allowed),)).fetchone()[0]
         stamp = db.execute("SELECT COALESCE(MAX(updated_at),0) FROM channels WHERE id IN "
                            "(SELECT value FROM json_each(?))", (json.dumps(allowed),)).fetchone()[0]
     else:
-        rows = db.execute("SELECT * FROM channels WHERE enabled=1 ORDER BY id LIMIT ? OFFSET ?",
+        rows = db.execute(f"SELECT * FROM channels WHERE enabled=1 AND {_NOT_VOD} ORDER BY id LIMIT ? OFFSET ?",
                           (limit, offset)).fetchall()
-        total = db.execute("SELECT COUNT(*) FROM channels WHERE enabled=1").fetchone()[0]
+        total = db.execute(f"SELECT COUNT(*) FROM channels WHERE enabled=1 AND {_NOT_VOD}").fetchone()[0]
         stamp = db.execute("SELECT COALESCE(MAX(updated_at),0) FROM channels").fetchone()[0]
     return [dict(r) for r in rows], total, stamp
 
@@ -1153,32 +1158,140 @@ async def app_progress_get(request: web.Request) -> web.Response:
 # films and archived recordings on the home server (app/home_media.py)
 # ---------------------------------------------------------------------------
 
+_YEAR = re.compile(r"[\s(\-_\[]+((?:19|20)\d\d)\b\)?")
+_PREFIX = re.compile(r"^[A-Z]{2,3}\s*[:|]\s*")
+
+
+def vod_title(name: str) -> tuple[str, str]:
+    """'NL: Coco - 2017' -> ('Coco', '2017'); 'Ne?eli Gençlik (2007) _ Türk Filmi (480p…)' -> ('Ne?eli Gençlik', '2007')."""
+    t = _PREFIX.sub("", name.strip())
+    m = ([x for x in _YEAR.finditer(t) if x.start() > 0] or [None])[-1]     # the last year: "Blade Runner 2049 (2017)"
+    if m:
+        return t[:m.start()].strip(" -_(|"), m.group(1)
+    return t.strip(" -_|"), ""
+
+
+def vod_genre(group: str) -> str:
+    """'Movies: NL - Films' -> 'NL - Films'."""
+    return re.sub(r"^(movies?|films?|vod)\s*[:|-]\s*", "", group or "", flags=re.I).strip() or "Films"
+
+
+def _real_poster(url: str) -> str:
+    """The provider's cover; a bare TMDB folder ('…/w600_and_h900_bestv2') is none."""
+    return url if url and re.search(r"/[^/]+\.(jpe?g|png|webp)(\?.*)?$", url, re.I) else ""
+
+
+def provider_films(db, allowed: list[int], progress: dict, img) -> list[dict]:
+    """The films of the provider in this viewer's playlist, once each (a film in two genres
+    keeps the first), as Films items: kind 'provider', played via /vod/<channel id>."""
+    q = (f"SELECT id, display_name, description, logo_url, upstream_path FROM channels WHERE enabled=1 "
+         f"AND NOT ({_NOT_VOD})")
+    rows = (db.execute(q + " AND id IN (SELECT value FROM json_each(?)) ORDER BY id", (json.dumps(allowed),))
+            if allowed else db.execute(q + " ORDER BY id")).fetchall()
+    out, seen = [], set()
+    for r in rows:
+        if r["upstream_path"] in seen:
+            continue
+        seen.add(r["upstream_path"])
+        title, year = vod_title(r["display_name"])
+        fid = f"p{r['id']}"
+        p = progress.get(fid)
+        poster = _real_poster(r["logo_url"] or "")
+        out.append({
+            "id": fid, "kind": "provider", "title": title, "year": year, "group": vod_genre(r["description"]),
+            "state": "ready", "duration_s": (p or {}).get("duration_s", 0) or 0,
+            "container": r["upstream_path"].rsplit(".", 1)[-1].lower() if "." in r["upstream_path"][-6:] else "",
+            "vod": r["id"], "poster": img(poster) if poster else "", "sources": [], "posters": [],
+            "progress": None if not p else {k: p[k] for k in ("position_s", "duration_s", "watched", "updated_at")},
+        })
+    return out
+
+
 async def app_films(request: web.Request) -> web.Response:
-    """Films and recordings from the folders set on the website (Media
-    locations), played from the home server. Only works at home or over
-    Tailscale: the files stay on the home server."""
+    """Films and recordings from the folders set on the website (Media locations), played
+    from the home server (only at home or over Tailscale), plus the provider's films that
+    are in the viewer's playlist (kind 'provider', played through this server).
+    "available"/"reason" are about the home server."""
+    available, reason, data = True, "", None
     if not home_media.configured():
-        return web.json_response({"items": [], "available": False, "reason": "no home server configured"})
-    try:
-        data = await home_media.library()
-    except home_media.HomeUnreachable as exc:
-        return web.json_response({"items": [], "available": False, "reason": f"home server unreachable ({exc})"})
+        available, reason = False, "no home server configured"
+    else:
+        try:
+            data = await home_media.library()
+        except home_media.HomeUnreachable as exc:
+            available, reason = False, f"home server unreachable ({exc})"
     account = request["account"]["id"]
+    public = await _public_url(request)
+    db_path = _db_path(request)
+    allowed = _allowed_ids(request["viewer"])
 
     def db_part(db):
         known = {r[0] for r in db.execute("SELECT id FROM recordings")}
         prog = {r["film_id"]: dict(r) for r in db.execute("SELECT * FROM app_film_progress WHERE account_id=?", (account,))}
-        return known, prog
+        vod = provider_films(db, allowed, prog, lambda u: _img_url(public, db_path, u))
+        return known, prog, vod
 
-    known, prog = await _run(_db_path(request), db_part)
-    items = home_media.app_items(data, known, prog)
-    etag = hashlib.sha256(json.dumps(items, sort_keys=True, default=str).encode()).hexdigest()[:20]
-    return _delta_response(request, _scope(request), items, {"available": True}, etag)
+    known, prog, vod = await _run(db_path, db_part)
+    items = (home_media.app_items(data, known, prog) if data is not None else []) + vod
+    etag = hashlib.sha256(json.dumps([items, available, reason], sort_keys=True, default=str).encode()).hexdigest()[:20]
+    return _delta_response(request, _scope(request), items, {"available": available, "reason": reason}, etag)
+
+
+async def app_vod(request: web.Request) -> web.StreamResponse:
+    """A provider film (an entry of the playlist with a …/movie/… link), passed through with
+    Range, so the player can seek and resume. Token or signed link (/media-link)."""
+    import aiohttp
+    cid = _int(request.match_info["id"], 0)
+    allowed = _allowed_ids(request["viewer"])
+    if allowed and cid not in allowed:
+        return _error("NOT_FOUND", "Unknown film", 404)
+
+    def row(db):
+        r = db.execute("SELECT c.upstream_path, c.enabled, k.base_url, k.auth_header FROM channels c "
+                       "JOIN connections k ON k.id=c.connection_id WHERE c.id=?", (cid,)).fetchone()
+        return dict(r) if r else None
+    ch = await _run(_db_path(request), row)
+    if not ch or not ch["enabled"] or "/movie/" not in ch["upstream_path"]:
+        return _error("NOT_FOUND", "Unknown film", 404)
+    url = ch["upstream_path"]
+    if not url.startswith(("http://", "https://")):
+        url = ch["base_url"].rstrip("/") + "/" + url.lstrip("/")
+    headers = {"User-Agent": request.headers.get("User-Agent", "Mozilla/5.0")}
+    if request.headers.get("Range"):
+        headers["Range"] = request.headers["Range"]
+    if ch.get("auth_header"):
+        headers["Authorization"] = ch["auth_header"]
+    session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(sock_connect=15, sock_read=60))
+    try:
+        up = await session.get(url, headers=headers, allow_redirects=True)
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        await session.close()
+        return _error("UPSTREAM", "The provider does not answer", 502)
+    try:
+        if up.status not in (200, 206):
+            return _error("UPSTREAM", f"The provider answered {up.status} (the film may be gone)", 502)
+        ctype = {"mkv": "video/x-matroska", "mp4": "video/mp4", "avi": "video/x-msvideo", "ts": "video/mp2t"}.get(
+            url.rsplit(".", 1)[-1].lower(), up.headers.get("Content-Type", "application/octet-stream"))
+        out = web.StreamResponse(status=up.status, headers={"Content-Type": ctype, "Accept-Ranges": "bytes",
+                                                             "Access-Control-Allow-Origin": "*"})
+        for h in ("Content-Length", "Content-Range"):
+            if h in up.headers:
+                out.headers[h] = up.headers[h]
+        await out.prepare(request)
+        try:
+            async for chunk in up.content.iter_chunked(256 * 1024):
+                await out.write(chunk)
+        except (ConnectionResetError, ConnectionError, asyncio.CancelledError, aiohttp.ClientError, asyncio.TimeoutError):
+            pass
+        return out
+    finally:
+        up.release()
+        await session.close()
 
 
 async def app_film_progress_put(request: web.Request) -> web.Response:
     film = request.match_info["id"]
-    if not re.fullmatch(r"[0-9a-f]{12}", film):
+    if not re.fullmatch(r"[0-9a-f]{12}|p\d+", film):
         return _error("NOT_FOUND", "Unknown film", 404)
     try:
         data = await request.json()
@@ -1583,6 +1696,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/radio/{id}/logo", app_radio_logo)
     r.add_get("/img/{sig}", app_img)
     r.add_put("/films/{id}/progress", app_film_progress_put)
+    r.add_get("/vod/{id}", app_vod)
     r.add_get("/autorecord/rules", app_rules)
     r.add_patch("/autorecord/rules/{id}", app_rule_patch)
     r.add_post("/autorecord/skip", app_skip)

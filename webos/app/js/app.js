@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.12.0';
+  var VERSION = '1.13.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -19,7 +19,7 @@
     upcoming: null, homeOk: {}, playing: null, guideKey: null, guideDay: 0, guideItems: null, lastKey: null,
     quality: store.get('quality', 'auto'), followId: null, warned: store.get('warned', []),
     hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: store.get('reminders', []),
-    watch: store.get('watch', {}), filmQ: '', liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), clTab: null,
+    watch: store.get('watch', {}), filmQ: '', liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), filmGenre: store.get('filmGenre', '*'), clTab: null,
     guideTab: 'channel', searchQ: '', searchItems: null, gridFilter: 'fav', gridItems: {}, gridLoaded: null,
   };
 
@@ -173,7 +173,8 @@
   function filmOf(f) {
     return { id: f.id, film: true, kind: f.kind, title: f.title, group: f.group, state: f.state, convert: f.progress_convert || 0,
       container: f.container, duration_s: f.duration_s || 0, start: f.start, sources: f.sources || [], progress: f.progress, markers: [],
-      posters: f.posters || [], overview: f.overview || '', year: f.year || '', rating: f.rating || null };
+      posters: f.posters || [], overview: f.overview || '', year: f.year || '', rating: f.rating || null,
+      vod: f.vod || null, poster: f.poster || '' };
   }
   var LISTS = {
     channels: { path: '/channels?limit=5000', id: 'id', apply: function (items) { S.channels = items; S.groups = groupChannels(items); changed(['live', 'guide', 'settings']); } },
@@ -635,13 +636,14 @@
   }
   /** The poster from a home address that answers (the same as the film's source). */
   function posterOf(f) {
+    if (f.poster) return f.poster;                 // a provider film: its cover, through the server
     var ok = (f.posters || []).filter(function (u) { return S.homeOk[origin(u)] === true; });
     return ok[0] || null;
   }
   function filmCard(f) {
     var pos = resumeAt(f), ready = f.state === 'ready', poster = posterOf(f);
     return h('div', { class: 'poster-card f', 'data-id': 'f-' + f.id, onclick: function () { if (ready) recordingDialog(f); else toast(f.title + ' is still being converted'); } },
-      h('div', { class: 'poster' }, poster ? h('img', { src: poster, alt: '' }) : h('div', { class: 'poster-none', text: f.title }),
+      h('div', { class: 'poster' }, poster ? h('img', { src: poster, alt: '', loading: 'lazy' }) : h('div', { class: 'poster-none', text: f.title }),
         f.state === 'converting' ? h('div', { class: 'poster-badge', text: 'converting ' + Math.round(f.convert * 100) + '%' })
           : f.state === 'queued' ? h('div', { class: 'poster-badge', text: 'waiting to convert' })
           : f.progress && f.progress.watched ? h('div', { class: 'poster-badge ok', text: '✓ watched' }) : null,
@@ -678,7 +680,7 @@
     });
     if (!hits.length) { list.appendChild(h('div', { class: 'sub', text: words.length ? 'Nothing found for "' + q + '"' : 'Nothing here yet.' })); list._more = null; return; }
     var entries = [], CH = 12;
-    if (tab === 'films') {
+    if (tab !== 'archive') {
       hits.sort(function (a, b) { return fold(a.title) < fold(b.title) ? -1 : fold(a.title) > fold(b.title) ? 1 : 0; });
       var letter = null, run = [];
       var flush = function () { for (var i = 0; i < run.length; i += CH) entries.push({ films: run.slice(i, i + CH), id: 'f-' + run[i].id }); run = []; };
@@ -696,30 +698,47 @@
     if (keepId && keepId.indexOf('f-') === 0) entries.forEach(function (e) { if (e.films && e.films.some(function (f) { return 'f-' + f.id === keepId; })) where = e.id; });
     lazyFill(list, entries, function (e) {
       if (e.section) return h('div', { class: 'section letter', text: e.section });
-      return h('div', { class: tab === 'films' ? 'posters' : 'cards' }, e.films.map(tab === 'films' ? filmCard : archiveCard));
+      return h('div', { class: tab !== 'archive' ? 'posters' : 'cards' }, e.films.map(tab !== 'archive' ? filmCard : archiveCard));
     }, where);
   }
+  /** Films: the home server's films, the provider's films (from the playlist, with genre buttons), the recordings archive. */
   function filmsView() {
-    var archive = (S.films || []).filter(function (f) { return f.kind === 'recordings'; });
-    var tab = S.filmTab === 'archive' && archive.length ? 'archive' : 'films';
-    var tabs = archive.length ? h('div', { class: 'tabs', style: { display: 'inline-flex', marginRight: '24px' } },
-      btn('Films', function () { S.filmTab = 'films'; render(); }, tab === 'films' ? 'on' : '', 'tab-films'),
-      btn('Recordings archive', function () { S.filmTab = 'archive'; render(); }, tab === 'archive' ? 'on' : '', 'tab-archive')) : null;
-    var list = h('div', { class: 'scroll', style: { top: '250px' } });
-    var shown = (S.films || []).filter(function (f) { return (f.kind === 'recordings') === (tab === 'archive'); });
+    var all = S.films || [];
+    var kinds = { films: all.filter(function (f) { return f.kind !== 'recordings' && f.kind !== 'provider'; }),
+      provider: all.filter(function (f) { return f.kind === 'provider'; }),
+      archive: all.filter(function (f) { return f.kind === 'recordings'; }) };
+    var avail = [{ key: 'films', label: 'Films' }];
+    if (kinds.provider.length) avail.push({ key: 'provider', label: 'Provider' });
+    if (kinds.archive.length) avail.push({ key: 'archive', label: 'Recordings archive' });
+    // without films at home (or away from home) the provider's films come first
+    var wanted = S.filmTab || (kinds.films.length || !kinds.provider.length ? 'films' : 'provider');
+    var tab = pickTab(avail, wanted);
+    var tabs = avail.length > 1 ? h('div', { class: 'tabs', style: { display: 'inline-flex', marginRight: '24px' } },
+      avail.map(function (t) { return btn(t.label, function () { S.filmTab = t.key; S.filmQ = ''; render(); }, tab === t.key ? 'on' : '', 'tab-' + t.key); })) : null;
+    var list = h('div', { class: 'scroll', style: { top: tab === 'provider' ? '330px' : '250px' } });
+    var shown = kinds[tab], genres = null;
+    if (tab === 'provider') {
+      // genre buttons: All, then the genres in the playlist's order
+      var names = [], count = {};
+      shown.forEach(function (f) { if (!count[f.group]) { count[f.group] = 0; names.push(f.group); } count[f.group]++; });
+      var gtabs = [{ key: '*', label: 'All (' + shown.length + ')' }].concat(names.map(function (g) { return { key: g, label: g + ' (' + count[g] + ')' }; }));
+      var genre = pickTab(gtabs, S.filmGenre || '*');
+      genres = groupTabs('fg-', gtabs, genre, function (k) { S.filmGenre = k; store.set('filmGenre', k); render(); });
+      if (genre !== '*') shown = shown.filter(function (f) { return f.group === genre; });
+    }
     var search = null;
     if (S.films === null || S.films === undefined) list.appendChild(h('div', { class: 'sub', text: 'Loading…' }));
-    else if (!S.filmsAvailable) list.appendChild(h('div', { class: 'sub', text: 'The home server cannot be reached (' + S.filmsReason + ').' }));
+    else if (tab === 'films' && !shown.length && !S.filmsAvailable) list.appendChild(h('div', { class: 'sub', text: 'The home server cannot be reached (' + S.filmsReason + ').' }));
     else if (!shown.length) list.appendChild(h('div', { class: 'sub', text: 'No films yet. Add a folder on the website: Admin → Media.' }));
     else {
       search = h('input', { class: 'f film-search', type: 'search', value: S.filmQ || '', 'data-id': 'film-q',
-        placeholder: '🔍  Search ' + (tab === 'films' ? 'films' : 'recordings') + ' (' + shown.length + ')' });
+        placeholder: '🔍  Search ' + (tab === 'archive' ? 'recordings' : 'films') + ' (' + shown.length + ')' });
       // as you type: only the list changes (the page stays, so the TV keyboard stays open)
       search.addEventListener('input', function () { S.filmQ = search.value; fillFilms(list, shown, tab, S.filmQ, null); list.scrollTop = 0; });
       search.addEventListener('keydown', function (e) { if (e.keyCode === 13) { search.blur(); var first = list.querySelector('.f'); if (first) Nav.focus(first); } });
       fillFilms(list, shown, tab, S.filmQ || '', Nav.currentId());
     }
-    return [h('div', { class: 'title', text: 'Films' }), h('div', { class: 'filmbar' }, tabs, search), list];
+    return [h('div', { class: 'title', text: 'Films' }), h('div', { class: 'filmbar' }, tabs, search), genres, list];
   }
   // --- radio --------------------------------------------------------------------------------------
   // The stations come from the website (Admin → Radio). The TV plays them straight from the
@@ -858,7 +877,7 @@
     dialog(r.title, [poster ? h('img', { class: 'dialog-poster', src: poster, alt: '' }) : null,
       h('div', { class: 'sub', text: r.film ? [r.year, r.duration_s ? fmtDur(r.duration_s) : '', r.rating ? '★ ' + r.rating : '', r.group].filter(Boolean).join(' · ') : r.channel + ' · ' + fmtDay(r.start) + ' ' + fmtTime(r.start) + '–' + fmtTime(r.end) + ' · ' + fmtDur(r.duration_s) }),
       r.film && r.overview ? h('p', { class: 'overview', text: r.overview }) : null,
-      orderedSources(r).length ? null : h('p', { style: { color: 'var(--warn)' }, text: 'Only at home: this copy is on srv01, which is not reachable from here.' })], actions);
+      r.vod || orderedSources(r).length ? null : h('p', { style: { color: 'var(--warn)' }, text: 'Only at home: this copy is on srv01, which is not reachable from here.' })], actions);
   }
   function upcomingDialog(u) {
     var actions = [];
@@ -1051,6 +1070,12 @@
     if (byte > 0) playRecording(r, byte, t, 0); else playRecording(r, 0, 0, t);
   }
   function playRecording(r, byte, offset, startS) {
+    if (r.vod) {                          // a provider film: through the server, the TV seeks itself
+      saveProgress(false);
+      S.playing = { mode: 'recording', rec: r, byte: 0, offset: 0, title: r.title };
+      mediaLink('/vod/' + r.vod).then(function (url) { playUrl(url, startS); }, function (e) { stopVideo(); toast(e.message); });
+      return;
+    }
     var sources = orderedSources(r);
     if (!sources.length) { toast('This recording is not reachable from here'); return; }
     var src = sources[0];
