@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import uk.berrie.tv.appState
+import uk.berrie.tv.data.T
 import uk.berrie.tv.data.Radio
 import uk.berrie.tv.data.RadioShift
 import uk.berrie.tv.data.RadioStation
@@ -126,7 +127,7 @@ class RadioActivity : ComponentActivity() {
     }
 
     private fun seek(delta: Double) {
-        if (!RadioPlayer.seek(delta)) say("Pause and rewind need the relay")
+        if (!RadioPlayer.seek(delta)) say(T("Pause and rewind need the relay"))
     }
 
     override fun onStop() {
@@ -176,7 +177,7 @@ class RadioActivity : ComponentActivity() {
     @Composable
     private fun PlayedBefore(items: List<uk.berrie.tv.data.RadioSong>, modifier: Modifier) {
         Column(modifier.padding(end = 56.dp).widthIn(max = 460.dp).background(Color(0xCC0D1220), RoundedCornerShape(20.dp)).padding(18.dp)) {
-            Text("Played before", color = Palette.cyan, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(T("Played before"), color = Palette.cyan, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             items.forEach { s ->
                 Row(Modifier.padding(top = 6.dp)) {
                     Text(uk.berrie.tv.ui.common.Fmt.time(s.at), color = Palette.muted, fontSize = 15.sp, modifier = Modifier.padding(end = 12.dp))
@@ -198,14 +199,14 @@ class RadioActivity : ComponentActivity() {
             StationLogo(st, 112.dp)
             Column(Modifier.padding(start = 22.dp)) {
                 val state = if (shift.seekBehind == null) shift.text else ""
-                Text(st.name + (if (loading && !shift.paused) "  ·  tuning in…" else "") + (if (state.isNotEmpty()) "  ·  $state" else ""),
+                Text(st.name + (if (loading && !shift.paused) T("  ·  tuning in…") else "") + (if (state.isNotEmpty()) "  ·  $state" else ""),
                     color = Palette.cyan, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(error ?: title.ifBlank { "Live" }, color = if (error != null) Palette.red else Color.White, fontSize = 32.sp,
+                Text(error ?: title.ifBlank { T("Live") }, color = if (error != null) Palette.red else Color.White, fontSize = 32.sp,
                     fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = artist.ifBlank { st.country }
                 if (sub.isNotBlank()) Text(sub, color = Palette.text, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("CH +/− station    ▲▼ ${mode.label}" + (if (shift.can) "    ◀▶ 30 s    OK " + (if (shift.paused) "play" else "pause") else "") +
-                    "    Back stop", color = Palette.muted.copy(alpha = .7f), fontSize = 14.sp,
+                Text(T("CH +/− station   ▲▼ ") + mode.label + (if (shift.can) T("    ◀▶ 30 s    OK %s", if (shift.paused) T("play") else T("pause")) else "") +
+                    T("   Back stop"), color = Palette.muted.copy(alpha = .7f), fontSize = 14.sp,
                     modifier = Modifier.padding(top = 6.dp))
             }
         }

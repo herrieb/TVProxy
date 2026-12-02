@@ -5,11 +5,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import uk.berrie.tv.data.I18n
+import uk.berrie.tv.data.T
 
 object Fmt {
     private val hm = DateTimeFormatter.ofPattern("HH:mm")
-    private val dayHm = DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.getDefault())
-    private val day = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
+    // day and month names in the profile's language (G6)
+    private val dayHm get() = DateTimeFormatter.ofPattern("EEE d MMM HH:mm", I18n.locale())
+    private val day get() = DateTimeFormatter.ofPattern("EEE d MMM", I18n.locale())
 
     fun zone(): ZoneId = ZoneId.systemDefault()
 
@@ -20,9 +23,9 @@ object Fmt {
         val at = Instant.ofEpochSecond(t.toLong()).atZone(zone)
         val today = Instant.now().atZone(zone).toLocalDate()
         return when (ChronoUnit.DAYS.between(today, at.toLocalDate())) {
-            0L -> "Today " + hm.format(at)
-            1L -> "Tomorrow " + hm.format(at)
-            -1L -> "Yesterday " + hm.format(at)
+            0L -> T("Today") + " " + hm.format(at)
+            1L -> T("Tomorrow") + " " + hm.format(at)
+            -1L -> T("Yesterday") + " " + hm.format(at)
             else -> dayHm.format(at)
         }
     }
@@ -42,7 +45,7 @@ object Fmt {
 
     fun duration(seconds: Double): String {
         val m = (seconds / 60).toLong()
-        return if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min"
+        return if (m >= 60) T("%s h %s min", m / 60, m % 60) else T("%s min", m)
     }
 
     fun bytes(b: Long?): String {

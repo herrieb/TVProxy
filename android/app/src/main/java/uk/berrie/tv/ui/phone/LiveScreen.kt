@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -94,15 +95,15 @@ fun LiveScreen(state: AppState, openGuideFor: (ChannelGroup) -> Unit = {}) {
     val tab = tabs.firstOrNull { it.key == shown }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar("Live TV", subtitle = if (groups.isEmpty()) null else "${groups.size} channels")
+        AppBar(T("Live TV"), subtitle = if (groups.isEmpty()) null else T("%s channels", groups.size))
         StatusCard(status) { statusInfo = true }
-        SearchField(query, { query = it }, "Search channel, number or group", Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+        SearchField(query, { query = it }, T("Search channel, number or group"), Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         if (groups.isEmpty()) {
-            EmptyState(Icons.Filled.LiveTv, "Loading channels…")
+            EmptyState(Icons.Filled.LiveTv, T("Loading channels…"))
             return@Column
         }
         if (visible.isEmpty()) {
-            EmptyState(Icons.Filled.SearchOff, "No channel matches “$query”")
+            EmptyState(Icons.Filled.SearchOff, T("No channel matches “%s”", query))
             return@Column
         }
         if (query.isBlank() && tab != null) {
@@ -117,7 +118,7 @@ fun LiveScreen(state: AppState, openGuideFor: (ChannelGroup) -> Unit = {}) {
                     Tab(selected = t.key == tab.key, onClick = {
                         chosen = t.key
                         state.launch { state.sessions.update { it.copy(liveTab = t.key) } }
-                    }, text = { Text(t.label, maxLines = 1) })
+                    }, text = { Text(T(t.label), maxLines = 1) })
                 }
             }
         }
@@ -125,7 +126,7 @@ fun LiveScreen(state: AppState, openGuideFor: (ChannelGroup) -> Unit = {}) {
             if (query.isBlank() && tab != null) {
                 tab.sections.forEach { sec ->
                     // the favourites: a heading per section (Most watched, Nederland, Türkiye, Other)
-                    if (tab.sections.size > 1) stickyHeader(key = "s_${tab.key}_${sec.title}") { SectionHeader(sec.title, sec.items.size) }
+                    if (tab.sections.size > 1) stickyHeader(key = "s_${tab.key}_${sec.title}") { SectionHeader(T(sec.title), sec.items.size) }
                     items(sec.items, key = { "${tab.key}|${sec.title}|${it.key}" }) { g ->
                         ChannelRow(g, nowNext[g.variants.first().id] ?: state.nowFor(g),
                             onClick = { PlayerActivity.live(ctx, g.key) }, onLong = { menuFor = g })
@@ -152,20 +153,20 @@ fun LiveScreen(state: AppState, openGuideFor: (ChannelGroup) -> Unit = {}) {
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             )
             state.nowFor(g)?.now?.let { now ->
-                Text("Now: ${now.title} · until ${Fmt.time(now.end)}", style = MaterialTheme.typography.bodyMedium,
+                Text(T("Now: ") + now.title + T(" · until ") + Fmt.time(now.end), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            SheetAction(Icons.Filled.PlayArrow, "Watch") { menuFor = null; PlayerActivity.live(ctx, g.key) }
-            SheetAction(if (g.favorite) Icons.Filled.Star else Icons.Filled.StarBorder, if (g.favorite) "Remove from favourites" else "Add to favourites") {
+            SheetAction(Icons.Filled.PlayArrow, T("Watch")) { menuFor = null; PlayerActivity.live(ctx, g.key) }
+            SheetAction(if (g.favorite) Icons.Filled.Star else Icons.Filled.StarBorder, if (g.favorite) T("Remove from favourites") else T("Add to favourites")) {
                 state.toggleFavorite(g); menuFor = null
             }
-            SheetAction(Icons.Filled.CalendarMonth, "Open in guide") { menuFor = null; openGuideFor(g) }
-            SheetAction(Icons.Filled.FiberManualRecord, "Record now", "Until the end of this programme", tint = Tone.live) {
+            SheetAction(Icons.Filled.CalendarMonth, T("Open in guide")) { menuFor = null; openGuideFor(g) }
+            SheetAction(Icons.Filled.FiberManualRecord, T("Record now"), T("Until the end of this programme"), tint = Tone.live) {
                 menuFor = null; scope.launch { state.say(Actions.recordNow(state, g)) }
             }
             if (g.variants.size > 1) {
-                SectionTitle("Play in quality")
+                SectionTitle(T("Play in quality"))
                 g.variants.forEach { v ->
                     SheetAction(Icons.Filled.HighQuality, v.quality.ifBlank { "SD" }, v.name) { menuFor = null; PlayerActivity.live(ctx, g.key, v.id) }
                 }
@@ -178,25 +179,25 @@ fun LiveScreen(state: AppState, openGuideFor: (ChannelGroup) -> Unit = {}) {
         AlertDialog(
             onDismissRequest = { statusInfo = false },
             icon = { Icon(Icons.Outlined.Info, null) },
-            title = { Text("Stream status") },
+            title = { Text(T("Stream status")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(statusText(status).second, style = MaterialTheme.typography.bodyLarge)
                     status.streams.forEach { s ->
-                        Text("• ${if (s.kind == "recorder") "Recorder" else "Viewer"}: ${s.channel} since ${Fmt.time(s.since)}" +
-                            (if (s.mine) " (you)" else ""), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        Text("• " + (if (s.kind == "recorder") T("Recorder: %s since %s", s.channel, Fmt.time(s.since)) else T("Viewer: %s since %s", s.channel, Fmt.time(s.since))) +
+                            (if (s.mine) T(" (you)") else ""), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
-                    status.nextRecording?.let { Text("Next recording: ${it.title}, ${Fmt.range(it.start, it.end)}") }
-                    Text("The provider allows one stream at a time; recordings have priority.",
+                    status.nextRecording?.let { Text(T("Next recording: %s, %s", it.title, Fmt.range(it.start, it.end))) }
+                    Text(T("The provider allows one stream at a time; recordings have priority."),
                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
                 status.recording?.let { r ->
-                    TextButton(onClick = { statusInfo = false; PlayerActivity.recordingLive(ctx, r.id, r.title) }) { Text("Watch the recording") }
+                    TextButton(onClick = { statusInfo = false; PlayerActivity.recordingLive(ctx, r.id, r.title) }) { Text(T("Watch the recording")) }
                 }
             },
-            dismissButton = { TextButton(onClick = { statusInfo = false }) { Text("Close") } },
+            dismissButton = { TextButton(onClick = { statusInfo = false }) { Text(T("Close")) } },
         )
     }
 }
@@ -229,7 +230,7 @@ private fun ChannelRow(g: ChannelGroup, nn: NowNext?, onClick: () -> Unit, onLon
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (g.favorite) Icon(Icons.Filled.Star, "Favourite", tint = Tone.warn, modifier = Modifier.padding(start = 4.dp).size(16.dp))
+                if (g.favorite) Icon(Icons.Filled.Star, T("Favourite"), tint = Tone.warn, modifier = Modifier.padding(start = 4.dp).size(16.dp))
             }
         },
         supportingContent = nn?.now?.let { now ->

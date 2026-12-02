@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -80,27 +81,27 @@ fun SearchScreen(state: AppState, back: (() -> Unit)? = null, withBar: Boolean =
     }
     show?.let { s -> ShowPage(state, s) { show = null }; androidx.activity.compose.BackHandler { show = null }; return }
     Column(Modifier.fillMaxSize()) {
-        if (withBar) AppBar("Search", navigationIcon = {
-            back?.let { b -> IconButton(onClick = b) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }
+        if (withBar) AppBar(T("Search"), navigationIcon = {
+            back?.let { b -> IconButton(onClick = b) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Back")) } }
         })
         androidx.compose.foundation.layout.Row(Modifier.padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            SearchField(query, { query = it }, "Channel, programme, film, series, radio…", Modifier.weight(1f))
+            SearchField(query, { query = it }, T("Channel, programme, film, series, radio…"), Modifier.weight(1f))
             // §11 Ask TV: say it, it plays on the TV
             IconButton(onClick = { ctx.startActivity(android.content.Intent(ctx, VoiceActivity::class.java)) }) {
-                Icon(Icons.Filled.Mic, "Ask TV (voice)", tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Filled.Mic, T("Ask TV (voice)"), tint = MaterialTheme.colorScheme.primary)
             }
         }
         val r = result
         when {
-            !SearchLogic.valid(query) -> EmptyState(Icons.Filled.Search, "Search channels, the coming 7 days of the guide, films, series and radio")
-            r == null -> EmptyState(Icons.Filled.Search, "Searching…")
-            r.empty -> EmptyState(Icons.Filled.SearchOff, "Nothing found for “${query.trim()}”")
+            !SearchLogic.valid(query) -> EmptyState(Icons.Filled.Search, T("Search channels, the coming 7 days of the guide, films, series and radio"))
+            r == null -> EmptyState(Icons.Filled.Search, T("Searching…"))
+            r.empty -> EmptyState(Icons.Filled.SearchOff, T("Nothing found for “%s”", query.trim()))
             else -> LazyColumn(Modifier.fillMaxSize()) {
-                section("Channels", r.channels.size)
+                section(T("Channels"), r.channels.size)
                 items(r.channels, key = { "c${it.channelId}" }) { c ->
                     Row(Icons.Filled.LiveTv, c.name, null) { state.groupOf(c.channelId)?.let { PlayerActivity.live(ctx, it.key, c.channelId) } }
                 }
-                section("Guide", r.programmes.size)
+                section(T("Guide"), r.programmes.size)
                 items(r.programmes, key = { "p${it.id}" }) { p ->
                     val now = Fmt.now()
                     val reminded = p.reminder || reminders.any { it.programmeId == p.id }
@@ -117,20 +118,20 @@ fun SearchScreen(state: AppState, back: (() -> Unit)? = null, withBar: Boolean =
                                         state.say(state.toggleReminder(p.programme()))
                                         result = result?.let { SearchLogic.withReminder(it, p.id, !reminded) }
                                     }
-                                }) { Icon(if (reminded) Icons.Filled.NotificationsActive else Icons.Filled.Notifications, if (reminded) "Reminder on" else "Remind me") }
+                                }) { Icon(if (reminded) Icons.Filled.NotificationsActive else Icons.Filled.Notifications, if (reminded) T("Reminder on") else T("Remind me")) }
                                 if (p.end > now && p.recording == null) IconButton(onClick = {
                                     scope.launch {
                                         state.say(Actions.record(state, p.programme()))
                                         result = result?.let { SearchLogic.withRecording(it, p.id, ItemRecording(null, "planned")) }
                                     }
-                                }) { Icon(Icons.Filled.FiberManualRecord, "Record", tint = Tone.live) }
+                                }) { Icon(Icons.Filled.FiberManualRecord, T("Record"), tint = Tone.live) }
                             }
                         },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable { details = p.programme() },
                     )
                 }
-                section("Films", r.films.size)
+                section(T("Films"), r.films.size)
                 items(r.films, key = { "f${it.id}" }) { f ->
                     Row(Icons.Filled.Movie, f.title, f.year) {
                         val known = state.films.value?.items?.firstOrNull { it.id == f.id }
@@ -140,18 +141,18 @@ fun SearchScreen(state: AppState, back: (() -> Unit)? = null, withBar: Boolean =
                                 val film = known ?: Film(id = f.id, kind = "provider", vod = f.vod, title = f.title, year = f.year, poster = f.poster)
                                 PlayerActivity.provider(ctx, film, uk.berrie.tv.data.Films.resumeAt(film) ?: 0.0)
                             }
-                            else -> state.say("“${f.title}” is not reachable from here")
+                            else -> state.say(T("“%s” is not reachable from here", f.title))
                         }
                     }
                 }
-                section("Series", r.series.size)
+                section(T("Series"), r.series.size)
                 items(r.series, key = { "s${it.id}" }) { s ->
                     Row(Icons.Filled.Tv, s.title, s.year) {
                         val full = state.series.value?.items?.firstOrNull { it.id == s.id }
-                        if (full != null) show = full else state.say("“${s.title}” is not loaded yet")
+                        if (full != null) show = full else state.say(T("“%s” is not loaded yet", s.title))
                     }
                 }
-                section("Radio", r.radio.size)
+                section(T("Radio"), r.radio.size)
                 items(r.radio, key = { "r${it.id}" }) { st ->
                     Row(Icons.Filled.Radio, st.name, null) {
                         state.radio.value?.firstOrNull { it.id == st.id }?.let { RadioPlayer.play(ctx, it, background = true) }

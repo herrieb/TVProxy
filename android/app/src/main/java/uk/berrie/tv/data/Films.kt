@@ -9,11 +9,18 @@ import uk.berrie.tv.ui.common.Fmt
 // screens (phone and TV) that needs no Android, so it can be unit tested.
 
 /** The tabs of the Films screen: the home server's films, the provider's films (playlist), the recordings archive. */
-enum class FilmTab(val label: String) { FILMS("Films"), PROVIDER("Provider"), SERIES("Series"), ARCHIVE("Recordings archive") }
+enum class FilmTab {
+    FILMS, PROVIDER, SERIES, ARCHIVE;
+    val label: String get() = when (this) { FILMS -> T("Films"); PROVIDER -> T("Provider"); SERIES -> T("Series"); ARCHIVE -> T("Recordings archive") }
+}
 
 /** A genre button of the Provider tab: [key] is the film's group ([Films.ALL] = every genre). */
 data class Genre(val key: String, val name: String, val count: Int) {
-    val label: String get() = "$name ($count)"
+    val label: String get() = when {
+        key == Films.ALL -> T("All (") + "$count)"
+        key.isBlank() -> T("Other") + " ($count)"
+        else -> "$name ($count)"
+    }
 }
 
 object Films {
@@ -58,7 +65,7 @@ object Films {
     fun genres(provider: List<Film>): List<Genre> {
         val count = LinkedHashMap<String, Int>()
         provider.forEach { count[it.group] = (count[it.group] ?: 0) + 1 }
-        return listOf(Genre(ALL, "All", provider.size)) + count.map { (g, n) -> Genre(g, g.ifBlank { "Other" }, n) }
+        return listOf(Genre(ALL, T("All"), provider.size)) + count.map { (g, n) -> Genre(g, g.ifBlank { T("Other") }, n) }
     }
 
     /** The genre to show: [requested] while it is there, else All. */
@@ -79,18 +86,18 @@ object Films {
     /** "converting 42%" / "waiting to convert" for a film that cannot be played yet, else null. */
     fun stateLabel(f: Film): String? = when (f.state) {
         "ready" -> null
-        "converting" -> "converting ${(f.convertProgress.coerceIn(0.0, 1.0) * 100).roundToInt()}%"
-        "queued" -> "waiting to convert"
+        "converting" -> T("converting ") + "${(f.convertProgress.coerceIn(0.0, 1.0) * 100).roundToInt()}%"
+        "queued" -> T("waiting to convert")
         else -> f.state
     }
 
     /** The message for a tap on a film that is not ready. */
     fun notReadyMessage(f: Film): String =
-        if (f.state == "queued") "“${f.title}” is waiting to be converted" else "“${f.title}” is still being converted"
+        if (f.state == "queued") T("“%s” is waiting to be converted", f.title) else "“${f.title}”" + T(" is still being converted")
 
     /** The message when the server cannot list the films. */
     fun unavailableText(reason: String): String =
-        "The home server cannot be reached" + (reason.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") + "."
+        T("The home server cannot be reached") + (reason.takeIf { it.isNotBlank() }?.let { " (" + T(it) + ")" } ?: "") + "."
 
     /** Watched to the end (or marked as watched). */
     fun watched(f: Film): Boolean = (f.progress?.watched ?: 0) != 0

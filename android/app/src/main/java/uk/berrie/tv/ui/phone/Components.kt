@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -85,7 +86,7 @@ fun SearchField(query: String, onChange: (String) -> Unit, placeholder: String, 
         value = query, onValueChange = onChange, singleLine = true,
         placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = { Icon(Icons.Filled.Search, null) },
-        trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, "Clear") } },
+        trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, T("Clear")) } },
         shape = RoundedCornerShape(28.dp),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = Color.Transparent,
@@ -151,14 +152,14 @@ fun progressOf(nn: NowNext?): Float? = nn?.now?.let {
 fun statusText(s: StreamStatus): Pair<Color, String> {
     val c = LocalStatus.current
     return when {
-        s.state == "recording" && s.recording != null -> c.live to "Recording ${s.recording.title} until ${Fmt.time(s.recording.end)}"
-        s.state == "recording" -> c.live to "Stream in use by the recorder"
+        s.state == "recording" && s.recording != null -> c.live to T("Recording %s until %s", s.recording.title, Fmt.time(s.recording.end))
+        s.state == "recording" -> c.live to T("Stream in use by the recorder")
         s.state == "watching" -> {
             val v = s.streams.firstOrNull { it.kind == "viewer" }
-            c.warn to ("Watching" + (v?.let { " ${it.channel}" + if (it.mine) " (you)" else "" } ?: ""))
+            c.warn to (T("Watching") + (v?.let { " ${it.channel}" + if (it.mine) T(" (you)") else "" } ?: ""))
         }
-        s.startingSoon && s.nextRecording != null -> c.warn to "Recording ${s.nextRecording.title} starts at ${Fmt.time(s.nextRecording.start)}"
-        else -> c.ok to ("Stream free" + (s.nextRecording?.let { " · next recording ${Fmt.dayTime(it.start)}" } ?: ""))
+        s.startingSoon && s.nextRecording != null -> c.warn to T("Recording %s starts at %s", s.nextRecording.title, Fmt.time(s.nextRecording.start))
+        else -> c.ok to (T("Stream free") + (s.nextRecording?.let { T(" · next recording ") + Fmt.dayTime(it.start) } ?: ""))
     }
 }
 

@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.common
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -55,7 +56,7 @@ fun FilmPoster(
             val label = Films.stateLabel(f)
             val (text, color) = when {
                 label != null -> label to (if (f.state == "converting") Palette.amber else Palette.muted)
-                Films.watched(f) -> "✓ watched" to Palette.green
+                Films.watched(f) -> T("✓ watched") to Palette.green
                 else -> null to Color.Unspecified
             }
             if (text != null) Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,

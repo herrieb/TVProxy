@@ -85,6 +85,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uk.berrie.tv.BuildConfig
 import uk.berrie.tv.appState
+import uk.berrie.tv.data.T
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.Family
 import uk.berrie.tv.data.FamilyAsk
@@ -314,7 +315,7 @@ private fun TvMain(state: AppState) {
                                 contentColor = Palette.muted, selectedContentColor = Color.White,
                                 focusedContentColor = Color.White, focusedSelectedContentColor = Color.White,
                             )) {
-                            val label = if (t == "Profile") (if (kid) "🧸 " else "👤 ") + state.currentProfile().name else t
+                            val label = if (t == "Profile") (if (kid) "🧸 " else "👤 ") + state.currentProfile().name else T(t)
                             Text(label, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
                         }
                     }
@@ -392,7 +393,7 @@ internal fun ChannelCard(state: AppState, g: ChannelGroup, focus: FocusRequester
     val nn = state.nowFor(g)
     TvCard(
         onClick = { PlayerActivity.live(ctx, g.key) },
-        onLongClick = { state.toggleFavorite(g); state.say(if (g.favorite) "Removed from favourites" else "Added to favourites") },
+        onLongClick = { state.toggleFavorite(g); state.say(if (g.favorite) T("Removed from favourites") else T("Added to favourites")) },
         modifier = Modifier.width(210.dp).height(118.dp).let { if (focus != null) it.focusRequester(focus) else it },
     ) {
         Column(Modifier.padding(10.dp)) {
@@ -419,7 +420,7 @@ internal fun RecordingCard(r: Recording, onClick: () -> Unit) {
             Text(r.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
             Text("${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)}", color = Palette.muted, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                if (r.watched) Text("✓ watched", color = Palette.green, fontSize = 11.sp)
+                if (r.watched) Text(T("✓ watched"), color = Palette.green, fontSize = 11.sp)
                 r.badges.forEach { Text(it, color = badgeColor(it), fontSize = 11.sp) }
                 if (r.markers.isNotEmpty()) Text("▶ ${r.markers.joinToString(" · ") { it.label }}", color = Palette.cyan, fontSize = 11.sp)
             }
@@ -444,7 +445,7 @@ private fun ChannelsTab(state: AppState) {
     // a new tab (the first favourite) does not move you: the tab shown stays chosen
     LaunchedEffect(shown) { if (shown != null) chosen = shown }
     val tab = tabs.firstOrNull { it.key == shown }
-        ?: return Text(if (groups.isEmpty()) "Loading channels…" else "No channels", color = Palette.muted)
+        ?: return Text(if (groups.isEmpty()) T("Loading channels…") else T("No channels"), color = Palette.muted)
     Column {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
             items(tabs, key = { it.key }) { t ->
@@ -480,8 +481,8 @@ private fun KeepRecordingsFresh(state: AppState) {
 private fun RecordingsTab(state: AppState, open: (TvPage) -> Unit) {
     KeepRecordingsFresh(state)
     val library by state.library.collectAsState()
-    val list = library ?: return Text("Loading…", color = Palette.muted)
-    if (list.isEmpty()) return Text("No recordings", color = Palette.muted)
+    val list = library ?: return Text(T("Loading…"), color = Palette.muted)
+    if (list.isEmpty()) return Text(T("No recordings"), color = Palette.muted)
     val kinds = remember(list) { Actions.Kind.entries.filter { it != Actions.Kind.ALL }.map { it to Actions.filter(list, it) }.filter { it.second.isNotEmpty() } }
     LazyColumn {
         items(kinds, key = { it.first.name }) { (k, rs) ->
@@ -499,8 +500,8 @@ private fun RecordingsTab(state: AppState, open: (TvPage) -> Unit) {
 private fun UpcomingTab(state: AppState, open: (TvPage) -> Unit) {
     KeepRecordingsFresh(state)
     val upcoming by state.upcoming.collectAsState()
-    val list = upcoming ?: return Text("Loading…", color = Palette.muted)
-    if (list.isEmpty()) return Text("Nothing planned", color = Palette.muted)
+    val list = upcoming ?: return Text(T("Loading…"), color = Palette.muted)
+    if (list.isEmpty()) return Text(T("Nothing planned"), color = Palette.muted)
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
         items(list) { u ->
             TvCard(onClick = { open(TvPage.Up(u)) }, modifier = Modifier.fillMaxWidth(), focusedScale = 1.02f) {
@@ -543,7 +544,7 @@ private fun FilmsTab(state: AppState, open: (TvPage) -> Unit) {
     var chosenGenre by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { state.refreshFilms(); state.probeHome(); state.refreshSeries() }
-    val f = films ?: return Text("Loading…", color = Palette.muted)
+    val f = films ?: return Text(T("Loading…"), color = Palette.muted)
     val series by state.series.collectAsState()
     val hasSeries = !series?.items.isNullOrEmpty()
     val tabs = remember(f, hasSeries) { Films.tabs(f.items, hasSeries) }
@@ -568,12 +569,12 @@ private fun FilmsTab(state: AppState, open: (TvPage) -> Unit) {
                 if (shown.isNotEmpty() || tab == FilmTab.SERIES) androidx.compose.material3.OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.width(380.dp),
                     placeholder = { androidx.compose.material3.Text(when (tab) {
-                        FilmTab.PROVIDER -> "Search ${pool.size} films"
-                        FilmTab.SERIES -> "Search ${series?.items?.size ?: 0} series"
-                        else -> "Search title or year"
+                        FilmTab.PROVIDER -> T("Search %s films", pool.size)
+                        FilmTab.SERIES -> T("Search %s series", series?.items?.size ?: 0)
+                        else -> T("Search title or year")
                     }) },
                 )
-                TvButton(TvStyle.Secondary, onClick = { reload() }) { Text("Reload") }
+                TvButton(TvStyle.Secondary, onClick = { reload() }) { Text(T("Reload")) }
             }
         }
         if (tab == FilmTab.PROVIDER && genres.size > 2) item(key = "genres") {
@@ -595,10 +596,10 @@ private fun FilmsTab(state: AppState, open: (TvPage) -> Unit) {
             // "available" only describes the home server: the provider's films come anyway
             if (tab == FilmTab.FILMS && shown.isEmpty() && !f.available) Text(Films.unavailableText(f.reason), color = Palette.muted, modifier = Modifier.padding(vertical = 12.dp))
             else Text(when {
-                query.isNotBlank() -> "Nothing matches “$query”"
-                tab == FilmTab.ARCHIVE -> "No archived recordings"
-                tab == FilmTab.PROVIDER -> "No films from the provider"
-                else -> "No films yet. Add a folder on the website: Admin → Media."
+                query.isNotBlank() -> T("Nothing matches “%s”", query)
+                tab == FilmTab.ARCHIVE -> T("No archived recordings")
+                tab == FilmTab.PROVIDER -> T("No films from the provider")
+                else -> T("No films yet. Add a folder on the website: Admin → Media.")
             }, color = Palette.muted, modifier = Modifier.padding(vertical = 12.dp))
         }
         if (tab != FilmTab.ARCHIVE) items(sections, key = { "l_" + it.title }) { sec ->
@@ -615,7 +616,7 @@ private fun FilmsTab(state: AppState, open: (TvPage) -> Unit) {
                         Text(film.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             color = if (film.ready) Palette.text else Palette.muted)
                         Text(listOfNotNull(film.start?.let { Fmt.dayTime(it) }, film.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) },
-                            if (Films.watched(film)) "✓ watched" else null, Films.stateLabel(film)).joinToString(" · "),
+                            if (Films.watched(film)) T("✓ watched") else null, Films.stateLabel(film)).joinToString(" · "),
                             color = Palette.muted, fontSize = 13.sp, maxLines = 1)
                     }
                     if (Films.resumeAt(film) != null) Box(Modifier.width(120.dp).height(3.dp).background(Palette.surface2)) {
@@ -634,8 +635,8 @@ private fun RadioTab(state: AppState) {
     val settings by state.settings.collectAsState()
     val ctx = LocalContext.current
     LaunchedEffect(Unit) { state.refreshRadio() }
-    val list = stations ?: return Text("Loading…", color = Palette.muted)
-    if (list.isEmpty()) return Text("No stations. Add them on the website: Admin → Radio.", color = Palette.muted)
+    val list = stations ?: return Text(T("Loading…"), color = Palette.muted)
+    if (list.isEmpty()) return Text(T("No stations. Add them on the website: Admin → Radio."), color = Palette.muted)
     val countries = remember(list) { Radio.countries(list) }
     var chosen by remember { mutableStateOf<String?>(null) }
     val country = countries.firstOrNull { it == (chosen ?: settings.radioTab) } ?: countries.first()
@@ -696,8 +697,8 @@ private fun GuideTab(state: AppState, open: (TvPage) -> Unit) {
             }
             val list = items
             when {
-                list == null -> Text("Loading…", color = Palette.muted)
-                list.isEmpty() -> Text("No guide data", color = Palette.muted)
+                list == null -> Text(T("Loading…"), color = Palette.muted)
+                list.isEmpty() -> Text(T("No guide"), color = Palette.muted)
                 else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(6.dp)) {
                     items(list, key = { it.id }) { p ->
                         val now = Fmt.now()
@@ -708,7 +709,7 @@ private fun GuideTab(state: AppState, open: (TvPage) -> Unit) {
                             Row(Modifier.fillMaxWidth().selectedFill(onAir, 16.dp).padding(10.dp)) {
                                 Text(Fmt.time(p.start), color = if (onAir) Palette.cyan else Palette.muted, modifier = Modifier.width(70.dp))
                                 Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                if (planned != null) Text("● planned", color = Palette.red, fontSize = 12.sp)
+                                if (planned != null) Text(T("● planned"), color = Palette.red, fontSize = 12.sp)
                             }
                         }
                     }
@@ -728,7 +729,7 @@ private fun SettingsTab(state: AppState) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(6.dp)) {
-        item { Text("${me.account.email} · watching as ${me.viewer.name} · ${me.server.name}", color = Palette.muted) }
+        item { Text(me.account.email + T(" · watching as ") + me.viewer.name + " · " + me.server.name, color = Palette.muted) }
         // family profiles: owner-only changes behind the parent PIN (webOS profilesRow)
         profiles?.let { list ->
             item {
@@ -752,18 +753,18 @@ private fun SettingsTab(state: AppState) {
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Quality", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                Text(T("Quality"), modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
                 listOf("auto", "FHD", "HD", "SD").forEach { q ->
                     val on = settings.preferQuality == q
                     val click = { state.launch { state.sessions.update { it.copy(preferQuality = q) } }; Unit }
-                    TvChoice(on, if (q == "auto") "Auto" else q, click)
+                    TvChoice(on, if (q == "auto") T("Auto") else q, click)
                 }
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Recordings from", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
-                listOf("auto" to "Automatic", "home" to "srv01 (home)", "server" to "Server").forEach { (k, label) ->
+                Text(T("Recordings from"), modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                listOf("auto" to T("Automatic"), "home" to T("srv01 (home)"), "server" to T("Server")).forEach { (k, label) ->
                     val click = { state.launch { state.sessions.update { it.copy(homeMode = k) } }; Unit }
                     TvChoice(settings.homeMode == k, label, click)
                 }
@@ -771,41 +772,41 @@ private fun SettingsTab(state: AppState) {
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Buffer (live TV)", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                Text(T("Buffer (live TV)"), modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
                 uk.berrie.tv.data.BUFFER_CHOICES.forEach { v ->
                     val click = { state.launch { state.sessions.update { it.copy(bufferSeconds = v) } }; Unit }
-                    TvChoice(settings.bufferSeconds == v, "$v s", click)
+                    TvChoice(settings.bufferSeconds == v, T("%s s", v), click)
                 }
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Equal volume", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                Text(T("Equal volume"), modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
                 uk.berrie.tv.data.EqualVolume.MODES.forEach { (k, label) ->
                     val click = { state.launch { state.sessions.update { it.copy(equalVolume = k) } }; Unit }
                     TvChoice(settings.equalVolume == k, label, click)
                 }
             }
         }
-        item { Text("Even: quiet and loud parts closer together. Night: also softer peaks (explosions, adverts).", color = Palette.muted) }
+        item { Text(T("Even: quiet and loud parts closer together. Night: also softer peaks (explosions, adverts)."), color = Palette.muted) }
         item {
             Column {
-                Text("Subtitles")
+                Text(T("Subtitles"))
                 uk.berrie.tv.ui.common.SubtitleSettings(state, labelColor = Palette.muted) { sel, label, click -> TvChoice(sel, label, click) }
             }
         }
         if (adultAvailable) item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Adult section", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
-                TvChoice(adultShown, "Show", { state.showAdult(true) })
-                TvChoice(!adultShown, "Hide", { state.showAdult(false) })
+                Text(T("Adult section"), modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                TvChoice(adultShown, T("Show"), { state.showAdult(true) })
+                TvChoice(!adultShown, T("Hide"), { state.showAdult(false) })
             }
         }
-        if (adultAvailable) item { Text("Shown until the app is closed: hidden again at the next start. Hide also locks it again.", color = Palette.muted) }
+        if (adultAvailable) item { Text(T("Shown until the app is closed: hidden again at the next start. Hide also locks it again."), color = Palette.muted) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("When the app starts", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
-                listOf(false to "Home screen", true to "Last channel").forEach { (v, label) ->
+                Text(T("When the app starts"), modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                listOf(false to T("Home screen"), true to T("Last channel")).forEach { (v, label) ->
                     val click = { state.launch { state.sessions.update { it.copy(tvStartOnLive = v) } }; Unit }
                     TvChoice(settings.tvStartOnLive == v, label, click)
                 }
@@ -813,12 +814,12 @@ private fun SettingsTab(state: AppState) {
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Error reports", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                Text(T("Error reports"), modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
                 val on = settings.errorReports == "yes"
                 val yes = { state.launch { state.sessions.update { it.copy(errorReports = "yes") } }; Unit }
                 val no = { state.launch { state.sessions.update { it.copy(errorReports = "no") } }; Unit }
-                TvChoice(on, if (on) "Sending" else "Send them", yes)
-                TvChoice(!on, "Don't send", no)
+                TvChoice(on, if (on) T("Sending") else T("Send them"), yes)
+                TvChoice(!on, T("Don't send"), no)
             }
         }
         item {
@@ -826,12 +827,12 @@ private fun SettingsTab(state: AppState) {
                 TvButton(TvStyle.Secondary, onClick = {
                     scope.launch {
                         val rel = Actions.checkUpdate(state)
-                        if (rel == null) state.say("The app is up to date (${BuildConfig.VERSION_NAME})")
-                        else state.api?.let { api -> state.say(runCatching { Actions.installUpdate(ctx, api, rel) }.getOrElse { it.message }) }
+                        if (rel == null) state.say(T("The app is up to date (%s)", BuildConfig.VERSION_NAME))
+                        else state.api?.let { api -> state.say(runCatching { Actions.installUpdate(ctx, api, rel) }.getOrElse { it.message?.let { m -> T(m) } }) }
                     }
-                }) { Text("Check for updates") }
-                TvButton(TvStyle.Secondary, onClick = { state.refreshAll() }) { Text("Reload") }
-                TvButton(TvStyle.Secondary, onClick = { state.logout() }) { Text("Sign out") }
+                }) { Text(T("Check for updates")) }
+                TvButton(TvStyle.Secondary, onClick = { state.refreshAll() }) { Text(T("Reload")) }
+                TvButton(TvStyle.Secondary, onClick = { state.logout() }) { Text(T("Sign out")) }
             }
         }
     }
@@ -865,23 +866,23 @@ private fun RecordingPage(state: AppState, r: Recording, back: () -> Unit) {
     val playable = state.orderedSources(r).isNotEmpty() || dl?.done == true
     val dlText = when {
         dl == null -> ""
-        dl.done -> "On this box (${Fmt.bytes(dl.bytes)}): plays without depending on the Wi-Fi."
-        dl.failed -> "The download failed."
-        else -> "Downloading ${dl.progress}: you can watch already, with a growing buffer."
+        dl.done -> T("On this box (%s): plays without depending on the Wi-Fi.", Fmt.bytes(dl.bytes))
+        dl.failed -> T("The download failed.")
+        else -> T("Downloading %s: you can watch already, with a growing buffer.", dl.progress)
     }
     DetailFrame(r.title, "${r.channel} · ${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)}",
-        listOf(if (!playable) "Only at home: this copy is on srv01, which is not reachable from here." else "", dlText).filter { it.isNotBlank() }.joinToString("\n")) {
-        r.resumeAt?.let { pos -> TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.recording(ctx, r.id, resume = true) }, enabled = playable) { Text("Resume at ${Fmt.duration(pos)}") } }
-        TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.recording(ctx, r.id) }, enabled = playable) { Text("▶ From the start") }
+        listOf(if (!playable) T("Only at home: this copy is on srv01, which is not reachable from here.") else "", dlText).filter { it.isNotBlank() }.joinToString("\n")) {
+        r.resumeAt?.let { pos -> TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.recording(ctx, r.id, resume = true) }, enabled = playable) { Text(T("Resume at ") + Fmt.duration(pos)) } }
+        TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.recording(ctx, r.id) }, enabled = playable) { Text("▶ " + T("From the start")) }
         r.markers.forEach { m ->
             TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.recording(ctx, r.id, m.byte, Players.offsetOf(r, m)) }, enabled = playable) { Text("▶ ${m.label}") }
         }
         when {
-            dl == null -> TvButton(TvStyle.Secondary, onClick = { state.say(uk.berrie.tv.download.Downloads.start(ctx, state, r)) }) { Text("Download") }
-            dl.failed -> TvButton(TvStyle.Secondary, onClick = { uk.berrie.tv.download.Downloads.remove(ctx, dl.id); state.say(uk.berrie.tv.download.Downloads.start(ctx, state, r)) }) { Text("Retry download") }
-            else -> TvButton(TvStyle.Secondary, onClick = { uk.berrie.tv.download.Downloads.remove(ctx, dl.id) }) { Text(if (dl.done) "Delete download" else "Stop download") }
+            dl == null -> TvButton(TvStyle.Secondary, onClick = { state.say(uk.berrie.tv.download.Downloads.start(ctx, state, r)) }) { Text(T("Download")) }
+            dl.failed -> TvButton(TvStyle.Secondary, onClick = { uk.berrie.tv.download.Downloads.remove(ctx, dl.id); state.say(uk.berrie.tv.download.Downloads.start(ctx, state, r)) }) { Text(T("Retry download")) }
+            else -> TvButton(TvStyle.Secondary, onClick = { uk.berrie.tv.download.Downloads.remove(ctx, dl.id) }) { Text(if (dl.done) T("Delete download") else T("Stop download")) }
         }
-        TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
+        TvButton(TvStyle.Secondary, onClick = back) { Text(T("Back")) }
     }
 }
 
@@ -892,23 +893,23 @@ private fun UpcomingPage(state: AppState, u: Upcoming, back: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     DetailFrame(u.title, "${Actions.stateText(u)} · ${Fmt.range(u.start, u.end)} · ${u.channel}", u.note.takeIf { u.state != "scheduled" } ?: "") {
         if (u.state == "recording" && u.id != null) {
-            TvButton(TvStyle.Primary, onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title) }) { Text("Watch live") }
-            TvButton(TvStyle.Primary, onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true) }) { Text("From the start") }
+            TvButton(TvStyle.Primary, onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title) }) { Text(T("Watch live")) }
+            TvButton(TvStyle.Primary, onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true) }) { Text(T("From the start")) }
             TvButton(TvStyle.Primary, onClick = {
                 if (uk.berrie.tv.download.Downloads.ofId(state, u.id) == null)
                     state.say(uk.berrie.tv.download.Downloads.startLive(ctx, state, u.id, u.title, u.channel, u.start ?: 0.0))
                 PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true)
-            }) { Text("Download & watch (big buffer)") }
+            }) { Text(T("Download & watch (big buffer)")) }
         }
         if (u.canCancel) {
-            if (!confirm) TvButton(TvStyle.Secondary, onClick = { confirm = true }) { Text(if (u.state == "recording") "Stop recording" else "Cancel recording") }
-            else TvButton(TvStyle.Primary, onClick = { scope.launch { state.say(Actions.cancel(state, u)); back() } }) { Text("Yes, cancel it (auto-record won't re-add it)") }
+            if (!confirm) TvButton(TvStyle.Secondary, onClick = { confirm = true }) { Text(if (u.state == "recording") T("Stop recording") else T("Cancel recording")) }
+            else TvButton(TvStyle.Primary, onClick = { scope.launch { state.say(Actions.cancel(state, u)); back() } }) { Text(T("Yes, cancel it (auto-record won't re-add it)")) }
         }
         if (u.kind == "autorecord" && u.rule != null) {
-            if (u.state == "skipped") TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(Actions.skip(state, u, undo = true)); back() } }) { Text("Un-skip") }
-            else TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(Actions.skip(state, u)); back() } }) { Text("Skip this one") }
+            if (u.state == "skipped") TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(Actions.skip(state, u, undo = true)); back() } }) { Text(T("Un-skip")) }
+            else TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(Actions.skip(state, u)); back() } }) { Text(T("Skip this one")) }
         }
-        TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
+        TvButton(TvStyle.Secondary, onClick = back) { Text(T("Back")) }
     }
 }
 
@@ -933,27 +934,27 @@ private fun FilmPage(state: AppState, film: Film, back: () -> Unit) {
     val castItem = uk.berrie.tv.data.CastLogic.film(f)
     DetailFrame(f.title,
         listOfNotNull(Films.infoLine(f, group = true).takeIf { it.isNotEmpty() }, d?.let { uk.berrie.tv.data.DetailsLogic.facts(it) }?.takeIf { it.isNotBlank() },
-            if (watched) "✓ watched" else null).joinToString(" · "),
-        listOf(if (!playable && !f.provider && uk.berrie.tv.download.Downloads.ofFilm(state, f)?.done != true) "Only at home: this film is on srv01, which is not reachable from here." else "",
+            if (watched) T("✓ watched") else null).joinToString(" · "),
+        listOf(if (!playable && !f.provider && uk.berrie.tv.download.Downloads.ofFilm(state, f)?.done != true) T("Only at home: this film is on srv01, which is not reachable from here.") else "",
             f.overview.ifBlank { d?.overview ?: "" },
-            d?.director?.takeIf { it.isNotBlank() }?.let { "Director: $it" } ?: "",
-            d?.cast?.takeIf { it.isNotEmpty() }?.joinToString(", ") { c -> c.name + (c.character.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") }?.let { "With: $it" } ?: "",
+            d?.director?.takeIf { it.isNotBlank() }?.let { T("Director: ") + it } ?: "",
+            d?.cast?.takeIf { it.isNotEmpty() }?.joinToString(", ") { c -> c.name + (c.character.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") }?.let { T("With: %s", it) } ?: "",
         ).filter { it.isNotBlank() }.joinToString("\n\n"),
         side = side,
         bodyLines = 12) {
         if (resume != null) {
-            TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id, resume) }, enabled = playable) { Text("Resume at ${Fmt.duration(resume)}") }
-            TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id) }, enabled = playable) { Text("▶ From the start") }
-        } else TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id) }, enabled = playable) { Text("▶ Play") }
+            TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id, resume) }, enabled = playable) { Text(T("Resume at ") + Fmt.duration(resume)) }
+            TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id) }, enabled = playable) { Text("▶ " + T("From the start")) }
+        } else TvButton(TvStyle.Primary, onClick = { back(); PlayerActivity.film(ctx, f.id) }, enabled = playable) { Text(T("▶ Play")) }
         uk.berrie.tv.data.DetailsLogic.trailerUrl(d)?.let { url ->
-            TvButton(TvStyle.Secondary, onClick = { if (!uk.berrie.tv.ui.common.openUrl(ctx, url)) state.say("No app to open the trailer") }) { Text("Trailer") }
+            TvButton(TvStyle.Secondary, onClick = { if (!uk.berrie.tv.ui.common.openUrl(ctx, url)) state.say(T("No app to open the trailer")) }) { Text(T("Trailer")) }
         }
-        if (subs.available && subs.items.isNotEmpty()) TvButton(TvStyle.Secondary, onClick = { subsOpen = true }) { Text("Subtitles") }
-        if (castItem != null) TvButton(TvStyle.Secondary, onClick = { castOpen = true }) { Text("Play on…") }
+        if (subs.available && subs.items.isNotEmpty()) TvButton(TvStyle.Secondary, onClick = { subsOpen = true }) { Text(T("Subtitles")) }
+        if (castItem != null) TvButton(TvStyle.Secondary, onClick = { castOpen = true }) { Text(T("Play on…")) }
         TvButton(TvStyle.Secondary, onClick = { val len = Films.lengthS(f); state.saveFilmProgress(f, if (watched) 0.0 else len, len, !watched) }) {
-            Text(if (watched) "Mark as not watched" else "Mark as watched")
+            Text(if (watched) T("Mark as not watched") else T("Mark as watched"))
         }
-        TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
+        TvButton(TvStyle.Secondary, onClick = back) { Text(T("Back")) }
     }
     if (castOpen && castItem != null) uk.berrie.tv.ui.common.CastDialog(state, castItem, { resume ?: 0.0 }, onDismiss = { castOpen = false })
     if (subsOpen) uk.berrie.tv.ui.common.SubtitleLanguageDialog(state, subs) { subsOpen = false }
@@ -967,10 +968,10 @@ private fun ProgrammePage(state: AppState, p: Programme, back: () -> Unit) {
     val now = Fmt.now()
     var done by remember { mutableStateOf(false) }
     DetailFrame(p.title, "${g?.name ?: ""} · ${Fmt.day(p.start)} ${Fmt.withServerTime(p.start, state.me?.server?.timeZone)}–${Fmt.time(p.end)}", p.description) {
-        if (p.start <= now && p.end > now && g != null) TvButton(TvStyle.Primary, onClick = { PlayerActivity.live(ctx, g.key) }) { Text("Watch") }
-        if (p.end > now && !done) TvButton(TvStyle.Primary, onClick = { scope.launch { state.say(Actions.record(state, p)); done = true } }) { Text("Record") }
+        if (p.start <= now && p.end > now && g != null) TvButton(TvStyle.Primary, onClick = { PlayerActivity.live(ctx, g.key) }) { Text(T("Watch")) }
+        if (p.end > now && !done) TvButton(TvStyle.Primary, onClick = { scope.launch { state.say(Actions.record(state, p)); done = true } }) { Text(T("Record")) }
         RemindButton(state, p)
-        TvButton(TvStyle.Secondary, onClick = back) { Text("Back") }
+        TvButton(TvStyle.Secondary, onClick = back) { Text(T("Back")) }
     }
 }
 
@@ -981,5 +982,5 @@ internal fun RemindButton(state: AppState, p: Programme) {
     if (p.start <= Fmt.now() + 60) return
     val scope = rememberCoroutineScope()
     val on = reminders.any { it.programmeId == p.id }
-    TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(state.toggleReminder(p)) } }) { Text(if (on) "🔔 Reminder on" else "Remind me") }
+    TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(state.toggleReminder(p)) } }) { Text(if (on) T("🔔 Reminder on") else T("Remind me")) }
 }

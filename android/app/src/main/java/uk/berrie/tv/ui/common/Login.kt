@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.common
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -64,7 +65,7 @@ fun LoginScreen(state: AppState, signedOut: SessionState.SignedOut) {
             when {
                 e == null -> Unit
                 e.code == "CHOOSE_VIEWER" -> choose = e.viewers
-                else -> error = e.message
+                else -> error = e.message?.let { T(it) }
             }
         }
     }
@@ -81,40 +82,40 @@ fun LoginScreen(state: AppState, signedOut: SessionState.SignedOut) {
             ) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(34.dp)) }
             Spacer(Modifier.height(16.dp))
             Text("Berrie TV", style = MaterialTheme.typography.displaySmall.merge(logoStyle))
-            Text("Sign in with your Berrie TV account", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(T("Sign in with your Berrie TV account"), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
             if (choose.isNotEmpty()) {
-                Text("Which viewer does this device watch as?", fontWeight = FontWeight.SemiBold)
+                Text(T("Which viewer does this device watch as?"), fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 choose.forEach { v ->
                     Button(onClick = { submit(v.id) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), enabled = !busy) { Text(v.name) }
                 }
-                TextButton(onClick = { choose = emptyList() }) { Text("Back") }
+                TextButton(onClick = { choose = emptyList() }) { Text(T("Back")) }
             } else {
-                Text("Server", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Text(T("Server"), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     KNOWN_SERVERS.forEach { (url, label) ->
                         FilterChip(selected = server == url, onClick = { server = url }, label = { Text(label) })
                     }
                 }
-                OutlinedTextField(server, { server = it }, label = { Text("Server address") }, singleLine = true,
+                OutlinedTextField(server, { server = it }, label = { Text(T("Server address")) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true,
+                OutlinedTextField(email, { email = it }, label = { Text(T("Email")) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next))
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
+                OutlinedTextField(password, { password = it }, label = { Text(T("Password")) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { submit() }))
                 Spacer(Modifier.height(16.dp))
                 Button(onClick = { submit() }, enabled = !busy && email.isNotBlank() && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
-                    if (busy) CircularProgressIndicator(Modifier.height(18.dp)) else Text("Sign in")
+                    if (busy) CircularProgressIndicator(Modifier.height(18.dp)) else Text(T("Sign in"))
                 }
                 Text(
-                    "The Pi and srv01 each have their own accounts and recordings.",
+                    T("The Pi and srv01 each have their own accounts and recordings."),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp),
                 )
             }

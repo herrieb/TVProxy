@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -127,9 +128,9 @@ fun FilmsScreen(state: AppState) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar("Films", subtitle = when {
-            tab == FilmTab.PROVIDER || tab == FilmTab.SERIES -> "From the provider"
-            homeOk.values.any { it } -> "From srv01 (home)"
+        AppBar(T("Films"), subtitle = when {
+            tab == FilmTab.PROVIDER || tab == FilmTab.SERIES -> T("From the provider")
+            homeOk.values.any { it } -> T("From srv01 (home)")
             else -> null
         })
         if (tabs.size > 1) {
@@ -166,9 +167,9 @@ fun FilmsScreen(state: AppState) {
         if (shown.isNotEmpty()) {
             SearchField(query, { query = it; toTop() },
                 when (tab) {
-                    FilmTab.ARCHIVE -> "Search the archive"
-                    FilmTab.PROVIDER -> "Search ${pool.size} films"
-                    FilmTab.FILMS, FilmTab.SERIES -> "Search title or year"
+                    FilmTab.ARCHIVE -> T("Search the archive")
+                    FilmTab.PROVIDER -> T("Search %s films", pool.size)
+                    FilmTab.FILMS, FilmTab.SERIES -> T("Search title or year")
                 },
                 Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
         }
@@ -195,15 +196,15 @@ fun FilmsScreen(state: AppState) {
                 }
             } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                 when {
-                    f == null -> item { EmptyState(Icons.Filled.Movie, "Loading…") }
+                    f == null -> item { EmptyState(Icons.Filled.Movie, T("Loading…")) }
                     // "available" only describes the home server: the provider's films come anyway
                     tab == FilmTab.FILMS && shown.isEmpty() && !f.available -> item { EmptyState(Icons.Filled.CloudOff, Films.unavailableText(f.reason)) }
-                    empty && query.isNotBlank() -> item { EmptyState(Icons.Filled.SearchOff, "Nothing matches “$query”") }
+                    empty && query.isNotBlank() -> item { EmptyState(Icons.Filled.SearchOff, T("Nothing matches “%s”", query)) }
                     empty -> item {
                         EmptyState(Icons.Filled.Movie, when (tab) {
-                            FilmTab.ARCHIVE -> "No archived recordings"
-                            FilmTab.PROVIDER -> "No films from the provider"
-                            FilmTab.FILMS, FilmTab.SERIES -> "No films yet. Add a folder on the website: Admin → Media."
+                            FilmTab.ARCHIVE -> T("No archived recordings")
+                            FilmTab.PROVIDER -> T("No films from the provider")
+                            FilmTab.FILMS, FilmTab.SERIES -> T("No films yet. Add a folder on the website: Admin → Media.")
                         })
                     }
                 }
@@ -240,18 +241,18 @@ private fun FilmCard(f: Film, home: Boolean, onClick: () -> Unit) {
             Row(verticalAlignment = Alignment.Top) {
                 Text(f.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     color = if (f.ready) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                if (Films.watched(f)) Icon(Icons.Filled.CheckCircle, "Watched", tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
+                if (Films.watched(f)) Icon(Icons.Filled.CheckCircle, T("Watched"), tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
             }
             val meta = listOfNotNull(f.start?.let { Fmt.dayTime(it) }, f.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) }, if (f.dvd) "DVD" else null)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
                 if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (home && f.ready) Icon(Icons.Filled.Home, "At home (srv01)", tint = Tone.ok, modifier = Modifier.size(14.dp))
+                if (home && f.ready) Icon(Icons.Filled.Home, T("At home (srv01)"), tint = Tone.ok, modifier = Modifier.size(14.dp))
             }
             val label = Films.stateLabel(f)
             if (label != null || Films.watched(f)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 10.dp)) {
-                    if (Films.watched(f)) Badge("✓ watched", Tone.ok)
+                    if (Films.watched(f)) Badge(T("✓ watched"), Tone.ok)
                     label?.let { Badge(it, if (f.state == "converting") Tone.warn else Tone.muted) }
                 }
             }
@@ -295,21 +296,21 @@ internal fun FilmSheet(state: AppState, f: Film, onDismiss: () -> Unit) {
             if (f.overview.isBlank() && !details?.overview.isNullOrBlank()) Text(details!!.overview, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
             DetailsExtras(state, details, f, uk.berrie.tv.data.CastLogic.film(f), download = true)
             if (!playable && !f.provider) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 12.dp)) {
-                Text("Only at home: this film is on srv01, which is not reachable from here.", modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                Text(T("Only at home: this film is on srv01, which is not reachable from here."), modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
                 if (resume != null) {
                     Button(enabled = playable, onClick = { onDismiss(); PlayerActivity.film(ctx, f.id, resume) }) {
-                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Resume at ${Fmt.duration(resume)}")
+                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(T("Resume at ") + Fmt.duration(resume))
                     }
-                    OutlinedButton(enabled = playable, onClick = { onDismiss(); PlayerActivity.film(ctx, f.id) }) { Text("From the start") }
+                    OutlinedButton(enabled = playable, onClick = { onDismiss(); PlayerActivity.film(ctx, f.id) }) { Text(T("From the start")) }
                 } else Button(enabled = playable, onClick = { onDismiss(); PlayerActivity.film(ctx, f.id) }) {
-                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Play")
+                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(T("Play"))
                 }
             }
         }
         Spacer(Modifier.height(12.dp))
-        SheetAction(if (watched) Icons.Filled.RemoveDone else Icons.Filled.DoneAll, if (watched) "Mark as not watched" else "Mark as watched") {
+        SheetAction(if (watched) Icons.Filled.RemoveDone else Icons.Filled.DoneAll, if (watched) T("Mark as not watched") else T("Mark as watched")) {
             val len = Films.lengthS(f)
             state.saveFilmProgress(f, if (watched) 0.0 else len, len, !watched)
             onDismiss()

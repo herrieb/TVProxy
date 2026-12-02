@@ -1,5 +1,6 @@
 package uk.berrie.tv.cast
 
+import uk.berrie.tv.data.T
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -121,8 +122,8 @@ object GoogleCast {
     private fun say(msg: String) { appCtx?.let { Toast.makeText(it, msg, Toast.LENGTH_LONG).show() } }
 
     private fun load(s: CastSession, app: AppState, item: CastItem, positionS: Double, onCast: () -> Unit) {
-        val client = s.remoteMediaClient ?: return say("The Cast device is not ready")
-        _now.value = Now(s.castDevice?.friendlyName ?: "Cast device", loading = true)
+        val client = s.remoteMediaClient ?: return say(T("The Cast device is not ready"))
+        _now.value = Now(s.castDevice?.friendlyName ?: T("Cast device"), loading = true)
         app.launch {
             val r = app.attempt { it.castGoogle(GoogleCastLogic.request(item, positionS)) }
             val a = r.getOrElse { e ->
@@ -136,10 +137,10 @@ object GoogleCast {
                     .setCurrentTime((GoogleCastLogic.startAt(a, positionS) * 1000).toLong()).build())
                     .setResultCallback { res ->
                         if (res.status.isSuccess) { onCast(); openController(appCtx ?: return@setResultCallback) }
-                        else say("The Cast device could not play it (${res.status.statusCode})")
+                        else say(T("The Cast device could not play it (%s)", res.status.statusCode))
                         refresh()
                     }
-            }.onFailure { say("Could not cast: ${it.message}"); refresh() }
+            }.onFailure { say(T("Could not cast: %s", it.message ?: "")); refresh() }
         }
     }
 
@@ -178,7 +179,7 @@ object GoogleCast {
         val c = s.remoteMediaClient
         val title = c?.mediaInfo?.metadata?.getString(MediaMetadata.KEY_TITLE) ?: ""
         val state = c?.playerState ?: MediaStatus.PLAYER_STATE_UNKNOWN
-        _now.value = Now(s.castDevice?.friendlyName ?: "Cast device", title,
+        _now.value = Now(s.castDevice?.friendlyName ?: T("Cast device"), title,
             playing = state == MediaStatus.PLAYER_STATE_PLAYING || state == MediaStatus.PLAYER_STATE_BUFFERING,
             loading = state == MediaStatus.PLAYER_STATE_LOADING || state == MediaStatus.PLAYER_STATE_BUFFERING)
     }
@@ -194,7 +195,7 @@ object GoogleCast {
         }
         override fun onSessionStartFailed(session: CastSession, error: Int) {
             pending = null; _now.value = null
-            say("Could not connect to the Cast device")
+            say(T("Could not connect to the Cast device"))
         }
         override fun onSessionEnded(session: CastSession, error: Int) { pending = null; _now.value = null }
         override fun onSessionStarting(session: CastSession) {}

@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -97,11 +98,11 @@ import java.util.Locale
 fun guideDays(): List<Triple<String, Double, Double>> {
     val zone = Fmt.zone()
     val today = LocalDate.now(zone)
-    val f = DateTimeFormatter.ofPattern("EEE d", Locale.getDefault())
+    val f = DateTimeFormatter.ofPattern("EEE d", uk.berrie.tv.data.I18n.locale())
     return (0..6).map { i ->
         val d = today.plusDays(i.toLong())
         val start = d.atStartOfDay(zone).toEpochSecond().toDouble()
-        Triple(if (i == 0) "Today" else if (i == 1) "Tomorrow" else f.format(d), start, start + 86400)
+        Triple(if (i == 0) T("Today") else if (i == 1) T("Tomorrow") else f.format(d), start, start + 86400)
     }
 }
 
@@ -125,9 +126,9 @@ fun GuideScreen(state: AppState, initialKey: String?) {
     val days = remember { guideDays() }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar("Guide")
+        AppBar(T("Guide"))
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            listOf("Grid", "Channel", "Search").forEachIndexed { i, label ->
+            listOf(T("Grid"), T("Channel"), T("Search")).forEachIndexed { i, label ->
                 SegmentedButton(selected = tab == i, onClick = {
                     tab = i
                     if (i < 2) state.launch { state.sessions.update { it.copy(guideGrid = i == 0) } }
@@ -197,12 +198,12 @@ private fun GuideGrid(
 
     Column(Modifier.fillMaxSize()) {
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (favourites.isNotEmpty()) item { FilterChip(selected = filter == "★", onClick = { filter = "★" }, label = { Text("★ Favourites") }) }
-            item { FilterChip(selected = filter == "", onClick = { filter = "" }, label = { Text("All") }) }
+            if (favourites.isNotEmpty()) item { FilterChip(selected = filter == "★", onClick = { filter = "★" }, label = { Text(T("★ Favourites")) }) }
+            item { FilterChip(selected = filter == "", onClick = { filter = "" }, label = { Text(T("All")) }) }
             items(groupNames) { n -> FilterChip(selected = filter == n, onClick = { filter = n }, label = { Text(n) }) }
         }
         TimeHeader(hs, from, totalWidth)
-        if (rows.isEmpty()) { EmptyState(Icons.Filled.Tv, "No channels in this selection"); return@Column }
+        if (rows.isEmpty()) { EmptyState(Icons.Filled.Tv, T("No channels in this selection")); return@Column }
         LazyColumn(Modifier.fillMaxSize()) {
             items(rows, key = { it.key }) { g ->
                 LaunchedEffect(g.key, from) { if (g.key !in cache) pending.add(g.key) }
@@ -246,7 +247,7 @@ private fun GridRow(
             Box(Modifier.width(totalWidth).fillMaxHeight()) {
                 when {
                     items == null -> Text("…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp))
-                    items.isEmpty() -> Text("No guide data", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    items.isEmpty() -> Text(T("No guide data"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.offset(x = (((now - from).coerceIn(0.0, to - from)) / 60 * DP_PER_MIN).dp).align(Alignment.CenterStart).padding(start = 12.dp))
                     else -> items.forEach { p ->
                         val s = maxOf(p.start, from); val e = minOf(p.end, to)
@@ -297,14 +298,14 @@ private fun ChannelDay(
     }
     Column {
         ListItem(
-            headlineContent = { Text(selected?.name ?: "Choose a channel", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = { Text("Tap to choose another channel") },
+            headlineContent = { Text(selected?.name ?: T("Choose a channel"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            supportingContent = { Text(T("Tap to choose another channel")) },
             leadingContent = { selected?.let { Logo(it.logo) } },
-            trailingContent = { selected?.let { g -> FilledTonalButton(onClick = { PlayerActivity.live(ctx, g.key) }, colors = tonalColors()) { Text("Watch") } } },
+            trailingContent = { selected?.let { g -> FilledTonalButton(onClick = { PlayerActivity.live(ctx, g.key) }, colors = tonalColors()) { Text(T("Watch")) } } },
             modifier = Modifier.clickable { pick = true },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         )
-        ProgrammeList(state, programmes, selected, upcoming, showChannel = false, empty = "No guide data for this day", onClick = onProgramme)
+        ProgrammeList(state, programmes, selected, upcoming, showChannel = false, empty = T("No guide data for this day"), onClick = onProgramme)
     }
     if (pick) ChannelPicker(groups, onDismiss = { pick = false }) { onSelect(it); pick = false }
 }
@@ -319,8 +320,8 @@ private fun SearchGuide(state: AppState, query: String, onQuery: (String) -> Uni
     }
     Column {
         SearchField(query, onQuery, "PSV, Formule 1, Champions League…", Modifier.padding(16.dp))
-        if (query.trim().length < 2) EmptyState(Icons.Filled.CalendarMonth, "Search the coming 7 days of the guide")
-        else ProgrammeList(state, results, null, upcoming, showChannel = true, empty = "Nothing found in the coming 7 days", onClick = onProgramme)
+        if (query.trim().length < 2) EmptyState(Icons.Filled.CalendarMonth, T("Search the coming 7 days of the guide"))
+        else ProgrammeList(state, results, null, upcoming, showChannel = true, empty = T("Nothing found in the coming 7 days"), onClick = onProgramme)
     }
 }
 
@@ -330,7 +331,7 @@ private fun ProgrammeList(
     showChannel: Boolean, empty: String, onClick: (Programme) -> Unit,
 ) {
     when {
-        items == null -> EmptyState(Icons.Filled.CalendarMonth, "Loading…")
+        items == null -> EmptyState(Icons.Filled.CalendarMonth, T("Loading…"))
         items.isEmpty() -> EmptyState(Icons.Filled.SearchOff, empty)
         else -> {
             val now = Fmt.now()
@@ -358,7 +359,7 @@ private fun ProgrammeList(
                         },
                         supportingContent = if (showChannel) { { Text(g?.name ?: "") } } else null,
                         trailingContent = planned?.let {
-                            { Badge(if (it.state == "recording") "● rec" else if (it.state == "skipped") "skipped" else "planned", if (it.state == "skipped") Tone.muted else Tone.live) }
+                            { Badge(if (it.state == "recording") T("● rec") else if (it.state == "skipped") T("skipped") else T("planned"), if (it.state == "skipped") Tone.muted else Tone.live) }
                         },
                     )
                 }
@@ -372,10 +373,10 @@ fun ChannelPicker(groups: List<ChannelGroup>, onDismiss: () -> Unit, onPick: (Ch
     var q by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Channel") },
+        title = { Text(T("Channel")) },
         text = {
             Column {
-                SearchField(q, { q = it }, "Search")
+                SearchField(q, { q = it }, T("Search"))
                 val list = remember(q, groups) { (groups.filter { it.favorite } + groups.filter { !it.favorite }).search(q) }
                 LazyColumn(Modifier.heightIn(max = 420.dp).padding(top = 8.dp)) {
                     items(list, key = { it.key }) { g ->
@@ -389,7 +390,7 @@ fun ChannelPicker(groups: List<ChannelGroup>, onDismiss: () -> Unit, onPick: (Ch
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(T("Close")) } },
     )
 }
 
@@ -424,15 +425,15 @@ fun ProgrammeSheet(state: AppState, p: Programme, onDismiss: () -> Unit) {
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 20.dp, bottom = 32.dp)) {
                 if (p.start <= now && p.end > now && g != null) Button(onClick = { onDismiss(); PlayerActivity.live(ctx, g.key) }) {
-                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Watch")
+                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(T("Watch"))
                 }
                 if (p.end > now) FilledTonalButton(enabled = !busy && result == null, colors = tonalColors(), onClick = {
                     busy = true
                     scope.launch { result = Actions.record(state, p); busy = false }
-                }) { Icon(Icons.Filled.FiberManualRecord, null, Modifier.size(18.dp), tint = Tone.live); Spacer(Modifier.width(6.dp)); Text("Record") }
+                }) { Icon(Icons.Filled.FiberManualRecord, null, Modifier.size(18.dp), tint = Tone.live); Spacer(Modifier.width(6.dp)); Text(T("Record")) }
                 if (p.start > now + 60 && g != null) OutlinedButton(onClick = { scope.launch { result = state.toggleReminder(p) } }) {
                     Icon(if (reminded) Icons.Filled.NotificationsActive else Icons.Filled.Notifications, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp)); Text(if (reminded) "Reminder on" else "Remind me")
+                    Spacer(Modifier.width(6.dp)); Text(if (reminded) T("Reminder on") else T("Remind me"))
                 }
             }
         }

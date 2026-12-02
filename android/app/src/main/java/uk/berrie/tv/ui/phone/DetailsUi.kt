@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,7 +72,7 @@ fun DetailsExtras(state: AppState, d: Details?, film: Film?, cast: CastItem?, sh
             val facts = DetailsLogic.facts(d)
             if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp))
-            if (d.director.isNotBlank()) Text("Director: ${d.director}", style = MaterialTheme.typography.bodySmall,
+            if (d.director.isNotBlank()) Text(T("Director: ") + d.director, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
             if (d.cast.isNotEmpty()) LazyRow(contentPadding = PaddingValues(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(d.cast, key = { it.name + it.character }) { c ->
@@ -91,25 +92,25 @@ fun DetailsExtras(state: AppState, d: Details?, film: Film?, cast: CastItem?, sh
         val dl = film?.let { f -> state.api?.baseUrl?.let { downloads[Downloads.filmIdFor(it, f.id)] } }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
             DetailsLogic.trailerUrl(d)?.let { url ->
-                AssistChip(onClick = { if (!openUrl(ctx, url)) state.say("No app to open the trailer") }, label = { Text("Trailer") },
+                AssistChip(onClick = { if (!openUrl(ctx, url)) state.say(T("No app to open the trailer")) }, label = { Text(T("Trailer")) },
                     leadingIcon = { Icon(Icons.Filled.OndemandVideo, null, Modifier.size(18.dp)) })
             }
-            if (subs.available && subs.items.isNotEmpty()) AssistChip(onClick = { subsOpen = true }, label = { Text("Subtitles") },
+            if (subs.available && subs.items.isNotEmpty()) AssistChip(onClick = { subsOpen = true }, label = { Text(T("Subtitles")) },
                 leadingIcon = { Icon(Icons.Filled.Subtitles, null, Modifier.size(18.dp)) })
-            if (cast != null) AssistChip(onClick = { castOpen = true }, label = { Text("Play on…") },
+            if (cast != null) AssistChip(onClick = { castOpen = true }, label = { Text(T("Play on…")) },
                 leadingIcon = { Icon(Icons.Filled.Cast, null, Modifier.size(18.dp)) })
             if (download && film != null) when {
                 dl == null -> AssistChip(onClick = { scope.launch { state.say(Downloads.startFilm(ctx, state, film, showId)) } },
-                    label = { Text("Download") }, leadingIcon = { Icon(Icons.Filled.Download, null, Modifier.size(18.dp)) })
-                dl.done -> AssistChip(onClick = { Downloads.remove(ctx, dl.id); state.say("Download deleted from this device") },
-                    label = { Text("On this device (${Fmt.bytes(dl.bytes)}) · delete") }, leadingIcon = { Icon(Icons.Filled.DownloadDone, null, Modifier.size(18.dp)) })
+                    label = { Text(T("Download")) }, leadingIcon = { Icon(Icons.Filled.Download, null, Modifier.size(18.dp)) })
+                dl.done -> AssistChip(onClick = { Downloads.remove(ctx, dl.id); state.say(T("Download deleted from this device")) },
+                    label = { Text(T("On this device (%s) · delete", Fmt.bytes(dl.bytes))) }, leadingIcon = { Icon(Icons.Filled.DownloadDone, null, Modifier.size(18.dp)) })
                 dl.failed -> AssistChip(onClick = { Downloads.remove(ctx, dl.id); scope.launch { state.say(Downloads.startFilm(ctx, state, film, showId)) } },
-                    label = { Text("Download failed · retry") }, leadingIcon = { Icon(Icons.Filled.Download, null, Modifier.size(18.dp)) })
-                else -> AssistChip(onClick = { Downloads.remove(ctx, dl.id) }, label = { Text("Downloading ${dl.progress} · stop") },
+                    label = { Text(T("Download failed · retry")) }, leadingIcon = { Icon(Icons.Filled.Download, null, Modifier.size(18.dp)) })
+                else -> AssistChip(onClick = { Downloads.remove(ctx, dl.id) }, label = { Text(T("Downloading %s · stop", dl.progress)) },
                     leadingIcon = { Icon(Icons.Filled.Downloading, null, Modifier.size(18.dp)) })
             }
         }
-        if (download && film != null && dl == null) Text("${Fmt.bytes(Downloads.freeBytes())} free on this device", style = MaterialTheme.typography.labelSmall,
+        if (download && film != null && dl == null) Text(T("%s free on this device", Fmt.bytes(Downloads.freeBytes())), style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.size(4.dp))
     }

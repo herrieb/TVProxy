@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.common
 
+import uk.berrie.tv.data.T
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -67,8 +68,8 @@ object CastPlay {
         val ctx = NewTask(context.applicationContext)
         val pos = n.positionS
         val ok = runCatching { start(ctx, state, item, pos) }.getOrDefault(false)
-        val from = n.from.ifBlank { "another device" }
-        Toast.makeText(context.applicationContext, if (ok) "From $from" else "From $from: cannot play this here", Toast.LENGTH_SHORT).show()
+        val from = n.from.ifBlank { T("another device") }
+        Toast.makeText(context.applicationContext, if (ok) T("From ") + from else T("From %s: cannot play this here", from), Toast.LENGTH_SHORT).show()
     }
 
     /** Plays [item] on this device (at [pos]); false when it cannot be played here. */
@@ -123,12 +124,12 @@ fun CastDialog(state: AppState, item: CastItem, positionS: () -> Double, onDismi
     LaunchedEffect(Unit) { devices = state.castDevices() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Play on…") },
+        title = { Text(T("Play on…")) },
         text = {
             val list = devices
             when {
-                list == null -> Text("Looking for your devices…")
-                list.isEmpty() -> Text("No other device of yours is open right now. Open Berrie TV on the TV, a computer or another phone.")
+                list == null -> Text(T("Looking for your devices…"))
+                list.isEmpty() -> Text(T("No other device of yours is open right now. Open Berrie TV on the TV, a computer or another phone."))
                 else -> LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(list, key = { it.deviceId }) { d ->
                         ListItem(
@@ -140,7 +141,7 @@ fun CastDialog(state: AppState, item: CastItem, positionS: () -> Double, onDismi
                                     val msg = state.castTo(d, item, positionS())
                                     state.say(msg)
                                     onDismiss()
-                                    if (msg.startsWith("Playing on")) onSent()
+                                    if (msg.startsWith(T("Playing on "))) onSent()
                                 }
                             },
                         )
@@ -148,7 +149,7 @@ fun CastDialog(state: AppState, item: CastItem, positionS: () -> Double, onDismi
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(T("Close")) } },
     )
     LaunchedEffect(devices) { if (!devices.isNullOrEmpty()) runCatching { focus.requestFocus() } }
 }
@@ -170,9 +171,9 @@ fun ReminderDueDialog(state: AppState) {
             val g = state.groupByKey(due.channelKey)
             if (g != null) Button(modifier = Modifier.focusRequester(focus), onClick = {
                 state.closeReminder(); PlayerActivity.live(ctx, g.key)
-            }) { Text("Watch") }
+            }) { Text(T("Watch")) }
         },
-        dismissButton = { TextButton(onClick = { state.closeReminder() }) { Text("Close") } },
+        dismissButton = { TextButton(onClick = { state.closeReminder() }) { Text(T("Close")) } },
     )
     LaunchedEffect(due.programmeId) { runCatching { focus.requestFocus() } }
 }
@@ -223,19 +224,19 @@ fun SubtitleLanguageDialog(state: AppState, subs: SubtitleList, onDismiss: () ->
     LaunchedEffect(Unit) { current = state.subtitleLang() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Subtitles") },
+        title = { Text(T("Subtitles")) },
         text = {
             Column {
                 val langs = listOf(Subtitles.OFF) + Subtitles.perLanguage(subs.items).map { it.lang.lowercase() }
                 langs.forEach { l ->
-                    val label = if (l == Subtitles.OFF) "Off" else Subtitles.label(l)
+                    val label = if (l == Subtitles.OFF) T("Off") else Subtitles.label(l)
                     TextButton(onClick = { state.setSubtitleLang(l); onDismiss() }, modifier = Modifier.fillMaxWidth().padding(vertical = 0.dp)) {
                         Text((if ((current ?: Subtitles.OFF) == l) "● " else "   ") + label, modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(T("Close")) } },
     )
 }
 
@@ -248,7 +249,7 @@ object DownloadPlay {
             PlayerActivity.provider(ctx, f, uk.berrie.tv.data.Films.resumeAt(f) ?: 0.0, d.meta.showId)
         } else if (state.library.value?.any { it.id == d.meta.recordingId } == true) {
             PlayerActivity.recording(ctx, d.meta.recordingId, resume = true)
-        } else state.say("“${d.meta.title}” is not in the recordings any more")
+        } else state.say(T("“%s” is not in the recordings any more", d.meta.title))
     }
 }
 

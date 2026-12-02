@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -159,21 +160,21 @@ fun TodayScreen(state: AppState, openRecordings: () -> Unit) {
             item(key = "head") { Header(today, hello) }
             val t = today
             if (t == null) {
-                item(key = "loading") { Text("Loading…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+                item(key = "loading") { Text(T("Loading…"), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
                 return@LazyColumn
             }
-            row(this, "recent", "Last watched", last) {
+            row(this, "recent", T("Last watched"), last) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     items(last, key = { r -> when (r) { is Recent.Live -> "rl-${r.g.key}"; is Recent.Radio -> "rr-${r.st.id}" } }) { r ->
                         when (r) { is Recent.Live -> channelCard(r.g); is Recent.Radio -> stationCard(r.st) }
                     }
                     item(key = "clear") {
-                        OutlinedButton(onClick = { state.clearRecent() }) { Icon(Icons.Filled.Close, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Clear") }
+                        OutlinedButton(onClick = { state.clearRecent() }) { Icon(Icons.Filled.Close, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(T("Clear")) }
                     }
                 }
             }
-            row(this, "continue", "Continue watching", cont.orEmpty()) {
+            row(this, "continue", T("Continue watching"), cont.orEmpty()) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(cont.orEmpty(), key = { "${it.kind}-${it.id}" }) { c -> ContinueCard(c) { TodayActions.playContinue(ctx, state, c) } }
                 }
@@ -181,29 +182,29 @@ fun TodayScreen(state: AppState, openRecordings: () -> Unit) {
             if (TodayFor.tip(t, now) != null) item(key = "tip") { TipCard(state, t, record) }
             val matches = TodayFor.matches(t, now)
             if (matches.isNotEmpty()) {
-                item(key = "t_matches") { SectionTitle("Matches: now and the next 24 hours") }
+                item(key = "t_matches") { SectionTitle(T("Matches: now and the next 24 hours")) }
                 itemsIndexed(matches, key = { i, m -> "m-${m.programId ?: i}" }) { _, m ->
                     MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else pick = TodayPick.M(m) }
                 }
             }
-            row(this, "live", "Live now", live) {
+            row(this, "live", T("Live now"), live) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(live, key = { it.key }) { g -> channelCard(g) }
                 }
             }
-            row(this, "usual", "Usually on now", usual) {
+            row(this, "usual", T("Usually on now"), usual) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(usual, key = { "u-" + it.key }) { g -> channelCard(g) }
                 }
             }
             val films = TodayFor.films(t, now)
-            row(this, "films", "Films tonight", films) {
+            row(this, "films", T("Films tonight"), films) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     itemsIndexed(films, key = { i, f -> "ft-${f.programId ?: i}" }) { _, f -> TonightCard(f) { pick = TodayPick.F(f) } }
                 }
             }
             t.highlight?.let { h ->
-                item(key = "t_highlight") { SectionTitle("Best film of the day") }
+                item(key = "t_highlight") { SectionTitle(T("Best film of the day")) }
                 item(key = "highlight") {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).glass(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
                         .clickable { TodayActions.playHighlight(ctx, state, h) }.padding(12.dp)) {
@@ -219,14 +220,14 @@ fun TodayScreen(state: AppState, openRecordings: () -> Unit) {
                 }
             }
             if (t.newRecordings.isNotEmpty()) {
-                item(key = "t_recs") { SectionTitle("Recorded today and yesterday") }
+                item(key = "t_recs") { SectionTitle(T("Recorded today and yesterday")) }
                 items(t.newRecordings, key = { "nr-${it.id}" }) { n ->
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).glass(RoundedCornerShape(16.dp))
                         .clip(RoundedCornerShape(16.dp)).clickable {
                             state.launch {
                                 if (state.library.value?.any { it.id == n.id } != true) state.refreshLibrary()
                                 if (state.library.value?.any { it.id == n.id } == true) uk.berrie.tv.player.PlayerActivity.recording(ctx, n.id, resume = true)
-                                else { state.say("This recording is not in the library yet"); openRecordings() }
+                                else { state.say(T("This recording is not in the library yet")); openRecordings() }
                             }
                         }.padding(horizontal = 16.dp, vertical = 12.dp)) {
                         Text(n.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -234,7 +235,7 @@ fun TodayScreen(state: AppState, openRecordings: () -> Unit) {
                     }
                 }
             }
-            row(this, "neweps", "New episodes", t.newEpisodes) {
+            row(this, "neweps", T("New episodes"), t.newEpisodes) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(t.newEpisodes, key = { "ne-" + it.showId }) { n ->
                         PosterCard(n.showId, n.title, n.poster, TodayFor.newEpisodeLine(n), TodayFor.newBadge(n)) { TodayActions.playNewEpisode(ctx, state, n) }
@@ -242,7 +243,7 @@ fun TodayScreen(state: AppState, openRecordings: () -> Unit) {
                 }
             }
             t.suggestions.forEachIndexed { i, sr ->
-                row(this, "sug$i", "Because you watched ${sr.because}", sr.items) {
+                row(this, "sug$i", T("Because you watched ") + sr.because, sr.items) {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(sr.items, key = { "sg-" + it.id }) { x ->
                             PosterCard(x.id, x.title, x.poster, TodayFor.suggestionLine(x)) {
@@ -252,7 +253,7 @@ fun TodayScreen(state: AppState, openRecordings: () -> Unit) {
                     }
                 }
             }
-            row(this, "radio", "Radio", radioRow) {
+            row(this, "radio", T("Radio"), radioRow) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(radioRow, key = { it.id }) { st -> stationCard(st) }
                 }
@@ -281,9 +282,9 @@ private fun ChannelTile(state: AppState, g: ChannelGroup) {
             Text(g.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 8.dp))
         }
-        Text(nn?.now?.title ?: "No guide", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(nn?.now?.title ?: T("No guide"), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 8.dp))
-        nn?.now?.let { Text("until ${Fmt.time(it.end)}", style = MaterialTheme.typography.labelSmall, color = Tone.muted) }
+        nn?.now?.let { Text(T("until ") + Fmt.time(it.end), style = MaterialTheme.typography.labelSmall, color = Tone.muted) }
         progressOf(nn)?.let { f -> Bar(f, Modifier.padding(top = 6.dp)) }
     }
 }
@@ -319,7 +320,7 @@ private fun Bar(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
+private val dateFmt get() = DateTimeFormatter.ofPattern("EEEE d MMMM", uk.berrie.tv.data.I18n.locale())
 
 @Composable
 private fun Header(t: Today?, hello: String) {
@@ -361,25 +362,25 @@ private fun TipCard(state: AppState, t: Today, record: (Long?, String) -> Unit) 
         Row {
             if (tip.poster.isNotBlank()) FilmPoster(TodayActions.posterFilm("tip", tip.title, tip.poster), tip.poster, Modifier.width(72.dp).padding(end = 12.dp), badges = false, titleSize = 11.sp)
             Column(Modifier.weight(1f)) {
-                Text("Tip of the day" + if (tip.reason.isNotBlank()) " · ${tip.reason}" else "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(T("Tip of the day") + if (tip.reason.isNotBlank()) " · ${tip.reason}" else "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 Text(tip.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (tip.subtitle.isNotBlank()) Text(tip.subtitle, style = MaterialTheme.typography.bodySmall, color = Tone.muted)
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
             when {
-                h != null -> Button(onClick = { TodayActions.playHighlight(ctx, state, h) }) { PlayIcon(); Text("Watch") }
+                h != null -> Button(onClick = { TodayActions.playHighlight(ctx, state, h) }) { PlayIcon(); Text(T("Watch")) }
                 m != null || f != null -> {
                     val on = m?.live ?: (f != null && TodayLogic.isOn(f.start, f.end, now))
                     val ids = m?.channelIds ?: listOfNotNull(f?.channelId)
                     val programId = m?.programId ?: f?.programId
                     val rec = m?.recording ?: f?.recording
                     val end = m?.end ?: f?.end ?: 0.0
-                    if (on) Button(onClick = { TodayActions.watch(ctx, state, ids) }) { PlayIcon(); Text("Watch") }
+                    if (on) Button(onClick = { TodayActions.watch(ctx, state, ids) }) { PlayIcon(); Text(T("Watch")) }
                     when (TodayLogic.recordAction(programId, end, rec, now)) {
                         RecordAction.RECORD ->
-                            if (on) OutlinedButton(onClick = { record(programId, tip.title) }) { RecIcon(); Text("Record") }
-                            else Button(onClick = { record(programId, tip.title) }) { RecIcon(); Text("Record") }
+                            if (on) OutlinedButton(onClick = { record(programId, tip.title) }) { RecIcon(); Text(T("Record")) }
+                            else Button(onClick = { record(programId, tip.title) }) { RecIcon(); Text(T("Record")) }
                         else -> TodayLogic.recordMark(rec)?.let { Text(it, color = Tone.live, modifier = Modifier.padding(top = 10.dp)) }
                     }
                 }
@@ -407,7 +408,7 @@ private fun MatchCard(m: Match, onClick: () -> Unit) {
         .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(56.dp)) {
             Text(Fmt.time(m.start), style = MaterialTheme.typography.titleSmall)
-            if (m.live) Text("● LIVE", color = Tone.live, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            if (m.live) Text(T("● LIVE"), color = Tone.live, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
         }
         Column(Modifier.weight(1f)) {
             Text(m.competition, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
@@ -425,7 +426,7 @@ private fun TonightCard(f: TonightFilm, onClick: () -> Unit) {
             FilmPoster(TodayActions.posterFilm("ft", f.title, f.poster), f.poster.ifBlank { null }, Modifier.fillMaxWidth(), badges = false, titleSize = 13.sp)
             val mark = when {
                 f.recording != null -> "⏺"
-                TodayLogic.isOn(f.start, f.end, Fmt.now()) -> "● now"
+                TodayLogic.isOn(f.start, f.end, Fmt.now()) -> T("● now")
                 else -> null
             }
             mark?.let {
@@ -478,12 +479,12 @@ private fun PickSheet(state: AppState, pick: TodayPick, onDismiss: () -> Unit) {
             }
             if (p.overview.isNotBlank()) Text(p.overview, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp, bottom = 24.dp)) {
-                if (p.on || pick is TodayPick.M) Button(onClick = { onDismiss(); TodayActions.watch(ctx, state, p.ids) }) { PlayIcon(); Text("Watch") }
+                if (p.on || pick is TodayPick.M) Button(onClick = { onDismiss(); TodayActions.watch(ctx, state, p.ids) }) { PlayIcon(); Text(T("Watch")) }
                 when (TodayLogic.recordAction(p.programId, p.end, p.rec, now)) {
-                    RecordAction.RECORD -> OutlinedButton(onClick = { scope.launch { state.say(TodayActions.record(state, p.programId!!, p.title)) } }) { RecIcon(); Text("Record") }
+                    RecordAction.RECORD -> OutlinedButton(onClick = { scope.launch { state.say(TodayActions.record(state, p.programId!!, p.title)) } }) { RecIcon(); Text(T("Record")) }
                     RecordAction.CANCEL, RecordAction.STOP -> OutlinedButton(onClick = {
                         scope.launch { state.say(TodayActions.cancel(state, p.programId!!, p.rec!!, p.title)) }
-                    }) { Text(if (p.rec?.state == "recording") "Stop recording" else "Cancel recording", color = Tone.live) }
+                    }) { Text(if (p.rec?.state == "recording") T("Stop recording") else T("Cancel recording"), color = Tone.live) }
                     RecordAction.NONE -> {}
                 }
                 // Remind me: 2 minutes before the start
@@ -493,10 +494,10 @@ private fun PickSheet(state: AppState, pick: TodayPick, onDismiss: () -> Unit) {
                 if (pid != null && ch != null && p.start > now + 60) {
                     val on = reminders.any { it.programmeId == pid }
                     OutlinedButton(onClick = { scope.launch { state.say(state.toggleReminder(uk.berrie.tv.data.Programme(pid, ch, p.start, p.end, p.title))) } }) {
-                        Text(if (on) "Reminder on" else "Remind me")
+                        Text(if (on) T("Reminder on") else T("Remind me"))
                     }
                 }
-                OutlinedButton(onClick = onDismiss) { Text("Close") }
+                OutlinedButton(onClick = onDismiss) { Text(T("Close")) }
             }
         }
     }

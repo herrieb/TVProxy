@@ -1,0 +1,55 @@
+# ui/common/*: shared screens, actions, badges, login, PINs, error reports
+switched channel	andere zender	kanal değişti
+partial	deels	kısmi
+rerun	herhaling	tekrar
+recording	neemt op	kaydediliyor
+conflict	conflict	çakışma
+failed	mislukt	başarısız
+scheduled	gepland	planlandı
+planned	gepland	planlandı
+skipped	overgeslagen	atlandı
+waiting	wacht	bekliyor
+cancelling	annuleert	iptal ediliyor
+Could not schedule	Plannen lukte niet	Planlanamadı
+Nothing to cancel	Niets te annuleren	İptal edilecek bir şey yok
+Could not cancel	Annuleren lukte niet	İptal edilemedi
+“%s” cannot be played	“%s” kan niet afgespeeld worden	“%s” oynatılamıyor
+“%s” is only reachable at home	“%s” is alleen thuis bereikbaar	“%s” sadece evde ulaşılabilir
+“%s” is not in the recordings any more	“%s” staat niet meer bij de opnames	“%s” artık kayıtlarda yok
+From %s: cannot play this here	Van %s: kan dit hier niet afspelen	%s cihazından: bu burada oynatılamıyor
+Looking for your devices…	Je apparaten zoeken…	Cihazların aranıyor…
+No other device of yours is open right now. Open Berrie TV on the TV, a computer or another phone.	Er is nu geen ander apparaat van je open. Open Berrie TV op de tv, een computer of een andere telefoon.	Şu an açık başka bir cihazın yok. Berrie TV’yi TV’de, bir bilgisayarda veya başka bir telefonda aç.
+Languages · the first one a film has is used	Talen · de eerste die een film heeft wordt gebruikt	Diller · filmde olan ilk dil kullanılır
+By default	Standaard	Varsayılan olarak
+Off (unless I choose)	Uit (tenzij ik kies)	Kapalı (ben seçmedikçe)
+On, first language	Aan, eerste taal	Açık, ilk dil
+Example subtitle	Voorbeeld van een ondertitel	Örnek altyazı
+Recording %s until %s	Neemt %s op tot %s	%s, %s saatine kadar kaydediliyor
+Could not record	Opnemen lukte niet	Kaydedilemedi
+Cancelled: %s. Auto-record will not add it again.	Geannuleerd: %s. Automatisch opnemen voegt hem niet opnieuw toe.	İptal edildi: %s. Otomatik kayıt onu tekrar eklemeyecek.
+Not an automatic recording	Geen automatische opname	Otomatik bir kayıt değil
+Will be planned again: %s	Wordt weer gepland: %s	Yeniden planlanacak: %s
+Skipped: %s	Overgeslagen: %s	Atlandı: %s
+Could not skip	Overslaan lukte niet	Atlanamadı
+Could not delete	Verwijderen lukte niet	Silinemedi
+All	Alles	Tümü
+Not watched	Niet gekeken	İzlenmedi
+Football	Voetbal	Futbol
+Stopping…	Stoppen…	Durduruluyor…
+Allow Berrie TV to install updates, then try again	Sta Berrie TV toe updates te installeren en probeer het opnieuw	Berrie TV’nin güncelleme yüklemesine izin ver, sonra tekrar dene
+Download failed (%s)	Download mislukt (%s)	İndirme başarısız (%s)
+The download was damaged (checksum mismatch); not installed	De download was beschadigd (controlesom klopt niet); niet geïnstalleerd	İndirilen dosya bozuk (sağlama toplamı uyuşmuyor); yüklenmedi
+Opening the installer for %s	Het installatieprogramma voor %s wordt geopend	%s için yükleyici açılıyor
+%s videos	%s video’s	%s video
+ · failed: %s	 · mislukt: %s	 · başarısız: %s
+🔒 Adult · enter the PIN	🔒 Volwassenen · voer de pincode in	🔒 Yetişkin · PIN’i gir
+Current PIN	Huidige pincode	Şu anki PIN
+New PIN	Nieuwe pincode	Yeni PIN
+New PIN again	Nieuwe pincode nog een keer	Yeni PIN tekrar
+Which viewer does this device watch as?	Als welke kijker kijkt dit apparaat?	Bu cihaz hangi izleyici olarak izliyor?
+Server address	Serveradres	Sunucu adresi
+The Pi and srv01 each have their own accounts and recordings.	De Pi en srv01 hebben elk hun eigen accounts en opnames.	Pi ve srv01’in her birinin kendi hesapları ve kayıtları var.
+If something goes wrong, Berrie TV can send the error to your server, so we can see a clear list of what is going wrong. It sends the kind of error, the message with its stack trace, the app version, the device model and the Android version. Nothing else: no passwords, no tokens, no viewing history. You can change this in the settings.	Als er iets misgaat, kan Berrie TV de fout naar je server sturen, zodat we een duidelijk overzicht hebben van wat er misgaat. Hij stuurt het soort fout, de melding met de stacktrace, de app-versie, het apparaatmodel en de Android-versie. Verder niets: geen wachtwoorden, geen tokens, geen kijkgeschiedenis. Je kunt dit wijzigen in de instellingen.	Bir şey ters giderse Berrie TV hatayı sunucuna gönderebilir, böylece neyin ters gittiğini net bir listede görürüz. Hata türünü, yığın izli mesajı, uygulama sürümünü, cihaz modelini ve Android sürümünü gönderir. Başka hiçbir şey: şifre yok, token yok, izleme geçmişi yok. Bunu ayarlardan değiştirebilirsin.
+Yes, send them	Ja, stuur ze	Evet, gönder
+No thanks	Nee, bedankt	Hayır, teşekkürler
+“%s” cannot be played here	“%s” kan hier niet afgespeeld worden	“%s” burada oynatılamıyor

@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.common
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,7 +66,7 @@ class AdultBrowser(private val state: AppState) {
         busy = true
         val r = state.guard { it.adultRefresh(cat) }
         busy = false
-        r?.let { state.say("${it.videos} videos" + if (it.failed.isNotEmpty()) " · failed: ${it.failed.joinToString()}" else "") }
+        r?.let { state.say(T("%s videos", it.videos) + if (it.failed.isNotEmpty()) T(" · failed: %s", it.failed.joinToString()) else "") }
         load(cat)
     }
 }
@@ -116,7 +117,7 @@ fun PinDialog(title: String, error: String?, onPin: (String) -> Unit, onDismiss:
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(T("Cancel")) } },
     )
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
 }
@@ -126,7 +127,7 @@ fun PinDialog(title: String, error: String?, onPin: (String) -> Unit, onDismiss:
 fun UnlockDialog(state: AppState, onUnlocked: () -> Unit, onDismiss: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    PinDialog("🔒 Adult · enter the PIN", error, onPin = { pin ->
+    PinDialog(T("🔒 Adult · enter the PIN"), error, onPin = { pin ->
         scope.launch {
             val e = state.unlockAdult(pin)
             if (e == null) onUnlocked() else error = e
@@ -142,7 +143,7 @@ fun ChangePinDialog(state: AppState, onDismiss: () -> Unit) {
     var new by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val title = when (step) { 0 -> "Current PIN"; 1 -> "New PIN"; else -> "New PIN again" }
+    val title = when (step) { 0 -> T("Current PIN"); 1 -> T("New PIN"); else -> T("New PIN again") }
     PinDialog(title, error, onPin = { pin ->
         when (step) {
             0 -> { old = pin; step = 1; error = null }
@@ -152,7 +153,7 @@ fun ChangePinDialog(state: AppState, onDismiss: () -> Unit) {
                 if (problem != null) { error = problem; step = 1; return@PinDialog }
                 scope.launch {
                     state.attempt { it.adultChangePin(old, new) }.fold(
-                        { state.say("The PIN is changed"); onDismiss() },
+                        { state.say(T("The PIN is changed")); onDismiss() },
                         { error = it.message; step = 0 },
                     )
                 }

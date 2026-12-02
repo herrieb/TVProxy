@@ -1,5 +1,6 @@
 package uk.berrie.tv.player
 
+import uk.berrie.tv.data.T
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -178,7 +179,7 @@ object RadioPlayer {
                 Radio.Recover.LIVE -> { liveRetries++; p.seekToDefaultPosition(); p.prepare(); p.play() }
                 Radio.Recover.RELAY -> playRelay(st, error.errorCodeName)
                 Radio.Recover.FAIL -> {
-                    _error.value = "Cannot play ${st.name} (${error.errorCodeName})"
+                    _error.value = T("Cannot play radio ") + st.name + " (" + error.errorCodeName + ")"
                     _loading.value = false
                 }
             }
@@ -191,7 +192,7 @@ object RadioPlayer {
         val (title, artist) = Radio.split(now)
         return MediaMetadata.Builder()
             .setTitle(title.ifBlank { st.name })
-            .setArtist(if (title.isBlank()) st.country.ifBlank { "Radio" } else artist.ifBlank { st.name })
+            .setArtist(if (title.isBlank()) st.country.ifBlank { T("Radio") } else artist.ifBlank { st.name })
             .setStation(st.name)
             .setArtworkUri(st.logo.takeIf { it.isNotBlank() }?.let(Uri::parse))
             .build()
@@ -261,14 +262,14 @@ object RadioPlayer {
     private fun playRelay(st: RadioStation, why: String) {
         viaRelay = true
         val api = appCtx?.appState?.api
-        if (api == null) { _error.value = "Cannot play ${st.name} ($why)"; _loading.value = false; return }
+        if (api == null) { _error.value = T("Cannot play radio ") + st.name + " ($why)"; _loading.value = false; return }
         _loading.value = true
         scope.launch {
             val url = runCatching { api.absolute(api.radioRelay(st.id).path) }.getOrNull()
             val p = player
             if (_station.value?.id != st.id || p == null) return@launch
             if (url.isNullOrBlank() || !url.startsWith("http")) {
-                _error.value = "Cannot play ${st.name} ($why)"; _loading.value = false; return@launch
+                _error.value = T("Cannot play radio ") + st.name + " ($why)"; _loading.value = false; return@launch
             }
             srcUrl = url
             tap.clear()

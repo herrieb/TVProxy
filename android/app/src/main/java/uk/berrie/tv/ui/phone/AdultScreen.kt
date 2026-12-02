@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -73,16 +74,16 @@ fun AdultScreen(state: AppState, back: () -> Unit) {
     AdultSearchEffect(b)
 
     Column(Modifier.fillMaxSize()) {
-        AppBar("Adult", navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }, actions = {
+        AppBar(T("Adult"), navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Back")) } }, actions = {
             if (info.unlocked) {
-                IconButton(onClick = { scope.launch { b.refresh() } }, enabled = !b.busy) { Icon(Icons.Filled.Refresh, "Refresh") }
-                IconButton(onClick = { changePin = true }) { Icon(Icons.Filled.Password, "Change PIN") }
+                IconButton(onClick = { scope.launch { b.refresh() } }, enabled = !b.busy) { Icon(Icons.Filled.Refresh, T("Refresh")) }
+                IconButton(onClick = { changePin = true }) { Icon(Icons.Filled.Password, T("Change PIN")) }
             }
         })
         if (!info.unlocked) {
             Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                EmptyState(Icons.Filled.Lock, "Locked")
-                Button(onClick = { unlock = true }) { Text("Enter the PIN") }
+                EmptyState(Icons.Filled.Lock, T("Locked"))
+                Button(onClick = { unlock = true }) { Text(T("Enter the PIN")) }
             }
         } else {
             if (cats.size > 1) LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -92,12 +93,12 @@ fun AdultScreen(state: AppState, back: () -> Unit) {
                         onClick = { b.query = ""; scope.launch { b.load(c.id) } })
                 }
             }
-            SearchField(b.query, { b.query = it }, "Search the videos", Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            SearchField(b.query, { b.query = it }, T("Search the videos"), Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
             val items = b.items
             when {
-                b.busy -> EmptyState(Icons.Filled.Refresh, "Refreshing… this takes a while")
-                items == null -> EmptyState(Icons.Filled.Lock, "Loading…")
-                items.isEmpty() -> EmptyState(Icons.Filled.SearchOff, if (b.query.length >= 2) "Nothing matches “${b.query}”" else "No videos yet: Refresh fills this category")
+                b.busy -> EmptyState(Icons.Filled.Refresh, T("Refreshing… this takes a while"))
+                items == null -> EmptyState(Icons.Filled.Lock, T("Loading…"))
+                items.isEmpty() -> EmptyState(Icons.Filled.SearchOff, if (b.query.length >= 2) T("Nothing matches “%s”", b.query) else T("No videos yet: Refresh fills this category"))
                 else -> LazyVerticalGrid(GridCells.Adaptive(160.dp), Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

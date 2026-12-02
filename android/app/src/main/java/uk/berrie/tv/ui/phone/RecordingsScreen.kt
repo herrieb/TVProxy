@@ -75,6 +75,7 @@ import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.PatchRecording
 import uk.berrie.tv.data.ProgressBody
 import uk.berrie.tv.data.Recording
+import uk.berrie.tv.data.T
 import uk.berrie.tv.data.Upcoming
 import uk.berrie.tv.player.PlayerActivity
 import uk.berrie.tv.player.Players
@@ -107,15 +108,15 @@ fun RecordingsScreen(state: AppState, startUpcoming: Boolean) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        AppBar("Recordings")
+        AppBar(T("Recordings"))
         PrimaryTabRow(selectedTabIndex = tab, containerColor = Color.Transparent, modifier = Modifier.glassBar(edgeAtTop = false),
             indicator = {
                 // the selected tab: a short red gradient bar with a glow
                 Box(Modifier.tabIndicatorOffset(tab, matchContentSize = true).padding(horizontal = 8.dp).height(3.dp).fillMaxWidth()
                     .selectedFill(true, 2.dp))
             }) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Library") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(if (active > 0) "Upcoming  ●" else "Upcoming") })
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(T("Library")) })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(if (active > 0) T("Upcoming") + "  ●" else T("Upcoming")) })
         }
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
             refreshing = true
@@ -139,7 +140,7 @@ private fun LibraryList(state: AppState) {
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         if (resume.isNotEmpty()) {
-            item { SectionTitle("Continue watching") }
+            item { SectionTitle(T("Continue watching")) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(resume, key = { "r${it.id}" }) { r -> ContinueCard(r) { open = r } }
@@ -151,8 +152,8 @@ private fun LibraryList(state: AppState) {
                 items(Actions.Kind.entries.toList()) { k -> FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.label) }) }
             }
         }
-        if (library == null) item { EmptyState(Icons.Filled.VideoLibrary, "Loading…") }
-        else if (list.isEmpty()) item { EmptyState(Icons.Filled.VideoLibrary, "No recordings here yet") }
+        if (library == null) item { EmptyState(Icons.Filled.VideoLibrary, T("Loading…")) }
+        else if (list.isEmpty()) item { EmptyState(Icons.Filled.VideoLibrary, T("No recordings here yet")) }
         items(list, key = { it.id }) { r ->
             val dl = state.api?.baseUrl?.let { downloads[Downloads.idFor(it, r.id)] }
             RecordingCard(r, home = home && r.sources.any { it.where == "home" }, dl = dl) { open = r }
@@ -166,7 +167,7 @@ private fun ContinueCard(r: Recording, onClick: () -> Unit) {
     Card(onClick = onClick, modifier = Modifier.width(220.dp).glass(RoundedCornerShape(16.dp)), shape = RoundedCornerShape(16.dp), colors = glassCardColors()) {
         Column(Modifier.padding(14.dp)) {
             Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(40.dp))
-            Text("${Fmt.duration(r.resumeAt ?: 0.0)} of ${Fmt.duration(r.durationS)}", style = MaterialTheme.typography.bodySmall,
+            Text(T("%s of %s", Fmt.duration(r.resumeAt ?: 0.0), Fmt.duration(r.durationS)), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             LinearProgressIndicator(progress = { ((r.resumeAt ?: 0.0) / r.durationS.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp), drawStopIndicator = {}, gapSize = 0.dp,
@@ -183,15 +184,15 @@ private fun RecordingCard(r: Recording, home: Boolean, dl: Downloads.Info? = nul
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Text(r.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (r.watched) Icon(Icons.Filled.CheckCircle, "Watched", tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
+                if (r.watched) Icon(Icons.Filled.CheckCircle, T("Watched"), tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
                 Text("${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)} · ${r.channel}", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (r.sources.any { it.where == "server" }) Icon(Icons.Filled.Cloud, "On the server", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
-                if (home) Icon(Icons.Filled.Home, "At home (srv01)", tint = Tone.ok, modifier = Modifier.size(14.dp))
+                if (r.sources.any { it.where == "server" }) Icon(Icons.Filled.Cloud, T("On the server"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                if (home) Icon(Icons.Filled.Home, T("At home (srv01)"), tint = Tone.ok, modifier = Modifier.size(14.dp))
                 when {
-                    dl?.done == true -> Icon(Icons.Filled.DownloadDone, "On this device", tint = Tone.ok, modifier = Modifier.size(14.dp))
+                    dl?.done == true -> Icon(Icons.Filled.DownloadDone, T("On this device"), tint = Tone.ok, modifier = Modifier.size(14.dp))
                     dl != null && !dl.failed -> Text("↓ ${dl.progress}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
@@ -225,44 +226,44 @@ fun RecordingSheet(state: AppState, r: Recording, onDismiss: () -> Unit) {
             Text("${r.channel} · ${Fmt.dayTime(r.start)}–${Fmt.time(r.end)} · ${Fmt.duration(r.durationS)}",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             if (!playable) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 12.dp)) {
-                Text("Only at home: this copy is on srv01, which is not reachable from here.", modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                Text(T("Only at home: this copy is on srv01, which is not reachable from here."), modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
                 r.resumeAt?.let { pos ->
                     Button(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id, resume = true) }) {
-                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Resume at ${Fmt.duration(pos)}")
+                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(T("Resume at %s", Fmt.duration(pos)))
                     }
                 }
                 if (r.resumeAt == null) Button(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id) }) {
-                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Play")
-                } else OutlinedButton(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id) }) { Text("From the start") }
+                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(T("Play"))
+                } else OutlinedButton(enabled = playable, onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id) }) { Text(T("From the start")) }
                 r.markers.forEach { m ->
                     FilledTonalButton(enabled = playable, colors = tonalColors(), onClick = { onDismiss(); PlayerActivity.recording(ctx, r.id, m.byte, Players.offsetOf(r, m)) }) { Text("▶ ${m.label}") }
                 }
             }
             if (r.note.isNotBlank()) {
-                Text("Recorder notes", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 16.dp))
+                Text(T("Recorder notes"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 16.dp))
                 Text(r.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 6, overflow = TextOverflow.Ellipsis)
             }
         }
         HorizontalDivider(Modifier.padding(vertical = 12.dp))
         DownloadRow(state, r, dl)
-        SheetAction(if (r.watched) Icons.Filled.RemoveDone else Icons.Filled.DoneAll, if (r.watched) "Mark as not watched" else "Mark as watched") {
+        SheetAction(if (r.watched) Icons.Filled.RemoveDone else Icons.Filled.DoneAll, if (r.watched) T("Mark as not watched") else T("Mark as watched")) {
             scope.launch {
                 state.guard { it.saveProgress(r.id, ProgressBody(if (r.watched) 0.0 else r.durationS, 0, r.durationS, !r.watched)) }
                 state.refreshLibrary(); onDismiss()
             }
         }
-        if (r.sources.any { it.where == "server" }) SheetAction(Icons.Filled.Delete, "Delete from the server", tint = MaterialTheme.colorScheme.error) { confirmDelete = true }
+        if (r.sources.any { it.where == "server" }) SheetAction(Icons.Filled.Delete, T("Delete from the server"), tint = MaterialTheme.colorScheme.error) { confirmDelete = true }
         Spacer(Modifier.height(24.dp))
     }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         icon = { Icon(Icons.Filled.Delete, null) },
-        title = { Text("Delete recording?") },
-        text = { Text("“${r.title}” is deleted from the server. A copy on srv01 (home) stays.") },
-        confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { state.say(Actions.delete(state, r)); onDismiss() } }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep") } },
+        title = { Text(T("Delete recording?")) },
+        text = { Text(T("“%s” is deleted from the server. A copy on srv01 (home) stays.", r.title)) },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { state.say(Actions.delete(state, r)); onDismiss() } }) { Text(T("Delete"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(T("Keep")) } },
     )
 }
 
@@ -278,10 +279,10 @@ private fun UpcomingList(state: AppState) {
         (upcoming ?: emptyList()).groupBy { u -> u.start?.let { Instant.ofEpochSecond(it.toLong()).atZone(Fmt.zone()).toLocalDate() } }
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-        if (upcoming == null) item { EmptyState(Icons.Filled.EventBusy, "Loading…") }
-        else if (upcoming!!.isEmpty()) item { EmptyState(Icons.Filled.EventBusy, "Nothing planned") }
+        if (upcoming == null) item { EmptyState(Icons.Filled.EventBusy, T("Loading…")) }
+        else if (upcoming!!.isEmpty()) item { EmptyState(Icons.Filled.EventBusy, T("Nothing planned")) }
         byDay.forEach { (date, list) ->
-            item(key = "d_$date") { SectionTitle(list.first().start?.let { Fmt.dayTime(it).substringBeforeLast(' ') } ?: "Later", trailing = "${list.size}") }
+            item(key = "d_$date") { SectionTitle(list.first().start?.let { Fmt.dayTime(it).substringBeforeLast(' ') } ?: T("Later"), trailing = "${list.size}") }
             items(list, key = { "${it.kind}_${it.id}_${it.rule?.key}_${it.start}" }) { u ->
                 val color = badgeColor(if (u.state == "recording now") "recording" else u.state)
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).glass(RoundedCornerShape(16.dp)),
@@ -297,7 +298,7 @@ private fun UpcomingList(state: AppState) {
                             Text(u.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
                             Text("${Fmt.time(u.start ?: 0.0)}–${u.end?.let { Fmt.time(it) } ?: ""} · ${u.channel}",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            u.rule?.let { Text("Auto-record: ${it.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            u.rule?.let { Text(T("Auto-record: %s", it.name), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             if (u.note.isNotBlank() && u.state != "scheduled") Text(u.note, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -305,16 +306,16 @@ private fun UpcomingList(state: AppState) {
                                     TextButton(onClick = {
                                         if (Downloads.ofId(state, u.id) == null) state.say(Downloads.startLive(ctx, state, u.id, u.title, u.channel, u.start ?: 0.0))
                                         PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true)
-                                    }) { Text("Download & watch") }
-                                    TextButton(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true) }) { Text("From the start") }
-                                    TextButton(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title) }) { Text("Watch live") }
+                                    }) { Text(T("Download & watch")) }
+                                    TextButton(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true) }) { Text(T("From the start")) }
+                                    TextButton(onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title) }) { Text(T("Watch live")) }
                                 }
-                                if (u.canEdit) TextButton(onClick = { editItem = u }) { Text("Edit") }
+                                if (u.canEdit) TextButton(onClick = { editItem = u }) { Text(T("Edit")) }
                                 if (u.kind == "autorecord" && u.rule != null) {
-                                    if (u.state == "skipped") TextButton(onClick = { scope.launch { state.say(Actions.skip(state, u, undo = true)) } }) { Text("Un-skip") }
-                                    else TextButton(onClick = { scope.launch { state.say(Actions.skip(state, u)) } }) { Text("Skip") }
+                                    if (u.state == "skipped") TextButton(onClick = { scope.launch { state.say(Actions.skip(state, u, undo = true)) } }) { Text(T("Un-skip")) }
+                                    else TextButton(onClick = { scope.launch { state.say(Actions.skip(state, u)) } }) { Text(T("Skip")) }
                                 }
-                                if (u.canCancel) TextButton(onClick = { cancelItem = u }) { Text(if (u.state == "recording") "Stop" else "Cancel", color = MaterialTheme.colorScheme.error) }
+                                if (u.canCancel) TextButton(onClick = { cancelItem = u }) { Text(if (u.state == "recording") T("Stop") else T("Cancel"), color = MaterialTheme.colorScheme.error) }
                             }
                         }
                     }
@@ -325,15 +326,15 @@ private fun UpcomingList(state: AppState) {
     cancelItem?.let { u ->
         AlertDialog(
             onDismissRequest = { cancelItem = null },
-            title = { Text(if (u.state == "recording") "Stop this recording?" else "Cancel this recording?") },
+            title = { Text(if (u.state == "recording") T("Stop this recording?") else T("Cancel this recording?")) },
             text = {
                 Text(
-                    "“${u.title}”" + (if (u.state == "recording") " is stopped and the part recorded so far is deleted." else " is removed.") +
-                        (if (u.rule != null) " Auto-record will not add it again." else ""),
+                    (if (u.state == "recording") T("“%s” is stopped and the part recorded so far is deleted.", u.title) else T("“%s” is removed.", u.title)) +
+                        (if (u.rule != null) " " + T("Auto-record will not add it again.") else ""),
                 )
             },
-            confirmButton = { TextButton(onClick = { cancelItem = null; scope.launch { state.say(Actions.cancel(state, u)) } }) { Text("Yes, cancel", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { cancelItem = null }) { Text("No") } },
+            confirmButton = { TextButton(onClick = { cancelItem = null; scope.launch { state.say(Actions.cancel(state, u)) } }) { Text(T("Yes, cancel"), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { cancelItem = null }) { Text(T("No")) } },
         )
     }
     editItem?.let { u -> EditDialog(state, u) { editItem = null } }
@@ -358,8 +359,8 @@ private fun EditDialog(state: AppState, u: Upcoming, onDismiss: () -> Unit) {
         title = { Text(u.title) },
         text = {
             Column {
-                Shift("Start", start) { start = it }
-                Shift("End", end) { end = it }
+                Shift(T("Start"), start) { start = it }
+                Shift(T("End"), end) { end = it }
                 msg?.let { Text(it, color = Tone.warn, modifier = Modifier.padding(top = 12.dp)) }
             }
         },
@@ -372,9 +373,9 @@ private fun EditDialog(state: AppState, u: Upcoming, onDismiss: () -> Unit) {
                         onFailure = { msg = it.message },
                     )
                 }
-            }) { Text("Save") }
+            }) { Text(T("Save")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(T("Close")) } },
     )
 }
 
@@ -385,25 +386,26 @@ fun DownloadRow(state: AppState, r: Recording, dl: Downloads.Info?) {
     val ctx = LocalContext.current
     val size = r.sources.firstNotNullOfOrNull { it.size }
     when {
-        dl == null -> SheetAction(Icons.Filled.Download, "Download to this device",
-            listOfNotNull(size?.let { Fmt.bytes(it) }, "watch while it downloads", "${Fmt.bytes(Downloads.freeBytes())} free").joinToString(" · ")) {
+        dl == null -> SheetAction(Icons.Filled.Download, T("Download to this device"),
+            listOfNotNull(size?.let { Fmt.bytes(it) }, T("watch while it downloads"), T("%s free", Fmt.bytes(Downloads.freeBytes()))).joinToString(" · ")) {
             state.say(Downloads.start(ctx, state, r))
         }
-        dl.done -> SheetAction(Icons.Filled.DownloadDone, "On this device (${Fmt.bytes(dl.bytes)})", "Plays without a connection · tap to delete it from this device",
-            tint = Tone.ok) { Downloads.remove(ctx, dl.id); state.say("Download deleted from this device") }
-        dl.failed -> SheetAction(Icons.Filled.ErrorOutline, "Download failed", "Tap to try again", tint = MaterialTheme.colorScheme.error) {
+        dl.done -> SheetAction(Icons.Filled.DownloadDone, T("On this device (%s)", Fmt.bytes(dl.bytes)), T("Plays without a connection · tap to delete it from this device"),
+            tint = Tone.ok) { Downloads.remove(ctx, dl.id); state.say(T("Download deleted from this device")) }
+        dl.failed -> SheetAction(Icons.Filled.ErrorOutline, T("Download failed"), T("Tap to try again"), tint = MaterialTheme.colorScheme.error) {
             Downloads.remove(ctx, dl.id); state.say(Downloads.start(ctx, state, r))
         }
         else -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Downloading, null, tint = MaterialTheme.colorScheme.primary)
                 Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                    Text(if (dl.state == androidx.media3.exoplayer.offline.Download.STATE_QUEUED) "Waiting to download (Wi-Fi?)"
-                         else "Downloading ${dl.progress}")
-                    Text("${Fmt.bytes(dl.bytes)}${if (dl.total > 0) " of " + Fmt.bytes(dl.total) else ""} · you can watch already",
+                    Text(if (dl.state == androidx.media3.exoplayer.offline.Download.STATE_QUEUED) T("Waiting to download (Wi-Fi?)")
+                         else T("Downloading %s", dl.progress))
+                    Text((if (dl.total > 0) T("%s of %s", Fmt.bytes(dl.bytes), Fmt.bytes(dl.total)) else Fmt.bytes(dl.bytes)) + " · " + T("you can watch already"),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton(onClick = { Downloads.remove(ctx, dl.id) }) { Text("Stop") }
+                TextButton(onClick = { Downloads.remove(ctx, dl.id) }) { Text(T("Stop")) }
+
             }
             LinearProgressIndicator(progress = { dl.percent / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp),
                 drawStopIndicator = {}, gapSize = 0.dp, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)

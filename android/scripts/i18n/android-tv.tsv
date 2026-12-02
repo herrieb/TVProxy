@@ -1,0 +1,55 @@
+# Android TV (ui/tv/*)
+Channel, programme, film, series, radio…	Zender, programma, film, serie, radio…	Kanal, program, film, dizi, radyo…
+Type at least 2 letters	Typ minstens 2 letters	En az 2 harf yaz
+Nothing found for “%s”	Niets gevonden voor “%s”	“%s” için bir şey bulunamadı
+More	Meer	Daha fazla
+Nothing matches “%s”	Niets past bij “%s”	“%s” ile eşleşen bir şey yok
+No series	Geen series	Dizi yok
+This show is gone	Deze serie is er niet meer	Bu dizi artık yok
+Enter the PIN to open this section (until the app closes).	Voer de pincode in om deze sectie te openen (tot de app sluit).	Bu bölümü açmak için PIN’i gir (uygulama kapanana kadar).
+Search the videos	Zoek in de video’s	Videolarda ara
+Refreshing…	Vernieuwen…	Yenileniyor…
+No videos yet: Refresh fills this category	Nog geen video’s: Vernieuwen vult deze categorie	Henüz video yok: Yenile bu kategoriyi doldurur
+No channels	Geen zenders	Kanal yok
+Search %s films	Zoek in %s films	%s film içinde ara
+Search %s series	Zoek in %s series	%s dizi içinde ara
+Search title or year	Zoek op titel of jaar	Başlık veya yıl ara
+Reload	Opnieuw laden	Yeniden yükle
+No archived recordings	Geen gearchiveerde opnames	Arşivlenmiş kayıt yok
+No films from the provider	Geen films van de provider	Sağlayıcıdan film yok
+Recordings from	Opnames van	Kayıtların kaynağı
+Automatic	Automatisch	Otomatik
+srv01 (home)	srv01 (thuis)	srv01 (ev)
+Buffer (live TV)	Buffer (live tv)	Tampon (canlı TV)
+%s s	%s s	%s sn
+Even: quiet and loud parts closer together. Night: also softer peaks (explosions, adverts).	Gelijk: zachte en harde stukken dichter bij elkaar. Nacht: ook zachtere pieken (explosies, reclame).	Dengeli: sessiz ve yüksek kısımlar birbirine daha yakın. Gece: ayrıca daha yumuşak tepeler (patlamalar, reklamlar).
+Shown until the app is closed: hidden again at the next start. Hide also locks it again.	Getoond tot de app sluit: bij de volgende start weer verborgen. Verbergen vergrendelt hem ook weer.	Uygulama kapanana kadar gösterilir: bir sonraki açılışta yine gizlenir. Gizle onu yeniden kilitler.
+When the app starts	Als de app start	Uygulama açılınca
+Home screen	Startscherm	Ana ekran
+Last channel	Laatste zender	Son kanal
+Sending	Versturen	Gönderiliyor
+Send them	Verstuur ze	Gönder
+The app is up to date (%s)	De app is up-to-date (%s)	Uygulama güncel (%s)
+Check for updates	Zoek naar updates	Güncellemeleri denetle
+On this box (%s): plays without depending on the Wi-Fi.	Op dit kastje (%s): speelt af zonder afhankelijk te zijn van de wifi.	Bu kutuda (%s): Wi-Fi’ye bağlı kalmadan oynar.
+The download failed.	De download is mislukt.	İndirme başarısız oldu.
+Downloading %s: you can watch already, with a growing buffer.	Downloaden %s: je kunt al kijken, met een groeiende buffer.	İndiriliyor %s: büyüyen bir tamponla şimdiden izleyebilirsin.
+Download	Downloaden	İndir
+Retry download	Download opnieuw proberen	İndirmeyi yeniden dene
+Delete download	Download verwijderen	İndirileni sil
+Stop download	Download stoppen	İndirmeyi durdur
+Download & watch (big buffer)	Downloaden & kijken (grote buffer)	İndir ve izle (büyük tampon)
+Yes, cancel it (auto-record won't re-add it)	Ja, annuleer hem (automatisch opnemen zet hem niet terug)	Evet, iptal et (otomatik kayıt onu geri eklemez)
+Un-skip	Toch opnemen	Atlamayı geri al
+Skip this one	Deze overslaan	Bunu atla
+Only at home: this film is on srv01, which is not reachable from here.	Alleen thuis: deze film staat op srv01, dat van hieruit niet bereikbaar is.	Sadece evde: bu film srv01’de, buradan ulaşılamıyor.
+With: %s	Met: %s	Oyuncular: %s
+No app to open the trailer	Geen app om de trailer te openen	Fragmanı açacak uygulama yok
+Mark as not watched	Markeren als niet gezien	İzlenmedi olarak işaretle
+Mark as watched	Markeren als gezien	İzlendi olarak işaretle
+Record	Opnemen	Kaydet
+🔔 Reminder on	🔔 Herinnering aan	🔔 Hatırlatıcı açık
+Remind me	Herinner me	Hatırlat
+    ◀▶ 30 s    OK %s	    ◀▶ 30 s    OK %s	    ◀▶ 30 sn    OK %s
+play	afspelen	oynat
+pause	pauze	duraklat

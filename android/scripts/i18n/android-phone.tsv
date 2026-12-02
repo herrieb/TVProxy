@@ -1,0 +1,185 @@
+# ui/phone/*: the phone screens (More, Recordings, Live, Guide, Ask TV, …)
+“%s” is not on one of your channels; open it under Upcoming once it records	“%s” is niet op een van je zenders; open hem bij Gepland zodra hij opneemt	“%s” kanallarından birinde değil; kaydedilmeye başlayınca Planlanan’dan aç
+Offline – showing the last known data	Offline – de laatst bekende gegevens worden getoond	Çevrimdışı – bilinen son veriler gösteriliyor
+Update %s	Update %s	Güncelleme %s
+A newer version of the app is available.	Er is een nieuwere versie van de app.	Uygulamanın daha yeni bir sürümü var.
+Install	Installeren	Yükle
+Later	Later	Sonra
+The recording takes the provider stream when it starts. Whatever is being watched then stops, unless it is watched from the recording.	De opname neemt de providerstream als hij begint. Wat er dan gekeken wordt stopt, tenzij het via de opname gekeken wordt.	Kayıt başladığında sağlayıcı yayınını alır. O sırada izlenen durur, kayıttan izlenmiyorsa.
+Refreshing… this takes a while	Vernieuwen… dit duurt even	Yenileniyor… bu biraz sürer
+From the provider	Van de provider	Sağlayıcıdan
+From srv01 (home)	Van srv01 (thuis)	srv01’den (ev)
+Search the archive	Zoek in het archief	Arşivde ara
+Watched	Gekeken	İzlendi
+At home (srv01)	Thuis (srv01)	Evde (srv01)
+Download deleted from this device	Download verwijderd van dit apparaat	İndirilen dosya bu cihazdan silindi
+On this device (%s) · delete	Op dit apparaat (%s) · verwijderen	Bu cihazda (%s) · sil
+Download failed · retry	Download mislukt · opnieuw	İndirme başarısız · tekrar dene
+Downloading %s · stop	Downloaden %s · stoppen	İndiriliyor %s · durdur
+%s free on this device	%s vrij op dit apparaat	Bu cihazda %s boş
+Ask TV (voice)	Vraag tv (stem)	TV’ye sor (ses)
+Search channels, the coming 7 days of the guide, films, series and radio	Zoek in zenders, de komende 7 dagen van de gids, films, series en radio	Kanallarda, rehberin önümüzdeki 7 gününde, filmlerde, dizilerde ve radyoda ara
+Reminder on	Herinnering aan	Hatırlatıcı açık
+“%s” is not reachable from here	“%s” is van hieruit niet bereikbaar	“%s” buradan ulaşılamıyor
+“%s” is not loaded yet	“%s” is nog niet geladen	“%s” henüz yüklenmedi
+On this device	Op dit apparaat	Bu cihazda
+%s stations	%s zenders	%s istasyon
+Played before on %s	Eerder gespeeld op %s	Daha önce %s’de çalındı
+30 seconds back	30 seconden terug	30 saniye geri
+30 seconds forward	30 seconden vooruit	30 saniye ileri
+ (you)	 (jij)	 (sen)
+Recording %s starts at %s	Opname %s begint om %s	%s kaydı saat %s’de başlıyor
+Channels, the guide, films, series and radio	Zenders, de gids, films, series en radio	Kanallar, rehber, filmler, diziler ve radyo
+Ask in words, or speak: what is on, record it, play it	Vraag het in woorden of zeg het: wat er op is, opnemen, afspelen	Yazarak ya da konuşarak sor: ne var, kaydet, oynat
+Listen to the radio stations, also with the screen off	Luister naar de radiozenders, ook met het scherm uit	Radyo istasyonlarını dinle, ekran kapalıyken de
+Unlocked for this session	Ontgrendeld voor deze sessie	Bu oturum için kilidi açık
+Locked with a PIN	Vergrendeld met een pincode	PIN ile kilitli
+Switch viewer	Andere kijker	İzleyici değiştir
+ · main	 · hoofdprofiel	 · ana profil
+Appearance	Weergave	Görünüm
+Theme	Thema	Tema
+System	Systeem	Sistem
+Light	Licht	Açık
+Dark	Donker	Koyu
+Wallpaper colours	Achtergrondkleuren	Duvar kâğıdı renkleri
+Material You colours from your wallpaper	Material You-kleuren uit je achtergrond	Duvar kâğıdından Material You renkleri
+Playback	Afspelen	Oynatma
+Auto picks HD on mobile data	Auto kiest HD op mobiele data	Otomatik, mobil veride HD seçer
+Seconds collected before playing and after a stall. More: starts later and runs further behind live, but survives longer hiccups.	Seconden die verzameld worden voor het afspelen en na een hapering. Meer: start later en loopt verder achter op live, maar overleeft langere haperingen.	Oynatmadan önce ve takılmadan sonra toplanan saniyeler. Daha fazla: daha geç başlar ve canlının daha gerisinde kalır ama daha uzun takılmalara dayanır.
+srv01 at home is faster; the server works everywhere	srv01 thuis is sneller; de server werkt overal	Evdeki srv01 daha hızlı; sunucu her yerde çalışır
+Also show %s time	Ook de tijd van %s tonen	%s saatini de göster
+Next to your own time in the guide	Naast je eigen tijd in de gids	Rehberde kendi saatinin yanında
+Hide channel groups	Zendergroepen verbergen	Kanal gruplarını gizle
+%s hidden	%s verborgen	%s gizli
+Remembered audio tracks	Onthouden geluidssporen	Hatırlanan ses parçaları
+%s channels · tap to forget	%s zenders · tik om te vergeten	%s kanal · unutmak için dokun
+Audio choices forgotten	Geluidskeuzes vergeten	Ses seçimleri unutuldu
+Films and series; kept on this phone	Films en series; bewaard op deze telefoon	Filmler ve diziler; bu telefonda saklanır
+Notifications	Meldingen	Bildirimler
+Notifications are off	Meldingen staan uit	Bildirimler kapalı
+Tap to allow them for Berrie TV	Tik om ze toe te staan voor Berrie TV	Berrie TV için izin vermek üzere dokun
+Started, finished, partly recorded, conflicts	Begonnen, klaar, deels opgenomen, conflicten	Başladı, bitti, kısmen kaydedildi, çakışmalar
+5 minutes before a recording	5 minuten voor een opname	Bir kayıttan 5 dakika önce
+Cancel it, or watch it while it records	Annuleer hem, of kijk mee terwijl hij opneemt	İptal et ya da kaydederken izle
+No space left for recordings	Geen ruimte meer voor opnames	Kayıtlar için yer kalmadı
+Add the Quick Settings tile	De tegel voor Snelle instellingen toevoegen	Hızlı Ayarlar kutucuğunu ekle
+Stream status in the notification shade	Streamstatus in het meldingenpaneel	Bildirim panelinde yayın durumu
+TV stream	Tv-stream	TV yayını
+The app checks the server every 15 minutes in the background.	De app kijkt elke 15 minuten op de achtergrond bij de server.	Uygulama sunucuyu arka planda her 15 dakikada bir kontrol eder.
+Privacy	Privacy	Gizlilik
+Send error reports	Foutmeldingen sturen	Hata raporları gönder
+Crashes and playback errors go to your server; nothing else	Crashes en afspeelfouten gaan naar je server; verder niets	Çökmeler ve oynatma hataları sunucuna gider; başka bir şey değil
+Show Adult section	Volwassenensectie tonen	Yetişkin bölümünü göster
+Until the app is closed: hidden again at the next start. Off also locks it again	Tot de app sluit: bij de volgende start weer verborgen. Uit vergrendelt hem ook weer	Uygulama kapanana kadar: bir sonraki açılışta yine gizli. Kapalı onu yeniden kilitler
+Only the error: the type, the message with its stack trace, the app version, the device model and the Android version. No passwords, no tokens, no viewing history.	Alleen de fout: het soort, de melding met de stacktrace, de app-versie, het apparaatmodel en de Android-versie. Geen wachtwoorden, geen tokens, geen kijkgeschiedenis.	Sadece hata: türü, yığın izli mesajı, uygulama sürümü, cihaz modeli ve Android sürümü. Şifre yok, token yok, izleme geçmişi yok.
+Downloads	Downloads	İndirilenler
+%s free	%s vrij	%s boş
+Only on Wi-Fi	Alleen via wifi	Sadece Wi-Fi’de
+Downloads wait for Wi-Fi instead of using mobile data	Downloads wachten op wifi in plaats van mobiele data te gebruiken	İndirmeler mobil veri kullanmak yerine Wi-Fi bekler
+ · on this device · %s · tap to play	 · op dit apparaat · %s · tik om af te spelen	 · bu cihazda · %s · oynatmak için dokun
+Failed	Mislukt	Başarısız
+ · while it records	 · terwijl hij opneemt	 · kaydederken
+Delete from this device	Verwijderen van dit apparaat	Bu cihazdan sil
+Download a film, an episode or a recording from its page to watch it without a connection, or with a big buffer.	Download een film, aflevering of opname vanaf de pagina ervan om hem zonder verbinding te kijken, of met een grote buffer.	Bir filmi, bölümü veya kaydı bağlantısız ya da büyük bir arabellekle izlemek için sayfasından indir.
+Remove	Weghalen	Kaldır
+Auto-record	Automatisch opnemen	Otomatik kayıt
+No auto-record rules	Geen regels voor automatisch opnemen	Otomatik kayıt kuralı yok
+ · priority %s	 · prioriteit %s	 · öncelik %s
+Planning…	Plannen…	Planlanıyor…
+Auto-record planned	Automatisch opnemen gepland	Otomatik kayıt planlandı
+Plan now	Nu plannen	Şimdi planla
+Storage	Opslag	Depolama
+%s free on the server	%s vrij op de server	Sunucuda %s boş
+Not enough space for new recordings	Niet genoeg ruimte voor nieuwe opnames	Yeni kayıtlar için yeterli yer yok
+Reserve %s · %s for recordings	Reserve %s · %s voor opnames	Yedek %s · kayıtlar için %s
+Load %s	Belasting %s	Yük %s
+Up %s	Aan sinds %s	Çalışma süresi %s
+Memory free %s of %s	Geheugen vrij %s van %s	Boş bellek %s / %s
+Disk free %s of %s	Schijf vrij %s van %s	Boş disk %s / %s
+home %s	thuis %s	ev %s
+Provider %s: %s	Provider %s: %s	Sağlayıcı %s: %s
+, expires %s	, verloopt %s	, bitiş %s
+, connections %s/%s	, verbindingen %s/%s	, bağlantılar %s/%s
+Devices signed in	Ingelogde apparaten	Oturum açık cihazlar
+ (this device)	 (dit apparaat)	 (bu cihaz)
+seen %s	gezien %s	son görülme %s
+App	App	Uygulama
+The app is up to date	De app is bijgewerkt	Uygulama güncel
+This device is signed out on the server too	Dit apparaat is ook op de server uitgelogd	Bu cihaz sunucuda da çıkış yaptı
+This device is signed out on the server too.	Dit apparaat is ook op de server uitgelogd.	Bu cihaz sunucuda da çıkış yaptı.
+This phone has no speech recognition (Google app or another voice input is needed)	Deze telefoon heeft geen spraakherkenning (de Google-app of een andere spraakinvoer is nodig)	Bu telefonda ses tanıma yok (Google uygulaması veya başka bir sesli giriş gerekli)
+Ask by voice	Vraag het met je stem	Sesle sor
+No channels in this selection	Geen zenders in deze selectie	Bu seçimde kanal yok
+No guide data	Geen gidsgegevens	Rehber verisi yok
+Choose a channel	Kies een zender	Bir kanal seç
+Tap to choose another channel	Tik om een andere zender te kiezen	Başka bir kanal seçmek için dokun
+No guide data for this day	Geen gidsgegevens voor deze dag	Bu gün için rehber verisi yok
+Search the coming 7 days of the guide	Zoek in de komende 7 dagen van de gids	Rehberin önümüzdeki 7 gününde ara
+Nothing found in the coming 7 days	Niets gevonden in de komende 7 dagen	Önümüzdeki 7 günde bir şey bulunamadı
+● rec	● opn	● kayıt
+What do you want to watch?	Wat wil je kijken?	Ne izlemek istersin?
+Sign in to Berrie TV first	Log eerst in bij Berrie TV	Önce Berrie TV’de oturum aç
+Did not understand “%s”	“%s” niet begrepen	“%s” anlaşılmadı
+Searching “%s”…	Zoeken naar “%s”…	“%s” aranıyor…
+Search did not work	Zoeken lukte niet	Arama çalışmadı
+“%s” has no episode to play here	“%s” heeft hier geen aflevering om af te spelen	“%s” için burada oynatılacak bölüm yok
+Looking for the TV…	De tv zoeken…	TV aranıyor…
+Playing %s	%s speelt	%s oynatılıyor
+Cannot play “%s” here	Kan “%s” hier niet afspelen	“%s” burada oynatılamıyor
+Sending to %s…	Versturen naar %s…	%s cihazına gönderiliyor…
+Listening…	Luisteren…	Dinleniyor…
+Which one?	Welke?	Hangisi?
+Say it again	Zeg het nog eens	Tekrar söyle
+Where should “%s” play?	Waar moet “%s” spelen?	“%s” nerede oynatılsın?
+No TV has the app open right now.	Er is nu geen tv met de app open.	Şu an uygulamayı açık olan bir TV yok.
+This phone	Deze telefoon	Bu telefon
+this phone	deze telefoon	bu telefon
+the TV	de tv	TV
+in %s s	over %s s	%s sn sonra
+Undo	Ongedaan maken	Geri al
+Now	Nu	Şimdi
+Ask Berrie: “%s”	Vraag Berrie: “%s”	Berrie’ye sor: “%s”
+%s channels	%s zenders	%s kanal
+Search channel, number or group	Zoek zender, nummer of groep	Kanal, numara veya grup ara
+No channel matches “%s”	Geen zender past bij “%s”	“%s” ile eşleşen kanal yok
+Remove from favourites	Weghalen uit favorieten	Favorilerden çıkar
+Add to favourites	Toevoegen aan favorieten	Favorilere ekle
+Open in guide	Openen in de gids	Rehberde aç
+Record now	Nu opnemen	Şimdi kaydet
+Until the end of this programme	Tot het einde van dit programma	Bu programın sonuna kadar
+Play in quality	Afspelen in kwaliteit	Bu kalitede oynat
+Stream status	Streamstatus	Yayın durumu
+Recorder: %s since %s	Opname: %s sinds %s	Kayıt: %s, %s’den beri
+Viewer: %s since %s	Kijker: %s sinds %s	İzleyici: %s, %s’den beri
+Next recording: %s, %s	Volgende opname: %s, %s	Sonraki kayıt: %s, %s
+The provider allows one stream at a time; recordings have priority.	De provider staat één stream tegelijk toe; opnames gaan voor.	Sağlayıcı aynı anda tek yayına izin veriyor; kayıtların önceliği var.
+Favourite	Favoriet	Favori
+No recordings here yet	Hier nog geen opnames	Burada henüz kayıt yok
+%s of %s	%s van %s	%s / %s
+On the server	Op de server	Sunucuda
+Resume at %s	Verder bij %s	%s’den devam et
+Recorder notes	Notities van de opname	Kayıt notları
+Delete from the server	Verwijderen van de server	Sunucudan sil
+Delete recording?	Opname verwijderen?	Kayıt silinsin mi?
+“%s” is deleted from the server. A copy on srv01 (home) stays.	“%s” wordt van de server verwijderd. Een kopie op srv01 (thuis) blijft.	“%s” sunucudan silinir. srv01’deki (ev) kopya kalır.
+Auto-record: %s	Automatisch opnemen: %s	Otomatik kayıt: %s
+Download & watch	Downloaden en kijken	İndir ve izle
+Edit	Wijzigen	Düzenle
+Skip	Overslaan	Atla
+Stop this recording?	Deze opname stoppen?	Bu kayıt durdurulsun mu?
+Cancel this recording?	Deze opname annuleren?	Bu kayıt iptal edilsin mi?
+“%s” is stopped and the part recorded so far is deleted.	“%s” stopt en het deel dat al is opgenomen wordt verwijderd.	“%s” durdurulur ve şimdiye kadar kaydedilen kısım silinir.
+“%s” is removed.	“%s” wordt weggehaald.	“%s” kaldırılır.
+Auto-record will not add it again.	Automatisch opnemen voegt hem niet opnieuw toe.	Otomatik kayıt onu tekrar eklemeyecek.
+Yes, cancel	Ja, annuleren	Evet, iptal et
+No	Nee	Hayır
+Start	Begin	Başlangıç
+End	Einde	Bitiş
+Download to this device	Downloaden naar dit apparaat	Bu cihaza indir
+watch while it downloads	kijk terwijl hij downloadt	inerken izle
+On this device (%s)	Op dit apparaat (%s)	Bu cihazda (%s)
+Plays without a connection · tap to delete it from this device	Speelt zonder verbinding · tik om hem van dit apparaat te verwijderen	Bağlantı olmadan oynar · bu cihazdan silmek için dokun
+Download failed	Download mislukt	İndirme başarısız
+Tap to try again	Tik om het opnieuw te proberen	Tekrar denemek için dokun
+Waiting to download (Wi-Fi?)	Wacht op downloaden (wifi?)	İndirmeyi bekliyor (Wi-Fi?)
+you can watch already	je kunt al kijken	şimdiden izleyebilirsin

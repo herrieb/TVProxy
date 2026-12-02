@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.common
 
+import uk.berrie.tv.data.T
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -23,14 +24,11 @@ fun ErrorReportsDialog(state: AppState) {
     if (!ask) return
     AlertDialog(
         onDismissRequest = { state.setErrorReports(false) },
-        title = { Text("Send error reports?") },
+        title = { Text(T("Send error reports?")) },
         text = {
-            Text("If something goes wrong, Berrie TV can send the error to your server, so we can " +
-                "see a clear list of what is going wrong. It sends the kind of error, the message " +
-                "with its stack trace, the app version, the device model and the Android version. " +
-                "Nothing else: no passwords, no tokens, no viewing history. You can change this in the settings.")
+            Text(T("If something goes wrong, Berrie TV can send the error to your server, so we can see a clear list of what is going wrong. It sends the kind of error, the message with its stack trace, the app version, the device model and the Android version. Nothing else: no passwords, no tokens, no viewing history. You can change this in the settings."))
         },
-        confirmButton = { Button(onClick = { state.setErrorReports(true) }) { Text("Yes, send them") } },
-        dismissButton = { TextButton(onClick = { state.setErrorReports(false) }) { Text("No thanks") } },
+        confirmButton = { Button(onClick = { state.setErrorReports(true) }) { Text(T("Yes, send them")) } },
+        dismissButton = { TextButton(onClick = { state.setErrorReports(false) }) { Text(T("No thanks")) } },
     )
 }

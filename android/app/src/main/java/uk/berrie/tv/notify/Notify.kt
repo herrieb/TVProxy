@@ -1,5 +1,6 @@
 package uk.berrie.tv.notify
 
+import uk.berrie.tv.data.T
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
@@ -51,14 +52,14 @@ object Notify {
     fun channels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannels(listOf(
-            NotificationChannel(CH_RECORDINGS, "Recordings", NotificationManager.IMPORTANCE_DEFAULT)
-                .apply { description = "Recording started, finished, failed or in conflict" },
-            NotificationChannel(CH_STREAM, "Who gets the stream", NotificationManager.IMPORTANCE_HIGH)
-                .apply { description = "A recording is about to take the stream you are watching" },
-            NotificationChannel(CH_REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH)
-                .apply { description = "A programme you asked to be reminded of starts soon" },
-            NotificationChannel(CH_SYSTEM, "Server", NotificationManager.IMPORTANCE_LOW)
-                .apply { description = "Disk space and server problems (owner)" },
+            NotificationChannel(CH_RECORDINGS, T("Recordings"), NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = T("Recording started, finished, failed or in conflict") },
+            NotificationChannel(CH_STREAM, T("Who gets the stream"), NotificationManager.IMPORTANCE_HIGH)
+                .apply { description = T("A recording is about to take the stream you are watching") },
+            NotificationChannel(CH_REMINDERS, T("Reminders"), NotificationManager.IMPORTANCE_HIGH)
+                .apply { description = T("A programme you asked to be reminded of starts soon") },
+            NotificationChannel(CH_SYSTEM, T("Server"), NotificationManager.IMPORTANCE_LOW)
+                .apply { description = T("Disk space and server problems (owner)") },
         ))
     }
 
@@ -138,16 +139,16 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     // recording started
                     val rec = status.recording?.takeIf { status.state == "recording" }
                     if (rec != null && rec.id != before.recording) {
-                        Notify.post(ctx, 1000 + (rec.id % 1000).toInt(), Notify.CH_RECORDINGS, "● Recording: ${rec.title}",
-                            listOfNotNull(rec.channel, "until ${Fmt.time(rec.end)}").joinToString(" · "),
+                        Notify.post(ctx, 1000 + (rec.id % 1000).toInt(), Notify.CH_RECORDINGS, T("● Recording: %s", rec.title),
+                            listOfNotNull(rec.channel, T("until ") + Fmt.time(rec.end)).joinToString(" · "),
                             Notify.open(ctx, "tvproxy://upcoming", 1),
-                            listOf("Watch live" to Notify.open(ctx, "tvproxy://play/reclive?id=${rec.id}&title=${Uri.encode(rec.title)}", 2000 + (rec.id % 1000).toInt())))
+                            listOf(T("Watch live") to Notify.open(ctx, "tvproxy://play/reclive?id=${rec.id}&title=${Uri.encode(rec.title)}", 2000 + (rec.id % 1000).toInt())))
                     }
                     // finished (new in the library); no scores, only length and jump points
                     library.filter { it.id !in before.library }.take(3).forEach { r ->
                         val partial = "partial" in r.badges || "failed" in r.badges
                         Notify.post(ctx, 3000 + (r.id % 1000).toInt(), Notify.CH_RECORDINGS,
-                            (if (partial) "Partly recorded: " else "Recorded: ") + r.title,
+                            (if (partial) T("Partly recorded: %s", r.title) else T("Recorded: %s", r.title)),
                             listOf(r.channel, Fmt.duration(r.durationS), r.markers.joinToString(" ") { "▶ ${it.label}" })
                                 .filter { it.isNotBlank() }.joinToString(" · "),
                             Notify.open(ctx, "tvproxy://play/recording?id=${r.id}", 3000 + (r.id % 1000).toInt()))
@@ -156,15 +157,15 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     upcoming.filter { it.state == "conflict" && (it.start ?: 0.0) in now..(now + 2 * 86400) }.forEach { u ->
                         val key = "${u.title}|${u.start?.toLong()}"
                         if (key !in before.conflicts) Notify.post(ctx, 4000 + (key.hashCode() and 0xfff), Notify.CH_RECORDINGS,
-                            "Not recorded: ${u.title}", "${Fmt.range(u.start, u.end)} · ${u.note.ifBlank { "another recording has the stream" }}",
+                            T("Not recorded: %s", u.title), Fmt.range(u.start, u.end) + " · " + T(u.note.ifBlank { T("another recording has the stream") }),
                             Notify.open(ctx, "tvproxy://upcoming", 4))
                     }
                 }
                 // owner: no room for recordings
                 val low = (status.disk?.recordingSpaceAvailable ?: 1) <= 0
                 if (isManager && settings.notifySystem && low && !before.diskLow) {
-                    Notify.post(ctx, 9000, Notify.CH_SYSTEM, "No space for new recordings",
-                        "Free on the server: ${Fmt.bytes(status.disk?.freeBytes)}. Delete recordings or wait for the cleanup.",
+                    Notify.post(ctx, 9000, Notify.CH_SYSTEM, T("No space for new recordings"),
+                        T("Free on the server: %s. Delete recordings or wait for the cleanup.", Fmt.bytes(status.disk?.freeBytes)),
                         Notify.open(ctx, "tvproxy://recordings", 9))
                 }
                 after = after.copy(diskLow = low)
@@ -200,9 +201,9 @@ class ActionReceiver : BroadcastReceiver() {
                     val msg = runCatching {
                         val api = state.api!!
                         if (id > 0) api.cancel(id) else api.skip(ruleId, ruleKey)
-                        "“$title” will not be recorded. Auto-record will not add it again."
-                    }.getOrElse { "Could not cancel “$title”: ${it.message}" }
-                    Notify.post(ctx, nid, Notify.CH_STREAM, "Recording cancelled", msg, Notify.open(ctx, "tvproxy://upcoming", 6))
+                        T("“%s” will not be recorded. Auto-record will not add it again.", title)
+                    }.getOrElse { T("Could not cancel “%s”: %s", title, it.message?.let { m -> T(m) } ?: "") }
+                    Notify.post(ctx, nid, Notify.CH_STREAM, T("Recording cancelled"), msg, Notify.open(ctx, "tvproxy://upcoming", 6))
                     runCatching { state.refreshUpcoming() }
                     pending.finish()
                 }
@@ -276,11 +277,11 @@ class ReminderReceiver : BroadcastReceiver() {
             val list = store.reminders.first()
             list.firstOrNull { it.programmeId == id }?.let { r ->
                 val code = 6000 + (r.programmeId % 1000).toInt()
-                Notify.post(ctx, code, Notify.CH_REMINDERS, "${r.title} starts at ${Fmt.time(r.start)}",
+                Notify.post(ctx, code, Notify.CH_REMINDERS, T("%s starts at %s", r.title, Fmt.time(r.start)),
                     uk.berrie.tv.data.ReminderLogic.startsText(uk.berrie.tv.data.ServerReminder(r.programmeId, 0, r.channel, r.title, r.start), Fmt.now()) +
                         (if (r.channel.isNotBlank()) " · ${r.channel}" else ""),
                     Notify.open(ctx, "tvproxy://play/live?key=${Uri.encode(r.channelKey)}", code),
-                    listOf("Watch" to Notify.open(ctx, "tvproxy://play/live?key=${Uri.encode(r.channelKey)}", code + 1)))
+                    listOf(T("Watch") to Notify.open(ctx, "tvproxy://play/live?key=${Uri.encode(r.channelKey)}", code + 1)))
                 store.setReminders(list - r)
             }
             pending.finish()
@@ -368,13 +369,13 @@ class RecordingSoonReceiver : BroadcastReceiver() {
                 val code = 7000 + (title.hashCode() and 0xfff)
                 val channel = intent.getStringExtra("channel") ?: ""
                 val actions = mutableListOf<Pair<String, PendingIntent>>()
-                if (intent.getBooleanExtra("can_cancel", false)) actions += "Cancel recording" to ActionReceiver.cancelRecording(
+                if (intent.getBooleanExtra("can_cancel", false)) actions += T("Cancel recording") to ActionReceiver.cancelRecording(
                     ctx, code, id, title, intent.getLongExtra("rule_id", -1), intent.getStringExtra("rule_key") ?: "")
                 val chId = intent.getLongExtra("channel_id", -1)
-                if (chId > 0) actions += "Watch & record" to Notify.open(ctx, "tvproxy://play/follow?id=$id&channel_id=$chId&title=${Uri.encode(title)}", code + 1)
-                Notify.post(ctx, code, Notify.CH_STREAM, "Recording in 5 min: $title",
-                    listOf(channel, "starts ${Fmt.time(start)}").filter { it.isNotBlank() }.joinToString(" · ") +
-                        ". It takes the stream then: cancel it, or watch it while it records.",
+                if (chId > 0) actions += T("Watch & record") to Notify.open(ctx, "tvproxy://play/follow?id=$id&channel_id=$chId&title=${Uri.encode(title)}", code + 1)
+                Notify.post(ctx, code, Notify.CH_STREAM, T("Recording in 5 min: %s", title),
+                    listOf(channel, T("starts %s", Fmt.time(start))).filter { it.isNotBlank() }.joinToString(" · ") +
+                        T(". It takes the stream then: cancel it, or watch it while it records."),
                     Notify.open(ctx, RecordingAlarms.soonUri(intent), code + 2), actions)
             }
             pending.finish()

@@ -27,8 +27,8 @@ object Assistant {
     /** The per-profile store name (Family.PERSONAL). */
     const val STORE = "ask_log"
 
-    const val NO_ANSWER = "Berrie has no answer to that"
-    const val FAILED = "The assistant could not answer right now"
+    val NO_ANSWER get() = T("Berrie has no answer to that")
+    val FAILED get() = T("The assistant could not answer right now")
 
     /** The history for the next question: the last [HISTORY] entries that have an answer, as user/assistant pairs. */
     fun history(log: List<AskEntry>): List<AskTurn> =
@@ -54,7 +54,7 @@ object Assistant {
 
     /** The question failed: the server's own message (503 ASSISTANT_OFF says how to set it up), else a general one. */
     fun failed(e: AskEntry, t: Throwable): AskEntry =
-        e.copy(busy = false, error = (t as? ApiException)?.message?.takeIf { it.isNotBlank() } ?: FAILED)
+        e.copy(busy = false, error = (t as? ApiException)?.message?.takeIf { it.isNotBlank() }?.let { T(it) } ?: FAILED)
 
     private val logSer = ListSerializer(AskEntry.serializer())
 
@@ -69,7 +69,7 @@ object Assistant {
     /** Opening the screen with an earlier conversation: first "Continue" or "Start new". */
     fun mustChoose(log: List<AskEntry>, chosen: Boolean): Boolean = log.isNotEmpty() && !chosen
 
-    fun lastQuestion(log: List<AskEntry>): String = "Last question: “${log.lastOrNull()?.q ?: ""}”"
+    fun lastQuestion(log: List<AskEntry>): String = T("Last question: ") + "“${log.lastOrNull()?.q ?: ""}”"
 
     /**
      * The button text: "● Record: PSV - Ajax · Today 20:00", "🔔 Remind me: …", "▶ NPO 1"; null for an action
@@ -78,8 +78,8 @@ object Assistant {
     fun label(a: AskAction, dayTime: (Double) -> String): String? {
         val whenText = a.start?.takeIf { it > 0 }?.let { " · " + dayTime(it) } ?: ""
         return when (a.kind) {
-            "record" -> if (a.programId == null) null else "● Record: ${a.title}$whenText"
-            "remind" -> if (a.programId == null) null else "🔔 Remind me: ${a.title}$whenText"
+            "record" -> if (a.programId == null) null else T("● Record") + ": ${a.title}$whenText"
+            "remind" -> if (a.programId == null) null else T("🔔 Remind me") + ": ${a.title}$whenText"
             "play" -> if (a.what in PLAYABLE) "▶ ${a.title.ifBlank { a.what }}" else null
             else -> null
         }

@@ -42,6 +42,7 @@ import uk.berrie.tv.appState
 import uk.berrie.tv.data.Api
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.Recording
+import uk.berrie.tv.data.T
 import uk.berrie.tv.data.json
 import uk.berrie.tv.notify.Notify
 import java.io.File
@@ -124,9 +125,9 @@ object Downloads {
                 val meta = meta(download) ?: return
                 when (download.state) {
                     Download.STATE_COMPLETED -> Notify.post(app, meta.notifyCode, Notify.CH_RECORDINGS,
-                        "Downloaded: ${meta.title}", "On this device (${uk.berrie.tv.ui.common.Fmt.bytes(download.bytesDownloaded)}); plays without a connection.", openApp())
+                        T("Downloaded: %s", meta.title), T("On this device (%s); plays without a connection.", uk.berrie.tv.ui.common.Fmt.bytes(download.bytesDownloaded)), openApp())
                     Download.STATE_FAILED -> Notify.post(app, meta.notifyCode, Notify.CH_RECORDINGS,
-                        "Download failed: ${meta.title}", "Try again from More → Downloads.", openApp())
+                        T("Download failed: %s", meta.title), T("Try again from More → Downloads."), openApp())
                 }
             }
             override fun onDownloadRemoved(manager: DownloadManager, download: Download) = refresh()
@@ -176,11 +177,11 @@ object Downloads {
 
     /** Starts downloading [r] from the best source (srv01 at home first). Returns a message. */
     fun start(context: Context, state: AppState, r: Recording): String {
-        val server = state.api?.baseUrl ?: return "Not signed in"
-        val src = state.orderedSources(r).firstOrNull() ?: return "This recording is not reachable from here"
+        val server = state.api?.baseUrl ?: return T("Not signed in")
+        val src = state.orderedSources(r).firstOrNull() ?: return T("This recording is not reachable from here")
         val size = src.size ?: r.sources.firstNotNullOfOrNull { it.size }
         if (size != null && size + 500_000_000L > freeBytes())
-            return "Not enough space on this device: ${uk.berrie.tv.ui.common.Fmt.bytes(size)} needed, ${uk.berrie.tv.ui.common.Fmt.bytes(freeBytes())} free"
+            return T("Not enough space on this device: %s needed, %s free", uk.berrie.tv.ui.common.Fmt.bytes(size), uk.berrie.tv.ui.common.Fmt.bytes(freeBytes()))
         val id = idFor(server, r.id)
         val meta = Meta(r.title, server, r.id, src.where, size, r.channel, r.start)
         val request = DownloadRequest.Builder(id, Uri.parse(src.url))
@@ -192,8 +193,9 @@ object Downloads {
         DownloadService.sendAddDownload(context, RecordingDownloadService::class.java, request, false)
         refresh()
         val wifi = state.settings.value.downloadWifiOnly && state.isMetered()
-        return if (wifi) "Download waits for Wi-Fi (setting: download only on Wi-Fi)"
-        else "Downloading from ${if (src.where == "home") "srv01 (home)" else "the server"}; you can start watching right away"
+        return if (wifi) T("Download waits for Wi-Fi (setting: download only on Wi-Fi)")
+        else if (src.where == "home") T("Downloading from srv01 (home); you can start watching right away")
+        else T("Downloading from the server; you can start watching right away")
     }
 
     /**
@@ -202,7 +204,7 @@ object Downloads {
      * gives a buffer of everything recorded so far. Complete when it ends.
      */
     fun startLive(context: Context, state: AppState, recordingId: Long, title: String, channel: String, start: Double): String {
-        val api = state.api ?: return "Not signed in"
+        val api = state.api ?: return T("Not signed in")
         val id = idFor(api.baseUrl, recordingId)
         val meta = Meta(title, api.baseUrl, recordingId, "live", null, channel, start)
         val request = DownloadRequest.Builder(id, Uri.parse(api.liveUrl(recordingId, fromStart = true)))
@@ -213,7 +215,7 @@ object Downloads {
         manager(context)
         DownloadService.sendAddDownload(context, RecordingDownloadService::class.java, request, false)
         refresh()
-        return "Downloading while it records; watch it from the start with a growing buffer"
+        return T("Downloading while it records; watch it from the start with a growing buffer")
     }
 
     fun filmIdFor(server: String, filmId: String) = "film|${server.trimEnd('/')}|$filmId"
@@ -230,8 +232,8 @@ object Downloads {
      * Refused when the device has less than the size + 500 MB free. Returns a message.
      */
     suspend fun startFilm(context: Context, state: AppState, f: uk.berrie.tv.data.Film, showId: String? = null): String {
-        val api = state.api ?: return "Not signed in"
-        val src = state.orderedSources(f).firstOrNull() ?: return "This film is not reachable from here"
+        val api = state.api ?: return T("Not signed in")
+        val src = state.orderedSources(f).firstOrNull() ?: return T("This film is not reachable from here")
         val size = kotlinx.coroutines.withContext(Dispatchers.IO) {
             runCatching {
                 val req = okhttp3.Request.Builder().url(src.url).head().apply { api.mediaHeaders(src.url).forEach { (k, v) -> header(k, v) } }.build()
@@ -239,7 +241,7 @@ object Downloads {
             }.getOrNull()
         } ?: src.size
         if (!uk.berrie.tv.data.DownloadLogic.enoughSpace(freeBytes(), size))
-            return "Not enough space on this device: ${size?.let { uk.berrie.tv.ui.common.Fmt.bytes(it) + " + 500 MB" } ?: "500 MB"} needed, ${uk.berrie.tv.ui.common.Fmt.bytes(freeBytes())} free"
+            return T("Not enough space on this device: %s needed, %s free", size?.let { uk.berrie.tv.ui.common.Fmt.bytes(it) + " + 500 MB" } ?: "500 MB", uk.berrie.tv.ui.common.Fmt.bytes(freeBytes()))
         val id = filmIdFor(api.baseUrl, f.id)
         val meta = Meta(f.title, api.baseUrl, 0, src.where, size, f.group, System.currentTimeMillis() / 1000.0, kind = "film",
             film = json.encodeToString(uk.berrie.tv.data.Film.serializer(), f), showId = showId)
@@ -251,7 +253,7 @@ object Downloads {
         DownloadService.sendAddDownload(context, RecordingDownloadService::class.java, request, false)
         refresh()
         val wifi = state.settings.value.downloadWifiOnly && state.isMetered()
-        return if (wifi) "Download waits for Wi-Fi (setting: download only on Wi-Fi)" else "Downloading “${f.title}”; see More → Downloads"
+        return if (wifi) T("Download waits for Wi-Fi (setting: download only on Wi-Fi)") else T("Downloading “%s”; see More → Downloads", f.title)
     }
 
     fun ofId(state: AppState, recordingId: Long): Info? = state.api?.baseUrl?.let { _items.value[idFor(it, recordingId)] }
@@ -301,7 +303,8 @@ class RecordingDownloadService : DownloadService(
         val title = downloads.firstOrNull()?.let { Downloads.meta(it)?.title }
         return helper.buildProgressNotification(this, R.drawable.ic_notify,
             Notify.open(this, "tvproxy://recordings", Downloads.NOTIFICATION_ID),
-            title?.let { "Downloading $it" }, downloads, notMetRequirements)
+            title?.let { T("Downloading %s", it) }
+, downloads, notMetRequirements)
     }
 
     /** Android 15 limits data-sync services to 6 h a day: pause, the app resumes them later. */

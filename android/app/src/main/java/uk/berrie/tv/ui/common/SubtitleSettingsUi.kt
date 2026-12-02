@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.common
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +45,7 @@ fun SubtitleSettings(
     val p = settings.subtitles
     fun set(f: (SubtitlePrefs) -> SubtitlePrefs) { state.setSubtitlePrefs(f) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Label("Languages · the first one a film has is used", labelColor)
+        Label(T("Languages · the first one a film has is used"), labelColor)
         val order = SubtitleStyle.order(p.order)
         Options {
             order.forEachIndexed { i, lang ->
@@ -53,16 +54,16 @@ fun SubtitleSettings(
                 }
             }
         }
-        Label("By default", labelColor)
+        Label(T("By default"), labelColor)
         Options {
-            choice(p.offByDefault, "Off (unless I choose)") { set { it.copy(offByDefault = true) } }
-            choice(!p.offByDefault, "On, first language") { set { it.copy(offByDefault = false) } }
+            choice(p.offByDefault, T("Off (unless I choose)")) { set { it.copy(offByDefault = true) } }
+            choice(!p.offByDefault, T("On, first language")) { set { it.copy(offByDefault = false) } }
         }
-        Label("Size", labelColor)
+        Label(T("Size"), labelColor)
         Options { SubtitleStyle.SIZES.forEach { (k, l) -> choice(p.size == k, l) { set { it.copy(size = k) } } } }
-        Label("Style", labelColor)
+        Label(T("Style"), labelColor)
         Options { SubtitleStyle.STYLES.forEach { (k, l) -> choice(p.style == k, l) { set { it.copy(style = k) } } } }
-        Label("Position", labelColor)
+        Label(T("Position"), labelColor)
         Options { SubtitleStyle.POSITIONS.forEach { (k, l) -> choice(p.position == k, l) { set { it.copy(position = k) } } } }
         Preview(p)
     }
@@ -83,7 +84,7 @@ private fun Preview(p: SubtitlePrefs) {
         contentAlignment = if (p.position == "higher") Alignment.Center else Alignment.BottomCenter) {
         val fg = Color(SubtitleStyle.foreground(p).toInt())
         val bg = Color(SubtitleStyle.background(p).toInt())
-        Text("Example subtitle", color = fg, fontWeight = FontWeight.Medium,
+        Text(T("Example subtitle"), color = fg, fontWeight = FontWeight.Medium,
             fontSize = (16 * SubtitleStyle.scale(p)).sp,
             style = if (SubtitleStyle.shadow(p)) TextStyle(shadow = Shadow(Color.Black, blurRadius = 4f)) else TextStyle.Default,
             modifier = Modifier.padding(bottom = 8.dp).background(bg).padding(horizontal = 6.dp, vertical = 2.dp))

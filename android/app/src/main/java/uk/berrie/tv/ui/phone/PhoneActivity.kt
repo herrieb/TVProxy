@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.T
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -199,7 +200,7 @@ class PhoneActivity : ComponentActivity() {
         when {
             running != null -> PlayerActivity.recordingLive(this, id, running.title)
             g != null -> PlayerActivity.live(this, g.key, follow = id)
-            else -> state.say("“$title” is not on one of your channels; open it under Upcoming once it records")
+            else -> state.say(T("“%s” is not on one of your channels; open it under Upcoming once it records", title))
         }
     }
 
@@ -217,13 +218,13 @@ class PhoneActivity : ComponentActivity() {
 
     private data class Dest(val label: String, val selected: ImageVector, val unselected: ImageVector)
 
-    private val dests = listOf(
-        Dest("Today", Icons.Filled.Today, Icons.Outlined.Today),
-        Dest("Live", Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
-        Dest("Guide", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
-        Dest("Recordings", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
-        Dest("Films", Icons.Filled.Movie, Icons.Outlined.Movie),
-        Dest("More", Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz),
+    private val dests get() = listOf(
+        Dest(T("Today"), Icons.Filled.Today, Icons.Outlined.Today),
+        Dest(T("Live"), Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
+        Dest(T("Guide"), Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
+        Dest(T("Recordings"), Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
+        Dest(T("Films"), Icons.Filled.Movie, Icons.Outlined.Movie),
+        Dest(T("More"), Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz),
     )
 
     @Composable
@@ -289,7 +290,7 @@ class PhoneActivity : ComponentActivity() {
                 if (!online) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.CloudOff, null, Modifier.size(16.dp))
-                        Text("  Offline – showing the last known data", style = MaterialTheme.typography.labelMedium)
+                        Text("  " + T("Offline – showing the last known data"), style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 Box(Modifier.weight(1f)) {
@@ -320,15 +321,15 @@ class PhoneActivity : ComponentActivity() {
         update?.let { rel ->
             AlertDialog(
                 onDismissRequest = { update = null },
-                title = { Text("Update ${rel.version}") },
-                text = { Text(rel.notes.ifBlank { "A newer version of the app is available." }) },
+                title = { Text(T("Update %s", rel.version)) },
+                text = { Text(rel.notes.ifBlank { T("A newer version of the app is available.") }) },
                 confirmButton = {
                     TextButton(onClick = {
                         update = null
                         scope.launch { state.api?.let { api -> state.say(runCatching { Actions.installUpdate(this@PhoneActivity, api, rel) }.getOrElse { it.message }) } }
-                    }) { Text("Install") }
+                    }) { Text(T("Install")) }
                 },
-                dismissButton = { TextButton(onClick = { update = null }) { Text("Later") } },
+                dismissButton = { TextButton(onClick = { update = null }) { Text(T("Later")) } },
             )
         }
     }
@@ -340,28 +341,28 @@ class PhoneActivity : ComponentActivity() {
         AlertDialog(
             onDismissRequest = onDismiss,
             icon = { Icon(Icons.Filled.FiberManualRecord, null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("Recording at ${uk.berrie.tv.ui.common.Fmt.time(s.start)}") },
+            title = { Text(T("Recording at ") + uk.berrie.tv.ui.common.Fmt.time(s.start)) },
             text = {
                 Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                     Text(s.title, style = MaterialTheme.typography.titleMedium)
                     if (s.channel.isNotBlank()) Text(s.channel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("The recording takes the provider stream when it starts. Whatever is being watched then stops, unless it is watched from the recording.",
+                    Text(T("The recording takes the provider stream when it starts. Whatever is being watched then stops, unless it is watched from the recording."),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(4.dp))
                     Button(onClick = { onDismiss(); state.launch { followRecording(state, s.id, s.channelId, s.title) } },
-                        enabled = s.channelId > 0, modifier = Modifier.fillMaxWidth()) { Text("Watch & record") }
+                        enabled = s.channelId > 0, modifier = Modifier.fillMaxWidth()) { Text(T("Watch & record")) }
                     if (s.canCancel) OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
                         busy = true
                         scope.launch {
                             val r = state.attempt { api -> if (s.id > 0) api.cancel(s.id) else api.skip(s.ruleId, s.ruleKey) }
                             state.refreshUpcoming(); state.refreshStatus()
-                            state.say(r.fold({ "“${s.title}” will not be recorded" }, { it.message ?: "Could not cancel" }))
+                            state.say(r.fold({ "“" + s.title + T("” will not be recorded") }, { it.message?.let { m -> T(m) } ?: T("Could not cancel") }))
                             onDismiss()
                         }
-                    }) { Text("Cancel recording", color = MaterialTheme.colorScheme.error) }
+                    }) { Text(T("Cancel recording"), color = MaterialTheme.colorScheme.error) }
                 }
             },
-            confirmButton = { TextButton(onClick = onDismiss) { Text("Let it record") } },
+            confirmButton = { TextButton(onClick = onDismiss) { Text(T("Let it record")) } },
         )
     }
 }

@@ -1,5 +1,7 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.I18n
+import uk.berrie.tv.data.T
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -75,11 +77,12 @@ fun AskScreen(state: AppState, back: () -> Unit) {
     fun listen() {
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask Berrie")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, I18n.speechTag(lang))
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, I18n.speechTag(lang))
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, T("Ask Berrie"))
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         try { voice.launch(i) } catch (e: ActivityNotFoundException) {
-            state.say("This phone has no speech recognition (Google app or another voice input is needed)")
+            state.say(T("This phone has no speech recognition (Google app or another voice input is needed)"))
         }
     }
     fun go() {
@@ -91,33 +94,33 @@ fun AskScreen(state: AppState, back: () -> Unit) {
 
     show?.let { s -> ShowPage(state, s) { show = null }; androidx.activity.compose.BackHandler { show = null }; return }
     Column(Modifier.fillMaxSize()) {
-        AppBar("Ask Berrie", navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
+        AppBar(T("Ask Berrie"), navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Back")) } })
         if (!opened) return@Column
         if (Assistant.mustChoose(log, chosen)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(Assistant.lastQuestion(log), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = { state.askContinue() }, modifier = Modifier.fillMaxWidth()) { Text("▶ Continue the conversation") }
-                OutlinedButton(onClick = { state.askNew(); text = "" }, modifier = Modifier.fillMaxWidth()) { Text("✚ Start a new conversation") }
+                Button(onClick = { state.askContinue() }, modifier = Modifier.fillMaxWidth()) { Text(T("▶ Continue the conversation")) }
+                OutlinedButton(onClick = { state.askNew(); text = "" }, modifier = Modifier.fillMaxWidth()) { Text(T("✚ Start a new conversation")) }
             }
             return@Column
         }
         OutlinedTextField(
             value = text, onValueChange = { text = it },
             textStyle = TextStyle(fontSize = 22.sp),
-            placeholder = { Text("“What is on tonight for the kids?” · “Record PSV”", fontSize = 18.sp) },
+            placeholder = { Text(T("“What is on tonight for the kids?” · “Record PSV”"), fontSize = 18.sp) },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { go() }),
-            trailingIcon = { IconButton(onClick = { listen() }) { Icon(Icons.Filled.Mic, "Ask by voice", tint = MaterialTheme.colorScheme.primary) } },
+            trailingIcon = { IconButton(onClick = { listen() }) { Icon(Icons.Filled.Mic, T("Ask by voice"), tint = MaterialTheme.colorScheme.primary) } },
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { go() }, enabled = text.isNotBlank()) { Text("Ask") }
-            if (log.isNotEmpty()) OutlinedButton(onClick = { state.askNew(); text = "" }) { Text("✚ New") }
+            Button(onClick = { go() }, enabled = text.isNotBlank()) { Text(T("Ask")) }
+            if (log.isNotEmpty()) OutlinedButton(onClick = { state.askNew(); text = "" }) { Text(T("✚ New")) }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (log.isEmpty()) item(key = "intro") {
-                Text("Berrie looks things up in the guide, films, series, radio and recordings. Nothing is recorded or played until you press its button.",
+                Text(T("Berrie looks things up in the guide, films, series, radio and recordings. Nothing is recorded or played until you press its button."),
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             // newest first, as on the TV
@@ -126,7 +129,7 @@ fun AskScreen(state: AppState, back: () -> Unit) {
                     scope.launch {
                         AskActions.press(ctx, state, a) { id ->
                             val s = state.series.value?.items?.firstOrNull { it.id == id }
-                            if (s != null) show = s else state.say("This series is not in the list")
+                            if (s != null) show = s else state.say(T("This series is not in the list"))
                         }
                     }
                 }
@@ -142,7 +145,7 @@ private fun Entry(e: AskEntry, press: (uk.berrie.tv.data.AskAction) -> Unit) {
         when {
             e.busy -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                Text("  Berrie is thinking…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("  " + T("Berrie is thinking…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             e.error.isNotBlank() -> Text(e.error, color = MaterialTheme.colorScheme.error)
             else -> Text(e.reply.ifBlank { "…" }, style = MaterialTheme.typography.bodyLarge)

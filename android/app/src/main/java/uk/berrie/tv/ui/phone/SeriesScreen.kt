@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,9 +67,9 @@ fun SeriesList(state: AppState, shows: List<SeriesShow>, query: String, onQuery:
     val grid = rememberLazyGridState()
     val sections = remember(shows, query) { Series.aToZ(shows, query) }
     Column(Modifier.fillMaxSize()) {
-        SearchField(query, onQuery, "Search ${shows.size} series", Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        SearchField(query, onQuery, T("Search %s series", shows.size), Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
         if (sections.isEmpty()) {
-            EmptyState(if (query.isBlank()) Icons.Filled.Tv else Icons.Filled.SearchOff, if (query.isBlank()) "No series" else "Nothing matches “$query”")
+            EmptyState(if (query.isBlank()) Icons.Filled.Tv else Icons.Filled.SearchOff, if (query.isBlank()) T("No series") else T("Nothing matches “%s”", query))
             return
         }
         LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state = grid,
@@ -114,19 +115,19 @@ fun ShowPage(state: AppState, shown: SeriesShow, back: () -> Unit) {
     }
     Column(Modifier.fillMaxSize()) {
         AppBar(show.title, subtitle = Series.infoLine(show), navigationIcon = {
-            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Back")) }
         }, actions = {
             // Follow: new episodes of this show come on Today
             if (show.following) androidx.compose.material3.FilledTonalButton(onClick = { scope.launch { state.say(state.toggleFollow(show)) } },
-                modifier = Modifier.padding(end = 8.dp)) { Text("★ Following") }
+                modifier = Modifier.padding(end = 8.dp)) { Text(T("★ Following")) }
             else androidx.compose.material3.OutlinedButton(onClick = { scope.launch { state.say(state.toggleFollow(show)) } },
-                modifier = Modifier.padding(end = 8.dp)) { Text("☆ Follow") }
+                modifier = Modifier.padding(end = 8.dp)) { Text(T("☆ Follow")) }
         })
         if (show.seasons.size > 1) {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.glassBar(edgeAtTop = false).padding(vertical = 6.dp)) {
                 items(show.seasons, key = { it.season }) { s ->
-                    FilterChip(selected = s.season == season, label = { Text("Season ${s.season}") },
+                    FilterChip(selected = s.season == season, label = { Text(T("Season ") + s.season) },
                         onClick = { state.rememberSeason(show.id, s.season) })
                 }
             }
@@ -144,7 +145,7 @@ fun ShowPage(state: AppState, shown: SeriesShow, back: () -> Unit) {
                 val details = uk.berrie.tv.ui.common.rememberDetails(state, showId = show.id)
                 Box(Modifier.padding(horizontal = 16.dp)) { DetailsExtras(state, details, null, null) }
             }
-            if (eps.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Tv, "No episodes in this season") }
+            if (eps.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Tv, T("No episodes in this season")) }
             items(eps, key = { it.id }) { ep ->
                 EpisodeRow(ep, isNew = ep.id in show.newEpisodes, download = { scope.launch { state.say(uk.berrie.tv.download.Downloads.startFilm(ctx, state, Series.episodeFilm(show, ep), show.id)) } },
                     downloaded = downloads[state.api?.baseUrl?.let { uk.berrie.tv.download.Downloads.filmIdFor(it, ep.id) }]) { PlayerActivity.episode(ctx, show, ep) }
@@ -160,18 +161,18 @@ private fun EpisodeRow(ep: SeriesEpisode, isNew: Boolean, download: () -> Unit, 
         .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(Series.episodeCode(ep), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(76.dp))
-            Text(ep.title.ifBlank { "Episode ${ep.episode}" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium,
+            Text(ep.title.ifBlank { T("Episode ") + ep.episode }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             when {
-                ep.watched -> Icon(Icons.Filled.CheckCircle, "Watched", tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
+                ep.watched -> Icon(Icons.Filled.CheckCircle, T("Watched"), tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
                 pos != null -> Text(Fmt.duration(pos), style = MaterialTheme.typography.labelSmall, color = Tone.muted, modifier = Modifier.padding(start = 8.dp))
-                isNew -> Text("new", style = MaterialTheme.typography.labelSmall, color = Tone.live, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
+                isNew -> Text(T("new"), style = MaterialTheme.typography.labelSmall, color = Tone.live, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
             }
             // download to this device (for offline); the state once there
             when {
-                downloaded?.done == true -> Icon(Icons.Filled.DownloadDone, "On this device", tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
+                downloaded?.done == true -> Icon(Icons.Filled.DownloadDone, T("On this device"), tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
                 downloaded != null && !downloaded.failed -> Text(downloaded.progress, style = MaterialTheme.typography.labelSmall, color = Tone.muted, modifier = Modifier.padding(start = 8.dp))
-                else -> IconButton(onClick = download, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.Download, "Download", modifier = Modifier.size(20.dp)) }
+                else -> IconButton(onClick = download, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.Download, T("Download"), modifier = Modifier.size(20.dp)) }
             }
         }
         if (pos != null) Box(Modifier.padding(top = 8.dp)) {

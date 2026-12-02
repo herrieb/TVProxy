@@ -110,7 +110,7 @@ class Api(
     private fun fail(resp: Response, body: String): Nothing {
         val err = runCatching { json.decodeFromString<ApiErrorBody>(body).error }.getOrNull()
         throw ApiException(resp.code, err?.code ?: "HTTP_${resp.code}",
-            err?.message ?: "The server answered ${resp.code}", err?.viewers ?: emptyList())
+            err?.message?.let { T(it) } ?: (T("The server answered ") + resp.code), err?.viewers ?: emptyList())
     }
 
     /**

@@ -1,5 +1,6 @@
 package uk.berrie.tv.player
 
+import uk.berrie.tv.data.T
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
@@ -36,7 +37,7 @@ class RadioService : MediaSessionService() {
             Intent(this, PhoneActivity::class.java).setData(Uri.parse("tvproxy://radio"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val stop = CommandButton.Builder(CommandButton.ICON_STOP).setDisplayName("Stop").setSessionCommand(STOP).build()
+        val stop = CommandButton.Builder(CommandButton.ICON_STOP).setDisplayName(T("Stop")).setSessionCommand(STOP).build()
         instance = this
         session = MediaSession.Builder(this, ears?.let { titled(it) } ?: RadioPlayer.sessionPlayer(this))
             .setId("berrie-radio")
@@ -74,7 +75,7 @@ class RadioService : MediaSessionService() {
 
     private fun titled(p: Player): Player = object : ForwardingPlayer(p) {
         override fun getMediaMetadata(): MediaMetadata =
-            MediaMetadata.Builder().setTitle(earsTitle().ifBlank { "Berrie TV" }).setArtist("Ears only · Berrie TV").build()
+            MediaMetadata.Builder().setTitle(earsTitle().ifBlank { "Berrie TV" }).setArtist(T("Ears only") + " · Berrie TV").build()
     }
 
     private fun useEars() {

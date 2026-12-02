@@ -1,5 +1,6 @@
 package uk.berrie.tv.cast
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,7 +53,7 @@ fun GoogleCastButton(app: AppState, item: () -> CastItem?, positionS: () -> Doub
     val now by GoogleCast.now.collectAsState()
     var open by remember { mutableStateOf(false) }
     IconButton(onClick = { open = true }) {
-        Icon(if (now != null) Icons.Filled.CastConnected else Icons.Filled.Cast, "Google Cast", tint = tint)
+        Icon(if (now != null) Icons.Filled.CastConnected else Icons.Filled.Cast, T("Google Cast"), tint = tint)
     }
     if (open) CastPicker(app, item(), positionS(), onDismiss = { open = false }, onCast = onCast)
 }
@@ -83,22 +84,22 @@ private fun CastPicker(app: AppState, item: CastItem?, positionS: Double, onDism
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Filled.Cast, null) },
-        title = { Text("Cast to") },
+        title = { Text(T("Cast to")) },
         text = {
             Column {
                 now?.let { n ->
-                    Text("Connected to ${n.device}" + (n.title.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                    Text(T("Connected to %s", n.device) + (n.title.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
                         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp))
                 }
                 if (routes.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Text("  Looking for Nest Hub, Chromecast and speakers on this Wi-Fi…", style = MaterialTheme.typography.bodyMedium)
+                    Text("  " + T("Looking for Nest Hub, Chromecast and speakers on this Wi-Fi…"), style = MaterialTheme.typography.bodyMedium)
                 }
                 routes.forEach { r ->
                     ListItem(
                         leadingContent = { Icon(if (r.deviceType == MediaRouter.RouteInfo.DEVICE_TYPE_SPEAKER) Icons.Filled.Speaker else Icons.Filled.Tv, null) },
                         headlineContent = { Text(r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = { Text(if (r.isSelected) "Connected" else r.description ?: "") },
+                        supportingContent = { Text(if (r.isSelected) T("Connected") else r.description ?: "") },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable {
                             onDismiss()
@@ -109,8 +110,8 @@ private fun CastPicker(app: AppState, item: CastItem?, positionS: Double, onDism
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        dismissButton = if (now != null) { { TextButton(onClick = { GoogleCast.disconnect(); onDismiss() }) { Text("Stop casting") } } } else null,
+        confirmButton = { TextButton(onClick = onDismiss) { Text(T("Close")) } },
+        dismissButton = if (now != null) { { TextButton(onClick = { GoogleCast.disconnect(); onDismiss() }) { Text(T("Stop casting")) } } } else null,
     )
 }
 
@@ -125,12 +126,12 @@ fun GoogleCastBar() {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.CastConnected, null, Modifier.size(20.dp))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(now.title.ifBlank { if (now.loading) "Loading…" else "Connected" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(now.title.ifBlank { if (now.loading) T("Loading…") else T("Connected") }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium)
-                Text("on ${now.device}", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                Text(T("on %s", now.device), maxLines = 1, style = MaterialTheme.typography.labelSmall)
             }
             IconButton(onClick = { GoogleCast.togglePlay() }) {
-                Icon(if (now.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (now.playing) "Pause" else "Play")
+                Icon(if (now.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (now.playing) T("Pause") else T("Play"))
             }
         }
     }

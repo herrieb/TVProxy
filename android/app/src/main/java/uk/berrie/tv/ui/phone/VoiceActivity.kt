@@ -1,5 +1,7 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.I18n
+import uk.berrie.tv.data.T
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
@@ -98,12 +100,14 @@ class VoiceActivity : ComponentActivity() {
         stage = Stage.Listening
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "What do you want to watch?")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, I18n.speechTag())
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, I18n.speechTag())
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, T("What do you want to watch?"))
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         try {
             recognizer.launch(i)
         } catch (e: ActivityNotFoundException) {
-            stage = Stage.Message("This phone has no speech recognition (Google app or another voice input is needed)")
+            stage = Stage.Message(T("This phone has no speech recognition (Google app or another voice input is needed)"))
         }
     }
 
@@ -121,14 +125,14 @@ class VoiceActivity : ComponentActivity() {
         stage = Stage.Working("“$text”")
         lifecycleScope.launch {
             withTimeoutOrNull(10_000) { app.session.first { it !is SessionState.Loading } }
-            if (app.session.value !is SessionState.SignedIn || app.api == null) { stage = Stage.Message("Sign in to Berrie TV first"); return@launch }
+            if (app.session.value !is SessionState.SignedIn || app.api == null) { stage = Stage.Message(T("Sign in to Berrie TV first")); return@launch }
             val ask = Voice.parse(text)
-            if (ask.query.length < 2) { stage = Stage.Message("Did not understand “$text”"); return@launch }
-            stage = Stage.Working("Searching “${ask.query}”…")
+            if (ask.query.length < 2) { stage = Stage.Message(T("Did not understand “%s”", text)); return@launch }
+            stage = Stage.Working(T("Searching “%s”…", ask.query))
             val r = app.attempt { it.searchAll(ask.query) }
-            val result = r.getOrNull() ?: run { stage = Stage.Message(r.exceptionOrNull()?.message ?: "Search did not work"); return@launch }
+            val result = r.getOrNull() ?: run { stage = Stage.Message(r.exceptionOrNull()?.message?.let { T(it) } ?: T("Search did not work")); return@launch }
             when (val c = Voice.choose(result, ask.query, Fmt.now())) {
-                Voice.Choice.None -> stage = Stage.Message("Nothing found for “${ask.query}”")
+                Voice.Choice.None -> stage = Stage.Message(T("Nothing found for “%s”", ask.query))
                 is Voice.Choice.One -> chosen(ask, c.hit)
                 is Voice.Choice.Pick -> stage = Stage.Pick(ask, c.hits)
             }
@@ -145,9 +149,9 @@ class VoiceActivity : ComponentActivity() {
                 app.films.value?.items?.firstOrNull { it.id == h.f.id || (h.f.vod != null && it.vod == h.f.vod) }
                     ?.let { pos = uk.berrie.tv.data.Films.resumeAt(it) ?: 0.0 }
             }
-            val item = Voice.item(hit, upNext) ?: run { stage = Stage.Message("“${hit.label}” has no episode to play here"); return@launch }
+            val item = Voice.item(hit, upNext) ?: run { stage = Stage.Message(T("“%s” has no episode to play here", hit.label)); return@launch }
             if (ask.target == Voice.Target.HERE) { start(hit, item, pos, null); return@launch }
-            stage = Stage.Working("Looking for the TV…")
+            stage = Stage.Working(T("Looking for the TV…"))
             when (val w = Voice.where(ask.target, app.castDevices(), app.settings.value.lastCastDevice)) {
                 Voice.Where.Here -> start(hit, item, pos, null)
                 is Voice.Where.Device -> start(hit, item, pos, w.device)
@@ -171,11 +175,11 @@ class VoiceActivity : ComponentActivity() {
     private suspend fun go(hit: Voice.Hit, item: CastItem, pos: Double, device: CastDevice?) {
         if (device == null) {
             val ok = runCatching { CastPlay.start(this, app, item, pos) }.getOrDefault(false)
-            Toast.makeText(applicationContext, if (ok) "Playing ${hit.label}" else "Cannot play “${hit.label}” here", Toast.LENGTH_SHORT).show()
+            Toast.makeText(applicationContext, if (ok) T("Playing %s", hit.label) else T("Cannot play “%s” here", hit.label), Toast.LENGTH_SHORT).show()
             finish()
             return
         }
-        stage = Stage.Working("Sending to ${device.name}…")
+        stage = Stage.Working(T("Sending to %s…", device.name))
         Toast.makeText(applicationContext, app.castTo(device, item, pos), Toast.LENGTH_SHORT).show()
         finish()
     }
@@ -193,41 +197,41 @@ class VoiceActivity : ComponentActivity() {
                 Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Mic, null, tint = MaterialTheme.colorScheme.primary)
-                        Text("  Ask TV", style = MaterialTheme.typography.titleMedium)
+                        Text("  " + T("Ask TV"), style = MaterialTheme.typography.titleMedium)
                     }
                     when (val s = stage) {
-                        Stage.Listening -> Text("Listening…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Stage.Listening -> Text(T("Listening…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         is Stage.Working -> Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                             Text("  ${s.text}", maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         is Stage.Message -> {
                             Text(s.text)
-                            Buttons { TextButton(onClick = { finish() }) { Text("Close") }; Button(onClick = { listen() }) { Text("Try again") } }
+                            Buttons { TextButton(onClick = { finish() }) { Text(T("Close")) }; Button(onClick = { listen() }) { Text(T("Try again")) } }
                             AskBerrieButton()
                         }
                         is Stage.Pick -> {
-                            Text("Which one?", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(T("Which one?"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             s.hits.forEach { h -> Choice(h.label, Icons.Filled.Tv) { chosen(s.ask, h) } }
-                            Buttons { TextButton(onClick = { finish() }) { Text("Cancel") }; TextButton(onClick = { listen() }) { Text("Say it again") } }
+                            Buttons { TextButton(onClick = { finish() }) { Text(T("Cancel")) }; TextButton(onClick = { listen() }) { Text(T("Say it again")) } }
                             AskBerrieButton()
                         }
                         is Stage.Where -> {
-                            Text("Where should “${s.hit.label}” play?", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (s.devices.isEmpty()) Text("No TV has the app open right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(T("Where should “%s” play?", s.hit.label), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (s.devices.isEmpty()) Text(T("No TV has the app open right now."), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             s.devices.forEach { d ->
                                 Choice(d.name.ifBlank { CastLogic.kindLabel(d.kind) } + " · " + CastLogic.kindLabel(d.kind), Icons.Filled.Tv) { start(s.hit, s.item, s.pos, d) }
                             }
-                            Choice("This phone", Icons.Filled.PhoneAndroid) { start(s.hit, s.item, s.pos, null) }
-                            Buttons { TextButton(onClick = { finish() }) { Text("Cancel") } }
+                            Choice(T("This phone"), Icons.Filled.PhoneAndroid) { start(s.hit, s.item, s.pos, null) }
+                            Buttons { TextButton(onClick = { finish() }) { Text(T("Cancel")) } }
                         }
                         is Stage.Countdown -> {
-                            Text(Voice.playing(s.hit, s.device?.name?.ifBlank { null } ?: if (s.device == null) "this phone" else "the TV"),
+                            Text(Voice.playing(s.hit, s.device?.name?.ifBlank { null } ?: if (s.device == null) T("this phone") else T("the TV")),
                                 style = MaterialTheme.typography.titleMedium)
-                            Text("in ${s.left} s", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(T("in %s s", s.left), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Buttons {
-                                OutlinedButton(onClick = { countdown?.cancel(); finish() }) { Text("Undo") }
-                                Button(onClick = { countdown?.cancel(); lifecycleScope.launch { go(s.hit, s.item, s.pos, s.device) } }) { Text("Now") }
+                                OutlinedButton(onClick = { countdown?.cancel(); finish() }) { Text(T("Undo")) }
+                                Button(onClick = { countdown?.cancel(); lifecycleScope.launch { go(s.hit, s.item, s.pos, s.device) } }) { Text(T("Now")) }
                             }
                             AskBerrieButton()
                         }
@@ -242,7 +246,7 @@ class VoiceActivity : ComponentActivity() {
     private fun AskBerrieButton() {
         if (said.isBlank()) return
         OutlinedButton(onClick = { askBerrie(said) }, modifier = Modifier.fillMaxWidth()) {
-            Text("Ask Berrie: “$said”", maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(T("Ask Berrie: “%s”", said), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
+import uk.berrie.tv.data.T
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.Assistant
 import uk.berrie.tv.ui.common.AskActions
@@ -63,8 +64,8 @@ internal fun TvAskTab(state: AppState, open: (TvPage) -> Unit) {
             item(key = "last") { Text(Assistant.lastQuestion(log), color = Palette.muted, fontSize = 20.sp, modifier = Modifier.padding(bottom = 12.dp)) }
             item(key = "choose") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TvButton(TvStyle.Primary, { state.askContinue() }) { Text("▶ Continue the conversation") }
-                    TvButton(TvStyle.Secondary, { state.askNew(); text = "" }) { Text("✚ Start a new conversation") }
+                    TvButton(TvStyle.Primary, { state.askContinue() }) { Text(T("▶ Continue the conversation")) }
+                    TvButton(TvStyle.Secondary, { state.askNew(); text = "" }) { Text(T("✚ Start a new conversation")) }
                 }
             }
             return@LazyColumn
@@ -74,23 +75,23 @@ internal fun TvAskTab(state: AppState, open: (TvPage) -> Unit) {
                 androidx.compose.material3.OutlinedTextField(
                     value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.width(900.dp),
                     textStyle = TextStyle(fontSize = 28.sp, color = Palette.text),
-                    placeholder = { androidx.compose.material3.Text("“What is on tonight for the kids?” · “Record PSV”", fontSize = 24.sp) },
+                    placeholder = { androidx.compose.material3.Text(T("“What is on tonight for the kids?” · “Record PSV”"), fontSize = 24.sp) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { go() }),
                 )
-                TvButton(TvStyle.Primary, { go() }) { Text("Ask") }
-                if (log.isNotEmpty()) TvButton(TvStyle.Secondary, { state.askNew(); text = "" }) { Text("✚ New") }
+                TvButton(TvStyle.Primary, { go() }) { Text(T("Ask")) }
+                if (log.isNotEmpty()) TvButton(TvStyle.Secondary, { state.askNew(); text = "" }) { Text(T("✚ New")) }
             }
         }
         if (log.isEmpty()) item(key = "intro") {
-            Text("Berrie looks things up in the guide, films, series, radio and recordings. Nothing is recorded or played until you press its button.",
+            Text(T("Berrie looks things up in the guide, films, series, radio and recordings. Nothing is recorded or played until you press its button."),
                 color = Palette.muted)
         }
         items(log.reversed()) { e ->
             Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(e.q, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 when {
-                    e.busy -> Text("Berrie is thinking…", color = Palette.muted, fontSize = 20.sp)
+                    e.busy -> Text(T("Berrie is thinking…"), color = Palette.muted, fontSize = 20.sp)
                     e.error.isNotBlank() -> Text(e.error, color = Palette.red, fontSize = 20.sp)
                     else -> Text(e.reply.ifBlank { "…" }, fontSize = 20.sp)
                 }

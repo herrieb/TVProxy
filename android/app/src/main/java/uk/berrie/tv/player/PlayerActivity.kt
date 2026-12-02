@@ -1,5 +1,6 @@
 package uk.berrie.tv.player
 
+import uk.berrie.tv.data.T
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
@@ -310,7 +311,7 @@ class PlayerActivity : ComponentActivity() {
         val playing = player?.playWhenReady == true
         val action = android.app.RemoteAction(
             android.graphics.drawable.Icon.createWithResource(this, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play),
-            if (playing) "Pause" else "Play", if (playing) "Pause" else "Play",
+            if (playing) T("Pause") else T("Play"), if (playing) T("Pause") else T("Play"),
             android.app.PendingIntent.getBroadcast(this, 7, Intent(PIP_TOGGLE).setPackage(packageName), android.app.PendingIntent.FLAG_IMMUTABLE),
         )
         return PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).setActions(listOf(action)).apply {
@@ -658,7 +659,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** ◀ ▶: [delta] seconds; the picture follows after 0.8 s without another press. */
     private fun tsSeek(delta: Double) {
-        if (!tsOk) { Toast.makeText(this, "Rewinding starts a moment after the channel starts", Toast.LENGTH_SHORT).show(); return }
+        if (!tsOk) { Toast.makeText(this, T("Rewinding starts a moment after the channel starts"), Toast.LENGTH_SHORT).show(); return }
         val from = tsSeekAt ?: tsOnScreen()
         tsSeekAt = Timeshift.seek(tsNow(), tsSince, from, delta)
         tsSeekJob?.cancel()
@@ -711,7 +712,7 @@ class PlayerActivity : ComponentActivity() {
         title = r.title
         sources = app.orderedSources(r)
         sourceIndex = 0
-        if (sources.isEmpty() && uk.berrie.tv.download.Downloads.of(app, r)?.done != true) { error = "This recording is not available from here"; return }
+        if (sources.isEmpty() && uk.berrie.tv.download.Downloads.of(app, r)?.done != true) { error = T("This recording is not available from here"); return }
         val at = if (resume && startByte == 0L) ((r.resumeAt ?: 0.0) * 1000).toLong() else 0L
         startSource(at)
     }
@@ -730,7 +731,7 @@ class PlayerActivity : ComponentActivity() {
         filmDownload = uk.berrie.tv.download.Downloads.ofFilm(app, f)?.takeIf { !it.failed }
         if (subtitle != null && subs.items.none { it.id == subtitle?.id }) subtitle = null
         if (sources.isEmpty() && filmDownload?.done != true) {
-            error = if (f.provider) "Cannot play this film: not signed in to the server" else "Only at home: this film is on srv01, which is not reachable from here"
+            error = if (f.provider) T("Cannot play this film: not signed in to the server") else T("Only at home: this film is on srv01, which is not reachable from here")
             return
         }
         startSource((startS * 1000).toLong())
@@ -764,7 +765,7 @@ class PlayerActivity : ComponentActivity() {
             val r = app.attempt { it.subtitleVtt(item.id) }
             val text = r.getOrNull()
             if (text == null || film?.id != f.id) {
-                if (remember) Toast.makeText(this@PlayerActivity, "Subtitles not available: ${r.exceptionOrNull()?.message ?: ""}", Toast.LENGTH_LONG).show()
+                if (remember) Toast.makeText(this@PlayerActivity, T("Subtitles not available: %s", T(r.exceptionOrNull()?.message ?: "")), Toast.LENGTH_LONG).show()
                 return@launch
             }
             val file = java.io.File(cacheDir, "subs").apply { mkdirs() }.resolve(item.id.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".vtt")
@@ -806,7 +807,7 @@ class PlayerActivity : ComponentActivity() {
         val f = film ?: return false
         val show = app.series.value?.items?.firstOrNull { it.id == sid } ?: return false
         val next = uk.berrie.tv.data.Series.nextEpisode(show, f.id)
-        if (next == null) { app.say("The end of ${show.title}"); return false }
+        if (next == null) { app.say(T("The end of ") + show.title); return false }
         nextUp = show to next; nextLeft = 10
         nextJob?.cancel()
         nextJob = lifecycleScope.launch {
@@ -871,7 +872,7 @@ class PlayerActivity : ComponentActivity() {
     private fun playRecordingLive(r: RecordingRef, fromStart: Boolean) {
         tsDrop()
         mode = "reclive"; liveRec = r; recording = null; film = null; group = null; busyRec = null; error = null
-        title = r.title.ifBlank { "Recording" } + " · live"
+        title = r.title.ifBlank { T("Recording") } + " · " + T("live")
         val api = app.api ?: return
         val dl = uk.berrie.tv.download.Downloads.ofId(app, r.id)?.takeIf { !it.failed }
         if (dl != null && fromStart) {        // downloading while it records: a buffer of everything recorded so far
@@ -977,8 +978,8 @@ class PlayerActivity : ComponentActivity() {
                 when (mode) {
                     "recording" -> saveProgress(ended = true)
                     "film" -> { saveProgress(ended = true); offerNext() }
-                    "adult" -> error = "The video has ended"
-                    "reclive" -> error = "The recording has ended"
+                    "adult" -> error = T("The video has ended")
+                    "reclive" -> error = T("The recording has ended")
                     "live" -> group?.let { playLive(it, variant) }      // stream closed: reconnect
                 }
             }
@@ -991,7 +992,7 @@ class PlayerActivity : ComponentActivity() {
                 "live" -> {
                     // the buffer is gone (the Pi stopped keeping it): live again
                     if (tsShiftAt != null) {
-                        Toast.makeText(this@PlayerActivity, "The paused part is not available", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@PlayerActivity, T("The paused part is not available"), Toast.LENGTH_SHORT).show()
                         tsLive()
                         return
                     }
@@ -1014,12 +1015,12 @@ class PlayerActivity : ComponentActivity() {
                     }
                     val other = app.status.value.streams.firstOrNull { it.kind == "viewer" && !it.mine }
                     error = when {
-                        code == 503 || other != null -> "The stream is in use" + (other?.let { " (${it.channel} on ${it.client.ifBlank { "another device" }})" } ?: "")
-                        code == 403 -> "This channel is not available"
+                        code == 503 || other != null -> T("The stream is in use") + (other?.let { " (" + T("%s on %s", it.channel, it.client.ifBlank { T("another device") }) + ")" } ?: "")
+                        code == 403 -> T("This channel is not available")
                         else -> {
                             app.reportError("player", "Cannot play this channel (${e.errorCodeName})", e.toString(),
                                 group?.name ?: variant?.name ?: "")
-                            "Cannot play this channel (${e.errorCodeName})"
+                            T("Cannot play this channel (%s)", e.errorCodeName)
                         }
                     }
                     lifecycleScope.launch { app.refreshStatus() }
@@ -1037,12 +1038,12 @@ class PlayerActivity : ComponentActivity() {
                     } else {
                         val what = when (mode) { "film" -> "film"; "adult" -> "video"; else -> "recording" }
                         app.reportError("player", "Cannot play this $what (${code ?: e.errorCodeName})", e.toString(), recording?.title ?: film?.title ?: "")
-                        error = "Cannot play this $what (${code ?: e.errorCodeName})"
+                        error = when (mode) { "film" -> T("Cannot play this film (%s)", code ?: e.errorCodeName); "adult" -> T("Cannot play this video (%s)", code ?: e.errorCodeName); else -> T("Cannot play this recording (%s)", code ?: e.errorCodeName) }
                     }
                 }
                 else -> {
                     if (code != 409) app.reportError("player", "Cannot play (${code ?: e.errorCodeName})", e.toString(), "")
-                    error = if (code == 409) "This recording is not running any more" else "Cannot play (${code ?: e.errorCodeName})"
+                    error = if (code == 409) T("This recording is not running any more") else T("Cannot play (%s)", code ?: e.errorCodeName)
                 }
             }
         }
@@ -1199,9 +1200,9 @@ class PlayerActivity : ComponentActivity() {
             androidx.compose.runtime.SideEffect { choiceShown = choice }
             if (mode == "live" && busyRec == null) status.nextRecording?.let { n ->
                 if (n.start - nowS in -30.0..STREAM_WARNING_S) {
-                    if (n.channel == variant?.name) SubtitleLine(warningText(n) + " · same channel, you keep watching", Modifier.align(Alignment.BottomCenter))
+                    if (n.channel == variant?.name) SubtitleLine(warningText(n) + T(" · same channel, you keep watching"), Modifier.align(Alignment.BottomCenter))
                     else if (n.id !in letRecord) StreamChoice(n, Modifier.align(Alignment.BottomCenter))
-                    else SubtitleLine(warningText(n) + if (followId == n.id) " · you keep watching it" else "", Modifier.align(Alignment.BottomCenter))
+                    else SubtitleLine(warningText(n) + if (followId == n.id) T(" · you keep watching it") else "", Modifier.align(Alignment.BottomCenter))
                 }
             }
             if (digits.isNotEmpty()) Text(digits, color = Palette.cyan, fontSize = 48.sp, fontWeight = FontWeight.Bold,
@@ -1231,13 +1232,13 @@ class PlayerActivity : ComponentActivity() {
     private fun NextEpisode(show: uk.berrie.tv.data.SeriesShow, ep: uk.berrie.tv.data.SeriesEpisode, modifier: Modifier) {
         val focus = remember { androidx.compose.ui.focus.FocusRequester() }
         Column(modifier.padding(32.dp).background(Color(0xE60D1220), androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(20.dp)) {
-            Text("Next episode in $nextLeft s", color = Palette.cyan, fontWeight = FontWeight.Bold)
+            Text(T("Next episode in %s s", nextLeft), color = Palette.cyan, fontWeight = FontWeight.Bold)
             Text(show.title, color = Color.White.copy(alpha = .7f), modifier = Modifier.padding(top = 4.dp))
             Text(uk.berrie.tv.data.Series.episodeCode(ep) + (ep.title.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
                 color = Color.White, fontSize = 20.sp, modifier = Modifier.padding(top = 2.dp))
             Row(Modifier.padding(top = 14.dp)) {
-                androidx.compose.material3.Button(onClick = { playNext() }, modifier = Modifier.focusRequester(focus)) { Text("▶ Play now") }
-                androidx.compose.material3.TextButton(onClick = { cancelNext() }, modifier = Modifier.padding(start = 8.dp)) { Text("Cancel") }
+                androidx.compose.material3.Button(onClick = { playNext() }, modifier = Modifier.focusRequester(focus)) { Text(T("▶ Play now")) }
+                androidx.compose.material3.TextButton(onClick = { cancelNext() }, modifier = Modifier.padding(start = 8.dp)) { Text(T("Cancel")) }
             }
         }
         LaunchedEffect(ep.id) { runCatching { focus.requestFocus() } }
@@ -1249,46 +1250,46 @@ class PlayerActivity : ComponentActivity() {
             Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).safeDrawingPadding().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (!isTv) IconButton(onClick = { finish() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
+            if (!isTv) IconButton(onClick = { finish() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Back"), tint = Color.White) }
             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                 Text(
                     (g?.let { "${it.number}  " } ?: "") + title + (variant?.takeIf { mode == "live" }?.quality?.takeIf { it.isNotBlank() }?.let { "  ·  $it" } ?: ""),
                     color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 val sub = when (mode) {
-                    "live" -> if (tsShifted()) tsBarText() else listOfNotNull(now, next?.let { "Next ${Fmt.time(it.start)} ${it.title}" }).joinToString("   ·   ")
+                    "live" -> if (tsShifted()) tsBarText() else listOfNotNull(now, next?.let { T("Next %s", Fmt.time(it.start) + " " + it.title) }).joinToString("   ·   ")
                     "recording" -> recording?.let { "${it.channel} · ${Fmt.dayTime(it.start)} · ${Fmt.duration(it.durationS)}" } ?: ""
                     "film" -> film?.let { f -> listOf(f.group, f.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) } ?: "").filter { it.isNotBlank() }.joinToString(" · ") } ?: ""
-                    else -> "A few seconds behind live · no extra provider stream"
+                    else -> T("A few seconds behind live · no extra provider stream")
                 }
                 if (sub.isNotBlank()) Text(sub, color = Palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (!isTv && mode == "live" && tsShifted() && busyRec == null)
-                TextButton(onClick = { tsLive() }) { Text("● Live", color = Palette.red, fontWeight = FontWeight.SemiBold) }
-            if (paused && vod) Text("Paused", color = Palette.cyan, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp))
+                TextButton(onClick = { tsLive() }) { Text(T("● Live"), color = Palette.red, fontWeight = FontWeight.SemiBold) }
+            if (paused && vod) Text(T("Paused"), color = Palette.cyan, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp))
             // Android TV: the time, top right (only while the bar shows)
             if (isTv) Text(uk.berrie.tv.ui.common.rememberClock(), color = Color.White, fontSize = 20.sp, modifier = Modifier.padding(horizontal = 12.dp))
             if (!isTv) {
-                if (mode == "live") IconButton(onClick = { showList = true }) { Icon(Icons.Filled.List, "Channels", tint = Color.White) }
+                if (mode == "live") IconButton(onClick = { showList = true }) { Icon(Icons.Filled.List, T("Channels"), tint = Color.White) }
                 if (mode == "live" && busyRec == null && error == null) IconButton(onClick = { tsToggle() }) {
                     val p = tsPausedAt != null
-                    Icon(if (p) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (p) "Play" else "Pause", tint = Color.White)
+                    Icon(if (p) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (p) T("Play") else T("Pause"), tint = Color.White)
                 }
                 if (vod) IconButton(onClick = { togglePlay() }) {
-                    Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (paused) "Play" else "Pause", tint = Color.White)
+                    Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (paused) T("Play") else T("Pause"), tint = Color.White)
                 }
                 if (castItem() != null) {
-                    IconButton(onClick = { showCast = true }) { Icon(Icons.Filled.Devices, "Play on…", tint = Color.White) }
+                    IconButton(onClick = { showCast = true }) { Icon(Icons.Filled.Devices, T("Play on…"), tint = Color.White) }
                     // §12 Google Cast (Nest Hub, Chromecast, speakers); the phone stops playing once it is there
                     uk.berrie.tv.cast.GoogleCastButton(app, { castItem() }, { if (vod) positionS() else 0.0 }, tint = Color.White) {
                         saveProgress(); finish()
                     }
                 }
                 if (earsAllowed()) IconButton(onClick = { switchEars(!ears) }) {
-                    Icon(Icons.Filled.Headphones, if (ears) "Back to the picture" else "Ears only", tint = if (ears) Palette.cyan else Color.White)
+                    Icon(Icons.Filled.Headphones, if (ears) T("Back to the picture") else T("Ears only"), tint = if (ears) Palette.cyan else Color.White)
                 }
-                if (!ears) IconButton(onClick = { enterPip() }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture-in-picture", tint = Color.White) }
-                IconButton(onClick = { showOptions = true }) { Icon(Icons.Filled.Settings, "Options", tint = Color.White) }
+                if (!ears) IconButton(onClick = { enterPip() }) { Icon(Icons.Filled.PictureInPictureAlt, T("Picture-in-picture"), tint = Color.White) }
+                IconButton(onClick = { showOptions = true }) { Icon(Icons.Filled.Settings, T("Options"), tint = Color.White) }
             }
         }
     }
@@ -1299,7 +1300,7 @@ class PlayerActivity : ComponentActivity() {
         val now = tsNow()
         val on = tsOnScreen()
         return Timeshift.barText(now, on, tsPausedAt != null, tsSeekAt, on) +
-            if (isTv) "   ◀ ▶ 30 s · OK play/pause" else ""
+            if (isTv) T("   ◀ ▶ 30 s · OK play/pause") else ""
     }
 
     /** Phone, live TV: 30 s back / forward, the programme's start, back to live (out of the Pi's buffer). */
@@ -1307,11 +1308,11 @@ class PlayerActivity : ComponentActivity() {
     private fun LiveRow(modifier: Modifier) {
         Row(modifier.padding(bottom = 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (tsOk) {
-                tsProgramme()?.let { prog -> OutlinedButton(onClick = { tsPlay(prog.start) }) { Text("⏮ Start", color = Color.White) } }
+                tsProgramme()?.let { prog -> OutlinedButton(onClick = { tsPlay(prog.start) }) { Text(T("⏮ Start"), color = Color.White) } }
                 OutlinedButton(onClick = { tsSeek(-Timeshift.STEP) }) { Text("⏪ 30 s", color = Color.White) }
                 if (tsShifted()) OutlinedButton(onClick = { tsSeek(Timeshift.STEP) }) { Text("30 s ⏩", color = Color.White) }
             }
-            if (tsShifted()) Button(onClick = { tsLive() }) { Text("● Live") }
+            if (tsShifted()) Button(onClick = { tsLive() }) { Text(T("● Live")) }
         }
     }
 
@@ -1320,7 +1321,7 @@ class PlayerActivity : ComponentActivity() {
     private fun SkipAds(@Suppress("UNUSED_PARAMETER") a: uk.berrie.tv.data.AdBreak, modifier: Modifier) {
         Button(onClick = { skipAds() }, modifier = modifier.safeDrawingPadding().padding(end = 32.dp, bottom = if (isTv) 64.dp else 120.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Palette.surface.copy(alpha = 0.92f))) {
-            Text(if (isTv) "⏭ Skip ads (OK)" else "⏭ Skip ads", color = Color.White, fontWeight = FontWeight.SemiBold,
+            Text(if (isTv) T("⏭ Skip ads (OK)") else T("⏭ Skip ads"), color = Color.White, fontWeight = FontWeight.SemiBold,
                 fontSize = if (isTv) 20.sp else 16.sp)
         }
     }
@@ -1329,7 +1330,7 @@ class PlayerActivity : ComponentActivity() {
     private fun JumpRow(r: Recording, modifier: Modifier) {
         if (r.markers.isEmpty()) return
         Row(modifier.padding(bottom = 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { jump(0, 0.0) }) { Text("▶ Start", color = Color.White) }
+            OutlinedButton(onClick = { jump(0, 0.0) }) { Text(T("▶ Start"), color = Color.White) }
             r.markers.forEach { m ->
                 Button(onClick = { jump(m.byte, Players.offsetOf(r, m)) }) { Text("▶ ${m.label}") }
             }
@@ -1339,8 +1340,12 @@ class PlayerActivity : ComponentActivity() {
     /** "● Recording PSV – AZ on ESPN 1 starts in 7 min" (the same text the Pi puts in the stream for other players). */
     private fun warningText(n: RecordingRef): String {
         val min = kotlin.math.ceil((n.start - nowS) / 60).toInt()
-        val whenText = if (min <= 0) "is starting" else "starts in $min min"
-        return "● Recording “${n.title}”" + (n.channel?.let { " on $it" } ?: "") + " $whenText"
+        return when {
+            n.channel != null && min <= 0 -> T("● Recording “%s” on %s is starting", n.title, n.channel)
+            n.channel != null -> T("● Recording “%s” on %s starts in %s min", n.title, n.channel, min)
+            min <= 0 -> T("● Recording “%s” is starting", n.title)
+            else -> T("● Recording “%s” starts in %s min", n.title, min)
+        }
     }
 
     /** Subtitle-style line at the bottom of the picture. */
@@ -1367,9 +1372,9 @@ class PlayerActivity : ComponentActivity() {
         Surface(modifier.padding(24.dp).safeDrawingPadding(), color = Palette.surface.copy(alpha = 0.96f), shape = RoundedCornerShape(20.dp)) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp).width(if (isTv) 620.dp else 460.dp)) {
                 Text(warningText(n), color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text("It takes the stream at ${Fmt.time(n.start)}; this channel stops then.", color = Palette.muted, fontSize = 13.sp,
+                Text(T("It takes the stream at %s; this channel stops then.", Fmt.time(n.start)), color = Palette.muted, fontSize = 13.sp,
                     modifier = Modifier.padding(top = 2.dp))
-                Text(if (item?.canCancel == true) "Keep watching cancels this recording." else "Only an admin can cancel this recording.",
+                Text(if (item?.canCancel == true) T("Keep watching cancels this recording.") else T("Only an admin can cancel this recording."),
                     color = Palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
                     if (item?.canCancel == true) Button(enabled = !busy, modifier = Modifier.focusRequester(focus), onClick = {
@@ -1377,11 +1382,11 @@ class PlayerActivity : ComponentActivity() {
                         lifecycleScope.launch {
                             val ok = runCatching { app.api!!.cancel(n.id) }.isSuccess
                             app.refreshStatus(); app.refreshUpcoming()
-                            if (!ok) { busy = false; error = "Could not cancel “${n.title}”" }
+                            if (!ok) { busy = false; error = T("Could not cancel “%s”", n.title) }
                         }
-                    }) { Text("Keep watching") }
-                    OutlinedButton(onClick = { followId = n.id; letRecord = letRecord + n.id }) { Text("Watch & record", color = Color.White) }
-                    TextButton(onClick = { letRecord = letRecord + n.id }) { Text("Let it record", color = Color.White) }
+                    }) { Text(T("Keep watching")) }
+                    OutlinedButton(onClick = { followId = n.id; letRecord = letRecord + n.id }) { Text(T("Watch & record"), color = Color.White) }
+                    TextButton(onClick = { letRecord = letRecord + n.id }) { Text(T("Let it record"), color = Color.White) }
                 }
             }
         }
@@ -1395,22 +1400,22 @@ class PlayerActivity : ComponentActivity() {
             Modifier.fillMaxSize().background(Palette.bg.copy(alpha = 0.96f)).padding(32.dp),
             verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("● Recording", color = Palette.red, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(T("● Recording"), color = Palette.red, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Spacer(Modifier.height(12.dp))
             Text(r.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-            Text("${r.channel ?: ""} · until ${Fmt.time(r.end)}", color = Palette.muted)
+            Text((r.channel ?: "") + T(" · until ") + Fmt.time(r.end), color = Palette.muted)
             Spacer(Modifier.height(12.dp))
             Text(
-                "The provider allows one stream at a time and this recording has it. " +
-                    "This channel starts again by itself when the recording ends.",
+                T("The provider allows one stream at a time and this recording has it.") + " " +
+                    T("This channel starts again by itself when the recording ends."),
                 color = Palette.text, modifier = Modifier.width(520.dp),
             )
             Spacer(Modifier.height(24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { busyRec = null; playRecordingLive(r, false) }, modifier = Modifier.focusRequester(focus)) {
-                    Text("Watch “${r.channel ?: "the recording"}” live from the recording")
+                    Text(T("Watch “%s” live from the recording", r.channel ?: T("the recording")))
                 }
-                OutlinedButton(onClick = { finish() }) { Text("Back", color = Color.White) }
+                OutlinedButton(onClick = { finish() }) { Text(T("Back"), color = Color.White) }
             }
         }
         LaunchedEffect(r.id) { runCatching { focus.requestFocus() } }
@@ -1437,8 +1442,8 @@ class PlayerActivity : ComponentActivity() {
                         }
                         else -> { sourceIndex = 0; startSource(player?.currentPosition ?: 0) }
                     }
-                }, modifier = Modifier.focusRequester(focus)) { Text("Try again") }
-                OutlinedButton(onClick = { finish() }) { Text("Back", color = Color.White) }
+                }, modifier = Modifier.focusRequester(focus)) { Text(T("Try again")) }
+                OutlinedButton(onClick = { finish() }) { Text(T("Back"), color = Color.White) }
             }
         }
         LaunchedEffect(msg) { runCatching { focus.requestFocus() } }
@@ -1510,62 +1515,62 @@ class PlayerActivity : ComponentActivity() {
             Surface(shape = RoundedCornerShape(16.dp), color = Palette.surface) {
                 Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()).width(if (isTv) 520.dp else 320.dp)) {
                     recording?.let { r ->
-                        Section("Jump to")
-                        Opt("▶ From the start") { showOptions = false; jump(0, 0.0) }
+                        Section(T("Jump to"))
+                        Opt("▶ " + T("From the start")) { showOptions = false; jump(0, 0.0) }
                         r.markers.forEach { m -> Opt("▶ ${m.label}  (${Fmt.time(m.at)})") { showOptions = false; jump(m.byte, Players.offsetOf(r, m)) } }
                     }
                     if (mode == "film") {
-                        Section("Jump to")
-                        Opt("▶ From the start") { showOptions = false; player?.seekTo(0) }
-                        Section("Subtitles")
+                        Section(T("Jump to"))
+                        Opt("▶ " + T("From the start")) { showOptions = false; player?.seekTo(0) }
+                        Section(T("Subtitles"))
                         if (subs.items.isNotEmpty()) {
-                            Opt((if (subtitle == null) "● " else "   ") + "Off") { showOptions = false; setSubtitle(null) }
+                            Opt((if (subtitle == null) "● " else "   ") + T("Off")) { showOptions = false; setSubtitle(null) }
                             uk.berrie.tv.data.Subtitles.perLanguage(subs.items, app.settings.value.subtitles.order).forEach { st ->
                                 Opt((if (subtitle?.lang == st.lang) "● " else "   ") + uk.berrie.tv.data.Subtitles.label(st.lang) +
                                     (st.name.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")) { showOptions = false; setSubtitle(st) }
                             }
                         }
-                        Opt("   Subtitle settings…") { showOptions = false; showSubSettings = true }
+                        Opt("   " + T("Subtitle settings…")) { showOptions = false; showSubSettings = true }
                     }
                     if (earsAllowed()) {
-                        Section("Sound")
-                        Opt((if (ears) "● " else "   ") + "🎧 Ears only") { showOptions = false; switchEars(!ears) }
+                        Section(T("Sound"))
+                        Opt((if (ears) "● " else "   ") + "🎧 " + T("Ears only")) { showOptions = false; switchEars(!ears) }
                     }
                     if (isTv) {
-                        Section("Equal volume")
+                        Section(T("Equal volume"))
                         val ev = app.settings.value.equalVolume
                         EqualVolume.MODES.forEach { (k, label) ->
                             Opt((if (ev == k && !(equalFailed && k != EqualVolume.OFF)) "● " else "   ") + label) { showOptions = false; setEqualVolume(k) }
                         }
                     }
                     if (castItem() != null) {
-                        Section("Play on another device")
-                        Opt("📺 Play on…") { showOptions = false; showCast = true }
+                        Section(T("Play on another device"))
+                        Opt(T("📺 Play on…")) { showOptions = false; showCast = true }
                     }
                     if (mode == "live") group?.let { g ->
                         if (g.variants.size > 1) {
-                            Section("Quality")
+                            Section(T("Quality"))
                             g.variants.forEach { v ->
                                 Opt((if (v.id == variant?.id) "● " else "   ") + v.name) { showOptions = false; playLive(g, v) }
                             }
                         }
-                        if (previousKey != null) Opt("↩ Last channel") { showOptions = false; lastChannel() }
+                        if (previousKey != null) Opt(T("↩ Last channel")) { showOptions = false; lastChannel() }
                         if (tsShifted() || tsProgramme() != null) {
-                            Section("Pause & rewind")
-                            if (tsShifted()) Opt("● Back to live") { showOptions = false; tsLive() }
-                            tsProgramme()?.let { prog -> Opt("⏮ From the start of “${prog.title}” (${Fmt.time(prog.start)})") { showOptions = false; tsPlay(prog.start) } }
+                            Section(T("Pause & rewind"))
+                            if (tsShifted()) Opt(T("● Back to live")) { showOptions = false; tsLive() }
+                            tsProgramme()?.let { prog -> Opt(T("⏮ From the start of ") + "“${prog.title}” (${Fmt.time(prog.start)})") { showOptions = false; tsPlay(prog.start) } }
                         }
                     }
                     if (p != null) {
                         val audio = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
                         if (audio.size + audio.sumOf { it.length } > 2) {
-                            Section("Audio")
+                            Section(T("Audio"))
                             audio.forEach { tg ->
                                 for (j in 0 until tg.length) {
                                     if (!tg.isTrackSupported(j)) continue
                                     val f = tg.getTrackFormat(j)
                                     val label = listOfNotNull(f.label, f.language?.uppercase(), f.sampleMimeType?.substringAfter('/'))
-                                        .joinToString(" · ").ifBlank { "Track ${j + 1}" }
+                                        .joinToString(" · ").ifBlank { T("Track ") + (j + 1) }
                                     Opt((if (tg.isTrackSelected(j)) "● " else "   ") + label) {
                                         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                                             .setOverrideForType(TrackSelectionOverride(tg.mediaTrackGroup, j)).build()
@@ -1576,31 +1581,31 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
                     }
-                    Section("Sleep timer" + (sleepAt?.let { " (until ${Fmt.time(it / 1000.0)})" } ?: ""))
+                    Section(T("Sleep timer") + (sleepAt?.let { " (" + T("until ") + Fmt.time(it / 1000.0) + ")" } ?: ""))
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf(0, 30, 60, 90).forEach { m ->
                             TextButton(onClick = { sleepAt = if (m == 0) null else System.currentTimeMillis() + m * 60_000L; showOptions = false }) {
-                                Text(if (m == 0) "Off" else "$m min")
+                                Text(if (m == 0) T("Off") else T("%s min", m))
                             }
                         }
                     }
                     if (p != null) {
-                        Section("Stream")
+                        Section(T("Stream"))
                         val vf = p.videoFormat
                         val af = p.audioFormat
                         Text(
                             listOfNotNull(
                                 vf?.let { "${it.width}×${it.height} ${it.sampleMimeType?.substringAfter('/') ?: ""} ${if (it.frameRate > 0) "${it.frameRate.toInt()} fps" else ""}" },
-                                af?.let { "audio ${it.sampleMimeType?.substringAfter('/')} ${it.channelCount} ch" },
-                                "buffer ${(p.totalBufferedDuration / 1000)} s",
-                                variant?.takeIf { mode == "live" }?.let { if (triedDirect || it.streams.ts.isBlank()) "via tv-proxy (direct)" else "via media relay" },
-                                (recording ?: film)?.let { sources.getOrNull(sourceIndex)?.where?.let { w -> if (w == "home") "from srv01 (home)" else "from the server" } },
+                                af?.let { T("audio") + " ${it.sampleMimeType?.substringAfter('/')} ${it.channelCount} ch" },
+                                T("buffer %s s", p.totalBufferedDuration / 1000),
+                                variant?.takeIf { mode == "live" }?.let { if (triedDirect || it.streams.ts.isBlank()) T("via tv-proxy (direct)") else T("via media relay") },
+                                (recording ?: film)?.let { sources.getOrNull(sourceIndex)?.where?.let { w -> if (w == "home") T("from srv01 (home)") else T("from the server") } },
                             ).joinToString("\n"),
                             color = Palette.muted, fontSize = 13.sp,
                         )
                     }
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    TextButton(onClick = { showOptions = false }) { Text("Close") }
+                    TextButton(onClick = { showOptions = false }) { Text(T("Close")) }
                 }
             }
         }
@@ -1615,16 +1620,16 @@ class PlayerActivity : ComponentActivity() {
         val focus = remember { FocusRequester() }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { askDelete = null; finish() },
-            title = { Text("Delete the download?") },
+            title = { Text(T("Delete the download?")) },
             text = {
                 Column {
-                    Text("“${dl.meta.title}” is on this device (${Fmt.bytes(dl.bytes)}). Delete it to free the space?")
+                    Text(T("“%s” is on this device (%s). Delete it to free the space?", dl.meta.title, Fmt.bytes(dl.bytes)))
                     if (onServer) Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(top = 12.dp).clickable { alsoServer = !alsoServer },
                     ) {
                         androidx.compose.material3.Checkbox(checked = alsoServer, onCheckedChange = { alsoServer = it })
-                        Text("Also delete it from the Pi")
+                        Text(T("Also delete it from the Pi"))
                     }
                 }
             },
@@ -1633,13 +1638,13 @@ class PlayerActivity : ComponentActivity() {
                     uk.berrie.tv.download.Downloads.remove(this, dl.id)
                     if (alsoServer) app.launch {
                         val msg = app.attempt { it.deleteRecording(dl.meta.recordingId) }
-                            .fold({ "Deleted from the Pi: ${dl.meta.title}" }, { "Not deleted from the Pi: ${it.message}" })
+                            .fold({ T("Deleted from the Pi: %s", dl.meta.title) }, { T("Not deleted from the Pi: %s", T(it.message ?: "")) })
                         app.refreshLibrary(); app.say(msg)
                     }
                     askDelete = null; finish()
-                }) { Text("Delete") }
+                }) { Text(T("Delete")) }
             },
-            dismissButton = { OutlinedButton(onClick = { askDelete = null; finish() }) { Text("Keep") } },
+            dismissButton = { OutlinedButton(onClick = { askDelete = null; finish() }) { Text(T("Keep")) } },
         )
         LaunchedEffect(dl.id) { if (isTv) runCatching { focus.requestFocus() } }
     }
@@ -1654,11 +1659,11 @@ class PlayerActivity : ComponentActivity() {
                 modifier = Modifier.padding(top = 8.dp))
             Text(EarsOnly.note(live = mode == "live", fallback = !earsAudio), color = Palette.muted, fontSize = 14.sp,
                 modifier = Modifier.padding(top = 4.dp))
-            Text("Keeps playing with the screen off · stop it in the notification", color = Palette.muted, fontSize = 12.sp,
+            Text(T("Keeps playing with the screen off · stop it in the notification"), color = Palette.muted, fontSize = 12.sp,
                 modifier = Modifier.padding(top = 2.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 14.dp)) {
-                Button(onClick = { switchEars(false) }) { Text("Back to the picture") }
-                OutlinedButton(onClick = { togglePlay() }) { Text(if (paused) "Play" else "Pause", color = Color.White) }
+                Button(onClick = { switchEars(false) }) { Text(T("Back to the picture")) }
+                OutlinedButton(onClick = { togglePlay() }) { Text(if (paused) T("Play") else T("Pause"), color = Color.White) }
             }
         }
     }
@@ -1668,11 +1673,11 @@ class PlayerActivity : ComponentActivity() {
         Dialog(onDismissRequest = { showSubSettings = false }) {
             Surface(shape = RoundedCornerShape(16.dp), color = Palette.surface) {
                 Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()).width(if (isTv) 620.dp else 340.dp)) {
-                    Text("Subtitle settings", color = Palette.cyan, fontWeight = FontWeight.SemiBold)
+                    Text(T("Subtitle settings"), color = Palette.cyan, fontWeight = FontWeight.SemiBold)
                     uk.berrie.tv.ui.common.SubtitleSettings(app, labelColor = Palette.muted) { sel, label, click ->
                         FilterChip(selected = sel, onClick = click, label = { Text(label, color = if (sel) Palette.cyan else Color.White) })
                     }
-                    TextButton(onClick = { showSubSettings = false }, modifier = Modifier.padding(top = 8.dp)) { Text("Close") }
+                    TextButton(onClick = { showSubSettings = false }, modifier = Modifier.padding(top = 8.dp)) { Text(T("Close")) }
                 }
             }
         }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher shortcuts and the download channel follow the system language (the app itself follows the profile, G6). -->
+<resources>
+    <string name="shortcut_live">Canlı TV</string>
+    <string name="shortcut_recordings">Kayıtlar</string>
+    <string name="shortcut_guide">Rehber</string>
+    <string name="shortcut_upcoming">Planlanan</string>
+    <string name="shortcut_ask">TV’ye sor</string>
+    <string name="shortcut_ask_long">TV’ye sor: ne izlemek istediğini söyle</string>
+    <string name="downloads_channel">İndirilenler</string>
+    <string name="downloads_channel_description">Bu cihaza indirilen kayıtlar</string>
+</resources>

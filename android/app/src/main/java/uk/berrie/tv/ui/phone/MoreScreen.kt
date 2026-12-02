@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.phone
 
+import uk.berrie.tv.data.T
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Intent
@@ -141,28 +142,28 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
     fun set(f: (uk.berrie.tv.data.Settings) -> uk.berrie.tv.data.Settings) = state.launch { state.sessions.update(f) }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar("More")
+        AppBar(T("More"))
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             // the radio stations
             GroupCard {
                 ListItem(
                     leadingContent = { Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.primary) },
-                    headlineContent = { Text("Search") },
-                    supportingContent = { Text("Channels, the guide, films, series and radio") },
+                    headlineContent = { Text(T("Search")) },
+                    supportingContent = { Text(T("Channels, the guide, films, series and radio")) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = openSearch),
                 )
                 ListItem(
                     leadingContent = { Icon(Icons.Filled.QuestionAnswer, null, tint = MaterialTheme.colorScheme.primary) },
-                    headlineContent = { Text("Ask Berrie") },
-                    supportingContent = { Text("Ask in words, or speak: what is on, record it, play it") },
+                    headlineContent = { Text(T("Ask Berrie")) },
+                    supportingContent = { Text(T("Ask in words, or speak: what is on, record it, play it")) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = openAsk),
                 )
                 ListItem(
                     leadingContent = { Icon(Icons.Filled.Radio, null, tint = MaterialTheme.colorScheme.primary) },
-                    headlineContent = { Text("Radio") },
-                    supportingContent = { Text("Listen to the radio stations, also with the screen off") },
+                    headlineContent = { Text(T("Radio")) },
+                    supportingContent = { Text(T("Listen to the radio stations, also with the screen off")) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = openRadio),
                 )
@@ -177,8 +178,8 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                 // the locked Adult section: only when the server offers it and it was switched on below (this session)
                 if (adult.available && adultShown) ListItem(
                     leadingContent = { Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.primary) },
-                    headlineContent = { Text("Adult") },
-                    supportingContent = { Text(if (adult.unlocked) "Unlocked for this session" else "Locked with a PIN") },
+                    headlineContent = { Text(T("Adult")) },
+                    supportingContent = { Text(if (adult.unlocked) T("Unlocked for this session") else T("Locked with a PIN")) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = openAdult),
                 )
@@ -196,12 +197,12 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                         }
                     },
                     headlineContent = { Text(me.account.name.ifBlank { me.account.email }) },
-                    supportingContent = { Text("${me.account.role} · watching as ${me.viewer.name}\n${me.server.name.ifBlank { state.api?.baseUrl ?: "" }}") },
+                    supportingContent = { Text(me.account.role + T(" · watching as ") + me.viewer.name + "\n" + me.server.name.ifBlank { state.api?.baseUrl ?: "" }) },
                     colors = transparent(),
                 )
                 if (manager) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { scope.launch { viewers = state.guard { it.viewers() }?.items } }) {
-                        Icon(Icons.Filled.SwapHoriz, null, Modifier.size(18.dp)); Text("  Switch viewer")
+                        Icon(Icons.Filled.SwapHoriz, null, Modifier.size(18.dp)); Text("  " + T("Switch viewer"))
                     }
                 }
             }
@@ -213,7 +214,7 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     SettingRow(Icons.Filled.Group, Family.Text.PROFILES, Family.Text.PROFILES_ABOUT + " " + Family.summary(profiles))
                     profiles?.items.orEmpty().forEach { p ->
                         Divider()
-                        SettingRow(Icons.Filled.Edit, Family.describe(p) + if (p.main) " · main" else "", onClick = { state.ask(FamilyAsk.Edit(p)) })
+                        SettingRow(Icons.Filled.Edit, Family.describe(p) + if (p.main) T(" · main") else "", onClick = { state.ask(FamilyAsk.Edit(p)) })
                     }
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = { state.ask(FamilyAsk.Edit(null, "kid")) }) { Text(Family.Text.ADD_KID) }
@@ -225,48 +226,48 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                 }
             }
 
-            SectionTitle("Appearance")
+            SectionTitle(T("Appearance"))
             GroupCard {
-                SettingRow(icon = Icons.Filled.Brightness6, title = "Theme")
+                SettingRow(icon = Icons.Filled.Brightness6, title = T("Theme"))
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                    listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEachIndexed { i, (k, label) ->
+                    listOf("system" to T("System"), "light" to T("Light"), "dark" to T("Dark")).forEachIndexed { i, (k, label) ->
                         SegmentedButton(selected = settings.themeMode == k, onClick = { set { it.copy(themeMode = k) } },
                             shape = SegmentedButtonDefaults.itemShape(i, 3)) { Text(label) }
                     }
                 }
                 if (Build.VERSION.SDK_INT >= 31) {
                     Divider()
-                    SwitchRow(Icons.Filled.Palette, "Wallpaper colours", "Material You colours from your wallpaper", settings.dynamicColor) { on -> set { it.copy(dynamicColor = on) } }
+                    SwitchRow(Icons.Filled.Palette, T("Wallpaper colours"), T("Material You colours from your wallpaper"), settings.dynamicColor) { on -> set { it.copy(dynamicColor = on) } }
                 }
             }
 
-            SectionTitle("Playback")
+            SectionTitle(T("Playback"))
             GroupCard {
-                SettingRow(icon = Icons.Filled.HighQuality, title = "Quality", sub = "Auto picks HD on mobile data")
-                Chips(listOf("auto" to "Auto", "FHD" to "FHD", "HD" to "HD", "SD" to "SD"), settings.preferQuality) { q -> set { it.copy(preferQuality = q) } }
+                SettingRow(icon = Icons.Filled.HighQuality, title = T("Quality"), sub = T("Auto picks HD on mobile data"))
+                Chips(listOf("auto" to T("Auto"), "FHD" to "FHD", "HD" to "HD", "SD" to "SD"), settings.preferQuality) { q -> set { it.copy(preferQuality = q) } }
                 Divider()
-                SettingRow(icon = Icons.Filled.Timer, title = "Buffer (live TV)",
-                    sub = "Seconds collected before playing and after a stall. More: starts later and runs further behind live, but survives longer hiccups.")
+                SettingRow(icon = Icons.Filled.Timer, title = T("Buffer (live TV)"),
+                    sub = T("Seconds collected before playing and after a stall. More: starts later and runs further behind live, but survives longer hiccups."))
                 Chips(uk.berrie.tv.data.BUFFER_CHOICES.map { "$it" to "$it s" }, "${settings.bufferSeconds}") { v -> set { it.copy(bufferSeconds = v.toInt()) } }
                 Divider()
-                SettingRow(icon = Icons.Filled.Home, title = "Recordings from", sub = "srv01 at home is faster; the server works everywhere")
-                Chips(listOf("auto" to "Automatic", "home" to "srv01 (home)", "server" to "Server"), settings.homeMode) { m -> set { it.copy(homeMode = m) } }
+                SettingRow(icon = Icons.Filled.Home, title = T("Recordings from"), sub = T("srv01 at home is faster; the server works everywhere"))
+                Chips(listOf("auto" to T("Automatic"), "home" to T("srv01 (home)"), "server" to T("Server")), settings.homeMode) { m -> set { it.copy(homeMode = m) } }
                 Divider()
-                SwitchRow(Icons.Filled.AccessTime, "Also show ${me.server.timeZone.substringAfter('/')} time", "Next to your own time in the guide", settings.showServerTime) { on ->
+                SwitchRow(Icons.Filled.AccessTime, T("Also show %s time", me.server.timeZone.substringAfter('/')), T("Next to your own time in the guide"), settings.showServerTime) { on ->
                     set { it.copy(showServerTime = on) }
                 }
                 Divider()
-                SettingRow(Icons.Filled.VisibilityOff, "Hide channel groups", "${settings.hiddenGroups.size} hidden", onClick = { hiddenDialog = true })
+                SettingRow(Icons.Filled.VisibilityOff, T("Hide channel groups"), T("%s hidden", settings.hiddenGroups.size), onClick = { hiddenDialog = true })
                 if (settings.audioByChannel.isNotEmpty()) {
                     Divider()
-                    SettingRow(Icons.Filled.PlayCircle, "Remembered audio tracks", "${settings.audioByChannel.size} channels · tap to forget",
-                        onClick = { set { it.copy(audioByChannel = emptyMap()) }; state.say("Audio choices forgotten") })
+                    SettingRow(Icons.Filled.PlayCircle, T("Remembered audio tracks"), T("%s channels · tap to forget", settings.audioByChannel.size),
+                        onClick = { set { it.copy(audioByChannel = emptyMap()) }; state.say(T("Audio choices forgotten")) })
                 }
             }
 
-            SectionTitle("Subtitles")
+            SectionTitle(T("Subtitles"))
             GroupCard {
-                SettingRow(icon = Icons.Filled.Subtitles, title = "Subtitles", sub = "Films and series; kept on this phone")
+                SettingRow(icon = Icons.Filled.Subtitles, title = T("Subtitles"), sub = T("Films and series; kept on this phone"))
                 Column(Modifier.padding(start = 56.dp, end = 16.dp, bottom = 12.dp)) {
                     uk.berrie.tv.ui.common.SubtitleSettings(state) { sel, label, click ->
                         FilterChip(selected = sel, onClick = click, label = { Text(label) })
@@ -274,49 +275,48 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                 }
             }
 
-            SectionTitle("Notifications")
+            SectionTitle(T("Notifications"))
             GroupCard {
                 if (!notificationsOn) {
-                    SettingRow(Icons.Filled.Warning, "Notifications are off", "Tap to allow them for Berrie TV", tint = Tone.warn, onClick = {
+                    SettingRow(Icons.Filled.Warning, T("Notifications are off"), T("Tap to allow them for Berrie TV"), tint = Tone.warn, onClick = {
                         ctx.startActivity(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
                     })
                     Divider()
                 }
-                SwitchRow(Icons.Filled.FiberManualRecord, "Recordings", "Started, finished, partly recorded, conflicts", settings.notifyRecordings) { on -> set { it.copy(notifyRecordings = on) } }
+                SwitchRow(Icons.Filled.FiberManualRecord, T("Recordings"), T("Started, finished, partly recorded, conflicts"), settings.notifyRecordings) { on -> set { it.copy(notifyRecordings = on) } }
                 Divider()
-                SwitchRow(Icons.Filled.NotificationsActive, "5 minutes before a recording", "Cancel it, or watch it while it records",
+                SwitchRow(Icons.Filled.NotificationsActive, T("5 minutes before a recording"), T("Cancel it, or watch it while it records"),
                     settings.notifyStream) { on -> set { it.copy(notifyStream = on) } }
                 if (manager) {
                     Divider()
-                    SwitchRow(Icons.Filled.Storage, "Server", "No space left for recordings", settings.notifySystem) { on -> set { it.copy(notifySystem = on) } }
+                    SwitchRow(Icons.Filled.Storage, T("Server"), T("No space left for recordings"), settings.notifySystem) { on -> set { it.copy(notifySystem = on) } }
                 }
                 if (Build.VERSION.SDK_INT >= 33) {
                     Divider()
-                    SettingRow(Icons.Filled.AddBox, "Add the Quick Settings tile", "Stream status in the notification shade", onClick = {
+                    SettingRow(Icons.Filled.AddBox, T("Add the Quick Settings tile"), T("Stream status in the notification shade"), onClick = {
                         val sbm = ctx.getSystemService(StatusBarManager::class.java)
-                        sbm.requestAddTileService(ComponentName(ctx, StreamTile::class.java), "TV stream",
+                        sbm.requestAddTileService(ComponentName(ctx, StreamTile::class.java), T("TV stream"),
                             AndroidIcon.createWithResource(ctx, R.drawable.ic_notify), ctx.mainExecutor) { }
                     })
                 }
-                Text("The app checks the server every 15 minutes in the background.", style = MaterialTheme.typography.bodySmall,
+                Text(T("The app checks the server every 15 minutes in the background."), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
 
-            SectionTitle("Privacy")
+            SectionTitle(T("Privacy"))
             GroupCard {
-                SwitchRow(Icons.Filled.BugReport, "Send error reports", "Crashes and playback errors go to your server; nothing else", settings.errorReports == "yes") { on ->
+                SwitchRow(Icons.Filled.BugReport, T("Send error reports"), T("Crashes and playback errors go to your server; nothing else"), settings.errorReports == "yes") { on ->
                     state.setErrorReports(on)
                 }
-                if (adult.available) SwitchRow(Icons.Filled.Lock, "Show Adult section",
-                    "Until the app is closed: hidden again at the next start. Off also locks it again", adultShown) { on -> state.showAdult(on) }
-                Text("Only the error: the type, the message with its stack trace, the app version, the device model and the Android version. " +
-                    "No passwords, no tokens, no viewing history.", style = MaterialTheme.typography.bodySmall,
+                if (adult.available) SwitchRow(Icons.Filled.Lock, T("Show Adult section"),
+                    T("Until the app is closed: hidden again at the next start. Off also locks it again"), adultShown) { on -> state.showAdult(on) }
+                Text(T("Only the error: the type, the message with its stack trace, the app version, the device model and the Android version. No passwords, no tokens, no viewing history."), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
 
-            SectionTitle("Downloads", trailing = "${Fmt.bytes(uk.berrie.tv.download.Downloads.freeBytes())} free")
+            SectionTitle(T("Downloads"), trailing = T("%s free", Fmt.bytes(uk.berrie.tv.download.Downloads.freeBytes())))
             GroupCard {
-                SwitchRow(Icons.Filled.Wifi, "Only on Wi-Fi", "Downloads wait for Wi-Fi instead of using mobile data", settings.downloadWifiOnly) { on ->
+                SwitchRow(Icons.Filled.Wifi, T("Only on Wi-Fi"), T("Downloads wait for Wi-Fi instead of using mobile data"), settings.downloadWifiOnly) { on ->
                     set { it.copy(downloadWifiOnly = on) }
                 }
                 downloads.values.sortedByDescending { it.meta.start }.forEach { d ->
@@ -328,24 +328,24 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                         modifier = Modifier.clickable(enabled = d.done || d.active) { uk.berrie.tv.ui.common.DownloadPlay.play(ctx, state, d) },
                         supportingContent = {
                             Text(when {
-                                d.done -> (if (d.meta.isFilm) "Film" else "Recording") + " · on this device · ${Fmt.bytes(d.bytes)} · tap to play"
-                                d.failed -> "Failed"
-                                else -> "Downloading ${d.progress}" + if (d.meta.where == "live") " · while it records" else ""
+                                d.done -> (if (d.meta.isFilm) T("Film") else T("Recording")) + T(" · on this device · %s · tap to play", Fmt.bytes(d.bytes))
+                                d.failed -> T("Failed")
+                                else -> T("Downloading %s", d.progress) + if (d.meta.where == "live") T(" · while it records") else ""
                             })
                         },
                         trailingContent = {
-                            IconButton(onClick = { uk.berrie.tv.download.Downloads.remove(ctx, d.id) }) { Icon(Icons.Filled.Delete, "Delete from this device") }
+                            IconButton(onClick = { uk.berrie.tv.download.Downloads.remove(ctx, d.id) }) { Icon(Icons.Filled.Delete, T("Delete from this device")) }
                         },
                         colors = transparent(),
                     )
                 }
-                if (downloads.isEmpty()) Text("Download a film, an episode or a recording from its page to watch it without a connection, or with a big buffer.",
+                if (downloads.isEmpty()) Text(T("Download a film, an episode or a recording from its page to watch it without a connection, or with a big buffer."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
 
             if (reminders.isNotEmpty()) {
-                SectionTitle("Reminders", trailing = "${reminders.size}")
+                SectionTitle(T("Reminders"), trailing = "${reminders.size}")
                 GroupCard {
                     reminders.sortedBy { it.start }.forEachIndexed { i, r ->
                         if (i > 0) Divider()
@@ -356,7 +356,7 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                             trailingContent = {
                                 IconButton(onClick = {
                                     state.launch { state.sessions.setReminders(reminders - r); Reminders.unschedule(ctx, r) }
-                                }) { Icon(Icons.Filled.Close, "Remove") }
+                                }) { Icon(Icons.Filled.Close, T("Remove")) }
                             },
                             colors = transparent(),
                         )
@@ -364,16 +364,16 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                 }
             }
 
-            SectionTitle("Auto-record")
+            SectionTitle(T("Auto-record"))
             GroupCard {
                 val list = rules
-                if (list == null) SettingRow(Icons.Filled.Refresh, "Loading…")
-                else if (list.isEmpty()) SettingRow(Icons.Filled.FiberManualRecord, "No auto-record rules")
+                if (list == null) SettingRow(Icons.Filled.Refresh, T("Loading…"))
+                else if (list.isEmpty()) SettingRow(Icons.Filled.FiberManualRecord, T("No auto-record rules"))
                 list?.forEachIndexed { i, r ->
                     if (i > 0) Divider()
                     ListItem(
                         headlineContent = { Text(r.name) },
-                        supportingContent = { Text("${r.description} · priority ${r.priority}", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(r.description + T(" · priority %s", r.priority), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         trailingContent = {
                             Switch(checked = r.enabled != 0, enabled = manager, onCheckedChange = { on ->
                                 scope.launch {
@@ -388,20 +388,20 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                 }
                 if (manager) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = {
-                        scope.launch { state.say("Planning…"); state.guard { it.runPlanner() }; state.refreshUpcoming(); state.say("Auto-record planned") }
-                    }) { Text("Plan now") }
+                        scope.launch { state.say(T("Planning…")); state.guard { it.runPlanner() }; state.refreshUpcoming(); state.say(T("Auto-record planned")) }
+                    }) { Text(T("Plan now")) }
                 }
             }
 
             status.disk?.let { d ->
-                SectionTitle("Storage")
+                SectionTitle(T("Storage"))
                 GroupCard {
                     val free = d.recordingSpaceAvailable
                     ListItem(
                         leadingContent = { Icon(Icons.Filled.Storage, null) },
-                        headlineContent = { Text("${Fmt.bytes(d.freeBytes)} free on the server") },
+                        headlineContent = { Text(T("%s free on the server", Fmt.bytes(d.freeBytes))) },
                         supportingContent = {
-                            Text(if (free != null && free <= 0) "Not enough space for new recordings" else "Reserve ${Fmt.bytes(d.reserveBytes)} · ${Fmt.bytes(free)} for recordings",
+                            Text(if (free != null && free <= 0) T("Not enough space for new recordings") else T("Reserve %s · %s for recordings", Fmt.bytes(d.reserveBytes), Fmt.bytes(free)),
                                 color = if (free != null && free <= 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         },
                         colors = transparent(),
@@ -410,16 +410,16 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
             }
 
             if (manager) system?.let { s ->
-                SectionTitle("System")
+                SectionTitle(T("System"))
                 GroupCard {
                     ListItem(
                         leadingContent = { Icon(Icons.Filled.Memory, null) },
-                        headlineContent = { Text("Load ${s.load.joinToString(" ") { "%.2f".format(it) }}" + (s.cpuTempC?.let { " · ${"%.0f".format(it)} °C" } ?: "")) },
+                        headlineContent = { Text(T("Load %s", s.load.joinToString(" ") { "%.2f".format(it) }) + (s.cpuTempC?.let { " · ${"%.0f".format(it)} °C" } ?: "")) },
                         supportingContent = {
                             Text(listOfNotNull(
-                                s.uptimeS?.let { "Up ${Fmt.duration(it)}" },
-                                s.memory?.let { m -> "Memory free ${Fmt.bytes(m.available)} of ${Fmt.bytes(m.total)}" },
-                                s.disk?.let { d -> "Disk free ${Fmt.bytes(d.free)} of ${Fmt.bytes(d.total)}" },
+                                s.uptimeS?.let { T("Up %s", Fmt.duration(it)) },
+                                s.memory?.let { m -> T("Memory free %s of %s", Fmt.bytes(m.available), Fmt.bytes(m.total)) },
+                                s.disk?.let { d -> T("Disk free %s of %s", Fmt.bytes(d.free), Fmt.bytes(d.total)) },
                             ).joinToString("\n"))
                         },
                         colors = transparent(),
@@ -433,31 +433,31 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     }
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         s.services.forEach { (name, st) -> Dot(st == "active", "$name: $st") }
-                        s.home.forEach { h -> Dot(h.reachable, "home ${h.url}", warn = true) }
+                        s.home.forEach { h -> Dot(h.reachable, T("home %s", h.url), warn = true) }
                         s.provider.forEach { p ->
-                            Text("Provider ${p.connection}: ${p.status ?: "?"}" + (p.expires?.let { ", expires ${Fmt.day(it)}" } ?: "") +
-                                (p.maxConnections?.let { ", connections ${p.activeConnections ?: 0}/$it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+                            Text(T("Provider %s: %s", p.connection, p.status ?: "?") + (p.expires?.let { T(", expires %s", Fmt.day(it)) } ?: "") +
+                                (p.maxConnections?.let { T(", connections %s/%s", p.activeConnections ?: 0, it) } ?: ""), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
             }
 
-            SectionTitle("Devices signed in")
+            SectionTitle(T("Devices signed in"))
             GroupCard {
                 val list = devices
-                if (list == null) SettingRow(Icons.Filled.Refresh, "Loading…")
+                if (list == null) SettingRow(Icons.Filled.Refresh, T("Loading…"))
                 list?.forEachIndexed { i, d ->
                     if (i > 0) Divider()
                     ListItem(
                         leadingContent = { Icon(Icons.Filled.Devices, null) },
-                        headlineContent = { Text(d.name + if (d.current) " (this device)" else "") },
+                        headlineContent = { Text(d.name + if (d.current) T(" (this device)") else "") },
                         supportingContent = {
-                            Text(listOfNotNull(d.platform, d.email, d.viewer, d.lastSeenAt?.let { "seen ${Fmt.dayTime(it)}" }).joinToString(" · "),
+                            Text(listOfNotNull(d.platform, d.email, d.viewer, d.lastSeenAt?.let { T("seen %s", Fmt.dayTime(it)) }).joinToString(" · "),
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         },
                         trailingContent = if (!d.current) { {
                             TextButton(onClick = { scope.launch { state.guard { it.deleteDevice(d.id) }; devices = state.guard { it.devices() }?.items } }) {
-                                Text("Sign out", color = MaterialTheme.colorScheme.error)
+                                Text(T("Sign out"), color = MaterialTheme.colorScheme.error)
                             }
                         } } else null,
                         colors = transparent(),
@@ -465,17 +465,17 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                 }
             }
 
-            SectionTitle("App")
+            SectionTitle(T("App"))
             GroupCard {
-                SettingRow(Icons.Filled.SystemUpdate, "Check for updates", "Berrie TV ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", onClick = {
+                SettingRow(Icons.Filled.SystemUpdate, T("Check for updates"), "Berrie TV ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", onClick = {
                     scope.launch {
                         val rel = Actions.checkUpdate(state)
-                        if (rel == null) state.say("The app is up to date")
+                        if (rel == null) state.say(T("The app is up to date"))
                         else state.api?.let { api -> state.say(runCatching { Actions.installUpdate(ctx, api, rel) }.getOrElse { it.message }) }
                     }
                 })
                 Divider()
-                SettingRow(Icons.AutoMirrored.Filled.Logout, "Sign out", "This device is signed out on the server too", tint = MaterialTheme.colorScheme.error, onClick = { confirmLogout = true })
+                SettingRow(Icons.AutoMirrored.Filled.Logout, T("Sign out"), T("This device is signed out on the server too"), tint = MaterialTheme.colorScheme.error, onClick = { confirmLogout = true })
             }
             }   // if (!kid)
             Spacer(Modifier.height(32.dp))
@@ -485,7 +485,7 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
     viewers?.let { list ->
         AlertDialog(
             onDismissRequest = { viewers = null },
-            title = { Text("Watch as") },
+            title = { Text(T("Watch as")) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 400.dp)) {
                     items(list) { v ->
@@ -501,7 +501,7 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { viewers = null }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { viewers = null }) { Text(T("Close")) } },
         )
     }
     if (hiddenDialog) {
@@ -509,7 +509,7 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
         val names = remember(groups) { groupNames(groups) }
         AlertDialog(
             onDismissRequest = { hiddenDialog = false },
-            title = { Text("Show these groups") },
+            title = { Text(T("Show these groups")) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     items(names) { n ->
@@ -522,16 +522,16 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { hiddenDialog = false }) { Text("Done") } },
+            confirmButton = { TextButton(onClick = { hiddenDialog = false }) { Text(T("Done")) } },
         )
     }
     if (confirmLogout) AlertDialog(
         onDismissRequest = { confirmLogout = false },
         icon = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
-        title = { Text("Sign out?") },
-        text = { Text("This device is signed out on the server too.") },
-        confirmButton = { TextButton(onClick = { confirmLogout = false; state.logout() }) { Text("Sign out", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancel") } },
+        title = { Text(T("Sign out?")) },
+        text = { Text(T("This device is signed out on the server too.")) },
+        confirmButton = { TextButton(onClick = { confirmLogout = false; state.logout() }) { Text(T("Sign out"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text(T("Cancel")) } },
     )
 }
 

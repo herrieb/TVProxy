@@ -78,7 +78,10 @@ object Radio {
 }
 
 /** The visualizer modes of the full-screen radio player, in the order left/right steps through them. */
-enum class VisMode(val label: String) { SPECTRUM("Spectrum"), WAVE("Wave"), PLASMA("Plasma"), LYRICS("Lyrics"), DIMMED("Dimmed") }
+enum class VisMode {
+    SPECTRUM, WAVE, PLASMA, LYRICS, DIMMED;
+    val label: String get() = when (this) { SPECTRUM -> T("Spectrum"); WAVE -> T("Wave"); PLASMA -> T("Plasma"); LYRICS -> T("Lyrics"); DIMMED -> T("Dimmed") }
+}
 
 // --- lists synced by changes ------------------------------------------------------------------
 
@@ -154,10 +157,10 @@ object Favourites {
         fun byOrder(list: List<ChannelGroup>, order: List<String>) = list.sortedWith(compareBy(
             { order.indexOf(orderKey(it.name)).let { i -> if (i < 0) 9999 else i } }, { it.number }))
         return listOf(
-            Section("Most watched", top),
+            Section(T("Most watched"), top),
             Section("Nederland", byOrder(rest.filter { countryOf(it) == "nl" }, NL_ORDER)),
             Section("Türkiye", byOrder(rest.filter { countryOf(it) == "tr" }, TR_ORDER)),
-            Section("Other", rest.filter { countryOf(it).isEmpty() }.sortedBy { it.number }),
+            Section(T("Other"), rest.filter { countryOf(it).isEmpty() }.sortedBy { it.number }),
         ).filter { it.items.isNotEmpty() }
     }
 }
@@ -187,7 +190,7 @@ object Tabs {
                     hidden: Set<String> = emptySet()): List<ChannelTab> {
         val out = mutableListOf<ChannelTab>()
         val favs = groups.filter { it.favorite }
-        if (favs.isNotEmpty()) out += ChannelTab(FAVOURITES, "★ Favourites", Favourites.order(favs, watch, at))
+        if (favs.isNotEmpty()) out += ChannelTab(FAVOURITES, T("★ Favourites"), Favourites.order(favs, watch, at))
         val byGroup = LinkedHashMap<String, MutableList<ChannelGroup>>()
         groups.sortedBy { it.number }.filter { it.group !in hidden }.forEach { byGroup.getOrPut(it.group) { mutableListOf() }.add(it) }
         byGroup.entries.withIndex().sortedWith(compareBy({ prio(it.value.key) }, { it.index }))
@@ -274,7 +277,7 @@ class StartWatch(val group: ChannelGroup, val variant: Channel, val tried: List<
     fun next(): Channel? = if (started) null else group.variants.firstOrNull { it.id !in tried }
 
     /** "4K does not run now · FHD instead". */
-    fun message(next: Channel) = "${variant.quality.ifBlank { "This quality" }} does not run now · ${next.quality.ifBlank { "SD" }} instead"
+    fun message(next: Channel) = variant.quality.ifBlank { T("This quality") } + T(" does not run now · ") + next.quality.ifBlank { "SD" } + T(" instead")
 
     companion object {
         const val START_NO_DATA_MS = 12_000L
@@ -322,9 +325,9 @@ object TodayLogic {
     /** "⏺ planned" / "⏺ recording" / "⏺ recorded", null without a recording. */
     fun recordMark(recording: ItemRecording?): String? = when (recording?.state) {
         null -> null
-        "recording" -> "⏺ recording"
-        "completed" -> "⏺ recorded"
-        else -> "⏺ planned"
+        "recording" -> T("⏺ recording")
+        "completed" -> T("⏺ recorded")
+        else -> T("⏺ planned")
     }
 
     /** The match the tip points at (null when it is no match tip or the index is gone). */
@@ -374,10 +377,10 @@ data class HourWatch(val h: List<Double> = emptyList(), val at: Double = 0.0)
 object TodayFor {
     /** "Good morning" (5-12), "Good afternoon" (12-18), "Good evening" (18-24), "Good night" (0-5). */
     fun greeting(hour: Int): String =
-        if (hour < 5) "Good night" else if (hour < 12) "Good morning" else if (hour < 18) "Good afternoon" else "Good evening"
+        T(if (hour < 5) "Good night" else if (hour < 12) "Good morning" else if (hour < 18) "Good afternoon" else "Good evening")
 
     /** "Good evening, Tuğçe" (the profile watching), or "Today" without a name. */
-    fun hello(name: String?, hour: Int): String = if (name.isNullOrBlank()) "Today" else "${greeting(hour)}, $name"
+    fun hello(name: String?, hour: Int): String = if (name.isNullOrBlank()) T("Today") else "${greeting(hour)}, $name"
 
     const val RECENT_MAX = 12
     /** Last watched shows at most this many. */
@@ -444,13 +447,13 @@ object TodayFor {
             val d = at(t).toLocalDate()
             val today = at(now).toLocalDate()
             return when (java.time.temporal.ChronoUnit.DAYS.between(today, d)) {
-                0L -> "Today"; -1L -> "Yesterday"; 1L -> "Tomorrow"
-                else -> java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.ENGLISH).format(at(t))
+                0L -> T("Today"); -1L -> T("Yesterday"); 1L -> T("Tomorrow")
+                else -> java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", I18n.locale()).format(at(t))
             }
         }
         return if (n.start > 0) listOf(day(n.start) + " " + hm.format(at(n.start)) + "–" + hm.format(at(n.end)), n.channel)
             .filter { it.isNotBlank() }.joinToString(" · ")
-        else "Recorded " + day(n.end).lowercase() + " until " + hm.format(at(n.end))
+        else T("Recorded ") + day(n.end).lowercase(I18n.locale()) + T(" until ") + hm.format(at(n.end))
     }
 
     /** The told list keeps the last this many episode ids. */
@@ -466,8 +469,8 @@ object TodayFor {
     /** "New episode: Slow Horses S04 E02", or "3 new episodes of series you follow (Today)"; null for none. */
     fun newEpisodesText(fresh: List<NewEpisodes>): String? = when (fresh.size) {
         0 -> null
-        1 -> "New episode: ${fresh[0].title} " + Series.episodeCode(fresh[0].episode.season, fresh[0].episode.episode)
-        else -> "${fresh.size} new episodes of series you follow (Today)"
+        1 -> T("New episode: ") + fresh[0].title + " " + Series.episodeCode(fresh[0].episode.season, fresh[0].episode.episode)
+        else -> "${fresh.size}" + T(" new episodes of series you follow (Today)")
     }
 
     /** The card's line under a new-episodes poster: "S04 E02 · Title". */
@@ -475,11 +478,11 @@ object TodayFor {
         Series.episodeCode(n.episode.season, n.episode.episode) + if (n.episode.title.isNotBlank()) " · " + n.episode.title else ""
 
     /** "3 new" / "new" on the poster. */
-    fun newBadge(n: NewEpisodes): String = if (n.count > 1) "${n.count} new" else "new"
+    fun newBadge(n: NewEpisodes): String = if (n.count > 1) "${n.count}" + T(" new") else T("new")
 
     /** A suggestion's line: "2019 · Series · ★ 7.8". */
     fun suggestionLine(x: Suggestion): String =
-        listOfNotNull(x.year.ifBlank { null }, if (x.type == "series") "Series" else null, x.rating?.let { "★ $it" }).joinToString(" · ")
+        listOfNotNull(x.year.ifBlank { null }, if (x.type == "series") T("Series") else null, x.rating?.let { "★ $it" }).joinToString(" · ")
 
     /** A suggested film as a provider film: the one in the films list (with its progress), else made from what is known. */
     fun suggestionFilm(x: Suggestion, films: List<Film>): Film =
@@ -498,7 +501,7 @@ object TodayFor {
 
     /** "Following X: new episodes come on Today" / "Not following X any more". */
     fun followText(on: Boolean, title: String): String =
-        if (on) "Following $title: new episodes come on Today" else "Not following $title any more"
+        if (on) T("Following ") + title + T(": new episodes come on Today") else T("Not following ") + title + T(" any more")
 }
 
 object Series {
@@ -550,7 +553,7 @@ object Series {
     /** "1989 · 5 seasons · ★ 8.7" */
     fun infoLine(show: SeriesShow): String {
         val n = show.seasons.size
-        return listOfNotNull(show.year.takeIf { it.isNotBlank() }, "$n " + if (n == 1) "season" else "seasons",
+        return listOfNotNull(show.year.takeIf { it.isNotBlank() }, "$n" + if (n == 1) T(" season") else T(" seasons"),
             show.rating?.takeIf { it > 0 }?.let { "★ " + String.format(java.util.Locale.US, "%.1f", it) }).joinToString(" · ")
     }
 
@@ -607,22 +610,22 @@ object Continue {
                     id = c.id, kind = "provider", vod = c.vod, poster = c.poster, durationS = c.durationS,
                     title = c.title + if (c.kind == "episode" && c.subtitle.isNotBlank()) " · " + c.subtitle else "",
                 )
-                return if (f.vod == null) ContinuePlay.Missing("“${c.title}” cannot be played any more")
+                return if (f.vod == null) ContinuePlay.Missing(T("“%s” cannot be played any more", c.title))
                 else ContinuePlay.Provider(f, pos)
             }
             "film" -> {
                 val f = films.firstOrNull { it.id == c.filmId }
-                return if (f != null) ContinuePlay.HomeFilm(f, pos) else ContinuePlay.Missing("“${c.title}” is not reachable from here")
+                return if (f != null) ContinuePlay.HomeFilm(f, pos) else ContinuePlay.Missing("“${c.title}”" + T(" is not reachable from here"))
             }
             "recording" -> return c.recordingId?.let { ContinuePlay.Recording(it, pos) }
-                ?: ContinuePlay.Missing("“${c.title}” is not in the recordings any more")
+                ?: ContinuePlay.Missing("“${c.title}”" + T(" is not in the recordings any more"))
         }
-        return ContinuePlay.Missing("“${c.title}” cannot be played here")
+        return ContinuePlay.Missing(T("“%s” cannot be played here", c.title))
     }
 
     /** The second line of a card: the subtitle, else "13:32 of 22:00". */
     fun subtitle(c: ContinueItem): String =
-        c.subtitle.ifBlank { if (c.durationS > 0) clock(c.positionS) + " of " + clock(c.durationS) else "" }
+        c.subtitle.ifBlank { if (c.durationS > 0) clock(c.positionS) + T(" of ") + clock(c.durationS) else "" }
 
     /** "13:32" / "1:02:03" */
     fun clock(seconds: Double): String {
@@ -639,9 +642,9 @@ object AdultPin {
 
     /** Why a PIN change cannot go (null: it can): the new one twice the same and [LENGTH] digits. */
     fun changeProblem(old: String, new: String, again: String): String? = when {
-        old.isEmpty() -> "Enter the current PIN"
-        !valid(new) -> "The new PIN must be $LENGTH digits"
-        new != again -> "The new PINs are not the same"
+        old.isEmpty() -> T("Enter the current PIN")
+        !valid(new) -> T("The new PIN must be %s digits", LENGTH)
+        new != again -> T("The new PINs are not the same")
         else -> null
     }
 
@@ -661,7 +664,7 @@ object DetailsLogic {
         d.rating?.takeIf { it > 0 }?.let { "★ " + "%.1f".format(java.util.Locale.ROOT, it) },
     ).joinToString(" · ")
 
-    fun runtime(min: Int): String = if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min"
+    fun runtime(min: Int): String = if (min >= 60) T("%s h %s min", min / 60, min % 60) else T("%s min", min)
 
     /** The trailer to open: the YouTube url (or one made from the key), null without a trailer. */
     fun trailerUrl(d: Details?): String? = d?.trailer?.let { t ->
@@ -719,7 +722,7 @@ object ReminderLogic {
     /** "Starts in 2 min" / "Starts now" */
     fun startsText(r: ServerReminder, now: Double): String {
         val min = kotlin.math.ceil((r.start - now) / 60.0).toInt()
-        return if (min <= 0) "Starts now" else "Starts in $min min"
+        return if (min <= 0) T("Starts now") else T("Starts in %s min", min)
     }
 
     /** When the alarm for [r] goes off (seconds). */
@@ -761,7 +764,7 @@ object CastLogic {
 
     /** "Living room TV · TV", with what it plays. */
     fun kindLabel(kind: String) = when (kind) {
-        "webos" -> "LG TV"; "androidtv" -> "Android TV"; "phone" -> "Phone"; "desktop" -> "Computer"; else -> kind
+        "webos" -> "LG TV"; "androidtv" -> "Android TV"; "phone" -> T("Phone"); "desktop" -> T("Computer"); else -> kind
     }
 
     /** A random id kept on the device. */
@@ -814,14 +817,14 @@ object Clock {
 
 /** §8 Ears only: sound only with the screen off. */
 object EarsOnly {
-    const val SAVING = "≈ 0.1 GB/hour instead of ≈ 2–3 GB"
+    val SAVING get() = T("≈ 0.1 GB/hour instead of ≈ 2–3 GB")
     /** Said once when the server has no sound-only stream (404 or any error): the normal stream without its picture. */
-    const val FALLBACK = "Sound only from the normal stream: the picture is off, but it still downloads (no data saved)"
+    val FALLBACK get() = T("Sound only from the normal stream: the picture is off, but it still downloads (no data saved)")
 
     /** The line under "Ears only": what it saves (live from the sound-only stream), or that it saves nothing. */
     fun note(live: Boolean, fallback: Boolean): String = when {
-        live && !fallback -> "Sound only · $SAVING"
-        else -> "Sound only · the picture is off (same data)"
+        live && !fallback -> T("Sound only · %s", SAVING)
+        else -> T("Sound only · the picture is off (same data)")
     }
 }
 
@@ -830,8 +833,8 @@ object EqualVolume {
     const val OFF = "off"
     const val EVEN = "even"
     const val NIGHT = "night"
-    val MODES = listOf(OFF to "Off", EVEN to "Even", NIGHT to "Night")
-    const val FAILED = "Equal volume does not work on this channel"
+    val MODES get() = listOf(OFF to T("Off"), EVEN to T("Even"), NIGHT to T("Night"))
+    val FAILED get() = T("Equal volume does not work on this channel")
 
     /** A compressor ([thresholdDb], [ratio], times in ms, [makeupDb]) and an optional limiter. */
     data class Params(
@@ -866,9 +869,9 @@ data class SubtitlePrefs(
 
 /** How subtitles look on Android (SubtitleView) and in mpv. */
 object SubtitleStyle {
-    val SIZES = listOf("small" to "Small", "normal" to "Normal", "large" to "Large", "xlarge" to "Extra large")
-    val STYLES = listOf("box" to "White on dark box", "shadow" to "White with shadow", "yellow" to "Yellow with shadow")
-    val POSITIONS = listOf("bottom" to "Bottom", "higher" to "Slightly higher")
+    val SIZES get() = listOf("small" to T("Small"), "normal" to T("Normal"), "large" to T("Large"), "xlarge" to T("Extra large"))
+    val STYLES get() = listOf("box" to T("White on dark box"), "shadow" to T("White with shadow"), "yellow" to T("Yellow with shadow"))
+    val POSITIONS get() = listOf("bottom" to T("Bottom"), "higher" to T("Slightly higher"))
 
     /** The order with every known language once (an old or broken value is repaired). */
     fun order(o: List<String>): List<String> {
@@ -1072,7 +1075,7 @@ object Voice {
     fun upNext(show: SeriesShow): SeriesEpisode? = Series.episodes(show).let { all -> all.firstOrNull { !it.watched } ?: all.firstOrNull() }
 
     /** "Playing NPO 1 on Living room TV" */
-    fun playing(hit: Hit, where: String): String = "Playing ${hit.label} on $where"
+    fun playing(hit: Hit, where: String): String = T("Playing %s on %s", hit.label, where)
 }
 
 /** §12 Google Cast from the phone (Default Media Receiver): the request, and how to load the answer. */
@@ -1098,10 +1101,10 @@ object GoogleCastLogic {
 
     /** The toast for a failed request: the server's reason for NOT_CASTABLE, else a general line. */
     fun error(code: String?, message: String?): String = when {
-        code == "NOT_CASTABLE" && !message.isNullOrBlank() -> message
-        code == "NOT_CASTABLE" -> "This cannot be played on a Cast device"
-        code == "NOT_FOUND" -> "The server cannot cast this (no Google Cast support yet)"
-        else -> "Could not cast: " + (message ?: "unknown error")
+        code == "NOT_CASTABLE" && !message.isNullOrBlank() -> T(message)
+        code == "NOT_CASTABLE" -> T("This cannot be played on a Cast device")
+        code == "NOT_FOUND" -> T("The server cannot cast this (no Google Cast support yet)")
+        else -> T("Could not cast: ") + (message?.let { T(it) } ?: T("unknown error"))
     }
 }
 
@@ -1158,12 +1161,12 @@ object Timeshift {
     }
 
     /** The player bar: "Live", "−01:23 behind live". */
-    fun behindText(seconds: Double): String = if (seconds < LIVE_SLACK) "Live" else minus(seconds) + " behind live"
+    fun behindText(seconds: Double): String = if (seconds < LIVE_SLACK) T("Live") else minus(seconds) + T(" behind live")
 
     /** The whole line: "⏸ Paused · −02:00 behind live", "⏪ −03:30 behind live" (seeking), "⏵ −01:00 behind live". */
     fun barText(now: Double, at: Double, paused: Boolean, seekAt: Double?, onScreen: Double): String {
         val icon = when {
-            paused -> "⏸ Paused · "
+            paused -> T("⏸ Paused · ")
             seekAt != null -> if (seekAt >= onScreen) "⏩ " else "⏪ "
             else -> "⏵ "
         }
@@ -1178,7 +1181,7 @@ object AdSkip {
     fun at(ads: List<AdBreak>, t: Double): AdBreak? = ads.firstOrNull { t >= it.startS && t < it.endS - 3 }
 
     /** "Ads skipped (1:45)": what a press skips from [t]. */
-    fun skippedText(a: AdBreak, t: Double): String = "Ads skipped (" + Continue.clock(a.endS - maxOf(a.startS, t)) + ")"
+    fun skippedText(a: AdBreak, t: Double): String = T("Ads skipped (") + Continue.clock(a.endS - maxOf(a.startS, t)) + ")"
 }
 
 // --- radio: pause & rewind (app/radio_shift.py) and synced lyrics (app/lyrics.py) ----------------------------------
@@ -1276,12 +1279,12 @@ object RadioShift {
     fun isLive(liveNow: Double, at: Double): Boolean = liveNow - at < LIVE_SLACK
 
     /** "Live" / "−01:23 behind live" (as the live TV bar). */
-    fun behindText(seconds: Double): String = if (seconds < LIVE_SLACK) "Live" else Timeshift.minus(seconds) + " behind live"
+    fun behindText(seconds: Double): String = if (seconds < LIVE_SLACK) T("Live") else Timeshift.minus(seconds) + T(" behind live")
 
     /** The station line: "⏸ Paused · −01:23 behind live", "−00:30 behind live", "" (live, playing). */
     fun stateText(paused: Boolean, behind: Double): String {
         val parts = mutableListOf<String>()
-        if (paused) parts += "⏸ Paused"
+        if (paused) parts += T("⏸ Paused")
         if (behind >= LIVE_SLACK) parts += behindText(behind)
         return parts.joinToString(" · ")
     }
@@ -1330,11 +1333,11 @@ object LyricsLogic {
      */
     fun shown(song: RadioSongAt?, songsKnown: Boolean, noStart: Boolean, load: Load, data: Lyrics?, t: Double,
               before: Int = 2, after: Int = 3): LyricsShown {
-        if (song == null) return LyricsShown("none", note = if (songsKnown) "Lyrics come with the next song" else "Looking for the song…")
+        if (song == null) return LyricsShown("none", note = if (songsKnown) T("Lyrics come with the next song") else T("Looking for the song…"))
         val title = song.title
-        if (load == Load.LOADING) return LyricsShown("load$title", note = "Looking up the lyrics of $title…")
-        if (data == null || !data.found) return LyricsShown("nf$title", note = "No lyrics found for $title")
-        if (data.instrumental) return LyricsShown("ins$title", note = "♪ $title — instrumental")
+        if (load == Load.LOADING) return LyricsShown("load$title", note = T("Looking up the lyrics of ") + title + "…")
+        if (data == null || !data.found) return LyricsShown("nf$title", note = T("No lyrics found for ") + title)
+        if (data.instrumental) return LyricsShown("ins$title", note = "♪ $title" + T(" — instrumental"))
         val since = t - song.atS
         val timed = data.timed()
         if (song.exact && timed.isNotEmpty()) {

@@ -1,5 +1,6 @@
 package uk.berrie.tv.notify
 
+import uk.berrie.tv.data.T
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -32,7 +33,7 @@ class StreamTile : TileService() {
         job?.cancel()
         job = scope.launch {
             withTimeoutOrNull(10_000) { state.session.first { it !is SessionState.Loading } }
-            if (state.session.value !is SessionState.SignedIn) { label("Berrie TV", "Not signed in", Tile.STATE_UNAVAILABLE); return@launch }
+            if (state.session.value !is SessionState.SignedIn) { label("Berrie TV", T("Not signed in"), Tile.STATE_UNAVAILABLE); return@launch }
             state.refreshStatus()
             show(state.status.value, stale = false)
         }
@@ -51,9 +52,9 @@ class StreamTile : TileService() {
     private fun show(s: StreamStatus, stale: Boolean) {
         if (stale && s.at == 0.0) { label("Berrie TV", "…", Tile.STATE_INACTIVE); return }
         when {
-            s.state == "recording" -> label("● Recording", s.recording?.let { "${it.title} until ${Fmt.time(it.end)}" } ?: "Stream in use", Tile.STATE_ACTIVE)
-            s.state == "watching" -> label("Watching", s.streams.firstOrNull { it.kind == "viewer" }?.channel ?: "Stream in use", Tile.STATE_ACTIVE)
-            else -> label("Stream free", s.nextRecording?.let { "Next: ${it.title} ${Fmt.dayTime(it.start)}" } ?: "Nothing planned", Tile.STATE_INACTIVE)
+            s.state == "recording" -> label(T("● Recording"), s.recording?.let { T("%s until %s", it.title, Fmt.time(it.end)) } ?: T("Stream in use"), Tile.STATE_ACTIVE)
+            s.state == "watching" -> label(T("Watching"), s.streams.firstOrNull { it.kind == "viewer" }?.channel ?: T("Stream in use"), Tile.STATE_ACTIVE)
+            else -> label(T("Stream free"), s.nextRecording?.let { T("Next: ") + it.title + " " + Fmt.dayTime(it.start) } ?: T("Nothing planned"), Tile.STATE_INACTIVE)
         }
     }
 

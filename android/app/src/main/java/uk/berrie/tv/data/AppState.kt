@@ -133,15 +133,15 @@ class AppState(private val context: Context) {
             sessions.setReminders(list - existing)
             uk.berrie.tv.notify.Reminders.unschedule(context, existing)
             launch { guard(quiet = true) { it.deleteReminder(p.id) } }
-            "Reminder removed"
+            T("Reminder removed")
         } else {
             val r = Reminder(p.id, g?.key ?: "", p.start, p.title, g?.name ?: "")
             sessions.setReminders(list + r)
             uk.berrie.tv.notify.Reminders.schedule(context, r)
             launch { guard(quiet = true) { it.addReminder(p.id) } }
-            if (isTv(context)) "A reminder shows 2 minutes before the start"
-            else if (uk.berrie.tv.notify.Notify.allowed(context)) "You get a notification 2 minutes before the start"
-            else "Reminder saved, but notifications are off for Berrie TV in the phone settings"
+            if (isTv(context)) T("A reminder shows 2 minutes before the start")
+            else if (uk.berrie.tv.notify.Notify.allowed(context)) T("You get a notification 2 minutes before the start")
+            else T("Reminder saved, but notifications are off for Berrie TV in the phone settings")
         }
     }
 
@@ -150,7 +150,7 @@ class AppState(private val context: Context) {
      * then follows the Pi's (with the channel to tune to). Returns the message to show.
      */
     suspend fun remindProgramme(programId: Long, title: String, channel: String, start: Double): String {
-        if (sessions.reminders.first().any { it.programmeId == programId }) return "A reminder for “$title” is already set"
+        if (sessions.reminders.first().any { it.programmeId == programId }) return T("A reminder for “%s” is already set", title)
         val onPi = guard(quiet = true) { it.addReminder(programId) } != null
         if (onPi) refreshReminders()
         if (sessions.reminders.first().none { it.programmeId == programId }) {
@@ -159,7 +159,7 @@ class AppState(private val context: Context) {
             sessions.setReminders(sessions.reminders.first() + r)
             uk.berrie.tv.notify.Reminders.schedule(context, r)
         }
-        return "Berrie TV reminds you 2 minutes before $title starts"
+        return T("Berrie TV reminds you 2 minutes before ") + title + T(" starts")
     }
 
     // --- Ask Berrie (POST /assistant; webOS askView … askBerrie) -------------------------------------------
@@ -234,7 +234,9 @@ class AppState(private val context: Context) {
     private val _profile = MutableStateFlow<Profile?>(null)
     /** The profile watching on this device; null = the main profile (the account itself, no X-Profile header). */
     val profile = _profile.asStateFlow()
-    private val _lang = MutableStateFlow("en")
+    // the last language on this device, so the first frame is already in it (G6)
+    private val langPrefs = context.getSharedPreferences("i18n", Context.MODE_PRIVATE)
+    private val _lang = MutableStateFlow(langPrefs.getString("lang", null).let { I18n.lang = it ?: "en"; I18n.lang })
     /** The language of the profile watching: en | nl | tr (G6 shows the UI in it). */
     val lang = _lang.asStateFlow()
     private val _timeLeft = MutableStateFlow<Long?>(null)
@@ -268,6 +270,7 @@ class AppState(private val context: Context) {
     private suspend fun updateLang() {
         val stored = runCatching { sessions.personal("lang") }.getOrNull() ?: ""
         val l = Family.lang(_profile.value, _profiles.value, stored)
+        if (l != I18n.lang) { I18n.lang = l; langPrefs.edit().putString("lang", l).apply() }
         _lang.value = l
         if (_profiles.value != null && l != stored) runCatching { sessions.setPersonal("lang", l) }
     }
@@ -310,7 +313,7 @@ class AppState(private val context: Context) {
 
     /** Checks the parent PIN on the server: null when right, else the message (wrong, too many tries). */
     suspend fun checkParentPin(pin: String): String? =
-        attempt { it.checkParentPin(pin) }.fold({ null }, { it.message ?: "Wrong PIN" })
+        attempt { it.checkParentPin(pin) }.fold({ null }, { serverText(it.message) ?: T("Wrong PIN") })
 
     /** Adds ([p] null) or saves a profile; null when it worked, else the message. */
     suspend fun saveProfile(p: Profile?, body: ProfileBody): String? =
@@ -318,17 +321,17 @@ class AppState(private val context: Context) {
             val kidNoPin = body.kind == "kid" && _profiles.value?.pinSet != true
             say((if (p == null) Family.Text.added(body.name) else Family.Text.saved(body.name)) + if (kidNoPin) Family.Text.SET_PIN_HINT else "")
             loadProfiles(); null
-        }, { it.message ?: "Could not save" })
+        }, { serverText(it.message) ?: T("Could not save") })
 
     suspend fun deleteProfile(p: Profile, pin: String): String? =
-        attempt { it.deleteProfile(p.id, pin) }.fold({ say(Family.Text.deleted(p.name)); loadProfiles(); null }, { it.message ?: "Could not delete" })
+        attempt { it.deleteProfile(p.id, pin) }.fold({ say(Family.Text.deleted(p.name)); loadProfiles(); null }, { serverText(it.message) ?: T("Could not delete") })
 
     /** Sets the parent PIN ([old]: the current one, "" when none is set yet); null when it worked. */
     suspend fun setParentPin(pin: String, old: String): String? =
         attempt { it.setParentPin(pin, old) }.fold({
             _profiles.value = (_profiles.value ?: ProfileList()).copy(pinSet = true)
             say(Family.Text.PIN_SET_DONE); null
-        }, { it.message ?: "Could not set the PIN" })
+        }, { serverText(it.message) ?: T("Could not set the PIN") })
 
     /** Something plays now (video or radio): a kids profile's time counts. */
     fun watchingNow(): Boolean = videoPlaying || uk.berrie.tv.player.RadioPlayer.playing.value
@@ -380,7 +383,7 @@ class AppState(private val context: Context) {
         return attempt { it.extraTime(p.id, pin, minutes) }.fold({
             _timeLeft.value = it.leftS; timeWarned = false; _timeUp.value = false
             say(Family.Text.extraGiven(minutes)); null
-        }, { it.message ?: "Could not give more time" })
+        }, { serverText(it.message) ?: T("Could not give more time") })
     }
 
     /** +[seconds] of watch time for channel [key] (live TV plays), kept on the device; also per hour of the day ("Usually on now"). */
@@ -421,7 +424,7 @@ class AppState(private val context: Context) {
     /** Last watched: empty. */
     fun clearRecent() = scope.launch {
         runCatching { personalEdit("recent") { null } }
-        say("Last watched is cleared")
+        say(T("Last watched is cleared"))
     }
 
     /** A message once per new episode of a followed show (when Today learns of it), remembered per profile. */
@@ -448,7 +451,7 @@ class AppState(private val context: Context) {
                 scope.launch { refreshToday(withContinue = false) }
                 TodayFor.followText(on, show.title)
             },
-            onFailure = { "Could not " + (if (on) "follow" else "unfollow") + ": " + (it.message ?: "") },
+            onFailure = { (if (on) T("Could not follow: %s", serverText(it.message) ?: "") else T("Could not unfollow: %s", serverText(it.message) ?: "")) },
         )
     }
 
@@ -479,7 +482,11 @@ class AppState(private val context: Context) {
         _groups.value = groupChannels(items)
     }
 
-    fun say(msg: String?) { _message.value = msg }
+    /** Shows [msg] (a server's message too: translated when there is a row for it). */
+    fun say(msg: String?) { _message.value = msg?.let { T(it) } }
+
+    /** A server's message in the profile's language when it is known. */
+    fun serverText(msg: String?): String? = msg?.let { T(it) }
 
     private suspend fun restore() {
         val saved = runCatching { sessions.load() }.getOrNull()
@@ -499,7 +506,7 @@ class AppState(private val context: Context) {
             _online.value = true
         } catch (e: ApiException) {
             if (e.status == 401) {
-                signedOut(saved.server, saved.email, "Signed out: ${e.message}")
+                signedOut(saved.server, saved.email, T("Signed out: ") + (serverText(e.message) ?: ""))
                 return
             }
             _session.value = SessionState.SignedOut(saved.server, saved.email)
@@ -542,7 +549,7 @@ class AppState(private val context: Context) {
     /** Returns null on success, or the server's error (with viewers for CHOOSE_VIEWER). */
     suspend fun login(server: String, email: String, password: String, viewerId: Long? = null): ApiException? {
         val base = try { Api.normalise(server) } catch (e: Exception) {
-            return ApiException(0, "BAD_URL", "That is not a valid server address")
+            return ApiException(0, "BAD_URL", T("That is not a valid server address"))
         }
         val a = Api(base, null, context.cacheDir)
         val tv = isTv(context)
@@ -571,7 +578,7 @@ class AppState(private val context: Context) {
         } catch (e: ApiException) {
             e
         } catch (e: Exception) {
-            ApiException(0, "NETWORK", "Cannot reach $base (${e.javaClass.simpleName})")
+            ApiException(0, "NETWORK", T("Cannot reach %s (%s)", base, e.javaClass.simpleName))
         }
     }
 
@@ -590,7 +597,7 @@ class AppState(private val context: Context) {
         return try {
             block(a).also { _online.value = true }
         } catch (e: ApiException) {
-            if (e.status == 401) signedOut(a.baseUrl, me?.account?.email ?: "", "Signed out: ${e.message}")
+            if (e.status == 401) signedOut(a.baseUrl, me?.account?.email ?: "", uk.berrie.tv.data.T("Signed out: ") + (serverText(e.message) ?: ""))
             else if (!quiet) say(e.message)
             null
         } catch (e: java.io.IOException) {
@@ -598,7 +605,7 @@ class AppState(private val context: Context) {
             null
         } catch (e: kotlinx.serialization.SerializationException) {
             // a server newer or older than this app: report, never crash
-            if (!quiet) say("Unexpected answer from the server; is the app up to date?")
+            if (!quiet) say(uk.berrie.tv.data.T("Unexpected answer from the server; is the app up to date?"))
             reportError("server", e.message ?: "Unexpected answer from the server", e.toString())
             null
         }
@@ -606,16 +613,16 @@ class AppState(private val context: Context) {
 
     /** Like [guard] but hands the error back (for dialogs that show it in place). */
     suspend fun <T> attempt(block: suspend (Api) -> T): Result<T> {
-        val a = api ?: return Result.failure(IllegalStateException("Not signed in"))
+        val a = api ?: return Result.failure(IllegalStateException(uk.berrie.tv.data.T("Not signed in")))
         return try {
             Result.success(block(a))
         } catch (e: ApiException) {
-            if (e.status == 401) signedOut(a.baseUrl, me?.account?.email ?: "", "Signed out: ${e.message}")
+            if (e.status == 401) signedOut(a.baseUrl, me?.account?.email ?: "", uk.berrie.tv.data.T("Signed out: ") + (serverText(e.message) ?: ""))
             Result.failure(e)
         } catch (e: java.io.IOException) {
-            Result.failure(ApiException(0, "NETWORK", "No connection to the server"))
+            Result.failure(ApiException(0, "NETWORK", uk.berrie.tv.data.T("No connection to the server")))
         } catch (e: kotlinx.serialization.SerializationException) {
-            Result.failure(ApiException(0, "BAD_RESPONSE", "Unexpected answer from the server; is the app up to date?"))
+            Result.failure(ApiException(0, "BAD_RESPONSE", uk.berrie.tv.data.T("Unexpected answer from the server; is the app up to date?")))
         }
     }
 
@@ -721,7 +728,7 @@ class AppState(private val context: Context) {
 
     /** Unlocks the Adult section with [pin]; null when it worked, else the message. */
     suspend fun unlockAdult(pin: String): String? =
-        attempt { it.adultUnlock(pin) }.fold({ refreshAdult(); null }, { it.message ?: "Could not unlock" })
+        attempt { it.adultUnlock(pin) }.fold({ refreshAdult(); null }, { serverText(it.message) ?: T("Could not unlock") })
 
     /** Remembers the progress of a film here too, so "Resume" is offered at once (no reload). */
     fun rememberFilmProgress(id: String, p: FilmProgress) {
@@ -988,8 +995,8 @@ class AppState(private val context: Context) {
             .fold({
                 // voice (§11) plays on the device cast to last
                 runCatching { sessions.update { s -> s.copy(lastCastDevice = device.deviceId) } }
-                "Playing on ${device.name}"
-            }, { "Could not send it to ${device.name}: ${it.message}" })
+                T("Playing on ") + device.name
+            }, { T("Could not send it to %s: %s", device.name, serverText(it.message) ?: "") })
     }
 
     /** The key of the subtitle language memory: per account on this device. */

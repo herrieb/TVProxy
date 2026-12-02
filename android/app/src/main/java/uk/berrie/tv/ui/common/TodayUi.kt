@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.common
 
+import uk.berrie.tv.data.T
 import android.content.Context
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
@@ -83,7 +84,7 @@ object TodayActions {
             PlayerActivity.live(ctx, g.key, id)
             return
         }
-        state.say("This channel is not in your channel list")
+        state.say(T("This channel is not in your channel list"))
     }
 
     /** Record a programme of the Today page (POST /recordings {program_id}); the mark shows at once. */
@@ -92,30 +93,30 @@ object TodayActions {
             onSuccess = { r ->
                 state.markTodayRecording(programId, ItemRecording(r.recording.id, "planned"))
                 state.refreshUpcoming()
-                listOf("Scheduled: $title", r.note).filter { it.isNotBlank() }.joinToString("\n")
+                listOf(T("Scheduled: ") + title, T(r.note)).filter { it.isNotBlank() }.joinToString("\n")
             },
-            onFailure = { it.message ?: "Could not schedule" },
+            onFailure = { it.message?.let { m -> T(m) } ?: T("Could not schedule") },
         )
 
     suspend fun cancel(state: AppState, programId: Long, rec: ItemRecording, title: String): String {
-        val id = rec.id ?: return "Nothing to cancel"
+        val id = rec.id ?: return T("Nothing to cancel")
         return state.attempt { it.cancel(id) }.fold(
-            onSuccess = { state.markTodayRecording(programId, null); state.refreshUpcoming(); state.refreshStatus(); "“$title” will not be recorded" },
-            onFailure = { it.message ?: "Could not cancel" },
+            onSuccess = { state.markTodayRecording(programId, null); state.refreshUpcoming(); state.refreshStatus(); "“" + title + T("” will not be recorded") },
+            onFailure = { it.message?.let { m -> T(m) } ?: T("Could not cancel") },
         )
     }
 
     /** The best film of the day: a provider film, at its saved position. */
     fun playHighlight(ctx: Context, state: AppState, h: Highlight) {
         val f = TodayLogic.highlightFilm(h, state.films.value?.items ?: emptyList())
-        if (f.vod == null) { state.say("“${h.title}” cannot be played"); return }
+        if (f.vod == null) { state.say(T("“%s” cannot be played", h.title)); return }
         PlayerActivity.provider(ctx, f, uk.berrie.tv.data.Films.resumeAt(f) ?: 0.0)
     }
 
     /** A followed show with new episodes: plays the first new one (from the series list when it is there). */
     fun playNewEpisode(ctx: Context, state: AppState, n: uk.berrie.tv.data.NewEpisodes) {
         val (show, ep) = uk.berrie.tv.data.TodayFor.newEpisode(n, state.series.value?.items ?: emptyList())
-        if (ep.vod == null) { state.say("“${n.title}” cannot be played"); return }
+        if (ep.vod == null) { state.say(T("“%s” cannot be played", n.title)); return }
         PlayerActivity.episode(ctx, show, ep)
     }
 
@@ -126,13 +127,13 @@ object TodayActions {
     fun openSuggestion(ctx: Context, state: AppState, x: uk.berrie.tv.data.Suggestion,
                        details: (Film) -> Unit, show: (uk.berrie.tv.data.SeriesShow) -> Unit) {
         if (x.type == "series") {
-            state.series.value?.items?.firstOrNull { it.id == x.id }?.let(show) ?: state.say("${x.title} is not in the series list (yet)")
+            state.series.value?.items?.firstOrNull { it.id == x.id }?.let(show) ?: state.say(x.title + T(" is not in the series list (yet)"))
             return
         }
         val films = state.films.value?.items ?: emptyList()
         if (films.any { it.id == x.id }) { details(uk.berrie.tv.data.TodayFor.suggestionFilm(x, films)); return }
         val f = uk.berrie.tv.data.TodayFor.suggestionFilm(x, films)
-        if (f.vod == null) state.say("“${x.title}” cannot be played") else PlayerActivity.provider(ctx, f, 0.0)
+        if (f.vod == null) state.say(T("“%s” cannot be played", x.title)) else PlayerActivity.provider(ctx, f, 0.0)
     }
 
     /** Continue watching: at the saved position (an episode with the next one after it). */
@@ -141,12 +142,12 @@ object TodayActions {
             is ContinuePlay.Episode -> PlayerActivity.episode(ctx, p.show, p.episode, p.positionS)
             is ContinuePlay.Provider -> PlayerActivity.provider(ctx, p.film, p.positionS, c.showId)
             is ContinuePlay.HomeFilm ->
-                if (state.orderedSources(p.film).isEmpty()) state.say("“${c.title}” is only reachable at home")
+                if (state.orderedSources(p.film).isEmpty()) state.say(T("“%s” is only reachable at home", c.title))
                 else PlayerActivity.film(ctx, p.film.id, p.positionS)
             is ContinuePlay.Recording -> state.launch {
                 if (state.library.value?.any { it.id == p.recordingId } != true) state.refreshLibrary()
                 if (state.library.value?.any { it.id == p.recordingId } == true) PlayerActivity.recording(ctx, p.recordingId, resume = true)
-                else state.say("“${c.title}” is not in the recordings any more")
+                else state.say(T("“%s” is not in the recordings any more", c.title))
             }
             is ContinuePlay.Missing -> state.say(p.message)
         }

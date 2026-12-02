@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher shortcuts and the download channel follow the system language (the app itself follows the profile, G6). -->
+<resources>
+    <string name="shortcut_live">Live tv</string>
+    <string name="shortcut_recordings">Opnames</string>
+    <string name="shortcut_guide">Gids</string>
+    <string name="shortcut_upcoming">Gepland</string>
+    <string name="shortcut_ask">Vraag tv</string>
+    <string name="shortcut_ask_long">Vraag tv: zeg wat je wilt kijken</string>
+    <string name="downloads_channel">Downloads</string>
+    <string name="downloads_channel_description">Opnames die naar dit apparaat gedownload worden</string>
+</resources>

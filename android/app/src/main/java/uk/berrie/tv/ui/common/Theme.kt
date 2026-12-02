@@ -1,5 +1,6 @@
 package uk.berrie.tv.ui.common
 
+import uk.berrie.tv.data.T
 import android.app.Activity
 import android.os.Build
 import androidx.activity.ComponentActivity
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.State
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clipToBounds
@@ -223,7 +225,9 @@ fun AppTheme(forceDark: Boolean = false, content: @Composable () -> Unit) {
     val look = if (dynamic) base.copy(selected = listOf(scheme.secondaryContainer), onSelected = scheme.onSecondaryContainer,
         selectedGlow = Color.Transparent) else base
     CompositionLocalProvider(LocalStatus provides if (dark) DarkStatus else LightStatus, LocalLook provides look) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        // the profile's language (G6): T() texts are read again when it changes
+        val lang by ctx.appState.lang.collectAsState()
+        MaterialTheme(colorScheme = scheme) { key(lang) { content() } }
     }
 }
 
@@ -358,6 +362,9 @@ fun badgeColor(b: String): Color = when (b) {
 }
 
 fun badgeLabel(b: String): String = when (b) {
-    "channel_switched" -> "switched channel"
+    "channel_switched" -> T("switched channel")
+    "partial" -> T("partial"); "rerun" -> T("rerun"); "recording" -> T("recording"); "conflict" -> T("conflict")
+    "failed" -> T("failed"); "scheduled" -> T("scheduled"); "planned" -> T("planned"); "skipped" -> T("skipped")
+    "waiting" -> T("waiting"); "cancelling" -> T("cancelling")
     else -> b
 }

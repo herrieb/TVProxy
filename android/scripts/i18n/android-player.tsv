@@ -1,0 +1,67 @@
+# player/*: the player bars, menus, toasts and the radio/ears-only media notification
+Pause	Pauze	Duraklat
+Stop	Stoppen	Durdur
+This recording is not available from here	Deze opname is van hieruit niet beschikbaar	Bu kayıt buradan kullanılamıyor
+Cannot play this film: not signed in to the server	Kan deze film niet afspelen: niet ingelogd op de server	Bu film oynatılamıyor: sunucuda oturum açık değil
+Only at home: this film is on srv01, which is not reachable from here	Alleen thuis: deze film staat op srv01, dat van hieruit niet bereikbaar is	Sadece evde: bu film srv01’de, buradan ulaşılamıyor
+Subtitles not available: %s	Ondertiteling niet beschikbaar: %s	Altyazı kullanılamıyor: %s
+Recording	Opname	Kayıt
+live	live	canlı
+The stream is in use	De stream is in gebruik	Yayın kullanımda
+%s on %s	%s op %s	%2$s üzerinde %1$s
+This channel is not available	Deze zender is niet beschikbaar	Bu kanal kullanılamıyor
+Cannot play this channel (%s)	Kan deze zender niet afspelen (%s)	Bu kanal oynatılamıyor (%s)
+Cannot play this film (%s)	Kan deze film niet afspelen (%s)	Bu film oynatılamıyor (%s)
+Cannot play this video (%s)	Kan deze video niet afspelen (%s)	Bu video oynatılamıyor (%s)
+Cannot play this recording (%s)	Kan deze opname niet afspelen (%s)	Bu kayıt oynatılamıyor (%s)
+This recording is not running any more	Deze opname loopt niet meer	Bu kayıt artık devam etmiyor
+Cannot play (%s)	Kan niet afspelen (%s)	Oynatılamıyor (%s)
+ · same channel, you keep watching	 · zelfde zender, je blijft kijken	 · aynı kanal, izlemeye devam edersin
+ · you keep watching it	 · je blijft ernaar kijken	 · izlemeye devam edersin
+Next episode in %s s	Volgende aflevering over %s s	Sonraki bölüm %s sn sonra
+Next %s	Hierna %s	Sonra %s
+A few seconds behind live · no extra provider stream	Een paar seconden achter live · geen extra providerstream	Canlı yayının birkaç saniye gerisinde · ek sağlayıcı yayını yok
+● Live	● Live	● Canlı
+Paused	Gepauzeerd	Duraklatıldı
+Back to the picture	Terug naar het beeld	Görüntüye dön
+Ears only	Alleen geluid	Sadece ses
+Picture-in-picture	Beeld-in-beeld	Pencere içinde pencere
+Options	Opties	Seçenekler
+   ◀ ▶ 30 s · OK play/pause	   ◀ ▶ 30 s · OK afspelen/pauze	   ◀ ▶ 30 sn · OK oynat/duraklat
+⏮ Start	⏮ Begin	⏮ Baş
+▶ Start	▶ Begin	▶ Baş
+⏭ Skip ads	⏭ Reclame overslaan	⏭ Reklamları atla
+● Recording “%s” on %s is starting	● Opname “%s” op %s begint nu	● “%s” kaydı %s kanalında başlıyor
+● Recording “%s” on %s starts in %s min	● Opname “%s” op %s begint over %s min	● “%s” kaydı %s kanalında %s dk sonra başlıyor
+● Recording “%s” is starting	● Opname “%s” begint nu	● “%s” kaydı başlıyor
+● Recording “%s” starts in %s min	● Opname “%s” begint over %s min	● “%s” kaydı %s dk sonra başlıyor
+It takes the stream at %s; this channel stops then.	Hij neemt de stream om %s over; deze zender stopt dan.	Yayını %s’de alır; bu kanal o zaman durur.
+Keep watching cancels this recording.	Blijven kijken annuleert deze opname.	İzlemeye devam etmek bu kaydı iptal eder.
+Only an admin can cancel this recording.	Alleen een beheerder kan deze opname annuleren.	Bu kaydı sadece bir yönetici iptal edebilir.
+Could not cancel “%s”	Kon “%s” niet annuleren	“%s” iptal edilemedi
+Keep watching	Blijven kijken	İzlemeye devam et
+This channel starts again by itself when the recording ends.	Deze zender start vanzelf weer als de opname klaar is.	Kayıt bitince bu kanal kendiliğinden yeniden başlar.
+Watch “%s” live from the recording	“%s” live kijken vanuit de opname	“%s” kanalını kayıttan canlı izle
+the recording	de opname	kayıt
+Try again	Opnieuw proberen	Tekrar dene
+Jump to	Springen naar	Atla
+Sound	Geluid	Ses
+Play on another device	Afspelen op een ander apparaat	Başka bir cihazda oynat
+↩ Last channel	↩ Vorige zender	↩ Önceki kanal
+Pause & rewind	Pauzeren & terugspoelen	Duraklat ve geri sar
+Audio	Audio	Ses parçası
+Sleep timer	Slaaptimer	Uyku zamanlayıcı
+Stream	Stream	Yayın
+audio	audio	ses
+buffer %s s	buffer %s s	tampon %s sn
+via tv-proxy (direct)	via tv-proxy (direct)	tv-proxy üzerinden (doğrudan)
+via media relay	via de mediarelay	medya relay üzerinden
+from srv01 (home)	van srv01 (thuis)	srv01’den (ev)
+from the server	van de server	sunucudan
+Delete the download?	De download verwijderen?	İndirme silinsin mi?
+“%s” is on this device (%s). Delete it to free the space?	“%s” staat op dit apparaat (%s). Verwijderen om ruimte vrij te maken?	“%s” bu cihazda (%s). Yer açmak için silinsin mi?
+Also delete it from the Pi	Ook van de Pi verwijderen	Pi’den de sil
+Deleted from the Pi: %s	Van de Pi verwijderd: %s	Pi’den silindi: %s
+Not deleted from the Pi: %s	Niet van de Pi verwijderd: %s	Pi’den silinmedi: %s
+Keep	Bewaren	Sakla
+Keeps playing with the screen off · stop it in the notification	Speelt door met het scherm uit · stop het in de melding	Ekran kapalıyken çalmaya devam eder · bildirimden durdur

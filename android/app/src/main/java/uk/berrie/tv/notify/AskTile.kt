@@ -1,5 +1,6 @@
 package uk.berrie.tv.notify
 
+import uk.berrie.tv.data.T
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
@@ -12,8 +13,8 @@ class AskTile : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         val t = qsTile ?: return
-        t.label = "Ask TV"
-        if (Build.VERSION.SDK_INT >= 29) t.subtitle = "Say what to watch"
+        t.label = T("Ask TV")
+        if (Build.VERSION.SDK_INT >= 29) t.subtitle = T("Say what to watch")
         t.state = Tile.STATE_INACTIVE
         t.updateTile()
     }

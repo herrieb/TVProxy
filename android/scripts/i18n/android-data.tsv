@@ -1,0 +1,95 @@
+# notify/*, cast/*, download/*, data/*: notifications, tiles, Cast, downloads, messages from the app state
+Ask TV	Vraag tv	TV’ye sor
+Say what to watch	Zeg wat je wilt kijken	Ne izlemek istediğini söyle
+Not signed in	Niet ingelogd	Oturum açık değil
+%s until %s	%s tot %s	%s, %s saatine kadar
+Stream in use	Stream in gebruik	Yayın kullanımda
+Recording started, finished, failed or in conflict	Opname begonnen, klaar, mislukt of in conflict	Kayıt başladı, bitti, başarısız oldu veya çakıştı
+Who gets the stream	Wie de stream krijgt	Yayını kim alıyor
+A recording is about to take the stream you are watching	Een opname gaat zo de stream nemen waar je naar kijkt	Bir kayıt izlediğin yayını almak üzere
+A programme you asked to be reminded of starts soon	Een programma waarvoor je een herinnering hebt begint zo	Hatırlatılmasını istediğin bir program birazdan başlıyor
+Disk space and server problems (owner)	Schijfruimte en serverproblemen (eigenaar)	Disk alanı ve sunucu sorunları (sahip)
+● Recording: %s	● Neemt op: %s	● Kaydediliyor: %s
+Partly recorded: %s	Deels opgenomen: %s	Kısmen kaydedildi: %s
+Recorded: %s	Opgenomen: %s	Kaydedildi: %s
+Not recorded: %s	Niet opgenomen: %s	Kaydedilmedi: %s
+another recording has the stream	een andere opname heeft de stream	yayın başka bir kayıtta
+No space for new recordings	Geen ruimte voor nieuwe opnames	Yeni kayıtlar için yer yok
+Free on the server: %s. Delete recordings or wait for the cleanup.	Vrij op de server: %s. Verwijder opnames of wacht op de opruiming.	Sunucuda boş alan: %s. Kayıtları sil veya temizliği bekle.
+“%s” will not be recorded. Auto-record will not add it again.	“%s” wordt niet opgenomen. Automatisch opnemen voegt hem niet opnieuw toe.	“%s” kaydedilmeyecek. Otomatik kayıt onu tekrar eklemeyecek.
+Could not cancel “%s”: %s	Kon “%s” niet annuleren: %s	“%s” iptal edilemedi: %s
+Recording cancelled	Opname geannuleerd	Kayıt iptal edildi
+%s starts at %s	%s begint om %s	%s saat %s’de başlıyor
+Recording in 5 min: %s	Opname over 5 min: %s	5 dk sonra kayıt: %s
+starts %s	begint %s	başlangıç %s
+. It takes the stream then: cancel it, or watch it while it records.	. Hij neemt dan de stream: annuleer hem, of kijk mee terwijl hij opneemt.	. O zaman yayını alır: iptal et ya da kaydederken izle.
+The Cast device is not ready	Het Cast-apparaat is nog niet klaar	Cast cihazı hazır değil
+Cast device	Cast-apparaat	Cast cihazı
+The Cast device could not play it (%s)	Het Cast-apparaat kon het niet afspelen (%s)	Cast cihazı oynatamadı (%s)
+Could not cast: %s	Casten lukte niet: %s	Yansıtılamadı: %s
+Could not connect to the Cast device	Kon geen verbinding maken met het Cast-apparaat	Cast cihazına bağlanılamadı
+Google Cast	Google Cast	Google Cast
+Cast to	Casten naar	Şuraya yansıt
+Connected to %s	Verbonden met %s	%s cihazına bağlı
+Looking for Nest Hub, Chromecast and speakers on this Wi-Fi…	Zoeken naar Nest Hub, Chromecast en speakers op deze wifi…	Bu Wi-Fi’de Nest Hub, Chromecast ve hoparlörler aranıyor…
+Connected	Verbonden	Bağlı
+Stop casting	Stoppen met casten	Yansıtmayı durdur
+on %s	op %s	%s üzerinde
+Downloaded: %s	Gedownload: %s	İndirildi: %s
+On this device (%s); plays without a connection.	Op dit apparaat (%s); speelt zonder verbinding.	Bu cihazda (%s); bağlantı olmadan oynar.
+Download failed: %s	Download mislukt: %s	İndirme başarısız: %s
+Try again from More → Downloads.	Probeer het opnieuw via Meer → Downloads.	Daha fazla → İndirilenler’den tekrar dene.
+Not enough space on this device: %s needed, %s free	Niet genoeg ruimte op dit apparaat: %s nodig, %s vrij	Bu cihazda yeterli yer yok: %s gerekli, %s boş
+Download waits for Wi-Fi (setting: download only on Wi-Fi)	Download wacht op wifi (instelling: alleen downloaden via wifi)	İndirme Wi-Fi bekliyor (ayar: sadece Wi-Fi’de indir)
+Downloading from srv01 (home); you can start watching right away	Downloaden van srv01 (thuis); je kunt meteen beginnen met kijken	srv01’den (ev) indiriliyor; hemen izlemeye başlayabilirsin
+Downloading from the server; you can start watching right away	Downloaden van de server; je kunt meteen beginnen met kijken	Sunucudan indiriliyor; hemen izlemeye başlayabilirsin
+Downloading while it records; watch it from the start with a growing buffer	Downloaden terwijl hij opneemt; kijk vanaf het begin met een groeiende buffer	Kaydederken indiriliyor; büyüyen bir arabellekle baştan izle
+Downloading “%s”; see More → Downloads	“%s” wordt gedownload; zie Meer → Downloads	“%s” indiriliyor; bak: Daha fazla → İndirilenler
+Downloading %s	%s wordt gedownload	%s indiriliyor
+The parent PIN	De ouderpincode	Ebeveyn PIN’i
+Parent PIN · changes to the profiles	Ouderpincode · wijzigingen aan de profielen	Ebeveyn PIN’i · profil değişiklikleri
+Parent PIN · the current one	Ouderpincode · de huidige	Ebeveyn PIN’i · şu anki
+Parent PIN · the new one (4 digits)	Ouderpincode · de nieuwe (4 cijfers)	Ebeveyn PIN’i · yenisi (4 rakam)
+Parent PIN · the new one once more	Ouderpincode · de nieuwe nog een keer	Ebeveyn PIN’i · yenisi bir kez daha
+More time today	Vandaag meer tijd	Bugün daha fazla süre
+5 more minutes of TV today	Vandaag 5 minuten extra tv	Bugün 5 dakika daha TV
+Switch profile	Ander profiel	Profil değiştir
+Leave %s’s profile · the parent PIN	Profiel van %s verlaten · de ouderpincode	%s profilinden çık · ebeveyn PIN’i
+Delete %s · the parent PIN	%s verwijderen · de ouderpincode	%s sil · ebeveyn PIN’i
+%s has had enough TV today. Tomorrow there is more.	%s heeft vandaag genoeg tv gekeken. Morgen is er weer meer.	%s bugün yeterince TV izledi. Yarın yine var.
+%s more minutes today	Vandaag %s minuten extra	Bugün %s dakika daha
+“%s” is waiting to be converted	“%s” wacht op omzetten	“%s” dönüştürülmeyi bekliyor
+The home server cannot be reached	De thuisserver is niet bereikbaar	Ev sunucusuna ulaşılamıyor
+“%s” cannot be played any more	“%s” kan niet meer afgespeeld worden	“%s” artık oynatılamıyor
+Enter the current PIN	Voer de huidige pincode in	Şu anki PIN’i gir
+The new PIN must be %s digits	De nieuwe pincode moet %s cijfers zijn	Yeni PIN %s rakam olmalı
+The new PINs are not the same	De nieuwe pincodes zijn niet gelijk	Yeni PIN’ler aynı değil
+Starts now	Begint nu	Şimdi başlıyor
+Starts in %s min	Begint over %s min	%s dk sonra başlıyor
+Phone	Telefoon	Telefon
+Computer	Computer	Bilgisayar
+≈ 0.1 GB/hour instead of ≈ 2–3 GB	≈ 0,1 GB/uur in plaats van ≈ 2–3 GB	≈ 2–3 GB yerine ≈ 0,1 GB/saat
+Sound only from the normal stream: the picture is off, but it still downloads (no data saved)	Alleen geluid van de gewone stream: het beeld is uit, maar wordt nog wel gedownload (geen data bespaard)	Normal yayından sadece ses: görüntü kapalı ama yine de indiriliyor (veri tasarrufu yok)
+Sound only · %s	Alleen geluid · %s	Sadece ses · %s
+Sound only · the picture is off (same data)	Alleen geluid · het beeld is uit (zelfde data)	Sadece ses · görüntü kapalı (aynı veri)
+Playing %s on %s	%s speelt op %s	%s, %s üzerinde oynatılıyor
+This cannot be played on a Cast device	Dit kan niet op een Cast-apparaat afgespeeld worden	Bu bir Cast cihazında oynatılamaz
+The server cannot cast this (no Google Cast support yet)	De server kan dit niet casten (nog geen Google Cast-ondersteuning)	Sunucu bunu yansıtamıyor (henüz Google Cast desteği yok)
+Could not cast: 	Casten lukte niet: 	Yansıtılamadı: 
+unknown error	onbekende fout	bilinmeyen hata
+⏸ Paused	⏸ Gepauzeerd	⏸ Duraklatıldı
+A reminder shows 2 minutes before the start	Een herinnering verschijnt 2 minuten voor het begin	Başlamadan 2 dakika önce bir hatırlatma çıkar
+You get a notification 2 minutes before the start	Je krijgt 2 minuten voor het begin een melding	Başlamadan 2 dakika önce bildirim alırsın
+Reminder saved, but notifications are off for Berrie TV in the phone settings	Herinnering bewaard, maar meldingen staan uit voor Berrie TV in de telefooninstellingen	Hatırlatıcı kaydedildi ama telefon ayarlarında Berrie TV bildirimleri kapalı
+A reminder for “%s” is already set	Er staat al een herinnering voor “%s”	“%s” için zaten bir hatırlatıcı var
+Could not save	Opslaan lukte niet	Kaydedilemedi
+Could not set the PIN	Pincode instellen lukte niet	PIN ayarlanamadı
+Could not give more time	Meer tijd geven lukte niet	Ek süre verilemedi
+Could not follow: %s	Volgen lukte niet: %s	Takip edilemedi: %s
+Could not unfollow: %s	Ontvolgen lukte niet: %s	Takipten çıkılamadı: %s
+That is not a valid server address	Dat is geen geldig serveradres	Bu geçerli bir sunucu adresi değil
+Cannot reach %s (%s)	Kan %s niet bereiken (%s)	%s adresine ulaşılamıyor (%s)
+Unexpected answer from the server; is the app up to date?	Onverwacht antwoord van de server; is de app bijgewerkt?	Sunucudan beklenmeyen yanıt; uygulama güncel mi?
+No connection to the server	Geen verbinding met de server	Sunucuya bağlantı yok
+Could not unlock	Ontgrendelen lukte niet	Kilit açılamadı
+Could not send it to %s: %s	Kon het niet naar %s sturen: %s	%s cihazına gönderilemedi: %s

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
+import uk.berrie.tv.data.T
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.Film
 import uk.berrie.tv.data.SearchLogic
@@ -58,20 +59,20 @@ internal fun TvSearchTab(state: AppState, open: (TvPage) -> Unit) {
         item(key = "field") {
             androidx.compose.material3.OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.width(560.dp),
-                placeholder = { androidx.compose.material3.Text("Channel, programme, film, series, radio…") },
+                placeholder = { androidx.compose.material3.Text(T("Channel, programme, film, series, radio…")) },
             )
         }
         val r = result
         when {
-            !SearchLogic.valid(query) -> item(key = "hint") { Text("Type at least 2 letters", color = Palette.muted) }
-            r == null -> item(key = "busy") { Text("Searching…", color = Palette.muted) }
-            r.empty -> item(key = "none") { Text("Nothing found for “${query.trim()}”", color = Palette.muted) }
+            !SearchLogic.valid(query) -> item(key = "hint") { Text(T("Type at least 2 letters"), color = Palette.muted) }
+            r == null -> item(key = "busy") { Text(T("Searching…"), color = Palette.muted) }
+            r.empty -> item(key = "none") { Text(T("Nothing found for “%s”", query.trim()), color = Palette.muted) }
             else -> {
-                heading("Channels", r.channels.size)
+                heading(T("Channels"), r.channels.size)
                 items(r.channels, key = { "c${it.channelId}" }) { c ->
                     Line(c.name, "") { state.groupOf(c.channelId)?.let { PlayerActivity.live(ctx, it.key, c.channelId) } }
                 }
-                heading("Guide", r.programmes.size)
+                heading(T("Guide"), r.programmes.size)
                 items(r.programmes, key = { "p${it.id}" }) { p ->
                     val marks = listOfNotNull(TodayLogic.recordMark(p.recording),
                         if (p.reminder || reminders.any { it.programmeId == p.id }) "🔔" else null).joinToString(" ")
@@ -79,17 +80,17 @@ internal fun TvSearchTab(state: AppState, open: (TvPage) -> Unit) {
                         open(TvPage.Prog(p.programme()))
                     }
                 }
-                heading("Films", r.films.size)
+                heading(T("Films"), r.films.size)
                 items(r.films, key = { "f${it.id}" }) { f ->
                     Line(f.title, f.year) {
                         val known = state.films.value?.items?.firstOrNull { it.id == f.id }
                         val film = known ?: f.vod?.let { Film(id = f.id, kind = "provider", vod = it, title = f.title, year = f.year, poster = f.poster) }
-                        if (film != null) open(TvPage.FilmP(film)) else state.say("“${f.title}” is not reachable from here")
+                        if (film != null) open(TvPage.FilmP(film)) else state.say("“" + f.title + "”" + T(" is not reachable from here"))
                     }
                 }
-                heading("Series", r.series.size)
+                heading(T("Series"), r.series.size)
                 items(r.series, key = { "s${it.id}" }) { s -> Line(s.title, s.year) { open(TvPage.ShowP(s.id)) } }
-                heading("Radio", r.radio.size)
+                heading(T("Radio"), r.radio.size)
                 items(r.radio, key = { "r${it.id}" }) { st -> Line(st.name, "") { RadioActivity.start(ctx, st.id) } }
             }
         }
