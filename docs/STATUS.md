@@ -147,6 +147,13 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
    servers refuse every query).
 9. **Next feature: an LG webOS app** (an HTML5 app as an .ipk, sideloaded with
    developer mode); the plan and the first decisions are in `HANDOVER.md`.
+10. **Taste swipe ("Berrie picks", idea, not built)**: Berrie chooses 10 films,
+    the user judges each one (like / don't like / don't know), then Berrie
+    chooses the next 10 based on those answers, and so on. Every card shows
+    the poster, trailer, synopsis, year, genres, runtime, rating and cast
+    (TMDB). Goal: a taste profile per person after ~20–30 swipes, so the
+    suggestions fit better. Later: movie night (several people, ~10 cards
+    each, show the matches). Phone first; all platforms per the usual rule.
 
 ## Tests (30 Nov, evening)
 
