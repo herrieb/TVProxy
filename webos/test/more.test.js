@@ -247,7 +247,7 @@ const RELAY = '/cg/123-' + 'a'.repeat(32) + '/radio/1';
 /** The radio with the visualizer (a pretend canvas: jsdom draws nothing) and a clock for audio.currentTime. */
 function bootRadio(routes) {
   const stations = { items: [{ id: 1, name: 'NPO 3FM', country: 'Nederland', stream_url: 'https://station.example/a', logo: '', hls: false }] };
-  const booted = boot({ scripts: ['logic.js', 'cache.js', 'nav.js', 'visualizer.js', 'app.js'], routes: Object.assign({
+  const booted = boot({ scripts: ['i18n.js', 'logic.js', 'cache.js', 'nav.js', 'visualizer.js', 'app.js'], routes: Object.assign({
     '/radio/1/relay': () => ({ id: 1, path: '/api/app/v1' + RELAY }),
     '/radio/1/now': () => ({ id: 1, title: '', at: now() }), '/radio/1/history': () => ({ items: [] }),
     '/radio': () => stations,

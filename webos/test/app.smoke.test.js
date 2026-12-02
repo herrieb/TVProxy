@@ -49,7 +49,7 @@ function boot({ token = 'tok', settings = {}, homeReachable = false } = {}) {
   if (token) w.localStorage.setItem('tvproxy.token', JSON.stringify(token));
   w.localStorage.setItem('tvproxy.errorReports', JSON.stringify(settings.errorReports || 'no'));
   for (const [k, v] of Object.entries(settings)) w.localStorage.setItem('tvproxy.' + k, JSON.stringify(v));
-  for (const f of ['logic.js', 'cache.js', 'nav.js', 'app.js']) w.eval(fs.readFileSync(path.join(APP, 'js', f), 'utf8'));
+  for (const f of ['i18n.js', 'logic.js', 'cache.js', 'nav.js', 'app.js']) w.eval(fs.readFileSync(path.join(APP, 'js', f), 'utf8'));
   opened.push(w);
   return { dom, w, d: w.document, calls, errors };
 }

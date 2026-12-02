@@ -28,7 +28,7 @@ const opened = [];
  * its scripts) in a fresh window. routes: {"/upcoming": () => body} overrides.
  */
 function boot(opts = {}) {
-  const { token = 'tok', store = {}, routes = {}, homeReachable = false, scripts = ['logic.js', 'cache.js', 'nav.js', 'app.js'] } = opts;
+  const { token = 'tok', store = {}, routes = {}, homeReachable = false, scripts = ['i18n.js', 'logic.js', 'cache.js', 'nav.js', 'app.js'] } = opts;
   const html = fs.readFileSync(path.join(APP, 'index.html'), 'utf8').replace(/<script[^>]*><\/script>/g, '');
   const dom = new JSDOM(html, { url: 'http://tv.local/index.html', pretendToBeVisual: true, runScripts: 'outside-only' });
   const w = dom.window;

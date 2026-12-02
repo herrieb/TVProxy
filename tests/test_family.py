@@ -120,3 +120,16 @@ async def test_the_kids_daily_time_limit(app):  # noqa: F811
     assert listed["used_s"] == 240 and listed["left_s"] == 1680
     assert (await client.post(f"{API}/profiles/usage", headers=H(token), json={"seconds": 60})).status == 404
     assert today.local_now
+
+
+async def test_each_profile_its_own_language(app):  # noqa: F811
+    client, stores, data, token = app
+    await client.put(f"{API}/profiles/pin", headers=H(token), json={"pin": "4321"})
+    tugce = await client.post(f"{API}/profiles", headers=H(token), json={"name": "Tugce", "lang": "tr", "pin": "4321"})
+    assert tugce.status == 201 and (await tugce.json())["lang"] == "tr"
+    assert (await client.post(f"{API}/profiles", headers=H(token), json={"name": "X", "lang": "de", "pin": "4321"})).status == 422
+    assert (await client.put(f"{API}/profiles/0", headers=H(token), json={"lang": "nl"})).status == 403, "the PIN"
+    main = await client.put(f"{API}/profiles/0", headers=H(token), json={"lang": "nl", "pin": "4321"})
+    assert main.status == 200 and (await main.json())["lang"] == "nl"
+    items = (await (await client.get(f"{API}/profiles", headers=H(token))).json())["items"]
+    assert [(p["name"], p["lang"]) for p in items] == [("Twan", "nl"), ("Tugce", "tr")]

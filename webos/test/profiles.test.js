@@ -91,7 +91,7 @@ test('Settings → Profiles: a kids profile with an age and a daily limit (paren
   w.fetchOrig = w.fetch;
   const f = w.fetch; w.fetch = async (url, o = {}) => { if (String(url).endsWith('/profiles') && o.method === 'POST') posted.push(JSON.parse(o.body)); return f(url, o); };
   d.querySelector('[data-id="pf-save"]').click(); await settle(); await settle();
-  assert.deepStrictEqual(posted, [{ name: 'Noor', kind: 'kid', max_age: 9, minutes_per_day: 60, pin: '' }]);
+  assert.deepStrictEqual(posted, [{ name: 'Noor', kind: 'kid', max_age: 9, minutes_per_day: 60, lang: 'en', pin: '' }]);
   // the parent PIN: twice
   d.querySelector('[data-id="pf-pin"]').click(); await settle();
   digits(w, '4321'); await settle();

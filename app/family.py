@@ -13,8 +13,8 @@ Kids content:
   series  the Series list's shows with a known TMDB age rating at or below it
 
 GET    /profiles                  {"items": [...], "pin_set"}  (id 0: the main profile)
-POST   /profiles                  {name, kind: adult|kid, max_age, minutes_per_day, pin}
-PUT    /profiles/<id>             the same fields (+ pin when one is set)
+POST   /profiles                  {name, kind: adult|kid, max_age, minutes_per_day, lang, pin}
+PUT    /profiles/<id>             the same fields (+ pin when one is set); id 0, the main profile: only {lang, pin}
 DELETE /profiles/<id>?pin=        (pin when one is set)
 PUT    /profiles/pin              {pin, old}  the parent PIN (4-8 digits)
 POST   /profiles/pin-check        {pin}  -> {"ok": true} | 403 (5 wrong in 10 minutes: 429)
@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS app_profile_usage (
     extra_s     REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (profile_id, day)
 );
+CREATE TABLE IF NOT EXISTS app_account_lang (
+    account_id  INTEGER PRIMARY KEY,
+    lang        TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS app_parent_pin (
     account_id  INTEGER PRIMARY KEY,
     salt        TEXT NOT NULL,
@@ -62,6 +66,7 @@ CREATE TABLE IF NOT EXISTS app_parent_pin (
 """
 
 AGES = (3, 6, 9, 12, 14, 16)
+LANGS = ("en", "nl", "tr")                   # the TV app's languages (webos/app/js/i18n.js)
 MAX_PROFILES = 8
 KIDS_GROUP = re.compile(r"\b(kids?|kinder(en)?|kinderfilms?|family|famil(ie|y)|barn|børn|lapset|enfants?|bambini|"
                         r"çocuk|cocuk|animation|animatie|tekenfilm)\b", re.I)
@@ -77,6 +82,8 @@ KIDS_TTL = 600
 
 def ensure(db) -> None:
     db.executescript(SCHEMA)
+    if "lang" not in {r[1] for r in db.execute("PRAGMA table_info(app_profiles)")}:
+        db.execute("ALTER TABLE app_profiles ADD COLUMN lang TEXT NOT NULL DEFAULT ''")
 
 
 def today_key(now: float | None = None) -> str:
@@ -250,15 +257,21 @@ def time_json(p: dict, used: float, extra: float) -> dict:
 
 
 def profile_json(p: dict, used: float = 0.0, extra: float = 0.0) -> dict:
-    return {"id": p["id"], "name": p["name"], "kind": p["kind"], "max_age": p["max_age"] if p["kind"] == "kid" else None,
+    return {"id": p["id"], "name": p["name"], "kind": p["kind"], "lang": p.get("lang") or "",
+            "max_age": p["max_age"] if p["kind"] == "kid" else None,
             "minutes_per_day": p["minutes_per_day"] if p["kind"] == "kid" else 0, **time_json(p, used, extra)}
+
+
+def main_lang(db, account_id: int) -> str:
+    r = db.execute("SELECT lang FROM app_account_lang WHERE account_id=?", (account_id,)).fetchone()
+    return r[0] if r else ""
 
 
 def listing(db, account: dict) -> dict:
     ensure(db)
     db.row_factory = sqlite3.Row
     items = [{"id": 0, "name": account.get("display_name") or account.get("email", "").split("@")[0] or "Me",
-              "kind": "adult", "max_age": None, "minutes_per_day": 0, "used_s": 0, "limit_s": 0, "left_s": None}]
+              "kind": "adult", "lang": main_lang(db, account["id"]), "max_age": None, "minutes_per_day": 0, "used_s": 0, "limit_s": 0, "left_s": None}]
     for r in db.execute("SELECT * FROM app_profiles WHERE account_id=? ORDER BY id", (account["id"],)):
         p = dict(r)
         items.append(profile_json(p, *usage(db, p["id"])))
@@ -277,8 +290,11 @@ def _clean(data: dict) -> dict | str:
         return "max_age and minutes_per_day are numbers"
     if kind == "kid" and age not in AGES:
         return f"max_age is one of {', '.join(map(str, AGES))}"
+    lang = str(data.get("lang") or "")
+    if lang and lang not in LANGS:
+        return f"lang is one of {', '.join(LANGS)}"
     return {"name": name, "kind": kind, "max_age": age if kind == "kid" else 0,
-            "minutes_per_day": minutes if kind == "kid" else 0}
+            "minutes_per_day": minutes if kind == "kid" else 0, "lang": lang}
 
 
 # ---- the middleware hook -----------------------------------------------------------------------------------------
@@ -352,9 +368,9 @@ async def app_profile_create(request: web.Request) -> web.Response:
         ensure(db)
         if db.execute("SELECT COUNT(*) FROM app_profiles WHERE account_id=?", (request["account"]["id"],)).fetchone()[0] >= MAX_PROFILES:
             return None
-        cur = db.execute("INSERT INTO app_profiles (account_id, name, kind, max_age, minutes_per_day, created_at) "
-                         "VALUES (?,?,?,?,?,?)", (request["account"]["id"], clean["name"], clean["kind"], clean["max_age"],
-                                                  clean["minutes_per_day"], time.time()))
+        cur = db.execute("INSERT INTO app_profiles (account_id, name, kind, max_age, minutes_per_day, lang, created_at) "
+                         "VALUES (?,?,?,?,?,?,?)", (request["account"]["id"], clean["name"], clean["kind"], clean["max_age"],
+                                                    clean["minutes_per_day"], clean["lang"], time.time()))
         db.commit()
         return profile_json(_profile(db, request["account"]["id"], cur.lastrowid))
     got = await _run(_db_path(request), add)
@@ -368,16 +384,27 @@ async def app_profile_update(request: web.Request) -> web.Response:
         return _error("FORBIDDEN", "Not from a kids profile", 403)
     if bad := await _check_pin(request, data.get("pin")):
         return bad
+    pid = _int(request.match_info["pid"], 0)
+    if pid == 0:                                   # the main profile: its name is the account's; only the language
+        lang = str(data.get("lang") or "")
+        if lang and lang not in LANGS:
+            return _error("VALIDATION_ERROR", f"lang is one of {', '.join(LANGS)}", 422)
+
+        def main(db):
+            ensure(db)
+            db.execute("INSERT OR REPLACE INTO app_account_lang (account_id, lang) VALUES (?,?)", (request["account"]["id"], lang))
+            db.commit()
+            return listing(db, request["account"])["items"][0]
+        return web.json_response(await _run(_db_path(request), main))
     clean = _clean(data)
     if isinstance(clean, str):
         return _error("VALIDATION_ERROR", clean, 422)
-    pid = _int(request.match_info["pid"], 0)
 
     def upd(db):
         if not _profile(db, request["account"]["id"], pid):
             return None
-        db.execute("UPDATE app_profiles SET name=?, kind=?, max_age=?, minutes_per_day=? WHERE id=?",
-                   (clean["name"], clean["kind"], clean["max_age"], clean["minutes_per_day"], pid))
+        db.execute("UPDATE app_profiles SET name=?, kind=?, max_age=?, minutes_per_day=?, lang=? WHERE id=?",
+                   (clean["name"], clean["kind"], clean["max_age"], clean["minutes_per_day"], clean["lang"], pid))
         db.commit()
         return profile_json(_profile(db, request["account"]["id"], pid), *usage(db, pid))
     got = await _run(_db_path(request), upd)
