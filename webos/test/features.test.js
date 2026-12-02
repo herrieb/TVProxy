@@ -737,3 +737,24 @@ test('live TV: without a buffer (the Pi cannot keep it) pause still pauses and p
   assert.ok(!calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/timeshift'))));
   assert.ok(!app.state.playing.shift);
 });
+
+test('live TV with a remote without media keys: OK pauses and plays, ▼ the channel list, ▲▼ do not zap', async () => {
+  const since = Date.now() / 1000 - 1800;
+  const { d, w, app } = boot({ routes: { '/timeshift': (b, p) => (p.endsWith('/stream') ? {} : { buffering: true, since, now: Date.now() / 1000 }) } });
+  await settle(); await settle();
+  await openLive(d);
+  d.querySelector('[data-id^="ch-"]').click(); await settle(); await settle();
+  const p = app.state.playing, group = p.group;
+  d.getElementById('overlay').innerHTML = '';
+  key(w, 13); await settle();
+  assert.ok(p.pausedAt > 0, 'OK: paused');
+  assert.ok(!d.querySelector('#overlay .chlist'), 'not the channel list');
+  key(w, 13); await settle(); await settle();
+  assert.ok(!p.pausedAt, 'OK again: plays');
+  key(w, 38); await settle();
+  assert.strictEqual(app.state.playing.group, group, '▲ does not zap');
+  d.getElementById('overlay').innerHTML = '';
+  key(w, 40); await settle();
+  assert.ok(d.querySelector('#overlay .chlist'), '▼: the channel list');
+  assert.strictEqual(app.state.playing.group, group);
+});

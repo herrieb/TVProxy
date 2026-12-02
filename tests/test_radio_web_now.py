@@ -86,3 +86,36 @@ def test_ad_markers_and_the_station_name_are_not_songs(monkeypatch):
     for u in icy:
         assert asyncio.run(radio.now_playing(u)) == "", u
     radio._NOW.clear()
+
+
+def test_when_the_song_began_from_the_website():
+    assert abs(radio.web_started("triton", "", TRITON, NOW) - 1796215473.119) < 0.01
+    power = {"data": {"timeline": [{"artistTitle": "The Cars", "songTitle": "Drive", "duration": 234, "remainingSeconds": 95}]}}
+    assert radio.web_started("power", "powerfm", power, NOW) == NOW - 139
+    fen = {"response": [{"channel_id": 40, "timeline": []}, {"channel_id": 20, "timeline": [{"elapsedTime": 112}]}]}
+    assert radio.web_started("fenomen", "20", fen, NOW) == NOW - 112
+    rp = {"results": {"1": [{"type": "PE_E", "song": True, "startTime": "1796215400", "name": "X"}]}}
+    assert radio.web_started("radioplayer", "056/1", rp, NOW) == 1796215400
+    assert radio.web_started("pal", "3", {"data": []}, NOW) == 0, "Pal does not say"
+    assert radio.web_started("triton", "", "not xml", NOW) == 0
+    radio._noted("http://s/x", "A - B", 123.0)
+    assert radio.song_start("http://s/x", "A - B") == 123.0 and radio.song_start("http://s/x", "C - D") == 0
+
+
+def test_the_buffer_places_a_song_at_its_known_start(tmp_path, monkeypatch):
+    import time as _time
+
+    from app import radio_shift
+    b = radio_shift.RadioBuffer("v1", {"id": 1, "stream_url": "http://s/x"})
+    monkeypatch.setattr(b, "rate", lambda: 16000.0)
+    b.written = 16000 * 100
+    b._title("Old - Song", False)                                  # the first: start unknown
+    b.written = 16000 * 600                                        # 10 minutes in
+    b._title("A - B", False, b._byte_since(_time.time() - 30))     # began 30 s ago (the website)
+    songs = b.song_list()
+    assert songs[0]["exact"] is False and songs[1]["exact"] is True
+    assert abs(songs[1]["at_s"] - 570) < 1
+    assert b._byte_since(_time.time() - 3600) is None, "an hour ago: not believable"
+    assert b._byte_since(0) is None
+    b._title("C - D", False, b._byte_since(_time.time() - 500))   # "began" before A - B: kept after it
+    assert b.songs[2][0] > b.songs[1][0]

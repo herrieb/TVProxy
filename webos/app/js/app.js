@@ -2003,7 +2003,7 @@
         row(T('Error reports'), T('Send crashes and playback errors to the server, so problems can be found and fixed. No passwords or viewing history.'),
           [btn(T('Send'), function () { store.set('errorReports', 'yes'); render(); sendReports(); }, rep === 'yes' ? 'on primary' : '', 'er-yes'),
            btn(T('Don\'t send'), function () { store.set('errorReports', 'no'); store.set('pendingReports', []); render(); }, rep === 'no' ? 'on primary' : '', 'er-no')]),
-        row(T('Berrie TV for webOS ') + VERSION, T('Remote: CH+/CH− zap · OK channel list · numbers jump · ◀▶ ⏪⏩ one minute in recordings · Back stops'), [
+        row(T('Berrie TV for webOS ') + VERSION, T('Remote: CH+/CH− zap · OK pause/play · ▼ channel list · numbers jump · ◀▶ ⏪⏩ one minute · Back stops'), [
           btn(T('Sign out'), function () {
             dialog(T('Sign out?'), h('p', { text: T('This TV is signed out on the server too.') }), [btn(T('Cancel'), closeDialog, null, null, true), btn(T('Sign out'), function () {
               closeDialog(); api('POST', '/logout').catch(function () {}).then(function () { signedOut(); });
@@ -3023,11 +3023,16 @@
     if (hasDialog && S.pinOpen && k >= 48 && k <= 57) { S.pinOpen(k - 48); e.preventDefault(); return; }
     if (S.playing && !hasDialog && !ov.querySelector('.chlist') && !ov.querySelector('.busy')) {
       var p = S.playing;
-      if (k === K.CH_UP || (p.mode === 'live' && k === K.UP && !ov.querySelector('.osd .f'))) { zap(1); e.preventDefault(); return; }
-      if (k === K.CH_DOWN || (p.mode === 'live' && k === K.DOWN && !ov.querySelector('.osd .f'))) { zap(-1); e.preventDefault(); return; }
+      if (k === K.CH_UP) { zap(1); e.preventDefault(); return; }
+      if (k === K.CH_DOWN) { zap(-1); e.preventDefault(); return; }
+      // live TV like films: OK pauses and plays; ▼ the channel list (▲ the info bar, below)
+      if (p.mode === 'live' && k === K.DOWN && !ov.querySelector('.osd .f')) { channelList(); e.preventDefault(); return; }
       if (k >= 48 && k <= 57 && p.mode === 'live') { numberKey(k - 48); return; }
       if (k === K.RED || k === K.GREEN) { playerOptions(); return; }
-      if (k === K.OK && p.mode === 'live') { channelList(); return; }
+      if (k === K.OK && p.mode === 'live' && !ov.querySelector('.osd .f')) {
+        if (p.pausedAt) tsResume(p); else tsPause(p);          // (the viewer's pause, not a stall)
+        e.preventDefault(); return;
+      }
       if (k === K.OK && !ov.querySelector('.osd .f') && skipAds()) { e.preventDefault(); return; }
       if (k === K.OK && !ov.querySelector('.osd .f')) { togglePause(); return; }
       if ((p.mode === 'recording' || p.mode === 'adult') && (k === K.REW || k === K.FF || ((k === K.LEFT || k === K.RIGHT) && !ov.querySelector('.osd .f')))) {

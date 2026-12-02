@@ -78,7 +78,7 @@ class RadioBuffer(timeshift.Buffer):
         r = self.rate()
         return [{"at_s": round(b / r, 2) if r else 0.0, "title": t, "exact": exact} for b, t, exact in self.songs]
 
-    def _title(self, title: str, exact: bool) -> None:
+    def _title(self, title: str, exact: bool, byte: int | None = None) -> None:
         from . import radio
         if radio._AD_MARKER.search(title or ""):
             title = ""
@@ -86,18 +86,32 @@ class RadioBuffer(timeshift.Buffer):
             return
         if not self.songs and not title:
             return
-        # the first title: that song was already on when this buffer began (its start is not known)
-        self.songs.append((self.written, title, exact and bool(self.songs)))
+        if byte is not None:                         # the start is known (the website said when the song began)
+            if self.songs:
+                byte = max(byte, self.songs[-1][0] + 1)
+            self.songs.append((byte, title, True))
+        else:
+            # the first title: that song was already on when this buffer began (its start is not known)
+            self.songs.append((self.written, title, exact and bool(self.songs)))
         del self.songs[:-200]
 
     async def _poll_titles(self) -> None:
         """Stations without titles in the stream: the station's website (radio.now_playing), noted when it changes
-        (up to ~20 s late: not exact)."""
+        (up to ~20 s late: not exact) - unless the website says when the song began: then from that moment, exact."""
         from . import radio
         while not self.ended:
             with contextlib.suppress(Exception):
-                self._title(await radio.now_playing(self.station["stream_url"]), False)
+                url = self.station["stream_url"]
+                title = await radio.now_playing(url)
+                self._title(title, False, self._byte_since(radio.song_start(url, title)))
             await asyncio.sleep(10)
+
+    def _byte_since(self, start: float) -> int | None:
+        """The stream byte a song that began at `start` (epoch) began at; None when not known or not believable."""
+        r, ago = self.rate(), time.time() - start
+        if not start or not r or not 0 <= ago <= 15 * 60:
+            return None
+        return int(self.written - ago * r)
 
     def _start_poller(self) -> None:
         if self.poller is None:

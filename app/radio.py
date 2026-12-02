@@ -402,6 +402,42 @@ def parse_triton(xml_text: str, now: float) -> str:
     return _join(props.get("track_artist_name", ""), props.get("cue_title", ""))
 
 
+_START: dict[str, tuple[str, float]] = {}    # stream -> (title, when it started) as the website said
+
+
+def web_started(kind: str, arg: str, data, now: float) -> float:
+    """When the song now on began (epoch seconds), for the websites that say so (directly or as elapsed /
+    remaining seconds); 0 when not known."""
+    try:
+        if kind == "triton":
+            import xml.etree.ElementTree as ET
+            info = ET.fromstring(data).find("nowplaying-info")
+            props = {p.get("name"): (p.text or "").strip() for p in info.findall("property")}
+            start = float(props.get("cue_time_start") or info.get("timestamp") or 0)
+            return start / 1000 if start > 1e11 else start
+        if kind == "power":
+            tl = ((data.get("data") or {}).get("timeline") or [{}])[0]
+            if tl.get("duration") is not None and tl.get("remainingSeconds") is not None:
+                return now - (float(tl["duration"]) - float(tl["remainingSeconds"]))
+        if kind == "fenomen":
+            tl = (_first(data.get("response"), channel_id=arg).get("timeline") or [{}])[0]
+            if tl.get("elapsedTime") is not None:
+                return now - float(tl["elapsedTime"])
+        if kind == "radioplayer":
+            it = _first((data.get("results") or {}).get(arg.split("/")[1]), type="PE_E")
+            if it.get("startTime") and it.get("song"):
+                return float(it["startTime"])
+    except Exception:                                  # noqa: BLE001 (any odd answer: not known)
+        return 0.0
+    return 0.0
+
+
+def song_start(url: str, title: str) -> float:
+    """When this title began on this stream, if its website said so (0: not known)."""
+    hit = _START.get(url)
+    return hit[1] if hit and title and hit[0] == title else 0.0
+
+
 def _first(items, **match):
     for it in items or []:
         if isinstance(it, dict) and all(str(it.get(k)) == str(v) for k, v in match.items()):
@@ -495,7 +531,7 @@ async def read_web(url: str, timeout: float = 8.0) -> str:
 
         if kind == "triton":
             text = await get_text("https://np.tritondigital.com/public/nowplaying?mountName=%s&numberToFetch=1&eventType=track" % arg)
-            return parse_triton(text, time.time()) if text else ""
+            return _noted(url, parse_triton(text, time.time()), web_started(kind, arg, text, time.time())) if text else ""
         if kind == "hls":                       # the station's web-player HLS: master -> variant -> last #EXTINF
             master = await get_text(arg) or ""
             variant = next((x.strip() for x in master.replace("\r", "").splitlines() if x.strip() and not x.startswith("#")), "")
@@ -531,7 +567,14 @@ async def read_web(url: str, timeout: float = 8.0) -> str:
             data = await get_json(f"https://core-search.radioplayer.cloud/{country}/qp/v4/onair?rpIds={rp}")
         else:
             return ""
-        return parse_web(kind, arg, data, time.time()) if data is not None else ""
+        if data is None:
+            return ""
+        return _noted(url, parse_web(kind, arg, data, time.time()), web_started(kind, arg, data, time.time()))
+
+
+def _noted(url: str, title: str, start: float) -> str:
+    _START[url] = (title, start)
+    return title
 
 
 async def now_playing(url: str) -> str:
