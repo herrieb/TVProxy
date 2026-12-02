@@ -186,8 +186,8 @@ def build_series(db, allowed: list[int], progress: dict, img) -> list[dict]:
 
 
 async def app_series(request: web.Request) -> web.Response:
-    from .app_api import _db_path, _delta_response, _img_url, _public_url, _run, _scope, _allowed_ids
-    account = request["account"]["id"]
+    from .app_api import _db_path, _delta_response, _img_url, _public_url, _run, _scope, _allowed_ids, _who
+    account = _who(request)
     public = await _public_url(request)
     db_path = _db_path(request)
     allowed = _allowed_ids(request["viewer"])
@@ -195,7 +195,14 @@ async def app_series(request: web.Request) -> web.Response:
     def work(db):
         prog = {r["film_id"]: dict(r) for r in db.execute(
             "SELECT * FROM app_film_progress WHERE account_id=? AND film_id LIKE 'p%'", (account,))}
-        return build_series(db, allowed, prog, lambda u: _img_url(public, db_path, u))
+        items = build_series(db, allowed, prog, lambda u: _img_url(public, db_path, u))
+        from . import follow
+        mine = {f["show_id"]: f for f in follow.follows(db, account, allowed)}
+        for it in items:
+            f = mine.get(it["id"])
+            it["following"] = f is not None
+            it["new_episodes"] = f["new"] if f else []
+        return items
     items = await _run(db_path, work)
     etag = hashlib.sha256(json.dumps(items, sort_keys=True, default=str).encode()).hexdigest()[:20]
     return _delta_response(request, _scope(request), items, {}, etag)
@@ -327,11 +334,11 @@ async def _home_films() -> dict | None:
 
 
 async def app_continue(request: web.Request) -> web.Response:
-    from .app_api import _db_path, _img_url, _public_url, _run, _allowed_ids
+    from .app_api import _db_path, _img_url, _public_url, _run, _allowed_ids, _who
     public = await _public_url(request)
     db_path = _db_path(request)
     home = await _home_films()
-    items = await _run(db_path, build_continue, request["viewer"]["id"], request["account"]["id"],
+    items = await _run(db_path, build_continue, request["viewer"]["id"], _who(request),
                        _allowed_ids(request["viewer"]), lambda u: _img_url(public, db_path, u), home)
     return web.json_response({"items": items})
 
@@ -879,7 +886,7 @@ async def geocode(name: str) -> dict | None:
 _HIGHLIGHTS: dict[tuple, tuple[float, list]] = {}
 
 
-def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: str) -> dict:
+def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: str, who: int | None = None) -> dict:
     day = local_now(now).date()
     recs = _recordings(db, viewer_id, now - 86400)
     matches = build_matches(db, allowed, recs, now)
@@ -896,16 +903,27 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
     highlight = pick_highlight(best, day)
     return {"date": day.isoformat(), "generated_at": int(now), "weather": None,
             "tip": choose_tip(matches, films, highlight, now), "matches": matches, "films": films,
-            "highlight": highlight, "new_recordings": new_recordings(db, viewer_id, now)}
+            "highlight": highlight, "new_recordings": new_recordings(db, viewer_id, now),
+            "new_episodes": _new_episodes(db, who, allowed, img)}
+
+
+def _new_episodes(db, who, allowed, img) -> list[dict]:
+    if who is None:
+        return []
+    from . import follow
+    try:
+        return follow.new_episodes(db, who, allowed, img)
+    except sqlite3.OperationalError:
+        return []
 
 
 async def app_today(request: web.Request) -> web.Response:
-    from .app_api import _db_path, _img_url, _public_url, _run, _allowed_ids, _scope
+    from .app_api import _db_path, _img_url, _public_url, _run, _allowed_ids, _scope, _who
     now = _clock()
     public = await _public_url(request)
     db_path = _db_path(request)
     out = await _run(db_path, build_today, request["viewer"]["id"], _allowed_ids(request["viewer"]), now,
-                     lambda u: _img_url(public, db_path, u), _scope(request))
+                     lambda u: _img_url(public, db_path, u), _scope(request), _who(request))
     settings = request.config_dict["settings_store"]
     # the viewer's own place (Admin -> Settings), else the default place
     sfx = ".v%d" % request["viewer"]["id"]

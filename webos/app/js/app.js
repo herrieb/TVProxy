@@ -1007,7 +1007,7 @@
     var before = S.today ? todayKey() : null;
     S.todayAt = Date.now();
     return Promise.all([
-      api('GET', '/today').then(function (r) { S.today = r || {}; }, function (e) {
+      api('GET', '/today').then(function (r) { S.today = r || {}; noticeNewEpisodes(); }, function (e) {
         if (e.status === 401 && S.token) { signedOut('Signed out: ' + e.message); return; }
         if (!S.today) S.today = {};
       }),
@@ -1197,6 +1197,27 @@
     return h('div', { class: 'tcard small f', 'data-id': 'nr-' + n.id, onclick: function () { openRecording(n.id); } },
       h('div', { class: 't', text: n.title }), h('div', { class: 'sub', text: 'Recorded ' + fmtDay(n.end).toLowerCase() + ' until ' + fmtTime(n.end) }));
   }
+  /** A followed show with new episodes: plays the first new one (the show page from the list). */
+  function newEpCard(n) {
+    var ep = n.episode;
+    return h('div', { class: 'poster-card f', 'data-id': 'ne-' + n.show_id, onclick: function () {
+      var show = seriesById(n.show_id), e = show ? episodeById(show, ep.id) : null;
+      if (e) playEpisode(show, e); else playContinue({ kind: 'episode', id: ep.id, vod: ep.vod, title: n.title, subtitle: Logic.episodeCode(ep) + ' · ' + ep.title, poster: n.poster });
+    } },
+      h('div', { class: 'poster' }, h('div', { class: 'poster-none', text: n.title }), n.poster ? posterImg(n.poster) : null,
+        h('div', { class: 'poster-new', text: n.count > 1 ? n.count + ' new' : 'new' })),
+      h('div', { class: 'poster-title ellipsis', text: n.title }),
+      h('div', { class: 'sub ellipsis', text: Logic.episodeCode(ep) + ' · ' + ep.title }));
+  }
+  /** A message once per new episode (on any screen), when Today learns of it. */
+  function noticeNewEpisodes() {
+    var told = store.get('toldEpisodes', {}), fresh = [];
+    ((S.today || {}).new_episodes || []).forEach(function (n) { if (!told[n.episode.id]) { told[n.episode.id] = 1; fresh.push(n); } });
+    if (!fresh.length) return;
+    var keys = Object.keys(told); if (keys.length > 300) keys.slice(0, keys.length - 300).forEach(function (k) { delete told[k]; });
+    store.set('toldEpisodes', told);
+    toast(fresh.length === 1 ? 'New episode: ' + fresh[0].title + ' ' + Logic.episodeCode(fresh[0].episode) : fresh.length + ' new episodes of series you follow (Today)');
+  }
   function openRecording(id) {
     var find = function () { return (S.library || []).filter(function (r) { return r.id === id; })[0]; };
     if (find()) { recordingDialog(find()); return; }
@@ -1243,6 +1264,7 @@
     todayRow(list, 'films', 'Films tonight', T.films, filmTonightCard);
     todayRow(list, 'highlight', 'Best film of the day', T.highlight ? [T.highlight] : null, highlightCard);
     todayRow(list, 'recs', 'New recordings', T.new_recordings, newRecCard);
+    todayRow(list, 'neweps', 'New episodes', T.new_episodes, newEpCard);
     var stations = S.stations || [], last = store.get('lastStation', null);
     var lastSt = stations.filter(function (s) { return s.id === last; })[0];
     todayRow(list, 'radio', 'Radio', (lastSt ? [lastSt] : []).concat(stations.filter(function (s) { return s !== lastSt; })).slice(0, 10), radioCard);
@@ -1269,7 +1291,13 @@
       h('div', { class: 'poster-title ellipsis', text: s.title }),
       h('div', { class: 'sub', text: [s.year, n + (n === 1 ? ' season' : ' seasons'), s.rating ? '★ ' + s.rating : ''].filter(Boolean).join(' · ') }));
   }
-  function openShow(s) { S.view = 'films'; S.filmTab = 'series'; S.seriesShow = s.id; render(); Nav.refresh(); }
+  function openShow(s) {
+    S.view = 'films'; S.filmTab = 'series'; S.seriesShow = s.id; render(); Nav.refresh();
+    if (s.following && (s.new_episodes || []).length) {
+      api('POST', '/series/' + s.id + '/seen').then(function () { loadToday(false); }, function () {});
+      // (the "new" badges stay until the series list comes again from the server)
+    }
+  }
   function closeShow() { var id = S.seriesShow; S.seriesShow = null; render(); Nav.refresh('f-' + id); }
   function seasonOf(show) {
     var seasons = (show.seasons || []).map(function (s) { return { key: s.season }; });
@@ -1290,7 +1318,17 @@
       h('div', { class: 'time', style: { width: '150px' }, text: Logic.episodeCode(ep) }),
       h('div', { class: 'grow' }, h('div', { class: 'ellipsis', text: ep.title || 'Episode ' + ep.episode }),
         pos && p.duration_s ? h('div', { class: 'bar' }, h('i', { style: { width: Math.min(100, pos / p.duration_s * 100) + '%' } })) : null),
-      p && p.watched ? badge('✓ watched', 'var(--ok)') : pos ? badge(fmtDur(pos) + ' watched', 'var(--primary)') : null);
+      p && p.watched ? badge('✓ watched', 'var(--ok)') : pos ? badge(fmtDur(pos) + ' watched', 'var(--primary)') :
+        (show.new_episodes || []).indexOf(ep.id) >= 0 ? badge('new', 'var(--red)') : null);
+  }
+  /** Follow / stop following: new episodes of a followed show come on Today (app/follow.py). */
+  function toggleFollow(show) {
+    var on = !show.following;
+    api(on ? 'PUT' : 'DELETE', '/series/' + show.id + '/follow').then(function () {
+      show.following = on; show.new_episodes = [];
+      toast(on ? 'Following ' + show.title + ': new episodes come on Today' : 'Not following ' + show.title + ' any more');
+      render(); Nav.refresh('show-follow'); loadToday(false);
+    }, function (e) { toast('Could not ' + (on ? 'follow' : 'unfollow') + ': ' + e.message); });
   }
   function showView(show) {
     var season = seasonOf(show);
@@ -1306,6 +1344,7 @@
     var head = h('div', { class: 'show-head' },
       h('div', { class: 'poster small' }, h('div', { class: 'poster-none', text: show.title }), show.poster ? posterImg(show.poster) : null),
       h('div', { class: 'grow' }, h('div', { class: 'row' }, btn('◀', closeShow, null, 'show-back'), btn('ⓘ Details', function () { openDetails({ show: show }); }, null, 'show-details'),
+        btn(show.following ? '★ Following' : '☆ Follow', function () { toggleFollow(show); }, show.following ? 'on' : null, 'show-follow'),
         h('div', { class: 'show-title ellipsis', text: show.title + (show.year ? ' (' + show.year + ')' : '') })),
         h('div', { class: 'sub', text: [show.rating ? '★ ' + show.rating : '', (show.seasons || []).length + ' season(s)'].filter(Boolean).join(' · ') }),
         show.overview ? h('div', { class: 'show-overview', text: show.overview }) : null));

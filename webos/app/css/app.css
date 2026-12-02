@@ -163,6 +163,7 @@ body.radio #app { display: none; }
 .rc-station { font-size: 26px; color: var(--muted); letter-spacing: .04em; }
 .rc-title { font-size: 56px; font-weight: 700; line-height: 1.15; margin-top: 4px; }
 .rc-artist { font-size: 36px; color: var(--primary); margin-top: 2px; }
+.poster-new { position: absolute; left: 10px; top: 10px; padding: 4px 12px; border-radius: 10px; background: var(--red); color: #fff; font-size: 20px; font-weight: 700; }
 .rc-hint { font-size: 20px; color: var(--muted); margin-top: 14px; }
 body.radio-dim #viz { opacity: 0; }
 body.radio-dim #radio { background: #000; }

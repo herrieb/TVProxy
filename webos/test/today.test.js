@@ -258,3 +258,36 @@ test('Today\'s rows: left/right move along a row (it scrolls sideways), down goe
   assert.strictEqual(list.scrollTop, 400, 'the list scrolled down to the row');
   w.Nav.handle({ keyCode: 38 }); assert.ok(['a0', 'a1'].includes(w.Nav.currentId()));
 });
+
+test('follow a series: the button on the show page; new episodes on Today with a message, opening the show sees them', async () => {
+  const series = SERIES();
+  const simpsons = series.items[0];
+  simpsons.following = true; simpsons.new_episodes = ['p202'];
+  const T = today();
+  T.new_episodes = [{ show_id: 's1', title: 'The Simpsons', count: 1, poster: '', episode: { id: 'p202', vod: 202, season: 2, episode: 2, title: 'Simpson and Delilah' } }];
+  const { d, w, calls } = bootToday({ routes: { '/today': () => T, '/continue': CONTINUE, '/series': () => series, '/radio': RADIO, '/channels': channels,
+    '/films': () => ({ available: false, items: [] }), '/series/s1': () => ({ ok: true }), '/series/s2': () => ({ show_id: 's2', title: 'Andor', following: true }) } });
+  await settle(); await settle(); await settle();
+  assert.ok(sections(d).includes('New episodes'), sections(d).join(', '));
+  const card = d.querySelector('[data-id="ne-s1"]');
+  assert.match(card.textContent, /S02E02 · Simpson and Delilah/);
+  assert.match(d.getElementById('toast').textContent, /New episode: The Simpsons S02E02/);
+  assert.deepStrictEqual(JSON.parse(w.localStorage.getItem('tvproxy.toldEpisodes')), { p202: 1 }, 'told once');
+  // the show page: Following, the new episode marked; opening it posts "seen"
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  d.querySelector('[data-id="tab-series"]').click(); await settle();
+  d.querySelector('[data-id="f-s1"]').click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.method === 'POST' && c.url.endsWith('/series/s1/seen')));
+  assert.match(d.querySelector('[data-id="show-follow"]').textContent, /Following/);
+  d.querySelector('[data-id="ss-1"]') && d.querySelector('[data-id="ss-1"]').click(); await settle();
+  assert.match(d.querySelector('[data-id="ep-p202"]').textContent, /new/);
+  // follow another show
+  key(w, BACK); await settle();
+  d.querySelector('[data-id="f-s2"]').click(); await settle();
+  d.querySelector('[data-id="show-follow"]').click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.method === 'PUT' && c.url.endsWith('/series/s2/follow')));
+  assert.match(d.querySelector('[data-id="show-follow"]').textContent, /Following/);
+  d.querySelector('[data-id="show-follow"]').click(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/series/s2/follow')));
+  assert.match(d.querySelector('[data-id="show-follow"]').textContent, /☆ Follow/);
+});

@@ -144,7 +144,8 @@ async def test_series_only_american_shows_with_seasons_and_progress(app):
     out = await r.json()
     assert [s["title"] for s in out["items"]] == ["The Simpsons"]
     show = out["items"][0]
-    assert set(show) == {"id", "title", "year", "poster", "overview", "rating", "seasons"}
+    assert set(show) == {"id", "title", "year", "poster", "overview", "rating", "seasons", "following", "new_episodes"}
+    assert show["following"] is False and show["new_episodes"] == []
     assert show["id"] == today.show_id("The Simpsons", "1989") and show["id"].startswith("s")
     assert (show["year"], show["rating"], show["overview"]) == ("1989", 8.7, "About The Simpsons")
     assert "/api/app/v1/img/" in show["poster"]
@@ -160,6 +161,41 @@ async def test_series_only_american_shows_with_seasons_and_progress(app):
     # delta list: same copy -> 304
     again = await client.get(f"{API}/series", headers={**H(token), "If-None-Match": r.headers["ETag"]})
     assert again.status == 304
+
+
+async def test_follow_a_series_new_episodes_on_today_until_seen(app):
+    """Follow The Simpsons: what it has now is known. The provider adds S02 E02 and E03: both new on the series list,
+    the first on Today. Playing one makes it not new; opening the show page (seen) clears the rest. Unfollow: gone."""
+    client, stores, data, token = app
+    d = db(stores)
+    for i, name in enumerate(["The Simpsons (1989) S01 E01", "The Simpsons (1989) S02 E01"]):
+        add_channel(d, name, "Series: Other", f"http://prov.example/series/u/p/{i}.mkv")
+    cache(d, "tv", "the simpsons", "1989", tv_answer(456, "The Simpsons", "US", "1989", 8.7))
+    cache(d, "season", "456", "2", {"episodes": {"2": "Lisa's Pony"}})
+    sid = today.show_id("The Simpsons", "1989")
+    assert (await client.put(f"{API}/series/sabc/follow", headers=H(token))).status == 404
+    assert (await client.put(f"{API}/series/s000000000000/follow", headers=H(token))).status == 404
+    r = await client.put(f"{API}/series/{sid}/follow", headers=H(token))
+    assert (await r.json()) == {"show_id": sid, "title": "The Simpsons", "following": True}
+    show = (await (await client.get(f"{API}/series", headers=H(token))).json())["items"][0]
+    assert show["following"] and show["new_episodes"] == []
+    assert (await (await client.get(f"{API}/today", headers=H(token))).json())["new_episodes"] == []
+    e2 = add_channel(d, "The Simpsons (1989) S02 E02", "Series: Other", "http://prov.example/series/u/p/8.mkv")
+    e3 = add_channel(d, "The Simpsons (1989) S02 E03", "Series: Other", "http://prov.example/series/u/p/9.mkv")
+    show = (await (await client.get(f"{API}/series", headers=H(token))).json())["items"][0]
+    assert show["new_episodes"] == [f"p{e2}", f"p{e3}"]
+    t = (await (await client.get(f"{API}/today", headers=H(token))).json())["new_episodes"]
+    assert len(t) == 1 and t[0]["show_id"] == sid and t[0]["count"] == 2 and t[0]["title"] == "The Simpsons"
+    assert t[0]["episode"] == {"id": f"p{e2}", "vod": e2, "season": 2, "episode": 2, "title": "Lisa's Pony"}
+    assert "/img/" in t[0]["poster"]
+    await client.put(f"{API}/films/p{e2}/progress", headers=H(token), json={"position_s": 60, "duration_s": 1320})
+    f = (await (await client.get(f"{API}/series/follows", headers=H(token))).json())["items"]
+    assert f[0]["new"] == [f"p{e3}"], "played: not new any more"
+    assert (await client.post(f"{API}/series/{sid}/seen", headers=H(token))).status == 200
+    assert (await (await client.get(f"{API}/today", headers=H(token))).json())["new_episodes"] == []
+    assert (await client.delete(f"{API}/series/{sid}/follow", headers=H(token))).status == 200
+    assert (await (await client.get(f"{API}/series/follows", headers=H(token))).json())["items"] == []
+    assert (await client.get(f"{API}/series/follows")).status == 401
 
 
 async def test_tmdb_warm_up_fills_the_cache_rate_limited(app, monkeypatch):
@@ -578,7 +614,8 @@ async def test_today_shape(app, monkeypatch):
     today._WEATHER["51.25,5.7"] = (time.time(), today.parse_weather(OPEN_METEO, "Weert"))
     await stores["settings"].set_many({"weather_name": "Weert", "weather_lat": "51.25", "weather_lon": "5.7"})
     out = await (await client.get(f"{API}/today", headers=H(token))).json()
-    assert set(out) == {"date", "generated_at", "weather", "tip", "matches", "films", "highlight", "new_recordings"}
+    assert set(out) == {"date", "generated_at", "weather", "tip", "matches", "films", "highlight", "new_recordings",
+                        "new_episodes"}
     assert out["date"] == "2026-12-01" and out["generated_at"] == int(now)
     assert out["weather"]["place"] == "Weert" and out["weather"]["code"] == 61
     assert [m["title"] for m in out["matches"]] == ["Ajax – PSV"]

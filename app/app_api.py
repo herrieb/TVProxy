@@ -160,7 +160,8 @@ def _scope(request: web.Request) -> str:
     """Whose list it is (the items differ per viewer and account)."""
     v = request.get("viewer") or {}
     a = request.get("account") or {}
-    return f"{v.get('id', '')}|{a.get('id', '')}"
+    p = request.get("profile") or {}
+    return f"{v.get('id', '')}|{a.get('id', '')}" + (f"|p{p['id']}" if p else "")
 
 
 # --- channel logos, kept on this server and on the device ------------------------------------------
@@ -324,6 +325,13 @@ def _float(value, default=None):
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def _who(request: web.Request) -> int:
+    """Whose progress, follows and suggestions: the signed-in account, or its family profile (app/family.py) as a
+    negative number (-profile id), so the same account_id columns keep each person apart."""
+    prof = request.get("profile")
+    return -int(prof["id"]) if prof else int(request["account"]["id"])
 
 
 def _is_manager(request: web.Request) -> bool:
@@ -1249,7 +1257,7 @@ async def app_progress_put(request: web.Request) -> web.Response:
         data = await request.json()
     except ValueError:
         return _error("INVALID_JSON", "Request body must be JSON", 400)
-    values = (request["account"]["id"], rec["id"], max(0.0, _float(data.get("position_s"), 0.0)),
+    values = (_who(request), rec["id"], max(0.0, _float(data.get("position_s"), 0.0)),
               max(0, _int(data.get("position_byte"), 0)), max(0.0, _float(data.get("duration_s"), 0.0)),
               1 if data.get("watched") else 0, time.time())
     await _run(_db_path(request), lambda db: (db.execute(
@@ -1261,7 +1269,7 @@ async def app_progress_put(request: web.Request) -> web.Response:
 async def app_progress_get(request: web.Request) -> web.Response:
     rows = await _run(_db_path(request), lambda db: [dict(r) for r in db.execute(
         "SELECT recording_id, position_s, position_byte, duration_s, watched, updated_at FROM app_progress "
-        "WHERE account_id=?", (request["account"]["id"],))])
+        "WHERE account_id=?", (_who(request),))])
     return web.json_response({"items": rows})
 
 
@@ -1336,7 +1344,7 @@ async def app_films(request: web.Request) -> web.Response:
             data = await home_media.library()
         except home_media.HomeUnreachable as exc:
             available, reason = False, f"home server unreachable ({exc})"
-    account = request["account"]["id"]
+    account = _who(request)
     public = await _public_url(request)
     db_path = _db_path(request)
     allowed = _allowed_ids(request["viewer"])
@@ -1435,7 +1443,7 @@ async def app_film_progress_put(request: web.Request) -> web.Response:
         data = await request.json()
     except ValueError:
         return _error("INVALID_JSON", "Request body must be JSON", 400)
-    values = (request["account"]["id"], film, max(0.0, _float(data.get("position_s"), 0.0)),
+    values = (_who(request), film, max(0.0, _float(data.get("position_s"), 0.0)),
               max(0.0, _float(data.get("duration_s"), 0.0)), 1 if data.get("watched") else 0, time.time())
     await _run(_db_path(request), lambda db: (db.execute(
         "INSERT OR REPLACE INTO app_film_progress (account_id, film_id, position_s, duration_s, watched, updated_at) "
@@ -2058,6 +2066,8 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/radio", app_radio)
     r.add_get("/radio/{id}/now", app_radio_now)
     r.add_get("/lyrics", app_lyrics)
+    from . import follow as follow_mod
+    follow_mod.routes(r)
     r.add_get("/radio/{id}/relay", app_radio_relay)
     r.add_get("/radio/{id}/logo", app_radio_logo)
     r.add_get("/img/{sig}", app_img)
