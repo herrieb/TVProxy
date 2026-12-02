@@ -312,6 +312,76 @@ async def read_now(url: str, timeout: float = 8.0) -> str:
             return parse_title(await r.content.readexactly(n)) if n else ""
 
 
+# --- now playing from the station's own website (streams that carry no ICY titles) ---------------------
+#
+# A table of stream address -> where the station's website/player gets the current song. Only used when the
+# stream itself gives no title (or only the station's name). Each answer says when the song started and how long
+# it is: a song that ended a while ago (news, adverts) gives "" instead of a stale title.
+# Only sources that answer tv-proxy under its own name ("TVProxy radio"): a site that blocks unknown clients
+# (DPG Media's Qmusic/Joe/Willy API) is left alone, not fooled with a browser's name.
+
+WEB_SLACK = 45.0                   # seconds after the song's end that it still counts as playing
+
+_TRITON = re.compile(r"streamtheworld\.com/(?:api/livestream-redirect/)?([A-Za-z0-9_]+?)\.(?:mp3|aac)\b", re.I)
+_STATION_ONLY = re.compile(r"^VRT\b", re.I)          # an ICY "title" that is just the station's name
+
+
+def web_source(url: str) -> tuple[str, str] | None:
+    """(kind, address) of the website's now-playing for this stream, or None."""
+    m = _TRITON.search(url)
+    if m:
+        return "triton", ("https://np.tritondigital.com/public/nowplaying?mountName=%s&numberToFetch=1&eventType=track"
+                          % m.group(1))
+    return None
+
+
+def _fresh(start: float, duration: float, now: float) -> bool:
+    return start > 0 and (duration <= 0 or start + duration + WEB_SLACK >= now)
+
+
+def _join(artist: str, title: str) -> str:
+    artist, title = (artist or "").strip(), (title or "").strip()
+    text = f"{artist} - {title}" if artist and title else (title or artist)
+    return re.sub(r"\s+", " ", text)[:200]
+
+
+def parse_triton(xml_text: str, now: float) -> str:
+    """Triton's nowplaying XML -> "Artist - Title" ("" when the last song is over)."""
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return ""
+    info = root.find("nowplaying-info")
+    if info is None:
+        return ""
+    props = {p.get("name"): (p.text or "").strip() for p in info.findall("property")}
+    try:
+        start = float(props.get("cue_time_start") or info.get("timestamp") or 0)
+        start = start / 1000 if start > 1e11 else start
+        duration = float(props.get("cue_time_duration") or 0) / 1000
+    except ValueError:
+        return ""
+    if not _fresh(start, duration, now):
+        return ""
+    return _join(props.get("track_artist_name", ""), props.get("cue_title", ""))
+
+
+async def read_web(url: str, timeout: float = 8.0) -> str:
+    """The song from the station's website for this stream ("" when unknown or between songs)."""
+    src = web_source(url)
+    if src is None:
+        return ""
+    kind, api = src
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as s:
+        async with s.get(api, headers={"User-Agent": "TVProxy radio", "Accept": "application/json, text/xml"}) as r:
+            if r.status != 200:
+                return ""
+            if kind == "triton":
+                return parse_triton(await r.text(), time.time())
+            return ""
+
+
 async def now_playing(url: str) -> str:
     """read_now, kept NOW_TTL seconds per stream (one read for all listeners)."""
     hit = _NOW.get(url)
@@ -326,8 +396,14 @@ async def now_playing(url: str) -> str:
             title = "" if ".m3u8" in url else await read_now(url)
         except (aiohttp.ClientError, asyncio.TimeoutError, asyncio.IncompleteReadError, OSError, ValueError):
             title = ""
-        # an empty block means "unchanged" on some servers: keep the last title then
-        if not title and hit:
+        if (not title or _STATION_ONLY.search(title)) and web_source(url):
+            try:
+                title = await read_web(url) or title
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+                pass
+        # an empty block means "unchanged" on some servers: keep the last title then (not for a website source:
+        # there "" means the song is over)
+        if not title and hit and not web_source(url):
             title = hit[1]
         _NOW[url] = (time.time(), title)
         return title
