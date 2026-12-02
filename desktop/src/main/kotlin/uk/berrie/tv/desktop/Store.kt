@@ -36,7 +36,70 @@ data class DesktopSettings(
     val deviceId: String = "",               // this computer for "Play on…" (random, kept here)
     val subtitleLang: Map<String, String> = emptyMap(), // per account (AccountKey): the subtitle language used last, "off"
     val subtitleStyle: uk.berrie.tv.data.SubtitlePrefs = uk.berrie.tv.data.SubtitlePrefs(),   // §10: order, off by default, size, style, position
+    // Today for the one watching, Ask Berrie, the language (personal: per profile, see Personal)
+    val watchHours: Map<String, uk.berrie.tv.data.HourWatch> = emptyMap(),   // viewing per channel per hour of the day ("Usually on now")
+    val recent: List<uk.berrie.tv.data.RecentItem> = emptyList(),            // channels and stations played last (Today: Last watched)
+    val toldEpisodes: List<String> = emptyList(),                             // new episodes already told about
+    val askLog: List<uk.berrie.tv.data.AskEntry> = emptyList(),               // the conversation with Berrie
+    val lang: String = "",                                                    // the UI language (en | nl | tr), as the server last said
+    // family profiles (app/family.py): the one watching on this computer (null: the main profile) and the others' own settings
+    val profile: uk.berrie.tv.data.Profile? = null,
+    val personal: Map<String, Personal> = emptyMap(),
 )
+
+/**
+ * The settings each family profile has for itself (webOS PERSONAL, Family.PERSONAL): the main profile's are
+ * the fields of [DesktopSettings] itself, another profile's are kept in [DesktopSettings.personal] under its id.
+ * The app sees one [DesktopSettings] with the personal fields of the profile watching ([view]); a change is put
+ * back where it belongs ([merge]).
+ */
+@Serializable
+data class Personal(
+    val hiddenGroups: Set<String> = emptySet(),
+    val lastChannel: String = "",
+    val liveTab: String = "",
+    val watch: Map<String, Watched> = emptyMap(),
+    val radioTab: String = "",
+    val visMode: String = "SPECTRUM",
+    val filmGenre: String = "",
+    val lastRadio: Long? = null,
+    val seriesSeasons: Map<String, Int> = emptyMap(),
+    val subtitleLang: Map<String, String> = emptyMap(),
+    val subtitleStyle: uk.berrie.tv.data.SubtitlePrefs = uk.berrie.tv.data.SubtitlePrefs(),
+    val watchHours: Map<String, uk.berrie.tv.data.HourWatch> = emptyMap(),
+    val recent: List<uk.berrie.tv.data.RecentItem> = emptyList(),
+    val toldEpisodes: List<String> = emptyList(),
+    val askLog: List<uk.berrie.tv.data.AskEntry> = emptyList(),
+    val lang: String = "",
+) {
+    /** [s] with these personal values. */
+    fun applyTo(s: DesktopSettings) = s.copy(
+        hiddenGroups = hiddenGroups, lastChannel = lastChannel, liveTab = liveTab, watch = watch, radioTab = radioTab,
+        visMode = visMode, filmGenre = filmGenre, lastRadio = lastRadio, seriesSeasons = seriesSeasons,
+        subtitleLang = subtitleLang, subtitleStyle = subtitleStyle, watchHours = watchHours, recent = recent,
+        toldEpisodes = toldEpisodes, askLog = askLog, lang = lang,
+    )
+
+    companion object {
+        /** The personal values of [s]. */
+        fun of(s: DesktopSettings) = Personal(
+            s.hiddenGroups, s.lastChannel, s.liveTab, s.watch, s.radioTab, s.visMode, s.filmGenre, s.lastRadio,
+            s.seriesSeasons, s.subtitleLang, s.subtitleStyle, s.watchHours, s.recent, s.toldEpisodes, s.askLog, s.lang,
+        )
+
+        /** What profile [id] sees of the stored settings [stored] (the main profile, id 0: them as they are). */
+        fun view(stored: DesktopSettings, id: Long): DesktopSettings =
+            if (id <= 0) stored else (stored.personal[id.toString()] ?: Personal()).applyTo(stored)
+
+        /** The settings to store after profile [id] changed its view into [changed]. */
+        fun merge(stored: DesktopSettings, id: Long, changed: DesktopSettings): DesktopSettings =
+            if (id <= 0) changed
+            else of(stored).applyTo(changed).copy(personal = stored.personal + (id.toString() to of(changed)))
+
+        /** The stored settings without profile [id]'s own values (it was deleted). */
+        fun forget(stored: DesktopSettings, id: Long): DesktopSettings = stored.copy(personal = stored.personal - id.toString())
+    }
+}
 
 @Serializable
 data class WindowSave(val x: Int = -1, val y: Int = -1, val width: Int = 1280, val height: Int = 820,

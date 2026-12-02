@@ -46,12 +46,17 @@ object Nav {
     const val ADULT = "adult"
     const val SETTINGS = "settings"
 
-    /** Adult only when the server says it is available (GET /adult). */
-    fun sections(adultAvailable: Boolean): List<String> =
-        listOfNotNull(TODAY, SEARCH, LIVE, GUIDE, RECORDINGS, FILMS, RADIO, ADULT.takeIf { adultAvailable }, SETTINGS)
+    /**
+     * Adult only when the server says it is available (GET /adult). A kids profile ([kid]) has no Recordings,
+     * Adult or Settings (as on webOS); the profile is switched with the Profile item at the bottom.
+     */
+    fun sections(adultAvailable: Boolean, kid: Boolean = false): List<String> =
+        listOfNotNull(TODAY, SEARCH, LIVE, GUIDE, RECORDINGS.takeIf { !kid }, FILMS, RADIO,
+            ADULT.takeIf { adultAvailable && !kid }, SETTINGS.takeIf { !kid })
 
-    /** The section shown: [wanted] while it is there, else Today (the Adult section went away). */
-    fun shown(wanted: String, adultAvailable: Boolean): String = if (wanted in sections(adultAvailable)) wanted else TODAY
+    /** The section shown: [wanted] while it is there, else Today (the Adult section went away, a kids profile). */
+    fun shown(wanted: String, adultAvailable: Boolean, kid: Boolean = false): String =
+        if (wanted in sections(adultAvailable, kid)) wanted else TODAY
 }
 
 /** The PIN pad of the Adult section: buttons and the keyboard (digits, Backspace, Enter). */

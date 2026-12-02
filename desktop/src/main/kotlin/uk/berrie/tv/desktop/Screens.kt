@@ -833,6 +833,29 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
             }
+            // family profiles: owner-only changes behind the parent PIN (webOS profilesRow)
+            state.profiles?.let { profiles ->
+                SectionTitle(uk.berrie.tv.data.Family.Text.PROFILES)
+                Card {
+                    if (profiles.items.size > 1) Row2(uk.berrie.tv.data.Family.Text.watchingAs(state.currentProfile().name), null) {
+                        FilledTonalButton(onClick = { state.ask(uk.berrie.tv.data.FamilyAsk.Who) }) { Text(uk.berrie.tv.data.Family.Text.SWITCH) }
+                    }
+                    Text(uk.berrie.tv.data.Family.Text.PROFILES_ABOUT + " " + uk.berrie.tv.data.Family.summary(profiles), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    profiles.items.forEach { p ->
+                        Row2(uk.berrie.tv.data.Family.describe(p) + if (p.main) uk.berrie.tv.data.T(" · main") else "", null) {
+                            TextButton(onClick = { state.ask(uk.berrie.tv.data.FamilyAsk.Edit(p)) }) { Text(uk.berrie.tv.data.T("Edit")) }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { state.ask(uk.berrie.tv.data.FamilyAsk.Edit(null, "kid")) }) { Text(uk.berrie.tv.data.Family.Text.ADD_KID) }
+                        TextButton(onClick = { state.ask(uk.berrie.tv.data.FamilyAsk.Edit(null, "adult")) }) { Text(uk.berrie.tv.data.Family.Text.ADD_PERSON) }
+                        TextButton(onClick = { state.ask(uk.berrie.tv.data.FamilyAsk.ParentPin) }) {
+                            Text(if (profiles.pinSet) uk.berrie.tv.data.Family.Text.CHANGE_PIN else uk.berrie.tv.data.Family.Text.SET_PIN)
+                        }
+                    }
+                }
+            }
             SectionTitle("Appearance")
             Card { Row2("Theme", null) { Seg(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), s.theme) { v -> state.updateSettings { it.copy(theme = v) } } } }
             SectionTitle("Window")

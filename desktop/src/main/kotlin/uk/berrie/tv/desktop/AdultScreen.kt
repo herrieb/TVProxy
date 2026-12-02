@@ -187,7 +187,7 @@ private val PIN_KEYS = mapOf(
 
 /** A PIN pad: [AdultPin.LENGTH] digits (buttons or the keyboard), then [onPin]; [error] under the dots. */
 @Composable
-private fun PinDialog(title: String, error: String?, onPin: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun PinDialog(title: String, error: String?, onPin: (String) -> Unit, onDismiss: () -> Unit) {
     var pin by remember(title) { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     fun press(k: String) { val s = PinPad.press(pin, k); pin = s.pin; s.submit?.let(onPin) }

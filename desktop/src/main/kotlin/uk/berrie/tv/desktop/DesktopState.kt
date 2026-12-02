@@ -54,6 +54,11 @@ import uk.berrie.tv.data.SeriesEpisode
 import uk.berrie.tv.data.SeriesList
 import uk.berrie.tv.data.SeriesShow
 import uk.berrie.tv.data.Today
+import uk.berrie.tv.data.Family
+import uk.berrie.tv.data.FamilyAsk
+import uk.berrie.tv.data.I18n
+import uk.berrie.tv.data.Profile
+import uk.berrie.tv.data.T
 import uk.berrie.tv.ui.common.Fmt
 import java.io.File
 import java.net.InetAddress
@@ -100,7 +105,12 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     var api: Api? by mutableStateOf(null); private set
     var me: Me? by mutableStateOf(null); private set
     var loading by mutableStateOf(true); private set
-    var settings by mutableStateOf(store.settings); private set
+    /** The family profile watching on this computer (null: the main profile, the account itself). */
+    var profile by mutableStateOf(store.settings.profile?.takeIf { !it.main }); private set
+    /** The id of the profile watching (0: the main one): the X-Profile header, its own settings and list copies. */
+    val profileId: Long get() = profile?.id ?: 0L
+    /** The settings as the profile watching sees them (its own personal values, see [Personal]). */
+    var settings by mutableStateOf(Personal.view(store.settings, profileId)); private set
     var groups by mutableStateOf<List<ChannelGroup>>(emptyList()); private set
     var nowNext by mutableStateOf<Map<Long, NowNext>>(emptyMap()); private set
     var status by mutableStateOf(StreamStatus()); private set
@@ -151,7 +161,10 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     fun say(m: String) { message = m }
 
-    fun updateSettings(f: (DesktopSettings) -> DesktopSettings) { settings = store.update(f) }
+    fun updateSettings(f: (DesktopSettings) -> DesktopSettings) {
+        val id = profileId
+        settings = Personal.view(store.update { stored -> Personal.merge(stored, id, f(Personal.view(stored, id))) }, id)
+    }
 
     // --- session -------------------------------------------------------------------------
 
@@ -161,7 +174,9 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val server = settings.server
         if (token != null && server.isNotBlank()) {
             val a = Api(server, token, cacheDir)
+            a.profileId = profileId           // the profile chosen on this computer: its own lists from the start
             api = a
+            updateLang()
             loadCopies(a)
             loading = false          // the copies show at once; the sign-in check and the sync follow
             try {
@@ -175,6 +190,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             refreshAll()
             sendPending()
             askErrorReports = settings.errorReports.isEmpty()
+            scope.launch { loadProfiles(atStart = true) }
         }
         loops()
     }
@@ -240,6 +256,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             a.token = r.token
             a.clearCache()
             store.token = r.token
+            // a new sign-in starts as the main profile ("Who's watching?" follows when there are more)
+            useProfile(a, null)
             updateSettings { it.copy(server = base, email = email.trim()) }
             api = a
             // The sign-in window goes away as soon as the session changes, and
@@ -251,6 +269,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                 sendPending()
                 askErrorReports = settings.errorReports.isEmpty()
                 scope.launch { hello(); refreshReminders() }
+                scope.launch { loadProfiles(atStart = true) }
             }
             null
         } catch (e: ApiException) {
@@ -269,6 +288,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         api = null; me = null; groups = emptyList(); library = null; upcoming = null; films = null; stations = null; nowNext = emptyMap()
         series = null; today = null; continueItems = null; adult = AdultInfo(); todayAt = 0
         reminders = emptyList(); remindersAvailable = false; castAvailable = false
+        usageJob?.cancel(); usageJob = null
+        profiles = null; timeLeft = null; timeUp = false; familyAsk = null
     }
 
     /**
@@ -388,6 +409,164 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         scope.launch { while (isActive) { delay(1_000); checkStart() } }
         scope.launch { while (isActive) { delay(Favourites.TICK * 1000L); countWatch() } }
         moreLoops()
+    }
+
+    // --- family profiles (app/family.py; webOS loadProfiles … blockedByTime; Android AppState) -----------------
+
+    /** GET /profiles: the main profile (id 0) first, then the others; null until loaded (or a server without profiles). */
+    var profiles by mutableStateOf<uk.berrie.tv.data.ProfileList?>(null); private set
+    /** The language of the UI (en | nl | tr): the profile's; the screens redraw when it changes. */
+    var lang by mutableStateOf(I18n.lang); private set
+    /** A kids profile with a daily limit: seconds of TV left today (null: no limit, or not known yet). */
+    var timeLeft by mutableStateOf<Long?>(null); private set
+    /** True while "Time's up for today" shows (the player and the radio stopped). */
+    var timeUp by mutableStateOf(false); private set
+    /** The family dialog to show ("Who's watching?", edit a profile, the parent PIN). */
+    var familyAsk by mutableStateOf<FamilyAsk?>(null)
+    private var usageJob: Job? = null
+    private var timeWarned = false
+
+    /** The profile watching, never null: the chosen one or the main profile. */
+    fun currentProfile(): Profile = Family.current(profile, profiles, me?.account?.name?.ifBlank { me?.account?.email?.substringBefore('@') } ?: "")
+    val isKid: Boolean get() = profile?.kid == true
+    fun ask(a: FamilyAsk?) { familyAsk = a }
+
+    /** Uses profile [p] (null: the main one) for the requests and the settings on this computer. */
+    private fun useProfile(a: Api?, p: Profile?) {
+        val chosen = p?.takeIf { !it.main }
+        a?.profileId = chosen?.id ?: 0L
+        profile = chosen
+        store.update { it.copy(profile = chosen) }
+        settings = Personal.view(store.settings, profileId)
+    }
+
+    /** The profile's language; kept here too, so the app starts in it before the server answers. */
+    private fun updateLang() {
+        val stored = settings.lang
+        val l = Family.lang(profile, profiles, stored)
+        I18n.lang = l
+        lang = l
+        if (profiles != null && l != stored) updateSettings { it.copy(lang = l) }
+    }
+
+    /** GET /profiles; [atStart]: ask "Who's watching?" when there are more profiles (not on a kids profile). */
+    suspend fun loadProfiles(atStart: Boolean = false) {
+        val list = guard(quiet = true) { it.profiles() } ?: return
+        profiles = list
+        val chosen = profile
+        if (chosen != null) {
+            val fresh = Family.refreshed(chosen, list)
+            if (fresh == null) { applyProfile(null).join(); return }      // deleted elsewhere: the main profile
+            if (fresh != chosen) { profile = fresh; store.update { it.copy(profile = fresh) } }
+        }
+        updateLang()
+        startUsage()
+        if (atStart && Family.askAtStart(profile, list)) familyAsk = FamilyAsk.Who
+    }
+
+    /** Another profile on this computer ([p] null or id 0: the main one): its own lists and settings, the server answers for it. */
+    fun applyProfile(p: Profile?) = scope.launch {
+        val a = api ?: return@launch
+        saveProgress()           // still as the profile that watched it
+        stop(save = false)
+        stopRadio()
+        useProfile(a, p)
+        if (familyAsk == FamilyAsk.Who) familyAsk = null
+        timeLeft = null; timeUp = false; timeWarned = false
+        showAdult(false)
+        library = null; upcoming = null; films = null; stations = null; series = null; today = null; continueItems = null; todayAt = 0
+        channelsRaw = emptyList(); groups = emptyList(); nowNext = emptyMap()
+        updateLang()
+        runCatching { loadCopies(a) }
+        say(Family.Text.watchingAs(currentProfile().name))
+        refreshAll().join()
+        refreshToday()
+        startUsage()
+    }
+
+    private suspend fun <T> attempt(block: suspend (Api) -> T): Result<T> {
+        val a = api ?: return Result.failure(ApiException(0, "OFFLINE", T("Not signed in")))
+        return try { Result.success(block(a)) }
+        catch (e: ApiException) { Result.failure(e) }
+        catch (e: Exception) { Result.failure(ApiException(0, "NETWORK", T("Cannot reach the server"))) }
+    }
+
+    /** Checks the parent PIN on the server: null when right, else the message (wrong, too many tries). */
+    suspend fun checkParentPin(pin: String): String? =
+        attempt { it.checkParentPin(pin) }.fold({ null }, { it.message?.let { m -> T(m) } ?: T("Wrong PIN") })
+
+    /** Adds ([p] null) or saves a profile; null when it worked, else the message. */
+    suspend fun saveProfile(p: Profile?, body: uk.berrie.tv.data.ProfileBody): String? =
+        attempt { a -> if (p == null) a.addProfile(body) else a.editProfile(p.id, body) }.fold({
+            val kidNoPin = body.kind == "kid" && profiles?.pinSet != true
+            say((if (p == null) Family.Text.added(body.name) else Family.Text.saved(body.name)) + if (kidNoPin) Family.Text.SET_PIN_HINT else "")
+            loadProfiles(); null
+        }, { it.message?.let { m -> T(m) } ?: T("Could not save") })
+
+    suspend fun deleteProfile(p: Profile, pin: String): String? =
+        attempt { it.deleteProfile(p.id, pin) }.fold({
+            store.update { Personal.forget(it, p.id) }
+            say(Family.Text.deleted(p.name)); loadProfiles(); null
+        }, { it.message?.let { m -> T(m) } ?: T("Could not delete") })
+
+    /** Sets the parent PIN ([old]: the current one, "" when none is set yet); null when it worked. */
+    suspend fun setParentPin(pin: String, old: String): String? =
+        attempt { it.setParentPin(pin, old) }.fold({
+            profiles = (profiles ?: uk.berrie.tv.data.ProfileList()).copy(pinSet = true)
+            say(Family.Text.PIN_SET_DONE); null
+        }, { it.message?.let { m -> T(m) } ?: T("Could not set the PIN") })
+
+    /** Something plays now (video not paused, or the radio): a kids profile's time counts. */
+    fun watchingNow(): Boolean = (playing?.let { !it.paused } ?: false) || radio != null
+
+    /** A kids profile with a daily limit: reports every minute while the app is open (the seconds played). */
+    private fun startUsage() {
+        usageJob?.cancel(); usageJob = null
+        if (!Family.limited(profile)) { timeLeft = null; return }
+        usageJob = scope.launch {
+            reportUsage(0)
+            while (isActive) {
+                delay(Family.REPORT_EVERY_S * 1000L)
+                reportUsage(Family.reportSeconds(watchingNow()))
+            }
+        }
+    }
+
+    private suspend fun reportUsage(seconds: Int) {
+        val p = profile ?: return
+        val r = guard(quiet = true) { it.reportUsage(seconds) } ?: return
+        if (profile?.id != p.id) return
+        timeLeft = r.leftS
+        when (Family.usage(r.leftS, watchingNow(), timeWarned)) {
+            Family.Usage.WARN -> { timeWarned = true; say(Family.Text.FIVE_MINUTES) }
+            Family.Usage.TIME_UP -> timeIsUp()
+            Family.Usage.NONE -> {}
+        }
+    }
+
+    /** The time is up: the player and the radio stop, "Time's up" shows. */
+    fun timeIsUp() {
+        stop()
+        stopRadio()
+        timeUp = true
+    }
+
+    fun closeTimeUp() { timeUp = false }
+
+    /** True (and "Time's up" shows) when a kids profile may not start playing now. */
+    fun blockedByTime(): Boolean {
+        if (!Family.blocked(profile, timeLeft)) return false
+        timeIsUp()
+        return true
+    }
+
+    /** [minutes] more today with the parent [pin]; null when it worked, else the message. */
+    suspend fun moreTime(pin: String, minutes: Int): String? {
+        val p = profile ?: return null
+        return attempt { it.extraTime(p.id, pin, minutes) }.fold({
+            timeLeft = it.leftS; timeWarned = false; timeUp = false
+            say(Family.Text.extraGiven(minutes)); null
+        }, { it.message?.let { m -> T(m) } ?: T("Could not give more time") })
     }
 
     // --- group tabs and watch time ----------------------------------------------------------------
@@ -606,6 +785,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     /** Plays channel [g] in [variant] (else the quality setting); [tried]: qualities that did not start. */
     fun playLive(g: ChannelGroup, variant: uk.berrie.tv.data.Channel? = null, tried: List<Long> = emptyList()) = scope.launch {
+        if (blockedByTime()) return@launch
         cancelNext()
         stopRadio()
         saveProgress()
@@ -679,6 +859,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun lastChannel() { lastKey?.let { k -> groups.firstOrNull { it.key == k }?.let { playLive(it) } } }
 
     fun playRecording(r: Recording, startByte: Long = 0, offset: Double = 0.0, resume: Boolean = false, atS: Double? = null) = scope.launch {
+        if (blockedByTime()) return@launch
         cancelNext()
         stopRadio()
         saveProgress()
@@ -697,6 +878,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
      * every container; a provider film comes through the server with Range and the token as a header).
      */
     fun playFilm(f: Film, startS: Double = 0.0, showId: String? = null) = scope.launch {
+        if (blockedByTime()) return@launch
         cancelNext()
         if (!f.ready) { say("${f.title} is still being converted"); return@launch }
         val url = Films.playUrl(f, api?.let { a -> a::vodUrl }, filmSources(f))
@@ -718,6 +900,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     /** A video of the Adult section: through this server with the token and the Adult key, no progress. */
     fun playAdult(item: AdultItem) = scope.launch {
+        if (blockedByTime()) return@launch
         cancelNext()
         val a = api ?: return@launch
         stopRadio()
@@ -790,6 +973,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     }
 
     fun playRecordingLive(id: Long, title: String, fromStart: Boolean = false) = scope.launch {
+        if (blockedByTime()) return@launch
         cancelNext()
         stopRadio()
         val a = api ?: return@launch
@@ -798,6 +982,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         playing = Playing("reclive", "$title · recording", "A few seconds behind live", recordingId = id)
         withMpv { it.load(url, headersFor(url), 0.0, live = !fromStart, bufferS = settings.bufferS) }
     }
+
 
     fun follow(id: Long) { followId = id }
 
@@ -815,10 +1000,10 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun audioTrack() = scope.launch { runCatching { mpv?.command("cycle", "aid") } }
     fun seek(seconds: Int) = scope.launch { runCatching { mpv?.command("seek", seconds, "relative") } }
 
-    fun stop() {
+    fun stop(save: Boolean = true) {
         val p = playing      // the coroutine runs after playing is cleared below
         cancelNext()
-        scope.launch { saveProgress(current = p) }
+        if (save) scope.launch { saveProgress(current = p) }
         mpv?.stopPlayback()
         playing = null
         clearSubtitles()
@@ -868,6 +1053,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     val visMode: VisMode get() = Viz.modeOf(settings.visMode)
 
     fun playRadio(st: RadioStation) = scope.launch {
+        if (blockedByTime()) return@launch
         if (playing != null) stop()
         radio = RadioPlaying(st)
         if (settings.lastRadio != st.id) updateSettings { it.copy(lastRadio = st.id) }

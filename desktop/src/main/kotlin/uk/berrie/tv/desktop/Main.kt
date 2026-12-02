@@ -29,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -235,8 +237,9 @@ private val DESTS = mapOf(
 fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Unit) {
     var wanted by remember { mutableStateOf(Nav.TODAY) }
     val adultInMenu = state.adult.available && state.adultShown       // switched on in Settings, this session only
-    val sections = Nav.sections(adultInMenu)
-    val tab = Nav.shown(wanted, adultInMenu)
+    val kid = state.isKid
+    val sections = Nav.sections(adultInMenu, kid)
+    val tab = Nav.shown(wanted, adultInMenu, kid)
     var guideFor by remember { mutableStateOf<uk.berrie.tv.data.ChannelGroup?>(null) }
     var expanded by remember { mutableStateOf(false) }      // the player fills the content area
     val snack = remember { SnackbarHostState() }
@@ -274,16 +277,25 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                     }
                 },
             ) {
-                sections.forEach { key ->
+                sections.filter { it != Nav.SETTINGS }.forEach { key ->
                     val d = DESTS.getValue(key)
-                    if (key == Nav.SETTINGS) {
-                        Spacer(Modifier.weight(1f))
-                        RailItem(selected = false, onClick = { setFullscreen(!fullscreen) },
-                            icon = if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, description = null,
-                            label = if (fullscreen) "Window" else "Full screen")
-                    }
                     RailItem(selected = tab == key && !expanded, onClick = { wanted = key; expanded = false },
                         icon = if (tab == key) d.on else d.off, description = d.label, label = d.label)
+                }
+                Spacer(Modifier.weight(1f))
+                // who is watching (more than one profile): the profile's face; a kids profile leaves it with the parent PIN
+                if ((state.profiles?.items?.size ?: 0) > 1) {
+                    val who = state.currentProfile()
+                    RailItem(selected = false, onClick = { state.ask(uk.berrie.tv.data.FamilyAsk.Who) },
+                        icon = if (who.kid) Icons.Filled.ChildCare else Icons.Filled.Face, description = uk.berrie.tv.data.Family.Text.SWITCH, label = who.name)
+                }
+                RailItem(selected = false, onClick = { setFullscreen(!fullscreen) },
+                    icon = if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, description = null,
+                    label = if (fullscreen) "Window" else "Full screen")
+                if (Nav.SETTINGS in sections) {
+                    val d = DESTS.getValue(Nav.SETTINGS)
+                    RailItem(selected = tab == Nav.SETTINGS && !expanded, onClick = { wanted = Nav.SETTINGS; expanded = false },
+                        icon = if (tab == Nav.SETTINGS) d.on else d.off, description = d.label, label = d.label)
                 }
                 Spacer(Modifier.height(12.dp))
             }
@@ -320,6 +332,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp))
     }
     }
+    FamilyDialogs(state)
     state.soon?.let { u -> SoonDialog(state, u) { state.soon = null } }
     ReminderDialog(state)
     state.update?.let { rel -> UpdateDialog(state, rel) { state.update = null } }
