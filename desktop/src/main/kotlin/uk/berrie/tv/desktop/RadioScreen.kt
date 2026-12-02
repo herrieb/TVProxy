@@ -23,6 +23,17 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import uk.berrie.tv.data.T
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -135,8 +146,9 @@ fun RadioScreen(state: DesktopState) {
 // --- the full-screen player ------------------------------------------------------------------------------
 
 /**
- * The radio playing: the visualizer over the whole window with the station and the song.
- * ← → mode (remembered), ↑ ↓ / PageUp PageDown station, Esc / Backspace stop (also with the mouse).
+ * The radio playing: the visualizer over the whole window with the station and the song. Keys as the TV apps:
+ * Space / Enter pause / play (the relay keeps the last hour), ← → 30 s back / forward, ↑ ↓ the visualizer
+ * (remembered), PageUp PageDown the station, Esc / Backspace stop (also with the mouse).
  */
 @Composable
 fun RadioPlayer(state: DesktopState, r: RadioPlaying) {
@@ -144,35 +156,52 @@ fun RadioPlayer(state: DesktopState, r: RadioPlaying) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val (title, artist) = Radio.split(r.now)
+    val shift = state.radioShift
     Box(Modifier.fillMaxSize().background(if (mode == VisMode.DIMMED) Color.Black else VDark).focusRequester(focus).focusable()
         .onKeyEvent { e -> e.type == KeyEventType.KeyDown && radioKey(state, e.key) }) {
         if (mode == VisMode.DIMMED) DimmedCard(r, title, artist)
         else {
             Visualizer(state, mode, Modifier.fillMaxSize())
+            if (mode == VisMode.LYRICS) LyricsView(state, Modifier.align(Alignment.TopCenter).padding(top = 48.dp, start = 120.dp, end = 120.dp)
+                .fillMaxWidth().height(320.dp).background(VDark.copy(alpha = 0.55f), RoundedCornerShape(24.dp)).padding(16.dp))
             Row(Modifier.align(Alignment.BottomStart).padding(40.dp).widthIn(max = 900.dp)
                 .background(VDark.copy(alpha = 0.72f), RoundedCornerShape(24.dp)).padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 StationLogo(r.station, 112.dp, 20.dp)
                 Column(Modifier.padding(start = 20.dp).weight(1f, fill = false)) {
-                    Text(r.station.name + if (!r.started) "  ·  tuning in…" else "", color = VBlueLight, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    val line = if (shift.seekBehind == null) shift.text else ""
+                    Text(r.station.name + (if (!r.started && !shift.paused) "  ·  " + T("tuning in…") else "") + (if (line.isNotEmpty()) "  ·  $line" else ""),
+                        color = VBlueLight, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     Text(title.ifBlank { "Live" }, color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(artist.ifBlank { r.station.country }, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                         val tint = Color.White.copy(alpha = 0.8f)
-                        IconButton(onClick = { state.stepRadio(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, "Previous station", tint = tint) }
-                        IconButton(onClick = { state.stepRadio(1) }) { Icon(Icons.Filled.KeyboardArrowUp, "Next station", tint = tint) }
-                        IconButton(onClick = { state.stepVisMode(-1) }) { Icon(Icons.Filled.KeyboardArrowLeft, "Previous visualizer", tint = tint) }
-                        Text(mode.label, color = tint, style = MaterialTheme.typography.labelLarge)
-                        IconButton(onClick = { state.stepVisMode(1) }) { Icon(Icons.Filled.KeyboardArrowRight, "Next visualizer", tint = tint) }
-                        Text("↑↓ station   ←→ visualizer   Esc stop", color = Color.White.copy(alpha = 0.45f), style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(start = 12.dp))
+                        if (shift.can) IconButton(onClick = { state.radioSeek(-uk.berrie.tv.data.RadioShift.STEP) }) { Icon(Icons.Filled.Replay30, T("30 s back (←)"), tint = tint) }
+                        IconButton(onClick = { state.radioToggle() }) {
+                            Icon(if (shift.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (shift.paused) T("Play (Space)") else T("Pause (Space)"), tint = tint)
+                        }
+                        if (shift.can && shift.behind >= uk.berrie.tv.data.RadioShift.LIVE_SLACK) {
+                            IconButton(onClick = { state.radioSeek(uk.berrie.tv.data.RadioShift.STEP) }) { Icon(Icons.Filled.Forward30, T("30 s forward (→)"), tint = tint) }
+                            TextButton(onClick = { state.radioLive() }) { Text("● " + T("Live"), color = Color(0xFFFF6B6B)) }
+                        }
+                        IconButton(onClick = { state.stepRadio(-1) }) { Icon(Icons.Filled.SkipPrevious, T("Previous station (Page Down)"), tint = tint) }
+                        IconButton(onClick = { state.stepRadio(1) }) { Icon(Icons.Filled.SkipNext, T("Next station (Page Up)"), tint = tint) }
+                        IconButton(onClick = { state.stepVisMode(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, T("Previous visualizer"), tint = tint) }
+                        Text(T(mode.label), color = tint, style = MaterialTheme.typography.labelLarge)
+                        IconButton(onClick = { state.stepVisMode(1) }) { Icon(Icons.Filled.KeyboardArrowUp, T("Next visualizer"), tint = tint) }
                     }
+                    Text((if (shift.can) T("Space pause / play   ←→ 30 s   ") else "") + T("↑↓ visualizer   PgUp PgDn station   Esc stop"),
+                        color = Color.White.copy(alpha = 0.45f), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
-        // what the station played before (not in Dimmed: only the logo and the song there)
-        if (mode != VisMode.DIMMED) PlayedBefore(state, r.station.id, r.now,
+        // ← → pressed: where it is going to
+        if (shift.seekBehind != null) Text(shift.text, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.align(Alignment.TopStart).padding(40.dp).background(Color.Black.copy(alpha = .6f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 18.dp, vertical = 10.dp))
+        // what the station played before (not in Dimmed and Lyrics: only the logo and the song there, the room)
+        if (mode != VisMode.DIMMED && mode != VisMode.LYRICS) PlayedBefore(state, r.station.id, r.now,
             Modifier.align(Alignment.TopEnd).padding(top = 72.dp, end = 40.dp, bottom = 40.dp))
         IconButton(onClick = { state.stopRadio() }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
             Icon(Icons.Filled.Close, "Stop", tint = Color.White.copy(alpha = if (mode == VisMode.DIMMED) 0.25f else 0.8f))
@@ -182,12 +211,53 @@ fun RadioPlayer(state: DesktopState, r: RadioPlaying) {
 
 /** The radio's keys; true when used. Also called from the window (whatever has the focus). */
 fun radioKey(state: DesktopState, key: Key): Boolean = when (key) {
-    Key.DirectionUp, Key.PageUp -> { state.stepRadio(1); true }
-    Key.DirectionDown, Key.PageDown -> { state.stepRadio(-1); true }
-    Key.DirectionLeft -> { state.stepVisMode(-1); true }
-    Key.DirectionRight -> { state.stepVisMode(1); true }
+    Key.PageUp -> { state.stepRadio(1); true }
+    Key.PageDown -> { state.stepRadio(-1); true }
+    Key.DirectionUp -> { state.stepVisMode(1); true }
+    Key.DirectionDown -> { state.stepVisMode(-1); true }
+    Key.Spacebar, Key.Enter, Key.NumPadEnter -> { state.radioToggle(); true }
+    Key.DirectionLeft -> { if (!state.radioSeek(-uk.berrie.tv.data.RadioShift.STEP)) state.say(T("Pause and rewind need the relay")); true }
+    Key.DirectionRight -> { if (!state.radioSeek(uk.berrie.tv.data.RadioShift.STEP)) state.say(T("Pause and rewind need the relay")); true }
     Key.Escape, Key.Backspace -> { state.stopRadio(); true }
     else -> false
+}
+
+/**
+ * The synced lyrics of the song at the moment playing (rewound too): the line sung now highlighted between the ones
+ * before and after it; without times the words scroll along the song; else a note (webOS tickLyrics, Android LyricsView).
+ */
+@Composable
+private fun LyricsView(state: DesktopState, modifier: Modifier, before: Int = 2, after: Int = 3) {
+    var shown by remember { mutableStateOf(state.lyricsShown(before, after)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val s = state.lyricsShown(before, after)
+            if (s.key != shown.key) shown = s
+            delay(250)
+        }
+    }
+    val s = shown
+    val other = Color.White.copy(alpha = .5f)
+    when {
+        s.note != null -> Box(modifier, contentAlignment = Alignment.Center) {
+            Text(T(s.note), color = other, fontSize = 22.sp, textAlign = TextAlign.Center)
+        }
+        s.plain != null -> {
+            val scroll = rememberScrollState()
+            LaunchedEffect(s.key) { scroll.animateScrollTo((s.frac * scroll.maxValue).toInt()) }
+            Box(modifier.verticalScroll(scroll)) {
+                Text(s.plain!!, color = other, fontSize = 22.sp, textAlign = TextAlign.Center, lineHeight = 32.sp, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        else -> Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            s.lines.forEachIndexed { i, line ->
+                val cur = i == s.current
+                Text(line.ifEmpty { " " }, color = if (cur) Color.White else other, fontSize = if (cur) 32.sp else 26.sp,
+                    fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal, textAlign = TextAlign.Center,
+                    maxLines = 2, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+            }
+        }
+    }
 }
 
 /** Dimmed: black, only the logo and the song, at a new spot every 30 s (against burn-in). */

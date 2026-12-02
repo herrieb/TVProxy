@@ -178,8 +178,8 @@ class Mpv(private val binary: String, private val onEvent: (String, JsonObject) 
      * Plays a radio stream (mp3/aac, or HLS) with a short buffer. The visualizer's meter
      * ([Viz.afOption]) is added once the sound runs, see [meter].
      */
-    suspend fun loadRadio(url: String) {
-        set("http-header-fields", "")
+    suspend fun loadRadio(url: String, headers: List<String> = emptyList()) {
+        set("http-header-fields", headers.joinToString(","))
         set("cache-secs", 10.0)
         set("demuxer-readahead-secs", 10.0)
         set("cache-pause-wait", 2.0)

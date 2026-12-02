@@ -60,6 +60,7 @@ import uk.berrie.tv.data.I18n
 import uk.berrie.tv.data.Profile
 import uk.berrie.tv.data.T
 import uk.berrie.tv.data.Timeshift
+import uk.berrie.tv.data.RadioShift
 import uk.berrie.tv.ui.common.Fmt
 import java.io.File
 import java.net.InetAddress
@@ -518,7 +519,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         }, { it.message?.let { m -> T(m) } ?: T("Could not set the PIN") })
 
     /** Something plays now (video not paused, or the radio): a kids profile's time counts. */
-    fun watchingNow(): Boolean = (playing?.let { !it.paused } ?: false) || radio != null
+    fun watchingNow(): Boolean = (playing?.let { !it.paused } ?: false) || (radio != null && !radioPausedNow)
 
     /** A kids profile with a daily limit: reports every minute while the app is open (the seconds played). */
     private fun startUsage() {
@@ -1258,6 +1259,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun playRadio(st: RadioStation) = scope.launch {
         if (blockedByTime()) return@launch
         if (playing != null) stop()
+        radioDrop()
         radio = RadioPlaying(st)
         if (settings.lastRadio != st.id) updateSettings { it.copy(lastRadio = st.id) }
         radioLevels = null
@@ -1265,23 +1267,29 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             Mpv(Mpv.findBinary(), ::onRadioEvent, "radio").also { radioMpv = it; meterOn = false; it.startAudio() }
         } catch (e: Exception) {
             radioMpv = null
-            say(if (Mpv.isWindows) "The player could not start (${e.message})" else "mpv is not installed: sudo apt install mpv")
+            say(if (Mpv.isWindows) T("The player could not start (%s)", e.message) else T("mpv is not installed: sudo apt install mpv"))
             radio = null
             return@launch
         }
+        rsRestarts = 0; rsLiveTitle = ""
+        // through this server's relay with a buffer of its own on the Pi (pause & rewind); without a relay straight from the station
+        val relay = guard(quiet = true) { a -> a.absolute(a.radioRelay(st.id).path) }?.takeIf { it.startsWith("http") }
+        if (radio?.station?.id != st.id) return@launch
+        if (relay != null) { rsRelay = relay; rsBufId = RadioShift.newId() }
         try {
-            m.loadRadio(st.streamUrl)
+            radioSource(st, rsBufId?.let { RadioShift.streamUrl(relay!!, it) })
         } catch (e: Exception) {
-            say("Cannot play ${st.name}")
+            say(T("Cannot play %s", st.name))
             return@launch
         }
         radioJob?.cancel()
         radioJob = scope.launch {
             launch { while (isActive && radio?.station?.id == st.id) { loadRadioNow(st); delay(15_000) } }
+            launch { while (isActive && radio?.station?.id == st.id) { radioTick(st); delay(500) } }
             // the meter: 20 times a second; nothing for 2 s means no real sound (made-up movement)
             var lastReal = 0L
             while (isActive && radio?.station?.id == st.id) {
-                val lv = if (meterOn) runCatching { Viz.levels(m.command("get_property", "af-metadata/viz")) }.getOrNull() else null
+                val lv = if (meterOn && !radioPausedNow) runCatching { Viz.levels(m.command("get_property", "af-metadata/viz")) }.getOrNull() else null
                 val now = System.currentTimeMillis()
                 if (Viz.audible(lv)) { lastReal = now; radioLevels = lv } else if (now - lastReal > 2000) radioLevels = null
                 delay(50)
@@ -1289,9 +1297,18 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         }
     }
 
+    /** Plays [url] (null: the station's own stream) in the radio's mpv. */
+    private suspend fun radioSource(st: RadioStation, url: String?) {
+        val m = radioMpv ?: return
+        val u = url ?: st.streamUrl
+        radioPlayed = 0.0
+        radioPausedNow = false
+        m.loadRadio(u, headersFor(u))
+    }
+
     private suspend fun loadRadioNow(st: RadioStation) {
         val n = guard(quiet = true) { it.radioNow(st.id) } ?: return
-        radio?.takeIf { it.station.id == st.id && it.now != n.title }?.let { radio = it.copy(now = n.title) }
+        if (radio?.station?.id == st.id) rsLiveTitle = n.title
     }
 
     private fun onRadioEvent(event: String, o: JsonObject) {
@@ -1300,19 +1317,215 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             when (event) {
                 "playback-restart" -> {
                     if (!r.started) radio = r.copy(started = true)
+                    rsEverReady = true
                     if (!meterOn) radioMpv?.let { meterOn = it.meter() }
                 }
+                "property-change" -> if ((o["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "time-pos")
+                    Mpv.double(o["data"])?.let { radioPlayed = it }
                 "end-file" -> {
                     val reason = (o["reason"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                     if (reason == "error" || reason == "eof") {
+                        // through the buffer: once more from the same moment when it played before, else straight from the station
+                        if (rsBufId != null) {
+                            if (rsEverReady && rsRestarts < 2) { rsRestarts++; rsEverReady = false; radioPlayFrom(radioTime()); return@launch }
+                            radioDrop()
+                            runCatching { radioSource(r.station, null) }
+                            return@launch
+                        }
                         val why = radioMpv?.lastError?.takeIf { it.isNotBlank() }
-                        say("Cannot play ${r.station.name}" + (why?.let { ": $it" } ?: ""))
+                        say(T("Cannot play %s", r.station.name) + (why?.let { ": $it" } ?: ""))
                         reportError("player", "Cannot play radio ${r.station.name}", why ?: "", r.station.streamUrl.take(80))
                         radio = r.copy(started = false)
                     }
                 }
             }
         }
+    }
+
+    // --- radio pause & rewind (app/radio_shift.py; webOS rsPos … rsSeek; Android RadioPlayer) ---------------------
+    // The relay keeps the last hour of the station in a buffer on the Pi; this computer plays it from any stream
+    // second (&from=<s>). Stream time = the second the current source started at + the seconds played of it.
+
+    private var rsBufId: String? = null
+    private var rsRelay: String? = null
+    private var rsOffset = 0.0
+    private var rsShifted = false
+    private var rsPausedAt: Double? = null
+    private var rsPausedWall = 0L
+    private var rsResuming = false
+    private var rsPos: uk.berrie.tv.data.RadioPos? = null
+    private var rsPosAtMs = 0L
+    private var rsLastPosAsk = 0L
+    private var rsSongs: List<uk.berrie.tv.data.RadioSongAt>? = null
+    private var rsSeekTo: Double? = null
+    private var rsSeekJob: Job? = null
+    private var rsRestarts = 0
+    private var rsEverReady = false
+    private var rsLiveTitle = ""
+    /** The seconds played of the radio's current source (mpv's time-pos). */
+    @Volatile private var radioPlayed = 0.0
+    /** The radio's mpv is paused (by us). */
+    @Volatile private var radioPausedNow = false
+    /** Pause & rewind as the radio screen shows it. */
+    var radioShift by mutableStateOf(RadioShiftView()); private set
+
+    /** The stream second playing now. */
+    private fun radioTime(): Double = RadioShift.time(rsOffset, radioPlayed)
+
+    private fun radioLiveNow(): Double = RadioShift.liveNow(rsPos, (System.currentTimeMillis() - rsPosAtMs) / 1000.0, radioTime())
+
+    private suspend fun radioAskPos(): uk.berrie.tv.data.RadioPos? {
+        val r = rsRelay ?: return null
+        val id = rsBufId ?: return null
+        val a = api ?: return null
+        rsLastPosAsk = System.currentTimeMillis()
+        val p = runCatching { a.radioPos(RadioShift.vizUrl(r, id)) }.getOrNull() ?: return null
+        if (rsBufId != id) return null
+        rsPos = p; rsPosAtMs = System.currentTimeMillis(); rsSongs = p.songs
+        return p
+    }
+
+    /** Every half second: the shown title (the song at the moment playing) and the pause/rewind line. */
+    private suspend fun radioTick(st: RadioStation) {
+        val since = System.currentTimeMillis() - rsLastPosAsk
+        if (rsBufId != null && (since > 10_000 || (rsSongs == null && since > 2_000))) radioAskPos()
+        if (radio?.station?.id != st.id) return
+        radioPublish()
+        val title = RadioShift.titleAt(rsSongs ?: emptyList(), radioTime(), radioShift.behind, rsLiveTitle)
+        radio?.takeIf { it.station.id == st.id && it.now != title }?.let { radio = it.copy(now = title) }
+    }
+
+    private fun radioPublish() {
+        val live = radioLiveNow()
+        val v = RadioShiftView(rsBufId != null, rsPausedAt != null || radioPausedNow, RadioShift.behind(live, radioTime(), rsPausedAt, rsShifted),
+            rsSeekTo?.let { (live - it).coerceAtLeast(0.0) })
+        if (v != radioShift) radioShift = v
+    }
+
+    /** Play the buffer from stream second [at] (a new source). */
+    private fun radioPlayFrom(at: Double) {
+        val st = radio?.station ?: return
+        val r = rsRelay ?: return
+        val id = rsBufId ?: return
+        rsOffset = maxOf(0.0, at); rsShifted = true; rsPausedAt = null; rsResuming = false
+        scope.launch { runCatching { radioSource(st, RadioShift.streamUrl(r, id, rsOffset)) } }
+        radioPublish()
+    }
+
+    private fun radioGoLive() {
+        radioPlayFrom(radioLiveNow())
+        rsShifted = false
+        radioPublish()
+    }
+
+    /** ⏸: the moment is kept (through the buffer); straight from the station only the sound stops. */
+    fun radioPause() {
+        if (radio == null) return
+        if (rsBufId != null && rsPausedAt == null) { rsPausedAt = radioTime(); rsPausedWall = System.currentTimeMillis() }
+        rsSeekTo = null; rsSeekJob?.cancel()
+        radioPausedNow = true
+        scope.launch { runCatching { radioMpv?.set("pause", true) }; radioAskPos(); radioPublish() }
+        radioPublish()
+    }
+
+    /** ⏵: a short pause plays on, a longer one plays the buffer from where it was paused. */
+    fun radioResume() {
+        if (radio == null) return
+        val at = rsPausedAt
+        if (at == null || rsBufId == null || RadioShift.shortPause(rsPausedWall, System.currentTimeMillis())) {
+            rsPausedAt = null
+            radioPausedNow = false
+            scope.launch { runCatching { radioMpv?.set("pause", false) } }
+            radioPublish()
+            return
+        }
+        if (rsResuming) return
+        rsResuming = true
+        val id = rsBufId
+        scope.launch {
+            val got = radioAskPos()
+            if (rsBufId != id || rsPausedAt == null) { rsResuming = false; return@launch }
+            radioPlayFrom(RadioShift.resumeAt(at, got ?: rsPos))
+        }
+    }
+
+    /** Space / Enter: pause or play. */
+    fun radioToggle() { if (rsPausedAt != null || radioPausedNow) radioResume() else radioPause() }
+
+    /** ← → [delta] seconds; presses add up, the jump comes 0.8 s after the last. Forward past live: live.
+     *  False: no buffer (straight from the station). */
+    fun radioSeek(delta: Double): Boolean {
+        if (radio == null || rsBufId == null) return false
+        rsSeekTo = (rsSeekTo ?: rsPausedAt ?: radioTime()) + delta
+        radioPublish()
+        rsSeekJob?.cancel()
+        val id = rsBufId
+        rsSeekJob = scope.launch {
+            val got = radioAskPos() ?: rsPos
+            if (rsBufId != id) return@launch
+            if (got != null) rsSeekTo = rsSeekTo?.let { RadioShift.seek(it, 0.0, got.sinceS, radioLiveNow()) }
+            radioPublish()
+            delay(RadioShift.SEEK_DELAY_MS)
+            val to = rsSeekTo ?: return@launch
+            rsSeekTo = null
+            if (RadioShift.isLive(radioLiveNow(), to)) radioGoLive() else radioPlayFrom(to)
+        }
+        return true
+    }
+
+    /** Back to live (from a pause or the buffer). */
+    fun radioLive() {
+        if (rsBufId == null) { radioResume(); return }
+        rsSeekTo = null; rsSeekJob?.cancel()
+        radioGoLive()
+    }
+
+    /** The buffer on the Pi can go (it would keep this computer's place); the pause & rewind state is reset. */
+    private fun radioDrop() {
+        val r = rsRelay; val id = rsBufId
+        val a = api
+        if (r != null && id != null && a != null) scope.launch { runCatching { a.radioEnd(RadioShift.vizUrl(r, id)) } }
+        rsRelay = null; rsBufId = null
+        rsOffset = 0.0; rsShifted = false; rsPausedAt = null; rsResuming = false
+        rsPos = null; rsSongs = null; rsLastPosAsk = 0L
+        rsSeekTo = null; rsSeekJob?.cancel(); rsSeekJob = null
+        radioPausedNow = false
+        radioShift = RadioShiftView()
+    }
+
+    // --- synced lyrics (app/lyrics.py; the "Lyrics" visualizer; webOS lyricsFor, tickLyrics) ----------------------
+
+    private val lyricsCache = HashMap<String, Pair<uk.berrie.tv.data.LyricsLogic.Load, uk.berrie.tv.data.Lyrics?>>()
+
+    private fun lyricsFor(title: String): Pair<uk.berrie.tv.data.LyricsLogic.Load, uk.berrie.tv.data.Lyrics?> {
+        lyricsCache[title]?.let { return it }
+        val loading = uk.berrie.tv.data.LyricsLogic.Load.LOADING to null
+        lyricsCache[title] = loading
+        val a = api
+        scope.launch {
+            val got = runCatching { a!!.lyrics(title) }.getOrNull()
+            if (got != null) lyricsCache[title] = uk.berrie.tv.data.LyricsLogic.Load.DONE to got
+            else {
+                lyricsCache[title] = uk.berrie.tv.data.LyricsLogic.Load.ERROR to null
+                delay(30_000)                                   // asked again later
+                if (lyricsCache[title]?.first == uk.berrie.tv.data.LyricsLogic.Load.ERROR) lyricsCache.remove(title)
+            }
+        }
+        if (lyricsCache.size > 60) lyricsCache.keys.firstOrNull { it != title }?.let { lyricsCache.remove(it) }
+        return loading
+    }
+
+    /** What the lyrics view shows now: the song at the moment playing (rewound too) and its line. Main thread. */
+    fun lyricsShown(before: Int = 2, after: Int = 3): uk.berrie.tv.data.LyricsShown {
+        val t = radioTime()
+        val known = rsSongs
+        var song = known?.let { uk.berrie.tv.data.RadioShift.songAt(it, t) }
+        var noStart = false
+        if (song == null && rsBufId == null && rsLiveTitle.isNotBlank()) {   // straight from the station: no times
+            song = uk.berrie.tv.data.RadioSongAt(0.0, rsLiveTitle, false); noStart = true
+        }
+        val (load, data) = song?.let { lyricsFor(it.title) } ?: (uk.berrie.tv.data.LyricsLogic.Load.LOADING to null)
+        return uk.berrie.tv.data.LyricsLogic.shown(song, known != null, noStart, load, data, t, before, after)
     }
 
     /** Up/down, PageUp/PageDown: the next or previous station of the list. */
@@ -1330,6 +1543,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     fun stopRadio() {
         if (radio == null && radioMpv == null) return
+        radioDrop()
         radio = null
         radioJob?.cancel(); radioJob = null
         radioLevels = null

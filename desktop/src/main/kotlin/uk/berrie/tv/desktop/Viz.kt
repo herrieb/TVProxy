@@ -98,7 +98,7 @@ object Viz {
 
     /** The mode left (-1) or right (+1) of [mode], round. */
     fun step(mode: VisMode, step: Int): VisMode {
-        val all = VisMode.entries.filter { it != VisMode.LYRICS }     // (lyrics: not on the desktop yet)
+        val all = VisMode.entries
         return all[((all.indexOf(mode) + step) % all.size + all.size) % all.size]
     }
 

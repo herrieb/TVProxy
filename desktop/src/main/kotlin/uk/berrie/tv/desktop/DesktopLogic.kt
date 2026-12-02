@@ -116,3 +116,13 @@ object CastOf {
     /** Where the player is (seconds), for a film or a recording; 0 for live. */
     fun position(p: Playing?): Double = when (p?.mode) { "film", "recording" -> p.offset + p.pos; else -> 0.0 }
 }
+
+/** Radio pause & rewind as the radio screen shows it: [can] (through the Pi's buffer), [paused], seconds [behind] live,
+ *  and the moment ← → are going to ([seekBehind]: seconds behind live, null when not seeking). Android RadioPlayer.Shift. */
+data class RadioShiftView(val can: Boolean = false, val paused: Boolean = false, val behind: Double = 0.0, val seekBehind: Double? = null) {
+    /** "⏸ Paused · −01:23 behind live", "⏪ −02:00 behind live" (seeking), "" (live). */
+    val text: String get() = when {
+        seekBehind != null -> (if (seekBehind < behind) "⏩ " else "⏪ ") + uk.berrie.tv.data.RadioShift.behindText(seekBehind)
+        else -> uk.berrie.tv.data.RadioShift.stateText(paused, behind)
+    }
+}

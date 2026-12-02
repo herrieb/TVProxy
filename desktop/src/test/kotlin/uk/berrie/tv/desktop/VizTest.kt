@@ -82,6 +82,7 @@ class VizTest {
         assertEquals(VisMode.WAVE, Viz.step(VisMode.SPECTRUM, 1))
         assertEquals(VisMode.DIMMED, Viz.step(VisMode.SPECTRUM, -1))
         assertEquals(VisMode.SPECTRUM, Viz.step(VisMode.DIMMED, 1))
+        assertEquals(VisMode.LYRICS, Viz.step(VisMode.PLASMA, 1))          // the synced lyrics are a mode too
         assertEquals(VisMode.PLASMA, Viz.modeOf("PLASMA"))
         assertEquals(VisMode.SPECTRUM, Viz.modeOf("bars"))
         val (x, y) = Viz.dimSpot(42)
