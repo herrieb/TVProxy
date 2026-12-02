@@ -275,3 +275,16 @@ body.radio-dim #radio { background: #000; }
 .rh-row { display: flex; font-size: 24px; line-height: 1.6; }
 .rh-time { width: 90px; flex: none; color: var(--muted); }
 .rh-song { flex: 1; min-width: 0; }
+
+/* subtitles (Settings -> Subtitles): size and style through ::cue, classes set on the <video> by the app */
+#video::cue { font-family: "LG Smart UI", Arial, sans-serif; line-height: 1.25; }
+#video.subs-small::cue { font-size: 40px; }
+#video.subs-normal::cue { font-size: 52px; }
+#video.subs-large::cue { font-size: 64px; }
+#video.subs-xl::cue { font-size: 80px; }
+#video.subs-box::cue { color: #fff; background-color: rgba(0,0,0,.78); text-shadow: none; }
+#video.subs-shadow::cue { color: #fff; background-color: transparent; text-shadow: 0 0 6px #000, 2px 2px 3px #000, -1px -1px 2px #000; }
+#video.subs-yellow::cue { color: #ffe14d; background-color: transparent; text-shadow: 0 0 6px #000, 2px 2px 3px #000, -1px -1px 2px #000; }
+.subset-row { margin-bottom: 10px; }
+.subset-label { margin-bottom: 8px; }
+.btn.small { font-size: 24px; padding: 10px 26px; margin: 0 12px 10px 0; }

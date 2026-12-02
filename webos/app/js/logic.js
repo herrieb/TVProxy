@@ -187,9 +187,65 @@
   /** The clock: "21:34" (24 h, the TV's local time). */
   function clockText(d) { var p2 = function (n) { return (n < 10 ? '0' : '') + n; }; return p2(d.getHours()) + ':' + p2(d.getMinutes()); }
 
+  // --- equal volume (Web Audio on the <video>): the compressor per mode; null = Off (no graph) ---------------------
+  // Chromium's DynamicsCompressorNode applies its own makeup gain (more for a lower threshold / higher
+  // ratio), so the gain after it only trims: Night ends with quieter peaks than Even.
+  var EQ_MODES = ['off', 'even', 'night'];
+  var EQ_PARAMS = {
+    even: { threshold: -24, knee: 12, ratio: 4, attack: 0.01, release: 0.25, gain: 1.0 },
+    night: { threshold: -36, knee: 6, ratio: 12, attack: 0.003, release: 0.25, gain: 0.9 },
+  };
+  function eqParams(mode) { return EQ_PARAMS[mode] || null; }
+  function eqLabel(mode) { return mode === 'even' ? 'Even' : mode === 'night' ? 'Night' : 'Off'; }
+  /** Safety check, called every dtMs: 'ok' once sound reaches the analyser; 'fail' after 6 s of playing in silence. */
+  var EQ_SILENT_MS = 6000, EQ_MIN_LEVEL = 0.004;
+  function eqCheck(st, dtMs, playing, level) {
+    if (level > EQ_MIN_LEVEL) return 'ok';
+    if (playing) st.playedMs = (st.playedMs || 0) + dtMs;
+    return st.playedMs >= EQ_SILENT_MS ? 'fail' : 'wait';
+  }
+
+  // --- subtitle settings (stored on the device) ------------------------------------------------------------------
+  var SUB_LANGS = ['nl', 'en', 'tr'];
+  var SUB_SIZES = [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large'], ['xl', 'Extra large']];
+  var SUB_STYLES = [['box', 'White on dark box'], ['shadow', 'White with shadow'], ['yellow', 'Yellow with shadow']];
+  var SUB_POSITIONS = [['bottom', 'Bottom'], ['higher', 'Slightly higher']];
+  function has(list, v) { for (var i = 0; i < list.length; i++) if (list[i][0] === v) return true; return false; }
+  /** Stored settings, completed; legacyLang = the language remembered before 1.16 ('off', 'nl', …). */
+  function subSettings(stored, legacyLang) {
+    var s = stored || {};
+    var order = (s.order || []).filter(function (l) { return SUB_LANGS.indexOf(l) >= 0; });
+    if (!stored && legacyLang && SUB_LANGS.indexOf(legacyLang) >= 0) order = [legacyLang];
+    SUB_LANGS.forEach(function (l) { if (order.indexOf(l) < 0) order.push(l); });
+    return {
+      order: order,
+      off: typeof s.off === 'boolean' ? s.off : !(legacyLang && legacyLang !== 'off'),
+      size: has(SUB_SIZES, s.size) ? s.size : 'normal',
+      style: has(SUB_STYLES, s.style) ? s.style : 'box',
+      pos: has(SUB_POSITIONS, s.pos) ? s.pos : 'bottom',
+    };
+  }
+  /** The language first in the order, the others after it in their old order. */
+  function subFirst(order, lang) { return [lang].concat(order.filter(function (l) { return l !== lang; })); }
+  /** The subtitle to switch on by itself: the first language of the order that this film has; null when off. */
+  function subPick(items, s) {
+    if (!s || s.off) return null;
+    for (var i = 0; i < s.order.length; i++) {
+      for (var j = 0; j < (items || []).length; j++) if (items[j].lang === s.order[i]) return items[j];
+    }
+    return null;
+  }
+  /** Classes on the <video> that style ::cue (css/app.css). */
+  function subClasses(s) { return 'subs-' + s.size + ' subs-' + s.style; }
+  /** VTTCue.line: 'auto' = the bottom line; -3 = two lines higher. */
+  function cueLine(s) { return s.pos === 'higher' ? -3 : 'auto'; }
+
   var L = { clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
-    orderFavourites: orderFavourites, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey };
+    orderFavourites: orderFavourites, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey,
+    EQ_MODES: EQ_MODES, eqParams: eqParams, eqLabel: eqLabel, eqCheck: eqCheck,
+    SUB_LANGS: SUB_LANGS, SUB_SIZES: SUB_SIZES, SUB_STYLES: SUB_STYLES, SUB_POSITIONS: SUB_POSITIONS,
+    subSettings: subSettings, subFirst: subFirst, subPick: subPick, subClasses: subClasses, cueLine: cueLine };
   if (typeof module !== 'undefined' && module.exports) module.exports = L; else root.Logic = L;
 })(this);

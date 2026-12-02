@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.15.0';
+  var VERSION = '1.16.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -1499,6 +1499,11 @@
     dialog('Show these groups', body, [btn('Done', function () { closeDialog(); render(); }, null, 'grp-done')]);
   }
 
+  function subSummary() {
+    var s = subSet(), pick = function (list, v) { return list.filter(function (x) { return x[0] === v; })[0][1]; };
+    return (s.off ? 'Off by default' : 'On by themselves: ' + s.order.map(function (l) { return l.toUpperCase(); }).join(' › ')) +
+      ' · ' + pick(Logic.SUB_SIZES, s.size) + ' · ' + pick(Logic.SUB_STYLES, s.style) + ' · ' + pick(Logic.SUB_POSITIONS, s.pos);
+  }
   function settingsView() {
     var me = S.me || { account: {}, viewer: {} };
     function row(title, sub, controls) {
@@ -1513,6 +1518,9 @@
         row('Start on the last channel', 'Open Berrie TV straight into the channel you watched last, like a TV box',
           [btn('On', function () { S.startLast = true; store.set('startLast', true); render(); }, S.startLast ? 'on primary' : '', 'sl-on'),
            btn('Off', function () { S.startLast = false; store.set('startLast', false); render(); }, !S.startLast ? 'on primary' : '', 'sl-off')]),
+        row('Equal volume', 'Evens out loud adverts and quiet speech (Web Audio on this TV). Even: a little; Night: strongly, quieter peaks. Off: the sound as broadcast. Also in the player options (RED)',
+          Logic.EQ_MODES.map(function (m) { return btn(Logic.eqLabel(m), function () { store.set('eqMode', m); render(); }, eqMode() === m ? 'on primary' : '', 'eqs-' + m); })),
+        row('Subtitles', subSummary(), [btn('Subtitle settings…', function () { subSettingsDialog(); }, null, 'subs-settings')]),
         row('Channel groups', S.hidden.length ? S.hidden.length + ' hidden: ' + S.hidden.join(', ') : 'All groups are shown',
           [btn('Choose groups', groupsDialog, null, 'groups')]),
         S.reminders.length ? row('Reminders', S.reminders.length + ' programme(s) · a reminder 2 minutes before the start', S.reminders.map(function (r) {
@@ -1591,15 +1599,24 @@
 
   var video = document.getElementById('video');
   var osdTimer, progressTimer, digits = '', digitTimer;
+  // Every listener of the <video> goes through onVideo: "Equal volume" may swap in a fresh element (see freshVideo).
+  var videoHandlers = [];
+  function onVideo(ev, fn) { videoHandlers.push([ev, fn]); video.addEventListener(ev, fn); }
 
   function playUrl(url, startS) {
     if (S.radio) { var keep = S.view; stopRadio(); S.view = keep; }
     document.body.classList.add('playing');
+    // Equal volume: Web Audio needs a CORS request (crossOrigin). Off keeps today's element exactly as it was.
+    var eq = eqWanted(S.playing);
+    if (!eq && EQ.el === video) freshVideo();
     video.pause();
     clearSubs();
     video.removeAttribute('src'); video.load();
+    if (eq) video.crossOrigin = 'anonymous'; else video.removeAttribute('crossorigin');
+    subStyle();
     video.src = url;
     video.load();
+    if (eq) eqAttach(S.playing);
     if (startS > 0) {
       var once = function () { video.removeEventListener('loadedmetadata', once); try { video.currentTime = startS; } catch (e) { /* not seekable */ } };
       video.addEventListener('loadedmetadata', once);
@@ -1643,9 +1660,9 @@
     return true;
   }
   ['progress', 'loadedmetadata', 'loadeddata', 'canplay'].forEach(function (ev) {
-    video.addEventListener(ev, function () { var p = S.playing; if (p && p.mode === 'live') p.lastData = Date.now(); });
+    onVideo(ev, function () { var p = S.playing; if (p && p.mode === 'live') p.lastData = Date.now(); });
   });
-  video.addEventListener('playing', function () { var p = S.playing; if (p) p.started = true; });
+  onVideo('playing', function () { var p = S.playing; if (p) p.started = true; });
   function zap(step) {
     if (!S.playing || S.playing.mode !== 'live') return;
     var i = Math.max(0, S.groups.indexOf(S.playing.group));
@@ -1693,6 +1710,108 @@
     document.body.classList.remove('playing');
   }
 
+  // --- equal volume (LG only): <video> -> Web Audio compressor -> speakers --------------------------------------------
+  // Off: no Web Audio and no crossOrigin at all. Safety first: when the graph cannot be built, the media fails with
+  // crossOrigin, or no sound reaches the analyser within 6 s of playing, this video plays again without it.
+  var EQ = { ctx: null, el: null, src: null, comp: null, gain: null, an: null, data: null, timer: null };
+  function eqMode() { var m = store.get('eqMode', 'off'); return Logic.EQ_MODES.indexOf(m) >= 0 ? m : 'off'; }
+  function eqWanted(p) { return eqMode() !== 'off' && !(p && p.eqOff); }
+  /** A new <video> in place of the old one (a media element stays in its Web Audio graph for good). */
+  function freshVideo() {
+    var old = video, el = document.createElement('video');
+    clearInterval(EQ.timer);
+    videoHandlers.forEach(function (x) { old.removeEventListener(x[0], x[1]); });
+    try { old.pause(); old.removeAttribute('src'); old.load(); } catch (e) { /* already gone */ }
+    el.id = 'video'; el.setAttribute('preload', 'auto'); el.className = old.className;
+    if (old.parentNode) old.parentNode.replaceChild(el, old);
+    video = el;
+    videoHandlers.forEach(function (x) { el.addEventListener(x[0], x[1]); });
+    if (EQ.src) { try { EQ.src.disconnect(); } catch (e) { /* fine */ } }
+    EQ.el = null; EQ.src = null;
+  }
+  function eqAttach(p) {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) throw new Error('no Web Audio');
+      if (!EQ.ctx) {                                  // once; resumed on play
+        EQ.ctx = new AC();
+        EQ.comp = EQ.ctx.createDynamicsCompressor(); EQ.gain = EQ.ctx.createGain(); EQ.an = EQ.ctx.createAnalyser();
+        EQ.an.fftSize = 1024; EQ.data = new Uint8Array(EQ.an.fftSize);
+        EQ.comp.connect(EQ.gain); EQ.gain.connect(EQ.an); EQ.an.connect(EQ.ctx.destination);
+      }
+      if (EQ.el !== video) { EQ.src = EQ.ctx.createMediaElementSource(video); EQ.el = video; }
+      eqApply(eqMode());
+      eqResume();
+      eqWatch(p);
+    } catch (e) {
+      report('player', 'Equal volume: no audio graph', String(e && e.message || e), '');
+      setTimeout(function () { eqFallback(p, 'graph'); }, 0);
+    }
+  }
+  function eqResume() { if (EQ.ctx && EQ.ctx.state === 'suspended' && EQ.ctx.resume) EQ.ctx.resume().catch(function () {}); }
+  onVideo('play', eqResume);
+  /** Route the element through the compressor for the mode (Off while captured: straight to the speakers). */
+  function eqApply(mode) {
+    if (!EQ.src) return;
+    var c = Logic.eqParams(mode), t = EQ.ctx.currentTime;
+    try { EQ.src.disconnect(); } catch (e) { /* not connected yet */ }
+    if (!c) { EQ.src.connect(EQ.an); return; }
+    EQ.comp.threshold.setValueAtTime(c.threshold, t); EQ.comp.knee.setValueAtTime(c.knee, t);
+    EQ.comp.ratio.setValueAtTime(c.ratio, t); EQ.comp.attack.setValueAtTime(c.attack, t);
+    EQ.comp.release.setValueAtTime(c.release, t); EQ.gain.gain.setValueAtTime(c.gain, t);
+    EQ.src.connect(EQ.comp);
+  }
+  function eqLevel() {
+    if (!EQ.an) return 0;
+    EQ.an.getByteTimeDomainData(EQ.data);
+    var max = 0;
+    for (var i = 0; i < EQ.data.length; i++) { var v = Math.abs(EQ.data[i] - 128); if (v > max) max = v; }
+    return max / 128;
+  }
+  function eqWatch(p) {
+    clearInterval(EQ.timer);
+    var st = { playedMs: 0 }, el = video, lastT = -1;
+    EQ.timer = setInterval(function () {
+      if (S.playing !== p || video !== el || EQ.el !== el || p.eqOff) { clearInterval(EQ.timer); return; }
+      var t = el.currentTime, playing = !el.paused && t !== lastT; lastT = t;
+      var r = Logic.eqCheck(st, 500, playing, eqLevel());
+      if (r === 'ok') clearInterval(EQ.timer);
+      else if (r === 'fail') eqFallback(p, 'no sound');
+    }, 500);
+  }
+  /** This video without Equal volume: played again on a fresh element, at the same place. */
+  function eqFallback(p, why) {
+    if (!p || S.playing !== p || p.eqOff) return;
+    p.eqOff = true;
+    clearInterval(EQ.timer);
+    report('player', 'Equal volume off for ' + p.title + ' (' + why + ')', '', '');
+    toast('Equal volume does not work on this channel');
+    replay(p);
+  }
+  /** The same media again (with or without Equal volume now), at the same place, subtitles kept. */
+  function replay(p) {
+    var url = video.currentSrc || video.src || '';
+    if (!url) return;
+    var at = p.mode === 'live' || p.mode === 'reclive' ? 0 : (video.currentTime || 0), sub = p.sub;
+    playUrl(url, at);
+    if (sub) showSub(p, sub);
+  }
+  function setEqMode(mode) {
+    store.set('eqMode', mode);
+    var p = S.playing;
+    if (!p) return;
+    p.eqOff = false;
+    if (EQ.el === video) { eqApply(mode); if (mode !== 'off') eqWatch(p); }   // already in the graph: at once
+    else if (mode !== 'off') replay(p);                                       // needs a CORS request: start again
+  }
+  function eqDialog() {
+    var cur = eqMode();
+    var actions = Logic.EQ_MODES.map(function (m) {
+      return btn((cur === m ? '● ' : '') + Logic.eqLabel(m), function () { closeDialog(); setEqMode(m); toast('Equal volume: ' + Logic.eqLabel(m)); }, cur === m ? 'primary' : '', 'eq-' + m, cur === m);
+    });
+    dialog('Equal volume', h('p', { text: 'Even: loud adverts and quiet speech closer together. Night: much smaller differences, quieter peaks. Off: the sound as broadcast. Remembered on this TV.' }), actions);
+  }
+
   function playerOptions() {
     var p = S.playing; if (!p) return;
     var actions = [];
@@ -1703,6 +1822,7 @@
       actions.push(btn(g.favorite ? '★ Remove favourite' : '☆ Favourite', function () { closeDialog(); toggleFavourite(g); }));
     }
     if (subsQuery(p)) actions.push(btn('Subtitles: ' + (p.sub ? p.sub.lang.toUpperCase() : 'Off'), function () { closeDialog(); subtitlesDialog(p); }, null, 'opt-subs'));
+    actions.push(btn('Equal volume: ' + Logic.eqLabel(p.eqOff ? 'off' : eqMode()), function () { closeDialog(); eqDialog(); }, null, 'opt-eq'));
     var ci = castItem();
     if (ci) actions.push(btn('📺 Play on…', function () { closeDialog(); castDialog(ci, p.mode === 'recording' ? position() : 0); }, null, 'opt-cast'));
     var tracks = video.audioTracks;
@@ -1743,8 +1863,9 @@
   }
   progressTimer = setInterval(function () { if (S.playing && S.playing.mode === 'recording' && !video.paused) saveProgress(false); }, 15000);
 
-  video.addEventListener('error', function () {
+  onVideo('error', function () {
     var p = S.playing; if (!p) return;
+    if (video.crossOrigin && !p.eqOff) { eqFallback(p, 'media error ' + (video.error ? video.error.code : 0)); return; }
     var code = video.error ? video.error.code : 0;
     report('player', 'Cannot play ' + p.title + ' (media error ' + code + ')', (video.error && video.error.message) || '', p.mode + ' ' + (video.currentSrc || '').split('?')[0].slice(-80));
     // a recording on another channel took the stream: show it as a busy screen
@@ -1755,15 +1876,15 @@
       else { toast('Cannot play ' + p.title + (code ? ' (error ' + code + ')' : '')); }
     });
   });
-  video.addEventListener('ended', function () {
+  onVideo('ended', function () {
     var p = S.playing; if (!p) return;
     if (p.mode === 'recording') { saveProgress(true); stopVideo(); if (p.rec.episode) nextUp(p.rec.show, p.rec.episode); else toast('The end'); }
     else if (p.mode === 'live') setTimeout(function () { if (S.playing === p) playLive(p.group, p.variant); }, 2000);   // stream closed: reconnect
     else if (p.mode === 'adult') { stopVideo(); toast('The video has ended'); }
     else { stopVideo(); toast('The recording has ended'); }
   });
-  video.addEventListener('waiting', function () { renderOsd(); });
-  video.addEventListener('playing', function () { renderOsd(); });
+  onVideo('waiting', function () { renderOsd(); });
+  onVideo('playing', function () { renderOsd(); });
 
   function busy(rec) {
     var ov = document.getElementById('overlay'); ov.innerHTML = '';
@@ -2028,7 +2149,7 @@
       actions.push(btn(pos ? 'From the start' : '▶ Play', function () { playDetailsFilm(f, 0); }, pos ? null : 'primary', 'd-play', !pos));
     } else actions.push(btn('▶ Episodes', function () { S.details = null; openShow(show); }, 'primary', 'd-episodes', true));
     if (d.trailer) actions.push(btn('Trailer', function () { playTrailer(d.trailer); }, null, 'd-trailer'));
-    if (f && d.subtitles) actions.push(btn('Subtitles: ' + (subPref() === 'off' ? 'Off' : subPref().toUpperCase()), function () { subtitlesDialog(null, f); }, null, 'd-subs'));
+    if (f && d.subtitles) actions.push(btn('Subtitles: ' + (subSet().off ? 'Off' : subSet().order[0].toUpperCase()), function () { subtitlesDialog(null, f); }, null, 'd-subs'));
     if (f) actions.push(btn('📺 Play on…', function () { castDialog(filmCastItem(f), resumeAt(f) || 0); }, null, 'd-cast'));
     actions.push(btn('◀ Back', closeDetails, null, 'd-back'));
     var cast = (d.cast || []).map(function (c, i) {
@@ -2068,7 +2189,45 @@
 
   // --- subtitles (OpenSubtitles through the server): a <track> from the signed .vtt link ------------------------------
   function subPref() { return store.get('subLang', {})[S.email || ''] || 'off'; }
-  function setSubPref(lang) { var m = store.get('subLang', {}); m[S.email || ''] = lang; store.set('subLang', m); }
+  /** The choice in the player is remembered: a language goes first in the order and switches "Off by default" off. */
+  function setSubPref(lang) {
+    var m = store.get('subLang', {}); m[S.email || ''] = lang; store.set('subLang', m);
+    var s = subSet();
+    if (lang === 'off') s.off = true; else { s.off = false; if (Logic.SUB_LANGS.indexOf(lang) >= 0) s.order = Logic.subFirst(s.order, lang); }
+    store.set('subSettings', s);
+  }
+  /** Subtitle settings of this TV (language order, off by default, size, style, position). */
+  function subSet() { return Logic.subSettings(store.get('subSettings', null), subPref()); }
+  function changeSub(k, v) { var s = subSet(); s[k] = v; store.set('subSettings', s); subStyle(); }
+  /** Size and style through ::cue (classes on the <video>), position through VTTCue.line. */
+  function subStyle() {
+    var s = subSet();
+    video.className = Logic.subClasses(s);
+    var tr = video.querySelectorAll('track');
+    for (var i = 0; i < tr.length; i++) subPosition(tr[i].track, s);
+  }
+  function subPosition(track, s) {
+    var cues = track && track.cues, line = Logic.cueLine(s || subSet());
+    if (!cues) return;
+    for (var i = 0; i < cues.length; i++) { try { cues[i].line = line; } catch (e) { /* read-only on some engines */ } }
+  }
+  function subSettingsDialog(back) {
+    var s = subSet(), body = h('div', { class: 'subset' });
+    function line(label, items) { body.appendChild(h('div', { class: 'subset-row' }, h('div', { class: 'sub subset-label', text: label }), items)); }
+    function choice(k, v, label, id) {
+      var on = s[k] === v;
+      return btn((on ? '● ' : '') + label, function () { changeSub(k, v); closeDialog(); subSettingsDialog(back); Nav.refresh(id); }, on ? 'primary small' : 'small', id);
+    }
+    line('Language (first available is used): ' + s.order.map(function (l) { return l.toUpperCase(); }).join(' › '),
+      s.order.map(function (l, i) {
+        return btn((i === 0 ? '● ' : '') + l.toUpperCase() + ' first', function () { changeSub('order', Logic.subFirst(s.order, l)); closeDialog(); subSettingsDialog(back); Nav.refresh('ss-lang-' + l); }, i === 0 ? 'primary small' : 'small', 'ss-lang-' + l);
+      }));
+    line('Off by default', [choice('off', true, 'On', 'ss-off-on'), choice('off', false, 'Off (subtitles on by themselves)', 'ss-off-no')]);
+    line('Size', Logic.SUB_SIZES.map(function (x) { return choice('size', x[0], x[1], 'ss-size-' + x[0]); }));
+    line('Style', Logic.SUB_STYLES.map(function (x) { return choice('style', x[0], x[1], 'ss-style-' + x[0]); }));
+    line('Position', Logic.SUB_POSITIONS.map(function (x) { return choice('pos', x[0], x[1], 'ss-pos-' + x[0]); }));
+    dialog('Subtitle settings', body, [btn('Done', function () { closeDialog(); if (back) back(); else if (!S.playing) render(); }, null, 'ss-done', true)]);
+  }
   /** The /subtitles query of what is playing (films, episodes; not recordings), else null. */
   function subsQuery(p) {
     var r = p && p.mode === 'recording' ? p.rec : null;
@@ -2094,7 +2253,7 @@
       clearSubs();
       var src = window.URL && URL.createObjectURL ? URL.createObjectURL(new Blob([text], { type: 'text/vtt' })) : 'data:text/vtt;charset=utf-8,' + encodeURIComponent(text);
       var el = h('track', { kind: 'subtitles', srclang: item.lang, label: item.name, src: src, default: true });
-      var show = function () { if (el.track) el.track.mode = 'showing'; };
+      var show = function () { if (el.track) { el.track.mode = 'showing'; subPosition(el.track); } };
       el.addEventListener('load', show);
       video.appendChild(el); show();
       p.sub = item;
@@ -2102,10 +2261,10 @@
   }
   /** A film starts: the remembered language on, when it exists for this film. */
   function autoSubs(p) {
-    var q = subsQuery(p), lang = subPref();
-    if (!q || lang === 'off') return;
+    var q = subsQuery(p), set = subSet();
+    if (!q || set.off) return;
     loadSubs(q).then(function (r) {
-      var it = (r.items || []).filter(function (x) { return x.lang === lang; })[0];
+      var it = Logic.subPick(r.items, set);
       if (it && S.playing === p) showSub(p, it).then(function () { if (p.sub) toast('Subtitles: ' + it.name); });
     });
   }
@@ -2116,10 +2275,10 @@
     loadSubs(q).then(function (r) {
       if (!r.available) {
         dialog('Subtitles', h('p', { text: r.reason === 'NO_KEY' ? 'Subtitles are not set up on the server (website: Admin → Media, OpenSubtitles key).' : 'Subtitles cannot be found right now.' }),
-          [btn('Close', closeDialog, null, null, true)]);
+          [btn('Close', closeDialog, null, null, true), btn('Subtitle settings…', function () { closeDialog(); subSettingsDialog(); }, null, 'sub-settings')]);
         return;
       }
-      var cur = p ? (p.sub ? p.sub.id : 'off') : subPref();
+      var cur = p ? (p.sub ? p.sub.id : 'off') : (subSet().off ? 'off' : '');
       var actions = [btn((cur === 'off' ? '● ' : '') + 'Off', function () { closeDialog(); setSubPref('off'); if (p) clearSubs(); if (!p) render(); }, cur === 'off' ? 'primary' : '', 'sub-off', true)];
       (r.items || []).forEach(function (it, i) {
         var on = p ? cur === it.id : false;
@@ -2129,6 +2288,7 @@
         }, on ? 'primary' : '', 'sub-' + i));
       });
       if (!(r.items || []).length) actions.push(h('div', { class: 'sub', text: 'No subtitles found in Dutch, English or Turkish' }));
+      actions.push(btn('Subtitle settings…', function () { closeDialog(); subSettingsDialog(); }, null, 'sub-settings'));
       dialog('Subtitles', h('div', { class: 'sub', text: 'Your choice of language is remembered on this TV' }), actions);
     });
   }
