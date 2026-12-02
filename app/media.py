@@ -104,6 +104,7 @@ import aiohttp
 from aiohttp import web
 
 from app import dvbsub, markers
+from app.streaming import add_media_cors
 from app import library as lib
 from app.security import constant_time_eq, redact_token
 
@@ -1037,7 +1038,14 @@ def create_app(config: Config) -> web.Application:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
+    async def media_cors(request: web.Request, response: web.StreamResponse) -> None:
+        # the webOS app's Web Audio ("Equal volume") needs CORS on the video itself, also on 206
+        route = request.match_info.route if request.match_info else None
+        if route is not None and route.name in ("ts", "files", "skip"):
+            add_media_cors(response.headers)
+
     app = web.Application(middlewares=[guard])
+    app.on_response_prepare.append(media_cors)
     app["library"] = library
     app.cleanup_ctx.append(http_client)
     app.cleanup_ctx.append(library_task)
@@ -1048,8 +1056,8 @@ def create_app(config: Config) -> web.Application:
     app.router.add_get("/tv/{code}/{slug}.ts", ts_stream, name="ts")
     for name in ("playlist.m3u", "playlist.m3u8"):
         app.router.add_get("/{token}/" + name, playlist)
-    app.router.add_get("/{token}/files/{source}/{path:.+}", media_file)
-    app.router.add_get("/{token}/skip/{offset:\\d+}/{source}/{path:.+}", skip_file)
+    app.router.add_get("/{token}/files/{source}/{path:.+}", media_file, name="files")
+    app.router.add_get("/{token}/skip/{offset:\\d+}/{source}/{path:.+}", skip_file, name="skip")
     app.router.add_get("/{token}/library.json", library_json)
     app.router.add_post("/{token}/library/scan", library_scan)
     app.router.add_get("/{token}/locations", locations_get)

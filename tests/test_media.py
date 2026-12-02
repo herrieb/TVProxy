@@ -248,6 +248,8 @@ class TestHttp:
         assert resp.status == 206
         assert resp.headers["Content-Type"] == "video/mp4"
         assert resp.headers["Cache-Control"] == "private, no-transform"
+        assert resp.headers["Access-Control-Allow-Origin"] == "*"
+        assert "Content-Range" in resp.headers["Access-Control-Expose-Headers"]
         assert len(await resp.read()) == 100
 
     async def test_open_ended_range_on_huge_file(self, tmp_path, client_factory):
@@ -470,6 +472,7 @@ class TestTsRelay:
         resp = await client.get("/tv/ab12/npo-1.ts")
         assert resp.status == 200
         assert resp.headers["Content-Type"] == "video/mp2t"
+        assert resp.headers["Access-Control-Allow-Origin"] == "*"   # webOS Web Audio (Equal volume)
         assert await resp.read() == b"G" * 188 * 3
         assert upstream.seen["stream"] == "/tv/ab12/npo-1.m3u8"
 

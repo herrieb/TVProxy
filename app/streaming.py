@@ -12,6 +12,21 @@ from urllib.parse import urljoin, urlparse, urlencode, quote
 
 EXTINF_RE = re.compile(r"#EXTINF:([0-9.\-]+),")
 
+# CORS on media answers (live, films, recordings, audio, incl. 206 and redirects). The webOS app
+# (origin file://) plays with video.crossOrigin = "anonymous" for Web Audio ("Equal volume");
+# without these headers the browser engine hands Web Audio only silence. Media URLs carry their
+# own credentials (token in the path/query or a signed link), never cookies, so "*" is safe.
+MEDIA_CORS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges, Content-Type",
+}
+
+
+def add_media_cors(headers) -> None:
+    """Add MEDIA_CORS to a response's headers without overriding what is already set."""
+    for key, value in MEDIA_CORS.items():
+        headers.setdefault(key, value)
+
 
 def parse_m3u_entries(body: str, base_url: str = "") -> list[dict[str, str]]:
     """Parse a provider M3U into display metadata and absolute stream URLs."""

@@ -51,6 +51,7 @@ async def test_recorder_joins_the_stream_the_tv_is_watching(full_app, provider, 
 
     tv = await client.get(url, headers={"User-Agent": "PremiumIPTV20/1.1.17"})
     assert tv.status == 200
+    assert tv.headers["Access-Control-Allow-Origin"] == "*"     # webOS Web Audio needs CORS on live too
     first = await tv.content.readexactly(188 * 20)
     assert first[0] == 0x47
     # the recording starts on the same channel: ffmpeg's request joins, no second provider connection

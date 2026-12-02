@@ -123,6 +123,19 @@ Events: `status` (data = the `/status` JSON), `library` and `upcoming`
 MPEG-TS stream, ~8 MB behind the edge (or from the start of the current part).
 Costs no provider connection: use it to watch the channel that is being recorded.
 
+### `GET /audio/live/{channel_id}` — the channel's sound only (ears-only)
+MPEG-TS with only the first audio track (`Content-Type: video/mp2t`; ffmpeg `-vn -c:a copy`, no
+transcoding), streamed until the client disconnects. Joins the channel's shared provider stream (a TV or
+recording on the same channel: still one provider connection). Bearer token or a signed link
+(`/media-link?path=/audio/live/<id>`). 404 unknown/not allowed channel; 409 `RECORDING` when a recording on
+another channel needs the provider now (also ends a running audio stream); 503 `BUSY` when 2 audio-only
+streams already run; 502 `UPSTREAM` when the provider refuses.
+
+CORS: every App API answer, media included (also 206), has `Access-Control-Allow-Origin: *` and exposes
+`Content-Length, Content-Range, Accept-Ranges` — so the webOS app can use `crossOrigin="anonymous"`
+(Web Audio). The live streams (`/live/…`, `/tv/<code>/….m3u8`, `/proxy`, the relay's `/tv/<code>/<slug>.ts`)
+and home media files carry the same headers.
+
 ### `GET /upcoming[?all=1]` (`all` **M**)
 `{"items": [{"kind": "recording|autorecord", "id", "title", "channel", "channel_id", "start", "end",
 "state": "scheduled|waiting|recording|cancelling|conflict|skipped", "note", "viewer", "badges",

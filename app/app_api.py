@@ -396,7 +396,8 @@ PUBLIC_PATHS = {"/login", ""}
 # still signed in. The device token itself never appears in a URL.
 
 MEDIA_LINK_TTL = 6 * 3600
-_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+|/adult/stream/\d+|/subtitles/\d+\.vtt)$")
+_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+|/adult/stream/\d+|/subtitles/\d+\.vtt"
+                              r"|/audio/live/\d+)$")
 _LINK_PARAMS = ("dev", "exp", "sig")
 
 
@@ -451,7 +452,8 @@ async def app_media_link(request: web.Request) -> web.Response:
 _CORS = {"Access-Control-Allow-Origin": "*",
          "Access-Control-Allow-Headers": "Authorization, Content-Type, If-None-Match, X-Adult-Key",
          "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-         "Access-Control-Expose-Headers": "ETag",
+         # media (recordings, films, adult, audio) is read by the webOS app's Web Audio, also on 206
+         "Access-Control-Expose-Headers": "ETag, Content-Length, Content-Range, Accept-Ranges, Content-Type",
          "Access-Control-Max-Age": "86400"}
 
 
@@ -1956,7 +1958,10 @@ def make_app_api(stores: dict) -> web.Application:
     init_schema(stores["recordings"].path)
     app = web.Application(middlewares=[cors_middleware, app_auth_middleware])
     app.on_response_prepare.append(_cors_headers)
+    from . import audio as audio_mod
+    app["audio_sessions"] = audio_mod.AudioSessions()
     r = app.router
+    r.add_get("/audio/live/{id}", audio_mod.app_audio_live)
     r.add_get("", app_info)
     r.add_get("/", app_info)
     r.add_post("/login", app_login)

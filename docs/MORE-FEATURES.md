@@ -178,3 +178,24 @@ Server: `POST /cast/google {"item": {as /cast items: live | film | provider | ep
 Phone: after casting, the phone shows a remote (play/pause, stop, volume, seek for films) via the Cast SDK's
 `RemoteMediaClient`; the expanded controller; and the phone's own player stops. Title, subtitle and poster/logo
 in the `MediaMetadata` (shown on the Nest Hub screen). Errors from 422 → a clear toast.
+
+## Round 3 notes (as built, 2 Dec 2026)
+- **8 server** `GET /audio/live/<channel_id>`: MPEG-TS audio-only (`video/mp2t`, first audio track) — chosen over
+  ADTS because MPEG-TS carries AAC, MP2 and AC-3 alike. It joins the channel's shared provider stream
+  (`sharing.py`; `main.join_live`), so a TV/recording on the same channel and an audio listener use ONE provider
+  connection; it feeds ffmpeg through stdin (`-vn -c:a copy`). Only for a provider that answers with HLS does
+  ffmpeg read the provider itself. Max 2 sessions (503 `BUSY`), 409 `RECORDING` when a recording on another
+  channel has priority (same rule as the TV relay, checked every 5 s while streaming). ffmpeg is killed and
+  reaped on disconnect (tested: no process left). Listed in `active_streams` (user agent `TVProxy-audio`).
+- **9** CORS: the App API `_CORS` now exposes `ETag, Content-Length, Content-Range, Accept-Ranges, Content-Type`
+  (all answers incl. 206/redirects, via on_response_prepare); main's `/live/`, `/tv/<code>/….m3u8`, `/proxy` and
+  the relay's `.ts` + home media files get `Access-Control-Allow-Origin: *` too (`streaming.MEDIA_CORS`).
+  webOS: Chromium's DynamicsCompressor applies its own makeup gain, so the gain after it only trims
+  (Even 1.0, Night 0.9). A media element stays in its Web Audio graph for good, so the safety fallback (no
+  graph / media error with crossOrigin / 6 s of playing without sound) swaps in a fresh `<video>` without
+  crossOrigin and plays the same URL again; Off never touches Web Audio or crossOrigin (switching to Off
+  mid-video bypasses the compressor; the next video gets a plain element).
+- **10 webOS**: "Off by default" starts On (= the 1.15 behaviour, no subtitles until a language was chosen);
+  a language picked in the player goes first in the order and turns "Off by default" off; Off in the player
+  turns it on. The 1.15 per-account language is carried over once.
+

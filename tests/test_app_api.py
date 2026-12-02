@@ -514,6 +514,8 @@ async def test_signed_media_links_for_players_that_cannot_send_a_header(app, tmp
     assert got.status == 200 and await got.read() == payload[376:]
     got = await client.get(local, headers={"Range": "bytes=10-19"})  # seeking still works
     assert got.status == 206 and await got.read() == payload[386:396]
+    assert got.headers["Access-Control-Allow-Origin"] == "*"                  # webOS Web Audio, also on 206
+    assert "Content-Range" in got.headers["Access-Control-Expose-Headers"]
     assert (await client.get(local.replace("skip=376", "skip=0"))).status == 401          # another start: refused
     assert (await client.get(local.replace(f"/recordings/{rec['id']}/", "/recordings/999/"))).status == 401
     assert (await client.get(f"{API}/library?{u.query}")).status == 401                    # only for media paths

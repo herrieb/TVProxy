@@ -63,6 +63,7 @@ from .security import (
     validate_upstream_url_runtime,
 )
 from .streaming import (
+    add_media_cors,
     looks_like_playlist,
     rewrite_playlist,
     safe_host,
@@ -993,23 +994,11 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
         return web.json_response({"error": "channel-not-allowed"}, status=403)
 
     # Build the upstream URL from the channel's connection
-    conn = await request.app["connections"].get(channel["connection_id"])
-    if not conn or not conn.get("enabled"):
-        return web.json_response({"error": "upstream-disabled"}, status=502)
-    upstream_url = channel["upstream_path"]
-    if not upstream_url.startswith(("http://", "https://")):
-        upstream_url = urljoin(conn["base_url"].rstrip("/") + "/", upstream_url.lstrip("/"))
-
-    ok, reason = validate_upstream_url_runtime(upstream_url, conn["allowed_host"])
-    if not ok:
-        logger.warning("upstream-reject reason=%s slug=%s", reason, slug)
-        return web.json_response({"error": "upstream-blocked"}, status=502)
-
-    headers = {
-        k: v for k, v in request.headers.items() if k.lower() in FORWARD_HEADERS
-    }
-    if conn.get("auth_header"):
-        headers["Authorization"] = conn["auth_header"]
+    forward = {k: v for k, v in request.headers.items() if k.lower() in FORWARD_HEADERS}
+    found = await channel_upstream(request.app, channel, forward)
+    if isinstance(found, str):
+        return web.json_response({"error": found}, status=502)
+    upstream_url, headers = found
 
     timeout = aiohttp.ClientTimeout(
         sock_connect=UPSTREAM_CONNECT_TIMEOUT,
@@ -1029,6 +1018,70 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
     finally:
         if lock is not None:
             lock.release()
+
+
+async def channel_upstream(app, channel: dict, forward: dict | None = None):
+    """(provider URL, request headers) for a channel, or an error code string."""
+    conn = await app["connections"].get(channel["connection_id"])
+    if not conn or not conn.get("enabled"):
+        return "upstream-disabled"
+    upstream_url = channel["upstream_path"]
+    if not upstream_url.startswith(("http://", "https://")):
+        upstream_url = urljoin(conn["base_url"].rstrip("/") + "/", upstream_url.lstrip("/"))
+    ok, reason = validate_upstream_url_runtime(upstream_url, conn["allowed_host"])
+    if not ok:
+        logger.warning("upstream-reject reason=%s slug=%s", reason, channel.get("slug"))
+        return "upstream-blocked"
+    headers = dict(forward or {})
+    if conn.get("auth_header"):
+        headers["Authorization"] = conn["auth_header"]
+    return upstream_url, headers
+
+
+async def join_live(app, session: aiohttp.ClientSession, channel: dict, user_agent: str = ""):
+    """For consumers inside tv-proxy (audio-only): the channel's provider stream, shared.
+
+    Joins the stream that is already open for the channel (a TV, the recorder) or opens it
+    the same way handle_playlist does, so it never takes a second provider connection.
+    Returns ("shared", (SharedStream, Subscriber)); ("url", (provider URL, headers)) when the
+    provider answers with an HLS playlist (that cannot be shared; the caller reads the URL
+    itself); or ("error", code)."""
+    found = await channel_upstream(app, channel, {"User-Agent": user_agent} if user_agent else None)
+    if isinstance(found, str):
+        return "error", found
+    upstream_url, headers = found
+    hub = app.get("stream_hub")
+    if hub is None:
+        return "url", (upstream_url, headers)
+    timeout = aiohttp.ClientTimeout(sock_connect=UPSTREAM_CONNECT_TIMEOUT, sock_read=UPSTREAM_READ_TIMEOUT)
+    async with hub.lock(channel["id"]):
+        shared = hub.get(channel["id"])
+        if shared is not None:
+            logger.info("stream-shared slug=%s viewers=%d (audio)", channel["slug"], len(shared.subscribers) + 1)
+            return "shared", (shared, shared.subscribe(joiner=True))
+        try:
+            resp = await session.get(upstream_url, headers=headers, allow_redirects=True,
+                                     timeout=timeout, auto_decompress=False)
+        except aiohttp.ClientError as exc:
+            logger.warning("upstream-connect-fail slug=%s err=%s", channel["slug"], type(exc).__name__)
+            return "error", "upstream-fetch-fail"
+        owned = False
+        try:
+            if resp.status != 200:
+                logger.warning("upstream-fetch-fail slug=%s code=%s", channel["slug"], resp.status)
+                return "error", "upstream-non-200"
+            ok, _ = validate_upstream_url_runtime(str(resp.url), safe_host(str(resp.url)))
+            if not ok:
+                return "error", "upstream-redirect-blocked"
+            if looks_like_playlist(upstream_url, resp.headers.get("Content-Type", "")):
+                return "url", (upstream_url, headers)
+            copied = {k: resp.headers[k] for k in ("content-type", "cache-control") if k in resp.headers}
+            shared = hub.start(channel["id"], resp, copied, CHUNK_SIZE)
+            owned = True
+            return "shared", (shared, shared.subscribe(joiner=False))
+        finally:
+            if not owned:
+                await resp.release()
 
 
 class _HeldLock:
@@ -1349,6 +1402,13 @@ async def error_middleware(request: web.Request, handler):
         return web.json_response({"error": "internal-error"}, status=500)
 
 
+async def _live_cors(request: web.Request, response: web.StreamResponse) -> None:
+    """Live media (/live/…, /tv/<code>/….m3u8, /proxy) may be read by the webOS app's Web Audio."""
+    path = request.path
+    if path.startswith(("/live/", "/proxy")) or (path.startswith("/tv/") and path.endswith(".m3u8")):
+        add_media_cors(response.headers)
+
+
 def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app = web.Application(
         middlewares=[access_log_middleware, error_middleware, theme_middleware],
@@ -1368,6 +1428,7 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app["active_streams"] = ActiveStreams()
     from .sharing import StreamHub
     app["stream_hub"] = StreamHub()
+    app.on_response_prepare.append(_live_cors)
 
     app.router.add_get("/", handle_root)
     app.router.add_get("/health", handle_health)
