@@ -9,7 +9,7 @@
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
 
   // Family profiles (app/family.py): these settings are kept per profile on this TV; the rest is the TV's own.
-  var PERSONAL = ['watch', 'watchHours', 'subSettings', 'subLang', 'seriesSeason', 'lastChannel', 'lastStation', 'vizMode',
+  var PERSONAL = ['askLog', 'watch', 'watchHours', 'subSettings', 'subLang', 'seriesSeason', 'lastChannel', 'lastStation', 'vizMode',
     'toldEpisodes', 'filmGenre', 'hiddenGroups', 'startLast', 'eqMode', 'liveTab', 'radioTab', 'lang'];
   var PROFILE = null;
   try { PROFILE = JSON.parse(localStorage.getItem('tvproxy.profile') || 'null'); } catch (e) { PROFILE = null; }
@@ -37,7 +37,7 @@
     me: null, view: 'today', recTab: 'library', groups: [], channels: [], nowNext: {}, status: {}, library: null,
     upcoming: null, homeOk: {}, playing: null, guideKey: null, guideDay: 0, guideItems: null, lastKey: null,
     quality: store.get('quality', 'auto'), followId: null, warned: store.get('warned', []),
-    askLog: [], hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: [], remShown: [],
+    askLog: store.get('askLog', []), askChosen: false, hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: [], remShown: [],
     watch: store.get('watch', {}), filmQ: '', liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), filmGenre: store.get('filmGenre', '*'), clTab: null,
     guideTab: 'channel', searchQ: '', searchItems: null, gridFilter: 'fav', gridItems: {}, gridLoaded: null,
     adult: { available: false, shown: false, unlocked: false, categories: [], items: null, category: '', q: '', key: null },
@@ -328,6 +328,7 @@
   function render() {
     if (S.playing) { renderOsd(); return; }
     var keep = Nav.currentId();
+    if (S.view !== 'ask') S.askChosen = false;   // asked again next time Ask Berrie opens
     var app = document.getElementById('app');
     var scrolls = keepScroll(app);
     app.innerHTML = '';
@@ -912,6 +913,7 @@
     S.watch = store.get('watch', {}); S.watchHours = null; S.hidden = store.get('hiddenGroups', []); S.startLast = store.get('startLast', false);
     S.filmGenre = store.get('filmGenre', '*'); S.liveTab = store.get('liveTab', ''); S.radioTab = store.get('radioTab', '');
     copies = {}; S.channels = []; S.groups = []; S.nowNext = {}; S.films = null; S.series = null; S.library = null;
+    S.askLog = store.get('askLog', []); S.askChosen = false;
     S.today = null; S.cont = null; S.seriesShow = null; S.details = null; S.timeLeft = null; S.timeWarned = false;
     hideAdult();
     applyLang();
@@ -2692,7 +2694,7 @@
 
   // --- search everything (channels, guide, films, series, radio): GET /search ------------------------------------
   function searchView() {
-    var input = h('input', { class: 'f', type: 'text', value: S.searchQ, placeholder: 'PSV, Formule 1, The Godfather, Qmusic…', 'data-id': 'search-in', 'data-autofocus': true });
+    var input = h('input', { type: 'text', value: S.searchQ, placeholder: 'PSV, Formule 1, The Godfather, Qmusic…', 'data-id': 'search-in', class: 'f big-in', 'data-autofocus': true });
     input.addEventListener('change', function () { runSearch(input.value); });
     input.addEventListener('keydown', function (e) { if (e.keyCode === 13) { runSearch(input.value); input.blur(); } });
     var list = h('div', { class: 'scroll', style: { top: '300px' } }), R = S.searchRes, t = now();
@@ -2742,18 +2744,38 @@
   // --- Ask Berrie (POST /assistant, app/assistant.py): a question in words; the answer, and buttons for what it
   // offers (record, remind, play). The server only looks things up; a button does the thing, like anywhere else.
   function askView() {
-    var input = h('input', { class: 'f', type: 'text', value: '', placeholder: T('“What is on tonight for the kids?” · “Record PSV”'), 'data-id': 'ask-in', 'data-autofocus': !S.askLog.length || null });
+    var title = h('div', { class: 'title', text: T('Ask Berrie') });
+    // an earlier conversation of this profile: go on with it, or start again
+    if (S.askLog.length && !S.askChosen) {
+      var last = S.askLog[S.askLog.length - 1];
+      return [title, h('div', { class: 'sub', style: { marginBottom: '30px' }, text: T('Last question: ') + '“' + last.q + '”' }),
+        h('div', { class: 'tabs' },
+          btn(T('▶ Continue the conversation'), function () { S.askChosen = true; render(); Nav.refresh('ask-in'); }, 'primary', 'ask-continue', true),
+          btn(T('✚ Start a new conversation'), function () { askNew(); }, '', 'ask-new'))];
+    }
+    var input = h('input', { class: 'f big-in', type: 'text', value: '', placeholder: T('“What is on tonight for the kids?” · “Record PSV”'), 'data-id': 'ask-in', 'data-autofocus': !S.askLog.length || null });
     var go = function () { var q = input.value.trim(); if (!q) return; input.value = ''; input.blur(); askBerrie(q); };
     input.addEventListener('keydown', function (e) { if (e.keyCode === 13) go(); });
-    var list = h('div', { class: 'scroll', style: { top: '300px' } });
+    var list = h('div', { class: 'scroll', style: { top: '320px' } });
     if (!S.askLog.length) list.appendChild(h('div', { class: 'sub', text: T('Berrie looks things up in the guide, films, series, radio and recordings. Nothing is recorded or played until you press its button.') }));
     S.askLog.slice().reverse().forEach(function (x, i) {
       list.appendChild(h('div', { class: 'ask-q', text: x.q }));
       list.appendChild(h('div', { class: 'ask-a' + (x.error ? ' err' : ''), text: x.busy ? T('Berrie is thinking…') : x.error || x.reply || '…' }));
       if (x.actions && x.actions.length) list.appendChild(h('div', { class: 'tabs ask-actions' }, x.actions.map(function (a, j) { return askButton(a, i + '-' + j); })));
     });
-    return [h('div', { class: 'title', text: T('Ask Berrie') }),
-      h('div', { class: 'row', style: { width: '1300px' } }, h('div', { class: 'grow' }, input), btn(T('Ask'), go, 'primary', 'ask-go')), list];
+    return [title,
+      h('div', { class: 'row ask-row' }, h('div', { class: 'grow' }, input), btn(T('Ask'), go, 'primary', 'ask-go'),
+        S.askLog.length ? btn(T('✚ New'), function () { askNew(); }, '', 'ask-new') : null), list];
+  }
+  function askNew() {
+    S.askLog = []; S.askChosen = true; store.set('askLog', []);
+    render(); Nav.refresh('ask-in');
+  }
+  /** Kept per profile on this TV (the answers, not the "thinking" ones). */
+  function askSave() {
+    store.set('askLog', S.askLog.filter(function (x) { return !x.busy; }).map(function (x) {
+      return { q: x.q, reply: x.reply || '', error: x.error || '', actions: x.actions || [] };
+    }));
   }
   function askButton(a, id) {
     var when = a.start ? ' · ' + fmtDay(a.start) + ' ' + fmtTime(a.start) : '';
@@ -2774,6 +2796,7 @@
   }
   function askBerrie(q) {
     var entry = { q: q, busy: true };
+    S.askChosen = true;
     var history = [];
     S.askLog.slice(-4).forEach(function (x) { if (x.reply) history.push({ role: 'user', content: x.q }, { role: 'assistant', content: x.reply }); });
     S.askLog.push(entry); S.askLog = S.askLog.slice(-10);
@@ -2782,7 +2805,7 @@
       entry.busy = false; entry.reply = (r && r.reply) || ''; entry.actions = (r && r.actions) || [];
       if (!entry.reply && !entry.actions.length) entry.error = T('Berrie has no answer to that');
     }, function (e) { entry.busy = false; entry.error = T(e.message || 'The assistant could not answer right now'); })
-      .then(function () { if (S.view === 'ask' && !S.playing) { render(); Nav.refresh(entry.actions && entry.actions.length ? 'ask-0-0' : 'ask-go'); } });
+      .then(function () { askSave(); if (S.view === 'ask' && !S.playing) { render(); Nav.refresh(entry.actions && entry.actions.length ? 'ask-0-0' : 'ask-go'); } });
   }
 
   // --- details & trailer (GET /details): films (home and provider) and series -------------------------------------

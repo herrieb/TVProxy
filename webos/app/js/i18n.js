@@ -393,6 +393,10 @@
     ['This series is not in the list', 'Deze serie staat niet in de lijst', 'Bu dizi listede yok'],
     ['The assistant could not answer right now', 'De assistent kan nu geen antwoord geven', 'Asistan şu anda cevap veremiyor'],
     ['The assistant is not set up (website: Admin → Viewers, Ollama Cloud key)', 'De assistent is niet ingesteld (website: Admin → Kijkers, Ollama Cloud-sleutel)', 'Asistan ayarlanmadı (web sitesi: Admin → İzleyiciler, Ollama Cloud anahtarı)'],
+    ['Last question: ', 'Laatste vraag: ', 'Son soru: '],
+    ['▶ Continue the conversation', '▶ Verder met het gesprek', '▶ Sohbete devam et'],
+    ['✚ Start a new conversation', '✚ Nieuw gesprek beginnen', '✚ Yeni sohbet başlat'],
+    ['✚ New', '✚ Nieuw', '✚ Yeni'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });

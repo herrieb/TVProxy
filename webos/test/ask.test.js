@@ -61,3 +61,25 @@ test('Ask Berrie: not set up -> the server message, translated', async () => {
   d.querySelector('[data-id="ask-go"]').click(); await settle(); await settle(); await settle();
   assert.ok(d.querySelector('#app .ask-a.err'), 'an error line');
 });
+
+test('Ask Berrie: kept per profile; back later -> Continue or Start new', async () => {
+  const { d, app } = boot({ routes: { '/assistant': () => ({ reply: 'Hallo!', actions: [], model: 'm' }) } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-ask"]').click(); await settle();
+  d.querySelector('#app [data-id="ask-in"]').value = 'hoi';
+  d.querySelector('[data-id="ask-go"]').click(); await settle(); await settle(); await settle();
+  assert.match(d.getElementById('app').textContent, /Hallo!/);
+  assert.ok(d.querySelector('#app [data-id="ask-in"]').classList.contains('big-in'), 'the big field');
+  // away and back: the choice
+  d.querySelector('[data-id="menu-search"]').click(); await settle();
+  d.querySelector('[data-id="menu-ask"]').click(); await settle();
+  assert.ok(d.querySelector('[data-id="ask-continue"]'), 'continue');
+  assert.match(d.getElementById('app').textContent, /Last question: “hoi”/);
+  d.querySelector('[data-id="ask-continue"]').click(); await settle();
+  assert.match(d.getElementById('app').textContent, /Hallo!/);
+  d.querySelector('[data-id="menu-search"]').click(); await settle();
+  d.querySelector('[data-id="menu-ask"]').click(); await settle();
+  d.querySelector('[data-id="ask-new"]').click(); await settle();
+  assert.doesNotMatch(d.getElementById('app').textContent, /Hallo!/);
+  assert.strictEqual(app.state.askLog.length, 0);
+});
