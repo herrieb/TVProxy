@@ -30,6 +30,8 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.QuestionAnswer
+import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.outlined.Radio
@@ -239,6 +241,7 @@ private val DESTS = mapOf(
     Nav.RECORDINGS to Dest("Recordings", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
     Nav.FILMS to Dest("Films", Icons.Filled.Movie, Icons.Outlined.Movie),
     Nav.RADIO to Dest("Radio", Icons.Filled.Radio, Icons.Outlined.Radio),
+    Nav.ASK to Dest("Ask Berrie", Icons.Filled.QuestionAnswer, Icons.Outlined.QuestionAnswer),
     Nav.ADULT to Dest("Adult", Icons.Filled.Lock, Icons.Outlined.Lock),
     Nav.SETTINGS to Dest("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 )
@@ -284,6 +287,17 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                             Icon(Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                         BrandTitle(MaterialTheme.typography.labelLarge, Modifier.padding(top = 6.dp))
+                        // who is watching (more than one profile): the profile's face; a kids profile leaves it with the parent PIN
+                        if ((state.profiles?.items?.size ?: 0) > 1) {
+                            val who = state.currentProfile()
+                            Column(Modifier.padding(top = 8.dp).width(80.dp).tappable(RoundedCornerShape(12.dp)) { state.ask(uk.berrie.tv.data.FamilyAsk.Who) }
+                                .padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.size(30.dp).background(if (who.kid) Color(0xFFFFB74D) else MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+                                    contentAlignment = Alignment.Center) { Text(uk.berrie.tv.data.Family.face(who), style = MaterialTheme.typography.labelLarge) }
+                                Text(who.name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                            }
+                        }
                     }
                 },
             ) {
@@ -293,12 +307,6 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                         icon = if (tab == key) d.on else d.off, description = d.label, label = d.label)
                 }
                 Spacer(Modifier.weight(1f))
-                // who is watching (more than one profile): the profile's face; a kids profile leaves it with the parent PIN
-                if ((state.profiles?.items?.size ?: 0) > 1) {
-                    val who = state.currentProfile()
-                    RailItem(selected = false, onClick = { state.ask(uk.berrie.tv.data.FamilyAsk.Who) },
-                        icon = if (who.kid) Icons.Filled.ChildCare else Icons.Filled.Face, description = uk.berrie.tv.data.Family.Text.SWITCH, label = who.name)
-                }
                 RailItem(selected = false, onClick = { setFullscreen(!fullscreen) },
                     icon = if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, description = null,
                     label = if (fullscreen) "Window" else "Full screen")
@@ -319,6 +327,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                         Nav.RECORDINGS -> RecordingsScreen(state)
                         Nav.FILMS -> FilmsScreen(state)
                         Nav.RADIO -> RadioScreen(state)
+                        Nav.ASK -> AskScreen(state)
                         Nav.ADULT -> AdultScreen(state)
                         else -> SettingsScreen(state, fullscreen, setFullscreen)
                     }
@@ -367,7 +376,7 @@ private fun RailItem(selected: Boolean, onClick: () -> Unit, icon: ImageVector, 
     val src = remember { MutableInteractionSource() }
     val pill = CircleShape
     Column(
-        Modifier.width(80.dp).padding(vertical = 4.dp)
+        Modifier.width(80.dp).padding(vertical = 2.dp)
             .selectable(selected, src, indication = null, role = Role.Tab, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

@@ -60,6 +60,7 @@ import uk.berrie.tv.data.I18n
 import uk.berrie.tv.data.Profile
 import uk.berrie.tv.data.T
 import uk.berrie.tv.data.Timeshift
+import uk.berrie.tv.data.Assistant
 import uk.berrie.tv.data.TodayFor
 import uk.berrie.tv.data.RadioShift
 import uk.berrie.tv.ui.common.Fmt
@@ -475,6 +476,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         stopRadio()
         useProfile(a, p)
         if (familyAsk == FamilyAsk.Who) familyAsk = null
+        askProfile = null; askLog = emptyList(); askChosen = false
         timeLeft = null; timeUp = false; timeWarned = false
         showAdult(false)
         library = null; upcoming = null; films = null; stations = null; series = null; today = null; continueItems = null; todayAt = 0
@@ -613,6 +615,90 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val (show, ep) = TodayFor.newEpisode(n, series?.items ?: emptyList())
         if (ep.vod == null) { say(T("“%s” cannot be played", n.title)); return }
         playEpisode(show, ep)
+    }
+
+    // --- Ask Berrie (POST /assistant; webOS askView … askBerrie; Android AppState) ------------------------------
+
+    /** This profile's conversation with Berrie (the last [Assistant.KEEP]; kept on this computer per profile). */
+    var askLog by mutableStateOf<List<uk.berrie.tv.data.AskEntry>>(emptyList()); private set
+    /** "Continue" or "Start new" was chosen (or a question asked) since the screen opened. */
+    var askChosen by mutableStateOf(false); private set
+    /** The profile whose conversation [askLog] holds (null: not loaded yet). */
+    private var askProfile: Long? = null
+
+    /** The Ask screen opens: this profile's conversation; with one, it asks Continue / Start new. */
+    fun askOpen() {
+        if (askProfile != profileId) { askLog = settings.askLog.takeLast(Assistant.KEEP); askProfile = profileId }
+        askChosen = askLog.any { it.busy }          // a question still on its way: carry on with it
+    }
+
+    fun askContinue() { askChosen = true }
+
+    /** "Start a new conversation" / "New": the conversation is forgotten (on this computer too). */
+    fun askNew() {
+        askLog = emptyList(); askChosen = true; askProfile = profileId
+        updateSettings { it.copy(askLog = emptyList()) }
+    }
+
+    /** Asks Berrie [q] with the last answered turns and the profile's language; the answer lands in [askLog]. */
+    fun askBerrie(q: String) = scope.launch {
+        val text = q.trim()
+        if (text.isEmpty()) return@launch
+        val id = profileId
+        if (askProfile != id) { askLog = settings.askLog.takeLast(Assistant.KEEP); askProfile = id }
+        askChosen = true
+        val key = System.nanoTime()
+        val req = Assistant.request(text, askLog, lang)
+        askLog = Assistant.push(askLog, uk.berrie.tv.data.AskEntry(text, busy = true, key = key))
+        val r = attempt { it.assistant(req) }
+        if (askProfile != id || profileId != id) return@launch          // another profile watches now
+        askLog = Assistant.update(askLog, key) { e -> r.fold({ Assistant.answered(e, it) }, { Assistant.failed(e, it) }) }
+        val keep = askLog.filter { !it.busy }.takeLast(Assistant.KEEP).map { it.copy(key = 0) }
+        updateSettings { it.copy(askLog = keep) }
+    }
+
+    /** One of Berrie's buttons: only a press records, reminds or plays (webOS askButton / askPlay). A series opens through [openSeries]. */
+    suspend fun askPress(a: uk.berrie.tv.data.AskAction, openSeries: (SeriesShow) -> Unit) {
+        when (a.kind) {
+            "record" -> a.programId?.let { recordProgrammeId(it, a.title) }
+            "remind" -> {
+                val id = a.programId ?: return
+                if (hasReminder(id)) say(T("A reminder for “%s” is already set", a.title))
+                else toggleReminder(id, a.title, a.start ?: 0.0, a.end ?: 0.0, 0, a.channel)
+            }
+            "play" -> askPlay(a, openSeries)
+        }
+    }
+
+    private suspend fun askPlay(a: uk.berrie.tv.data.AskAction, openSeries: (SeriesShow) -> Unit) {
+        Assistant.seriesId(a)?.let { sid ->
+            if (series == null) refreshSeries()
+            series?.items?.firstOrNull { it.id == sid }?.let(openSeries) ?: say(T("This series is not in the list"))
+            return
+        }
+        val item = Assistant.playItem(a) ?: run { say(T("“%s” cannot be played here", a.title)); return }
+        when (item.kind) {
+            "provider" -> {
+                // a provider film: known or not, it plays (with the title Berrie gave)
+                val vod = item.vod ?: return
+                if (films == null) refreshFilms()
+                val f = films?.items?.firstOrNull { it.vod == vod } ?: Film(id = "p$vod", kind = "provider", vod = vod, title = a.title.ifBlank { T("Film") })
+                playFilm(f, Films.resumeAt(f) ?: 0.0)
+                return
+            }
+            "film" -> {
+                if (films == null) refreshFilms()
+                val f = films?.items?.firstOrNull { it.id == item.filmId } ?: run { say(T("This film is not reachable from here")); return }
+                playFilm(f, Films.resumeAt(f) ?: 0.0)
+                return
+            }
+            "radio" -> {
+                if (stations == null) refreshRadio()
+                stations?.firstOrNull { it.id == item.stationId }?.let { playRadio(it) } ?: say(T("This station is not in the list"))
+                return
+            }
+        }
+        playCast(item, 0.0)
     }
 
     // --- group tabs and watch time ----------------------------------------------------------------
