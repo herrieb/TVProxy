@@ -253,15 +253,97 @@ async def test_subtitles_without_key_and_with_a_mocked_opensubtitles(app, monkey
         await server.close()
 
 
-def test_old_subtitle_files_are_deleted(tmp_path):
+def test_subtitle_files_are_kept_forever(tmp_path):
     d = sqlite3.connect(str(tmp_path / "x.db"))
     more.init_schema(d)
     old = tmp_path / "1.vtt"
     old.write_text("WEBVTT\n")
-    d.execute("INSERT INTO subtitle_files VALUES ('1','en',?,?)", (str(old), time.time() - 61 * 86400))
-    d.execute("INSERT INTO subtitle_files VALUES ('2','en','',?)", (time.time(),))
-    assert more._touch(d, "2", str(tmp_path / "2.vtt")) == [str(old)]
-    assert d.execute("SELECT path FROM subtitle_files WHERE file_id='1'").fetchone()[0] == ""
+    d.execute("INSERT INTO subtitle_files (file_id, lang, path, last_used) VALUES ('1','en',?,?)", (str(old), time.time() - 400 * 86400))
+    d.execute("INSERT INTO subtitle_files (file_id, lang, path, last_used) VALUES ('2','en','',?)", (time.time(),))
+    more._touch(d, "2", str(tmp_path / "2.vtt"))
+    assert old.exists() and d.execute("SELECT path FROM subtitle_files WHERE file_id='1'").fetchone()[0] == str(old)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_opensubtitles_login():
+    saved = dict(more._OS)
+    more._OS.update(token="", base="", at=0.0, who="", remaining=None, reset="", blocked_until=0.0, login_error="")
+    yield
+    more._OS.clear()
+    more._OS.update(saved)
+
+
+async def test_subtitles_signed_in_with_the_account_and_the_daily_limit(app, monkeypatch):
+    """With an account the downloads are signed in (more a day); a login that ran out is renewed once; when the day's
+    downloads are used up OpenSubtitles is not asked again until its reset, and stored files keep working."""
+    client, stores, data, token = app
+    calls, state = [], {"remaining": 19, "expire": False, "logins": 0}
+
+    async def login(request):
+        body = await request.json()
+        calls.append(("login", body))
+        if body["password"] != "pw":
+            return web.json_response({"message": "Error, invalid username/password", "status": 400}, status=400)
+        state["logins"] += 1
+        return web.json_response({"token": f"tok{state['logins']}",
+                                  "base_url": "vip-api.opensubtitles.com", "user": {"allowed_downloads": 20}})
+
+    async def search(request):
+        return web.json_response({"data": [
+            {"id": str(f), "attributes": {"language": "en", "download_count": 10 - f, "release": f"r{f}",
+                                          "files": [{"file_id": f, "file_name": "x.srt"}]}} for f in (1, 2, 3)]})
+
+    async def download(request):
+        auth = request.headers.get("Authorization", "")
+        calls.append(("download", auth))
+        if state["expire"]:
+            state["expire"] = False
+            return web.json_response({"message": "token expired"}, status=401)
+        if state["remaining"] <= 0:
+            return web.json_response({"message": "You have downloaded your allowed 20 subtitles for 24h",
+                                      "remaining": 0, "reset_time_utc": "2999-01-01T00:00:00.000Z"}, status=406)
+        state["remaining"] -= 1
+        return web.json_response({"link": str(request.url.with_path("/file/x.srt")), "remaining": state["remaining"],
+                                  "reset_time_utc": "2999-01-01T00:00:00.000Z"})
+
+    async def file(request):
+        return web.Response(body=SRT.encode())
+    server = await fake(tmdb_routes(calls) + [("POST", "/login", login), ("GET", "/subtitles", search),
+                                             ("POST", "/download", download), ("GET", "/file/{name}", file)])
+    base = str(server.make_url("")).rstrip("/")
+    monkeypatch.setattr(tmdb, "TMDB_API", base)
+    monkeypatch.setattr(more, "OPENSUBTITLES_API", base)
+    try:
+        d = db(stores)
+        vod = add_channel(d, "NL: The Godfather (1972)", "Movies: Drama", "http://prov.example/movie/u/p/555.mkv")
+        for k, v in (("tmdb_key", "abc123"), ("opensubtitles_key", "oskey"), ("opensubtitles_user", "twan"),
+                     ("opensubtitles_password", "pw")):
+            await stores["settings"].set(k, v)
+        await client.get(f"{API}/subtitles?vod={vod}", headers=H(token))
+        assert (await client.get(f"{API}/subtitles/1.vtt", headers=H(token))).status == 200
+        assert [c for c in calls if c[0] in ("login", "download")] == [
+            ("login", {"username": "twan", "password": "pw"}), ("download", "Bearer tok1")]
+        assert more.subtitle_status()["signed_in"] and more.subtitle_status()["remaining"] == 18
+        # the login ran out: signed in again, once, and the download goes through
+        calls.clear(); state["expire"] = True
+        assert (await client.get(f"{API}/subtitles/2.vtt", headers=H(token))).status == 200
+        assert [c[0] for c in calls if c[0] in ("login", "download")] == ["download", "login", "download"]
+        assert calls[-1] == ("download", "Bearer tok2")
+        # the day's downloads used up: asked once, then not again until the reset
+        state["remaining"] = 0; calls.clear()
+        r = await client.get(f"{API}/subtitles/3.vtt", headers=H(token))
+        assert r.status == 503 and (await r.json())["error"]["code"] == "SUBTITLE_LIMIT"
+        r = await client.get(f"{API}/subtitles/3.vtt", headers=H(token))
+        assert r.status == 503 and len([c for c in calls if c[0] == "download"]) == 1
+        assert (await client.get(f"{API}/subtitles/1.vtt", headers=H(token))).status == 200     # stored: still fine
+        # a wrong password: downloads with the key only (and the website says why)
+        more._OS.update(token="", blocked_until=0.0)
+        await stores["settings"].set("opensubtitles_password", "wrong")
+        state["remaining"] = 5; calls.clear()
+        assert (await client.get(f"{API}/subtitles/3.vtt", headers=H(token))).status == 200
+        assert calls[-1] == ("download", "") and "invalid" in more.subtitle_status()["login_error"]
+    finally:
+        await server.close()
 
 
 # ---- 3. search + reminders ---------------------------------------------------------------------------
@@ -419,4 +501,12 @@ async def test_opensubtitles_key_on_the_website(app, monkeypatch):
     r = await client.post("/admin/media/opensubtitles", data={"_csrf": csrf, "key": "oskey"}, allow_redirects=False)
     assert r.status == 302 and await stores["settings"].get("opensubtitles_key") == "oskey"
     page = await (await client.get("/admin/media")).text()
-    assert "Subtitles in the apps: on" in page
+    assert "Subtitles in the apps: on" in page and "without an account" in page and "kept forever" in page
+    csrf = re.search(r'_csrf" value="([a-f0-9]+)"', page).group(1)
+    r = await client.post("/admin/media/opensubtitles", data={"_csrf": csrf, "key": "", "user": "twan", "password": "pw"},
+                          allow_redirects=False)
+    assert r.status == 302
+    assert (await stores["settings"].get("opensubtitles_user"), await stores["settings"].get("opensubtitles_password"),
+            await stores["settings"].get("opensubtitles_key")) == ("twan", "pw", "oskey")
+    page = await (await client.get("/admin/media")).text()
+    assert "account twan" in page and 'value="twan"' in page and "pw" not in re.findall(r'value="([^"]*)"', page)

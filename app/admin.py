@@ -2696,16 +2696,46 @@ def _tmdb_form(csrf: str, home_set: bool, pi_set: bool, home: bool = True) -> st
             + f'</div></div><p class="muted">{where}</p></form>')
 
 
-def _subs_form(csrf: str, is_set: bool) -> str:
-    """The OpenSubtitles key (subtitles in the apps, docs/MORE-FEATURES.md 2), kept on this server."""
+def _subs_form(csrf: str, is_set: bool, user: str = "", stored: tuple[int, int] = (0, 0)) -> str:
+    """The OpenSubtitles key and account (subtitles in the apps, docs/MORE-FEATURES.md 2), kept on this server."""
+    from . import more
+    st = more.subtitle_status()
+    if not is_set:
+        state = "off (no key)"
+    else:
+        state = "on"
+        if user:
+            state += (f", signed in as {_html_escape(user)}" if st["signed_in"] else
+                      f", account {_html_escape(user)} (signs in at the next download"
+                      + (f"; last login failed: {_html_escape(st['login_error'])}" if st["login_error"] else "") + ")")
+        else:
+            state += ", without an account (about 5 downloads a day; with the account about 20)"
+        if st["remaining"] is not None:
+            state += f". Downloads left today: {st['remaining']}"
+            if st["reset"]:
+                state += f" (new ones at {_html_escape(st['reset'])} UTC)"
+    files, size = stored
     return ('<h2>Subtitles (OpenSubtitles)</h2>'
             f'<form method="post" action="/admin/media/opensubtitles">{csrf}<div class="grid">'
             '<div><label>OpenSubtitles API key (opensubtitles.com → API consumers)</label>'
             f'<input type="password" name="key" autocomplete="off" placeholder="{"set (leave empty to keep it)" if is_set else "not set"}"></div>'
+            '<div><label>OpenSubtitles username (not the email)</label>'
+            f'<input type="text" name="user" autocomplete="off" value="{_html_escape(user)}"></div>'
+            '<div><label>OpenSubtitles password</label>'
+            f'<input type="password" name="password" autocomplete="new-password" placeholder="{"set (leave empty to keep it)" if user else "not set"}"></div>'
             '<div style="align-self:end"><button class="primary" type="submit">Save</button> '
             + ('<button type="submit" name="clear" value="1" class="danger">Remove the key</button>' if is_set else "")
-            + f'</div></div><p class="muted">Subtitles in the apps: {"on" if is_set else "off (no key)"}. '
-            'Downloads are limited per day by OpenSubtitles.</p></form>')
+            + f'</div></div><p class="muted">Subtitles in the apps: {state}. '
+            f'Stored on this server (kept forever): {files} files, {size / 1048576:.1f} MB.</p></form>')
+
+
+def _subs_stored() -> tuple[int, int]:
+    from . import more
+    try:
+        files = list(more._subs_dir().glob("*.vtt"))
+        return len(files), sum(f.stat().st_size for f in files)
+    except OSError:
+        return 0, 0
 
 
 async def admin_media_get(request: web.Request) -> web.Response:
@@ -2714,10 +2744,12 @@ async def admin_media_get(request: web.Request) -> web.Response:
     flash = _flash_consume(request.app)
     pi_set = bool(await request.app["settings_store"].get("tmdb_key"))
     subs_set = bool(await request.app["settings_store"].get("opensubtitles_key"))
+    subs_user = await request.app["settings_store"].get("opensubtitles_user") or ""
+    subs_stored = await asyncio.to_thread(_subs_stored)
     if not home_media.configured():
         return _render(request, "Media locations", "/admin/media", flash +
                        '<p class="muted">No home server is configured (TVPROXY_HOME_FILES_URLS).</p>'
-                       '<h2>TMDB</h2>' + _tmdb_form(csrf, False, pi_set, home=False) + _subs_form(csrf, subs_set))
+                       '<h2>TMDB</h2>' + _tmdb_form(csrf, False, pi_set, home=False) + _subs_form(csrf, subs_set, subs_user, subs_stored))
     browse_path = request.query.get("browse", "")
     try:
         home_media.forget()
@@ -2726,7 +2758,7 @@ async def admin_media_get(request: web.Request) -> web.Response:
     except home_media.HomeUnreachable as exc:
         return _render(request, "Media locations", "/admin/media", flash +
                        f'<div class="msg err">The home server does not answer: {_html_escape(str(exc))}</div>'
-                       '<h2>TMDB</h2>' + _tmdb_form(csrf, False, pi_set, home=False) + _subs_form(csrf, subs_set))
+                       '<h2>TMDB</h2>' + _tmdb_form(csrf, False, pi_set, home=False) + _subs_form(csrf, subs_set, subs_user, subs_stored))
     locs = data.get("locations", [])
     items = data.get("items", [])
     counts: dict[str, dict] = {}
@@ -2804,7 +2836,7 @@ async def admin_media_get(request: web.Request) -> web.Response:
         '<h2>Posters</h2><p class="muted">Films get a poster from their folder (poster.jpg, folder.jpg, cover.jpg), '
         'else from TMDB (themoviedb.org: only the title and year are sent) when a key is set, else a still from the film. '
         f'{with_poster} of {len(films)} films have one.</p>'
-        + _tmdb_form(csrf, bool(st.get("tmdb_set")), pi_set) + _subs_form(csrf, subs_set))
+        + _tmdb_form(csrf, bool(st.get("tmdb_set")), pi_set) + _subs_form(csrf, subs_set, subs_user, subs_stored))
     ready = [it for it in items if it["state"] == "ready"]
     lib_rows = "".join(
         f'<tr><td>{_html_escape(it["title"])}' + (f' <span class="muted">({_html_escape(str(it["year"]))})</span>' if it.get("year") else "")
@@ -2864,10 +2896,29 @@ async def admin_media_scan(request: web.Request) -> web.Response:
 
 async def admin_media_opensubtitles(request: web.Request) -> web.Response:
     data = await request.post()
-    key = "" if data.get("clear") else str(data.get("key", "")).strip()
-    if not key and not data.get("clear"):
-        _flash_set(request.app, "ok", "Nothing changed (no key entered).")
+    settings = request.app["settings_store"]
+    if data.get("clear"):
+        for k in ("opensubtitles_key", "opensubtitles_user", "opensubtitles_password"):
+            await settings.set(k, "")
+        _flash_set(request.app, "ok", "OpenSubtitles key and account removed.")
         raise web.HTTPFound("/admin/media")
+    key = str(data.get("key", "")).strip()
+    user = str(data.get("user", "")).strip()
+    password = str(data.get("password", ""))
+    done = []
+    if key:
+        await settings.set("opensubtitles_key", key)
+        done.append("key saved: subtitles are on in the apps")
+    if "user" in data and user != (await settings.get("opensubtitles_user") or ""):
+        await settings.set("opensubtitles_user", user)
+        if not user:
+            await settings.set("opensubtitles_password", "")
+        done.append(f"account {user}" if user else "account removed")
+    if password and user:
+        await settings.set("opensubtitles_password", password)
+        done.append("password saved")
+    _flash_set(request.app, "ok", ("OpenSubtitles: " + ", ".join(done) + ".") if done else "Nothing changed.")
+    raise web.HTTPFound("/admin/media")
     await request.app["settings_store"].set("opensubtitles_key", key)
     _flash_set(request.app, "ok", "OpenSubtitles key saved: subtitles are on in the apps." if key
                else "OpenSubtitles key removed.")

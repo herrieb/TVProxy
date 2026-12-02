@@ -737,7 +737,7 @@ def best_films(db, allowed: list[int], img) -> list[dict]:
             out.append({"id": f["id"], "vod": f["vod"], "title": t.get("title") or f["title"], "year": f["year"],
                         "poster": f["poster"] or (img(t["poster"]) if t.get("poster") else ""),
                         "rating": t.get("rating"), "overview": t.get("overview") or "",
-                        "reason": "Best films: one every day"})
+                        "reason": "Best films: one every day", "tmdb_id": t.get("id")})
     return out
 
 

@@ -1548,6 +1548,8 @@ async def _run() -> None:
     from .tmdb import warm_tmdb
     tmdb_task = asyncio.create_task(warm_tmdb(DB_PATH))
     adult_task = asyncio.create_task(adult_service.warm_up())
+    from .subs_daily import run_daily as subs_daily
+    subs_task = asyncio.create_task(subs_daily(DB_PATH))      # leftover subtitle downloads, before the reset
     app = _make_app(stores, session)
     runner = web.AppRunner(app, access_log=None, handle_signals=False)
     await runner.setup()
@@ -1566,7 +1568,8 @@ async def _run() -> None:
         poster_task.cancel()
         tmdb_task.cancel()
         adult_task.cancel()
-        await asyncio.gather(epg_task, poster_task, tmdb_task, adult_task, return_exceptions=True)
+        subs_task.cancel()
+        await asyncio.gather(epg_task, poster_task, tmdb_task, adult_task, subs_task, return_exceptions=True)
         await adult_service.site.close()
         await runner.cleanup()
         await session.close()

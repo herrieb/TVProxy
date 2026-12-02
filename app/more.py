@@ -58,6 +58,11 @@ CREATE TABLE IF NOT EXISTS subtitle_files (
 
 def init_schema(db) -> None:
     db.executescript(SCHEMA)
+    cols = {r[1] for r in db.execute("PRAGMA table_info(subtitle_files)")}
+    if "query" not in cols:          # which title a file belongs to ("movie:<tmdb>"): no film is fetched twice
+        db.execute("ALTER TABLE subtitle_files ADD COLUMN query TEXT NOT NULL DEFAULT ''")
+        db.execute("CREATE INDEX IF NOT EXISTS subtitle_files_query ON subtitle_files (query, lang)")
+        db.commit()
 
 
 def _api():
@@ -256,7 +261,7 @@ LANGS = ("nl", "en", "tr")
 LANG_NAMES = {"nl": "Nederlands", "en": "English", "tr": "Türkçe"}
 PER_LANG = 3
 LIST_TTL = 7 * 86400
-FILE_KEEP = 60 * 86400
+TOKEN_TTL = 20 * 3600                   # an OpenSubtitles login lasts 24 h; log in again a bit before that
 
 
 def _subs_dir() -> Path:
@@ -265,6 +270,58 @@ def _subs_dir() -> Path:
 
 def _os_headers(key: str) -> dict:
     return {"Api-Key": key, "User-Agent": USER_AGENT, "Accept": "application/json"}
+
+
+# Downloads: with only the key OpenSubtitles allows ~5 a day; signed in with the account (opensubtitles_user /
+# opensubtitles_password in the settings) ~20, VIP ~1000. The login (a token + the server to use) is kept in memory.
+# Once the day's downloads are used up the server is not asked again until the reset it gave (already stored files
+# keep working: they are kept forever).
+_OS = {"token": "", "base": "", "at": 0.0, "who": "", "remaining": None, "reset": "", "blocked_until": 0.0,
+       "login_error": ""}
+
+
+def _reset_epoch(text: str) -> float:
+    """OpenSubtitles' reset_time_utc ("2026-12-03T00:00:00.000Z") as a time; 0 when it cannot be read."""
+    import datetime as _dt
+    try:
+        return _dt.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except (ValueError, AttributeError):
+        return 0.0
+
+
+async def _os_login(session, key: str, user: str, password: str) -> tuple[str, dict]:
+    """(download server, headers): signed in when an account is set and the login works, else with the key only."""
+    headers = _os_headers(key)
+    if not (user and password):
+        return OPENSUBTITLES_API, headers
+    who = f"{user}\0{password}\0{key}"
+    if _OS["token"] and _OS["who"] == who and time.time() - _OS["at"] < TOKEN_TTL:
+        return _OS["base"], {**headers, "Authorization": f"Bearer {_OS['token']}"}
+    try:
+        async with session.post(f"{OPENSUBTITLES_API}/login", json={"username": user, "password": password},
+                                headers={**headers, "Content-Type": "application/json"}) as r:
+            data = await r.json(content_type=None)
+            if r.status != 200 or not data.get("token"):
+                _OS.update(token="", login_error=str(data.get("message") or f"answered {r.status}")[:200])
+                logger.warning("OpenSubtitles login failed: %s", _OS["login_error"])
+                return OPENSUBTITLES_API, headers
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+        logger.info("OpenSubtitles login failed: %s", exc)
+        return OPENSUBTITLES_API, headers
+    host = str(data.get("base_url") or "").strip().rstrip("/")
+    base = OPENSUBTITLES_API
+    if host and OPENSUBTITLES_API.startswith("https://api.opensubtitles.com"):   # (a VIP account gets its own server)
+        base = (host if host.startswith("http") else f"https://{host}") + ("" if host.endswith("/api/v1") else "/api/v1")
+    _OS.update(token=data["token"], base=base, at=time.time(), who=who, login_error="")
+    allowed = ((data.get("user") or {}).get("allowed_downloads"))
+    logger.info("OpenSubtitles: signed in as %s (%s downloads a day)", user, allowed)
+    return base, {**headers, "Authorization": f"Bearer {data['token']}"}
+
+
+def subtitle_status() -> dict:
+    """For the website: signed in?, downloads left today, when they reset, the last login problem."""
+    return {"signed_in": bool(_OS["token"]), "remaining": _OS["remaining"], "reset": _OS["reset"],
+            "login_error": _OS["login_error"], "blocked": _OS["blocked_until"] > time.time()}
 
 
 def subtitle_items(data: dict) -> list[dict]:
@@ -302,9 +359,32 @@ def _store_list(db, query: str, items: list[dict]) -> None:
     db.execute("INSERT OR REPLACE INTO subtitle_lists (query, items_json, fetched_at) VALUES (?,?,?)",
                (query, json.dumps(items), now))
     for it in items:
-        db.execute("INSERT OR IGNORE INTO subtitle_files (file_id, lang, path, last_used) VALUES (?,?,?,?)",
-                   (it["id"], it["lang"], "", now))
+        db.execute("INSERT OR IGNORE INTO subtitle_files (file_id, lang, path, last_used, query) VALUES (?,?,?,?,?)",
+                   (it["id"], it["lang"], "", now, query))
+        db.execute("UPDATE subtitle_files SET query=? WHERE file_id=? AND query=''", (query, it["id"]))
     db.commit()
+
+
+async def find_subtitles(db_path: str, session, key: str, query: str, params: dict) -> list[dict] | None:
+    """The subtitle list for a title (`query` "movie:<tmdb>" / "ep:<tmdb>:<s>:<e>"; kept LIST_TTL), None when
+    OpenSubtitles does not answer. A search costs no download."""
+    api = _api()
+    items = await api._run(db_path, _cached_list, query)
+    if items is not None:
+        return items
+    params = dict(params, languages=",".join(sorted(LANGS)))
+    try:
+        async with session.get(f"{OPENSUBTITLES_API}/subtitles", params=params, headers=_os_headers(key)) as r:
+            if r.status != 200:
+                logger.info("OpenSubtitles search answered %s", r.status)
+                return None
+            data = await r.json(content_type=None)
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+        logger.info("OpenSubtitles search failed: %s", exc)
+        return None
+    items = subtitle_items(data)
+    await api._run(db_path, _store_list, query, items)
+    return items
 
 
 async def app_subtitles(request: web.Request) -> web.Response:
@@ -326,20 +406,9 @@ async def app_subtitles(request: web.Request) -> web.Response:
         else:
             query = f"movie:{target.tmdb_id}"
             params = {"tmdb_id": str(target.tmdb_id)}
-        items = await api._run(db_path, _cached_list, query)
+        items = await find_subtitles(db_path, session, key, query, params)
         if items is None:
-            params["languages"] = ",".join(sorted(LANGS))
-            try:
-                async with session.get(f"{OPENSUBTITLES_API}/subtitles", params=params, headers=_os_headers(key)) as r:
-                    if r.status != 200:
-                        logger.info("OpenSubtitles search answered %s", r.status)
-                        return web.json_response({"available": True, "reason": "UPSTREAM", "items": []})
-                    data = await r.json(content_type=None)
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
-                logger.info("OpenSubtitles search failed: %s", exc)
-                return web.json_response({"available": True, "reason": "UPSTREAM", "items": []})
-            items = subtitle_items(data)
-            await api._run(db_path, _store_list, query, items)
+            return web.json_response({"available": True, "reason": "UPSTREAM", "items": []})
     return web.json_response({"available": True, "items": items})
 
 
@@ -374,26 +443,97 @@ def decode_subtitle(raw: bytes, lang: str) -> str:
     return raw.decode("cp1254" if lang == "tr" else "cp1252", "replace")
 
 
+def have_langs(db, query: str) -> set[str]:
+    """The languages this title already has a stored subtitle in."""
+    return {r[0] for r in db.execute("SELECT DISTINCT lang FROM subtitle_files WHERE query=? AND path != ''", (query,))}
+
+
 def _file_row(db, fid: str):
     r = db.execute("SELECT file_id, lang, path FROM subtitle_files WHERE file_id=?", (fid,)).fetchone()
     return dict(r) if r else None
 
 
-def _touch(db, fid: str, path: str | None = None) -> list[str]:
-    """Mark the file used (and where it is); returns the paths of files unused for FILE_KEEP (deleted from the table)."""
+def _touch(db, fid: str, path: str | None = None) -> None:
+    """Mark the file used (and where it is). Files are kept forever: a few MB a year, and no download is spent twice."""
     now = time.time()
     if path is None:
         db.execute("UPDATE subtitle_files SET last_used=? WHERE file_id=?", (now, fid))
     else:
         db.execute("UPDATE subtitle_files SET last_used=?, path=? WHERE file_id=?", (now, path, fid))
-    old = [r[0] for r in db.execute("SELECT path FROM subtitle_files WHERE path != '' AND last_used < ?",
-                                    (now - FILE_KEEP,))]
-    db.execute("UPDATE subtitle_files SET path='' WHERE path != '' AND last_used < ?", (now - FILE_KEEP,))
     db.commit()
-    return old
 
 
 _DOWNLOAD_LOCK = asyncio.Lock()
+
+
+def stored_path(row: dict | None) -> str:
+    return row["path"] if row and row["path"] and Path(row["path"]).is_file() else ""
+
+
+async def fetch_file(db_path: str, fid: str, row: dict) -> tuple[Path | None, tuple | None]:
+    """The subtitle file on this server, downloaded from OpenSubtitles the first time (one of the day's downloads):
+    (path, None), or (None, (code, message, http status)). Kept forever."""
+    api = _api()
+    folder = _subs_dir()
+    target = folder / f"{fid}.vtt"
+    async with _DOWNLOAD_LOCK:
+        row = await api._run(db_path, _file_row, fid) or row          # (another request may just have fetched it)
+        if not stored_path(row):
+            key = await api._run(db_path, _setting, "opensubtitles_key")
+            if not key:
+                return None, ("NOT_FOUND", "Subtitles are not set up on this server", 404)
+            if _OS["blocked_until"] > time.time():
+                return None, ("SUBTITLE_LIMIT", "The daily subtitle limit has been reached; try again later"
+                                  + (f" (after {_OS['reset']})" if _OS["reset"] else ""), 503)
+            user = await api._run(db_path, _setting, "opensubtitles_user")
+            password = await api._run(db_path, _setting, "opensubtitles_password")
+            try:
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
+                    link = None
+                    for attempt in (1, 2):
+                        base, headers = await _os_login(s, key, user, password)
+                        async with s.post(f"{base}/download", json={"file_id": int(fid)},
+                                          headers={**headers, "Content-Type": "application/json"}) as r:
+                            if r.status == 401 and "Authorization" in headers and attempt == 1:
+                                _OS["token"] = ""                # the login ran out: sign in again, once
+                                continue
+                            try:
+                                answer = await r.json(content_type=None)
+                            except (ValueError, aiohttp.ClientError):
+                                answer = {}
+                            if not isinstance(answer, dict):
+                                answer = {}
+                            if "remaining" in answer:
+                                _OS["remaining"] = answer.get("remaining")
+                            if answer.get("reset_time_utc"):
+                                _OS["reset"] = answer["reset_time_utc"]
+                            if r.status in (406, 429):
+                                until = _reset_epoch(answer.get("reset_time_utc") or "")
+                                _OS["blocked_until"] = until if until > time.time() else time.time() + 3600
+                                _OS["remaining"] = 0
+                                msg = answer.get("message") or "The daily subtitle limit has been reached; try again tomorrow"
+                                return None, ("SUBTITLE_LIMIT", msg, 503)
+                            if r.status != 200:
+                                return None, ("UPSTREAM", f"OpenSubtitles answered {r.status}", 502)
+                            link = answer.get("link")
+                        break
+                    if not link:
+                        return None, ("UPSTREAM", "OpenSubtitles gave no download link", 502)
+                    async with s.get(link, headers={"User-Agent": USER_AGENT}) as r:
+                        if r.status != 200:
+                            return None, ("UPSTREAM", f"The subtitle download answered {r.status}", 502)
+                        raw = await r.content.read(5 * 1024 * 1024)
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+                return None, ("UPSTREAM", f"OpenSubtitles does not answer ({exc})", 502)
+            vtt = srt_to_vtt(decode_subtitle(raw, row["lang"]))
+            folder.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix(".tmp")
+            tmp.write_text(vtt, encoding="utf-8")
+            tmp.replace(target)
+            await api._run(db_path, _touch, fid, str(target))
+        else:
+            await api._run(db_path, _touch, fid)
+    return target, None
 
 
 async def app_subtitle_file(request: web.Request) -> web.StreamResponse:
@@ -406,48 +546,9 @@ async def app_subtitle_file(request: web.Request) -> web.StreamResponse:
     row = await api._run(db_path, _file_row, fid)
     if not row:
         return api._error("NOT_FOUND", "Unknown subtitle (ask /subtitles first)", 404)
-    folder = _subs_dir()
-    target = folder / f"{fid}.vtt"
-    async with _DOWNLOAD_LOCK:
-        if not (row["path"] and Path(row["path"]).is_file()):
-            key = await api._run(db_path, _setting, "opensubtitles_key")
-            if not key:
-                return api._error("NOT_FOUND", "Subtitles are not set up on this server", 404)
-            try:
-                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
-                    async with s.post(f"{OPENSUBTITLES_API}/download", json={"file_id": int(fid)},
-                                      headers={**_os_headers(key), "Content-Type": "application/json"}) as r:
-                        if r.status in (406, 429):
-                            msg = "The daily subtitle limit has been reached; try again tomorrow"
-                            try:
-                                msg = (await r.json(content_type=None)).get("message") or msg
-                            except (ValueError, aiohttp.ClientError):
-                                pass
-                            return api._error("SUBTITLE_LIMIT", msg, 503)
-                        if r.status != 200:
-                            return api._error("UPSTREAM", f"OpenSubtitles answered {r.status}", 502)
-                        link = (await r.json(content_type=None)).get("link")
-                    if not link:
-                        return api._error("UPSTREAM", "OpenSubtitles gave no download link", 502)
-                    async with s.get(link, headers={"User-Agent": USER_AGENT}) as r:
-                        if r.status != 200:
-                            return api._error("UPSTREAM", f"The subtitle download answered {r.status}", 502)
-                        raw = await r.content.read(5 * 1024 * 1024)
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
-                return api._error("UPSTREAM", f"OpenSubtitles does not answer ({exc})", 502)
-            vtt = srt_to_vtt(decode_subtitle(raw, row["lang"]))
-            folder.mkdir(parents=True, exist_ok=True)
-            tmp = target.with_suffix(".tmp")
-            tmp.write_text(vtt, encoding="utf-8")
-            tmp.replace(target)
-            old = await api._run(db_path, _touch, fid, str(target))
-        else:
-            old = await api._run(db_path, _touch, fid)
-    for p in old:
-        try:
-            Path(p).unlink()
-        except OSError:
-            pass
+    target, err = await fetch_file(db_path, fid, row)
+    if err:
+        return api._error(*err)
     return web.FileResponse(target, headers={"Content-Type": "text/vtt; charset=utf-8",
                                              "Cache-Control": "private, max-age=86400"})
 

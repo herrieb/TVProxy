@@ -436,7 +436,8 @@ def test_highlight_changes_every_day(tmp_path):
     best = today.best_films(d, [], lambda u: "IMG:" + u)
     assert [(b["title"], b["year"]) for b in best] == [("The Godfather", "1972"), ("Pulp Fiction", "1994")]
     gf = best[0]
-    assert set(gf) == {"id", "vod", "title", "year", "poster", "rating", "overview", "reason"}
+    assert set(gf) == {"id", "vod", "title", "year", "poster", "rating", "overview", "reason", "tmdb_id"}
+    assert gf["tmdb_id"] == 238
     assert (gf["id"], gf["vod"], gf["rating"], gf["reason"]) == (f"p{g}", g, 8.7, "Best films: one every day")
     assert gf["poster"] == "IMG:https://image.tmdb.org/t/p/w342/gf.jpg"
     day = dt.date(2026, 12, 1)
