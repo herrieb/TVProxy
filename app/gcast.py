@@ -158,7 +158,7 @@ async def probe(key, source: str = "pipe:0", data: bytes = b"", headers: dict | 
 
 
 def ffmpeg_hls_args(source: str, folder: Path, audio_codec: str, *, start: float = 0.0, realtime: bool = False,
-                    headers: dict | None = None) -> list[str]:
+                    headers: dict | None = None, resume: bool = False) -> list[str]:
     args = [audio_mod.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt"]
     if realtime:
         args.append("-re")                          # a film is remuxed at playing speed: ~30 s in RAM, not the film
@@ -172,7 +172,10 @@ def ffmpeg_hls_args(source: str, folder: Path, audio_codec: str, *, start: float
             args += ["-headers", rest]
     args += ["-i", source, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-c:v", "copy"]
     args += ["-c:a", "copy"] if audio_codec in _COPY_AUDIO else ["-c:a", "aac", "-b:a", "128k", "-ac", "2"]
-    args += ["-f", "hls", "-hls_time", "4", "-hls_list_size", "6", "-hls_flags", "delete_segments+omit_endlist",
+    # resume: a reconnect writes on in the same playlist (append_list keeps the media sequence and segment numbers
+    # going) after an EXT-X-DISCONTINUITY (the timestamps start again), so the Cast device just keeps playing
+    flags = "delete_segments+omit_endlist" + ("+append_list+discont_start" if resume else "")
+    args += ["-f", "hls", "-hls_time", "4", "-hls_list_size", "6", "-hls_flags", flags,
              "-hls_segment_filename", str(folder / "seg%05d.ts"), str(folder / "index.m3u8")]
     return args
 
@@ -188,6 +191,13 @@ class CastSession:
         self.last_fetch = time.monotonic()
         self.stopped = False
         self.errlog = None
+        self.key = None                 # what was asked for: the same request again reuses this session
+        self.response: dict | None = None
+        self.app = None                 # live only: to reconnect when the provider stream breaks
+        self.channel: dict | None = None
+        self.audio = ""
+        self.restarts = 0
+        self.last_restart = 0.0
 
 
 class CastManager:
@@ -232,6 +242,9 @@ class CastManager:
             if time.monotonic() - s.last_fetch > IDLE_SECONDS:
                 await self.stop(s, "idle")
             elif s.proc is not None and s.proc.returncode is not None:
+                _log_ffmpeg_error(s, "ended")
+                if await _reconnect_live(s):
+                    continue
                 await self.stop(s, "ffmpeg ended")
             elif s.slug and await audio_mod._other_channel_has_priority(db_path, s.slug):
                 await self.stop(s, "a recording needs the connection")
@@ -251,12 +264,12 @@ async def _wait_for_playlist(s: CastSession) -> bool:
     return False
 
 
-def _log_ffmpeg_error(s: "CastSession") -> None:
+def _log_ffmpeg_error(s: "CastSession", what: str = "did not start") -> None:
     try:
         tail = (s.folder / "ffmpeg.err").read_bytes()[-600:].decode("utf-8", "replace").strip()
     except OSError:
         tail = ""
-    logger.warning("google cast %s: ffmpeg did not start (rc=%s) %s", s.id,
+    logger.warning("google cast %s: ffmpeg %s (rc=%s) %s", s.id, what,
                    s.proc.returncode if s.proc is not None else None, tail.replace("\n", " | ") or "(no output)")
 
 
@@ -298,6 +311,56 @@ async def _reset(s: CastSession) -> None:
     for f in s.folder.glob("*"):
         with contextlib.suppress(OSError):
             f.unlink()
+
+
+MAX_RESTARTS = 3
+RESTART_FETCH_WINDOW = 20.0     # only while the Cast device fetched something lately (it is still playing)
+RESTART_PAUSE = 5.0
+
+
+async def _reconnect_live(s: CastSession) -> bool:
+    """The provider stream of a live cast ended (often: something else took the one provider connection).
+    Join the channel again and write on in the same playlist. At most MAX_RESTARTS times per cast, so a cast
+    never keeps fighting a phone or TV that plays another channel."""
+    from . import main as main_mod
+    if s.channel is None or s.app is None or s.restarts >= MAX_RESTARTS:
+        return False
+    if time.monotonic() - s.last_fetch > RESTART_FETCH_WINDOW:
+        return False
+    wait = RESTART_PAUSE - (time.monotonic() - s.last_restart)
+    if wait > 0:
+        await asyncio.sleep(wait)
+    s.restarts += 1
+    s.last_restart = time.monotonic()
+    if s.feeder is not None:
+        s.feeder.cancel()
+    if s.shared is not None and s.sub is not None:
+        s.shared.unsubscribe(s.sub)
+    await audio_mod._stop(s.proc)
+    if s.feeder is not None:
+        await asyncio.gather(s.feeder, return_exceptions=True)
+    _close_errlog(s)
+    s.proc = s.feeder = s.shared = s.sub = None
+    if s.stopped:
+        return False
+    c = s.channel
+    kind, found = await main_mod.join_live(s.app, s.app["session"], c, "TVProxy-cast")
+    if kind == "error" or s.stopped:
+        logger.info("google cast %s: reconnect %d to %s failed (%s)", s.id, s.restarts, c["display_name"], found)
+        if kind == "shared":
+            found[0].unsubscribe(found[1])
+        return s.restarts < MAX_RESTARTS and not s.stopped     # the watcher tries again in a moment
+    if kind == "shared":
+        s.shared, s.sub = found
+        source, headers = "pipe:0", None
+    else:
+        source, headers = found
+    await _start_ffmpeg(s, ffmpeg_hls_args(source, s.folder, s.audio, headers=headers, resume=True))
+    if s.stopped:                       # stopped (a new cast) while ffmpeg was starting: undo it
+        await _reset(s)
+        return False
+    logger.info("google cast %s: reconnected to %s (%d/%d)", s.id, c["display_name"], s.restarts, MAX_RESTARTS)
+    return True
 
 
 async def _read_some(sub, size: int, wait: float) -> bytes:
@@ -350,7 +413,12 @@ async def _start_live(request, s: CastSession, channel: dict) -> dict:
     allowed = api._allowed_ids(request["viewer"])
     every = await request.config_dict["channels"].list_all()
     tried_hevc = False
-    for c in live_candidates(channel, every, allowed):
+    hub = request.config_dict.get("stream_hub")
+    candidates = live_candidates(channel, every, allowed)
+    # a version that already streams (the phone that is casting, a TV, a recording) goes first: the provider
+    # gives one connection, so a second version would cut the first one off (or be refused: 407)
+    candidates.sort(key=lambda c: hub is None or hub.get(c["id"]) is None)
+    for c in candidates:
         hit = _cached(("ch", c["id"]))
         if hit and hit[0] != "h264":
             tried_hevc = True
@@ -377,6 +445,7 @@ async def _start_live(request, s: CastSession, channel: dict) -> dict:
         s.slug = c["slug"]
         await _start_ffmpeg(s, ffmpeg_hls_args(source, s.folder, hit[1], headers=headers), first)
         if await _wait_for_playlist(s):
+            s.app, s.channel, s.audio = request.config_dict, c, hit[1]
             return {"title": c["display_name"], "channel": c}
         logger.info("google cast: %s did not start, trying the next quality", c["display_name"])
         await _reset(s)                              # does not start: the next (higher) quality
@@ -483,7 +552,14 @@ async def app_cast_google(request: web.Request) -> web.Response:
 async def _cast_video(request, kind, item, position, public, db_path) -> web.Response:
     from . import app_api as api
     manager: CastManager = request.config_dict["gcast"]
+    key = (kind, json.dumps(item, sort_keys=True, default=str), round(position))
     async with manager.lock:
+        cur = manager.current
+        if (cur is not None and not cur.stopped and cur.key == key and cur.response is not None
+                and cur.proc is not None and cur.proc.returncode is None):
+            cur.last_fetch = time.monotonic()
+            logger.info("google cast %s: same request again, reusing it", cur.id)
+            return web.json_response(cur.response)
         await manager.stop(why="a new cast")               # one at a time: the new one wins
         sid = secrets.token_hex(8)
         folder = cast_root() / sid
@@ -501,10 +577,12 @@ async def _cast_video(request, kind, item, position, public, db_path) -> web.Res
         manager.watch(db_path)
     sig = sign(db_path, f"session/{sid}")
     logger.info("google cast %s started: %s %s", sid, kind, meta.get("title"))
-    return web.json_response({"url": f"{public}/api/app/v1/cg/{sig}/{sid}/index.m3u8",
-                              "content_type": "application/x-mpegURL", "stream_type": "LIVE",
-                              "title": meta.get("title", ""), "subtitle": meta.get("subtitle", ""),
-                              "image": meta.get("image", ""), "seekable": False})
+    s.key = key
+    s.response = {"url": f"{public}/api/app/v1/cg/{sig}/{sid}/index.m3u8",
+                  "content_type": "application/x-mpegURL", "stream_type": "LIVE",
+                  "title": meta.get("title", ""), "subtitle": meta.get("subtitle", ""),
+                  "image": meta.get("image", ""), "seekable": False}
+    return web.json_response(s.response)
 
 
 async def _start_kind(request, s, kind, item, position, public, db_path) -> dict:

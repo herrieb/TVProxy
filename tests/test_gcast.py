@@ -297,3 +297,59 @@ def test_probe_keeps_the_answer_when_ffprobe_stops_reading_early(tmp_path):
     gcast._CODECS.clear()
     v, a = asyncio.run(gcast.probe(("ch", 987654), data=data))
     assert (v, a) == ("h264", "aac")
+
+
+async def test_cast_joins_the_version_that_already_streams(app, provider, fakes, monkeypatch):  # noqa: F811
+    """The phone plays ESPN 1 FHD and casts: the cast takes FHD too (one provider connection), not HD."""
+    client, stores, data, token = app
+    server, state = provider
+    await _setup(client, stores, server, monkeypatch)
+    hd = next(c for c in data["channels"] if c["display_name"] == "NL: ESPN 1 HD")
+    phone = await client.get(f"/live/nl-espn-1-fhd.m3u8?token={data['viewer']['token']}")
+    await phone.content.readexactly(188 * 5)
+    r = await client.post(f"{API}/cast/google", headers=H(token), json={"item": {"kind": "live", "channel_id": hd["id"]}})
+    body = await r.json()
+    assert r.status == 200 and body["title"] == "NL: ESPN 1 FHD", body
+    assert state["requests"] == 1, "no second provider connection"
+    phone.close()
+    await _mgr(client).stop()
+
+
+async def test_the_same_request_twice_reuses_the_running_cast(app, provider, fakes, monkeypatch):  # noqa: F811
+    client, stores, data, token = app
+    server, state = provider
+    await _setup(client, stores, server, monkeypatch)
+    npo = next(c for c in data["channels"] if c["display_name"] == "NL: NPO 1")
+    ask = {"item": {"kind": "live", "channel_id": npo["id"]}}
+    a = await (await client.post(f"{API}/cast/google", headers=H(token), json=ask)).json()
+    pid = _mgr(client).current.proc.pid
+    b = await (await client.post(f"{API}/cast/google", headers=H(token), json=ask)).json()
+    assert a["url"] == b["url"] and _mgr(client).current.proc.pid == pid
+    assert len(fakes("ffmpeg")) == 1 and state["requests"] == 1
+    await _mgr(client).stop()
+
+
+async def test_a_broken_live_source_reconnects_in_the_same_playlist(app, provider, fakes, monkeypatch):  # noqa: F811
+    client, stores, data, token = app
+    server, state = provider
+    await _setup(client, stores, server, monkeypatch)
+    monkeypatch.setattr(gcast, "WATCH_SECONDS", 0.1)
+    monkeypatch.setattr(gcast, "RESTART_PAUSE", 0.0)
+    npo = next(c for c in data["channels"] if c["display_name"] == "NL: NPO 1")
+    a = await (await client.post(f"{API}/cast/google", headers=H(token), json={"item": {"kind": "live", "channel_id": npo["id"]}})).json()
+    s = _mgr(client).current
+    for n in range(1, gcast.MAX_RESTARTS + 1):
+        old = s.proc.pid
+        await client.get(_local(a["url"]))                  # the Cast device is still playing
+        os.kill(old, 9)                                     # the provider stream broke
+        assert await _wait(lambda: s.proc is not None and s.proc.pid != old and s.proc.returncode is None)
+        assert _mgr(client).current is s and s.restarts == n
+        assert await _wait(lambda: len(fakes("ffmpeg")) == n + 1)
+        run = fakes("ffmpeg")[-1]["args"]
+        assert "append_list" in run[run.index("-hls_flags") + 1] and "discont_start" in run[run.index("-hls_flags") + 1]
+        assert await _wait(lambda: _gone(old))
+    assert (await client.get(_local(a["url"]))).status == 200, "the same URL keeps working"
+    os.kill(s.proc.pid, 9)                                  # once more: given up, stopped and cleaned
+    assert await _wait(lambda: _mgr(client).current is None)
+    assert await _wait(lambda: state["open"] == 0)
+    assert all(_gone(x["pid"]) for x in fakes())
