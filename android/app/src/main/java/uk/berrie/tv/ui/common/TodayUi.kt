@@ -112,6 +112,29 @@ object TodayActions {
         PlayerActivity.provider(ctx, f, uk.berrie.tv.data.Films.resumeAt(f) ?: 0.0)
     }
 
+    /** A followed show with new episodes: plays the first new one (from the series list when it is there). */
+    fun playNewEpisode(ctx: Context, state: AppState, n: uk.berrie.tv.data.NewEpisodes) {
+        val (show, ep) = uk.berrie.tv.data.TodayFor.newEpisode(n, state.series.value?.items ?: emptyList())
+        if (ep.vod == null) { state.say("“${n.title}” cannot be played"); return }
+        PlayerActivity.episode(ctx, show, ep)
+    }
+
+    /**
+     * A suggestion ("Because you watched"): a series opens its page ([show]); a film its details ([details]) when
+     * the films list has it, else it plays (a provider film, /vod/<vod>).
+     */
+    fun openSuggestion(ctx: Context, state: AppState, x: uk.berrie.tv.data.Suggestion,
+                       details: (Film) -> Unit, show: (uk.berrie.tv.data.SeriesShow) -> Unit) {
+        if (x.type == "series") {
+            state.series.value?.items?.firstOrNull { it.id == x.id }?.let(show) ?: state.say("${x.title} is not in the series list (yet)")
+            return
+        }
+        val films = state.films.value?.items ?: emptyList()
+        if (films.any { it.id == x.id }) { details(uk.berrie.tv.data.TodayFor.suggestionFilm(x, films)); return }
+        val f = uk.berrie.tv.data.TodayFor.suggestionFilm(x, films)
+        if (f.vod == null) state.say("“${x.title}” cannot be played") else PlayerActivity.provider(ctx, f, 0.0)
+    }
+
     /** Continue watching: at the saved position (an episode with the next one after it). */
     fun playContinue(ctx: Context, state: AppState, c: ContinueItem) {
         when (val p = Continue.resolve(c, state.series.value?.items ?: emptyList(), state.films.value?.items ?: emptyList())) {

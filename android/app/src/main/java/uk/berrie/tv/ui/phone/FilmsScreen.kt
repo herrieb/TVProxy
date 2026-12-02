@@ -271,7 +271,7 @@ private fun FilmCard(f: Film, home: Boolean, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun FilmSheet(state: AppState, f: Film, onDismiss: () -> Unit) {
+internal fun FilmSheet(state: AppState, f: Film, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val playable = state.orderedSources(f).isNotEmpty()
     val resume = Films.resumeAt(f)

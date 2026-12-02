@@ -94,9 +94,14 @@ fun SeriesList(state: AppState, shows: List<SeriesShow>, query: String, onQuery:
 
 /** A show: poster, title, year, rating, overview, the season chips (remembered per show) and its episodes. */
 @Composable
-fun ShowPage(state: AppState, show: SeriesShow, back: () -> Unit) {
+fun ShowPage(state: AppState, shown: SeriesShow, back: () -> Unit) {
     val ctx = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // the show as the list has it now (Follow changes it)
+    val all by state.series.collectAsState()
+    val show = all?.items?.firstOrNull { it.id == shown.id } ?: shown
+    // opened: the new episodes of a followed show are seen
+    LaunchedEffect(shown.id) { state.seriesOpened(show) }
     val downloads by uk.berrie.tv.download.Downloads.items.collectAsState()
     val settings by state.settings.collectAsState()
     val season = Series.seasonFor(show, settings.seriesSeasons[show.id])
@@ -110,6 +115,12 @@ fun ShowPage(state: AppState, show: SeriesShow, back: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         AppBar(show.title, subtitle = Series.infoLine(show), navigationIcon = {
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+        }, actions = {
+            // Follow: new episodes of this show come on Today
+            if (show.following) androidx.compose.material3.FilledTonalButton(onClick = { scope.launch { state.say(state.toggleFollow(show)) } },
+                modifier = Modifier.padding(end = 8.dp)) { Text("★ Following") }
+            else androidx.compose.material3.OutlinedButton(onClick = { scope.launch { state.say(state.toggleFollow(show)) } },
+                modifier = Modifier.padding(end = 8.dp)) { Text("☆ Follow") }
         })
         if (show.seasons.size > 1) {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -135,7 +146,7 @@ fun ShowPage(state: AppState, show: SeriesShow, back: () -> Unit) {
             }
             if (eps.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Tv, "No episodes in this season") }
             items(eps, key = { it.id }) { ep ->
-                EpisodeRow(ep, download = { scope.launch { state.say(uk.berrie.tv.download.Downloads.startFilm(ctx, state, Series.episodeFilm(show, ep), show.id)) } },
+                EpisodeRow(ep, isNew = ep.id in show.newEpisodes, download = { scope.launch { state.say(uk.berrie.tv.download.Downloads.startFilm(ctx, state, Series.episodeFilm(show, ep), show.id)) } },
                     downloaded = downloads[state.api?.baseUrl?.let { uk.berrie.tv.download.Downloads.filmIdFor(it, ep.id) }]) { PlayerActivity.episode(ctx, show, ep) }
             }
         }
@@ -143,7 +154,7 @@ fun ShowPage(state: AppState, show: SeriesShow, back: () -> Unit) {
 }
 
 @Composable
-private fun EpisodeRow(ep: SeriesEpisode, download: () -> Unit, downloaded: uk.berrie.tv.download.Downloads.Info?, onClick: () -> Unit) {
+private fun EpisodeRow(ep: SeriesEpisode, isNew: Boolean, download: () -> Unit, downloaded: uk.berrie.tv.download.Downloads.Info?, onClick: () -> Unit) {
     val pos = Series.resumeAt(ep)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).glass(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
         .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -154,6 +165,7 @@ private fun EpisodeRow(ep: SeriesEpisode, download: () -> Unit, downloaded: uk.b
             when {
                 ep.watched -> Icon(Icons.Filled.CheckCircle, "Watched", tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
                 pos != null -> Text(Fmt.duration(pos), style = MaterialTheme.typography.labelSmall, color = Tone.muted, modifier = Modifier.padding(start = 8.dp))
+                isNew -> Text("new", style = MaterialTheme.typography.labelSmall, color = Tone.live, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
             }
             // download to this device (for offline); the state once there
             when {

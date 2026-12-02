@@ -288,6 +288,10 @@ class Api(
     suspend fun today(): Today = get("/today")
     /** The series (provider episodes grouped by show), synced by changes like /films. */
     suspend fun series(): SeriesList = getSynced("/series", "series", serializer())
+    /** Follow a series (new episodes come on Today) / stop following / its new episodes are seen (app/follow.py). */
+    suspend fun followSeries(id: String) = callNoBody(request("/series/" + enc(id) + "/follow").put(ByteArray(0).toRequestBody()).build())
+    suspend fun unfollowSeries(id: String) = callNoBody(request("/series/" + enc(id) + "/follow").delete().build())
+    suspend fun seriesSeen(id: String) = callNoBody(request("/series/" + enc(id) + "/seen").post(ByteArray(0).toRequestBody()).build())
     /** The last 20 things this account started and did not finish, newest first. */
     suspend fun continueWatching(): ContinueList = get("/continue")
 

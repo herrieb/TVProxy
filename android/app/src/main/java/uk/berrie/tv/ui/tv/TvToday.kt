@@ -61,6 +61,7 @@ import uk.berrie.tv.data.RecordAction
 import uk.berrie.tv.data.Series
 import uk.berrie.tv.data.SeriesShow
 import uk.berrie.tv.data.Today
+import uk.berrie.tv.data.TodayFor
 import uk.berrie.tv.data.TodayLogic
 import uk.berrie.tv.data.TonightFilm
 import uk.berrie.tv.data.WeatherKind
@@ -119,6 +120,13 @@ private fun <T> LazyListScope.todayRow(key: String, title: String, items: List<T
     }
 }
 
+/** A card of Last watched: a channel or a station; or the Clear card. */
+private sealed interface RecentCard {
+    data class Live(val g: uk.berrie.tv.data.ChannelGroup) : RecentCard
+    data class Radio(val st: uk.berrie.tv.data.RadioStation) : RecentCard
+    data object Clear : RecentCard
+}
+
 @Composable
 internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
     val today by state.today.collectAsState()
@@ -128,27 +136,68 @@ internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
     val stations by state.radio.collectAsState()
     val settings by state.settings.collectAsState()
     val library by state.library.collectAsState()
+    val recent by state.recent.collectAsState()
+    val hours by state.watchHours.collectAsState()
+    val profile by state.profile.collectAsState()
+    val profiles by state.profiles.collectAsState()
     val ctx = LocalContext.current
+    // the clock: what ended since the page was loaded goes, the greeting follows the hour
+    var now by remember { mutableStateOf(Fmt.now()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(AppState.TODAY_EVERY_MS)
             state.refreshToday(withContinue = false)
         }
     }
-    OnResume { state.launch { if (state.todayDue()) state.refreshToday() else state.refreshContinue() } }
+    LaunchedEffect(Unit) { while (true) { delay(30_000); now = Fmt.now() } }
+    OnResume { now = Fmt.now(); state.launch { if (state.todayDue()) state.refreshToday() else state.refreshContinue() } }
     val live = remember(groups, watch) { Favourites.order(groups.filter { it.favorite }, watch, Fmt.now()).flatMap { it.items }.take(24) }
     val radioRow = remember(stations, settings.lastStationId) { TodayLogic.radioRow(stations.orEmpty(), settings.lastStationId) }
+    val last = remember(recent, groups, stations) {
+        val items = TodayFor.lastWatched(recent) { r ->
+            if (r.kind == "live") groups.firstOrNull { it.key == r.id }?.let { RecentCard.Live(it) }
+            else stations.orEmpty().firstOrNull { it.id.toString() == r.id }?.let { RecentCard.Radio(it) }
+        }
+        if (items.isEmpty()) emptyList() else items + RecentCard.Clear
+    }
+    val usual = remember(hours, groups, now) {
+        TodayFor.usualNow(hours, now).mapNotNull { k -> groups.firstOrNull { it.key == k } }.takeIf { it.size >= TodayFor.USUAL_ROW_MIN } ?: emptyList()
+    }
+    val hello = remember(profile, profiles, now) { TodayFor.hello(state.currentProfile().name, java.time.LocalTime.now().hour) }
+    val stationCard: @Composable (uk.berrie.tv.data.RadioStation) -> Unit = { st ->
+        TvCard(onClick = { RadioActivity.start(ctx, st.id) }, modifier = Modifier.width(140.dp)) {
+            Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                StationLogo(st, 80.dp)
+                Text(st.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+    }
     val t = today
     LazyColumn {
-        item(key = "head") { Head(t) }
+        item(key = "head") { Head(t, hello) }
         if (t == null) { item(key = "loading") { Text("Loading…", color = Palette.muted) }; return@LazyColumn }
-        if (t.tip != null) item(key = "tip") { Tip(state, t, open) }
+        todayRow("recent", "Last watched", last, { _, r ->
+            when (r) { is RecentCard.Live -> "rl-${r.g.key}"; is RecentCard.Radio -> "rr-${r.st.id}"; RecentCard.Clear -> "r-clear" }
+        }) { r ->
+            when (r) {
+                is RecentCard.Live -> ChannelCard(state, r.g)
+                is RecentCard.Radio -> stationCard(r.st)
+                RecentCard.Clear -> TvCard(onClick = { state.clearRecent() }, modifier = Modifier.width(120.dp).height(118.dp)) {
+                    Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Text("✕", fontSize = 30.sp)
+                        Text("Clear", color = Palette.muted, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
         todayRow("continue", "Continue watching", cont.orEmpty(), { _, c -> "c-${c.kind}-${c.id}" }) { c -> ContinueTile(c) { TodayActions.playContinue(ctx, state, c) } }
-        todayRow("matches", "Matches today", t.matches, { i, m -> "m-${m.programId ?: i}" }) { m ->
+        if (TodayFor.tip(t, now) != null) item(key = "tip") { Tip(state, t, open) }
+        todayRow("matches", "Matches: now and the next 24 hours", TodayFor.matches(t, now), { i, m -> "m-${m.programId ?: i}" }) { m ->
             MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else open(TvPage.MatchP(m)) }
         }
         todayRow("live", "Live now", live, { _, g -> g.key }) { g -> ChannelCard(state, g) }
-        todayRow("films", "Films tonight", t.films, { i, f -> "ft-${f.programId ?: i}" }) { f ->
+        todayRow("usual", "Usually on now", usual, { _, g -> "u-" + g.key }) { g -> ChannelCard(state, g) }
+        todayRow("films", "Films tonight", TodayFor.films(t, now), { i, f -> "ft-${f.programId ?: i}" }) { f ->
             val mark = when {
                 f.recording != null -> "⏺"
                 TodayLogic.isOn(f.start, f.end, Fmt.now()) -> "● now"
@@ -175,36 +224,40 @@ internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
                 }
             }
         }
-        todayRow("recs", "New recordings", t.newRecordings, { _, n -> "nr-${n.id}" }) { n ->
+        todayRow("recs", "Recorded today and yesterday", t.newRecordings, { _, n -> "nr-${n.id}" }) { n ->
             TvCard(onClick = {
                 state.launch {
                     if (library?.any { it.id == n.id } != true) state.refreshLibrary()
                     state.library.value?.firstOrNull { it.id == n.id }?.let { open(TvPage.Rec(it)) } ?: state.say("This recording is not in the library yet")
                 }
-            }, modifier = Modifier.width(260.dp).height(100.dp)) {
+            }, modifier = Modifier.width(300.dp).height(100.dp)) {
                 Column(Modifier.padding(12.dp)) {
                     Text(n.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
-                    Text("Recorded ${Fmt.dayTime(n.end).lowercase()}", color = Palette.muted, fontSize = 12.sp)
+                    Text(TodayFor.recordingLine(n, now), color = Palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
-        todayRow("radio", "Radio", radioRow, { _, st -> st.id }) { st ->
-            TvCard(onClick = { RadioActivity.start(ctx, st.id) }, modifier = Modifier.width(140.dp)) {
-                Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    StationLogo(st, 80.dp)
-                    Text(st.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+        todayRow("neweps", "New episodes", t.newEpisodes, { _, n -> "ne-" + n.showId }) { n ->
+            PosterTile(TodayActions.posterFilm(n.showId, n.title, n.poster), n.poster.ifBlank { null }, n.title, TodayFor.newEpisodeLine(n),
+                TodayFor.newBadge(n)) { TodayActions.playNewEpisode(ctx, state, n) }
+        }
+        t.suggestions.forEachIndexed { i, sr ->
+            todayRow("sug$i", "Because you watched ${sr.because}", sr.items, { _, x -> "sg-" + x.id }) { x ->
+                PosterTile(TodayActions.posterFilm(x.id, x.title, x.poster), x.poster.ifBlank { null }, x.title, TodayFor.suggestionLine(x)) {
+                    TodayActions.openSuggestion(ctx, state, x, details = { open(TvPage.FilmP(it)) }, show = { open(TvPage.ShowP(it.id)) })
                 }
             }
         }
+        todayRow("radio", "Radio", radioRow, { _, st -> st.id }) { st -> stationCard(st) }
     }
 }
 
 @Composable
-private fun Head(t: Today?) {
+private fun Head(t: Today?, hello: String) {
     val date = runCatching { LocalDate.parse(t?.date) }.getOrNull() ?: LocalDate.now()
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Today", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text(hello, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(dateFmt.format(date), color = Palette.muted, fontSize = 15.sp)
         }
         t?.weather?.let { w ->
@@ -363,6 +416,9 @@ internal fun ShowPage(state: AppState, id: String, back: () -> Unit) {
     val next = Series.firstUnwatched(eps) ?: eps.firstOrNull()
     val focus = remember { FocusRequester() }
     val trailer = uk.berrie.tv.data.DetailsLogic.trailerUrl(uk.berrie.tv.ui.common.rememberDetails(state, showId = show.id))
+    val scope = rememberCoroutineScope()
+    // opened: the new episodes of a followed show are seen
+    LaunchedEffect(show.id) { state.seriesOpened(show) }
     Row(Modifier.fillMaxSize().padding(12.dp)) {
         Column(Modifier.width(260.dp)) {
             FilmPoster(TodayActions.posterFilm(show.id, show.title, show.poster), show.poster.ifBlank { null }, Modifier.width(220.dp), corner = 14.dp, badges = false)
@@ -373,6 +429,11 @@ internal fun ShowPage(state: AppState, id: String, back: () -> Unit) {
         Column(Modifier.weight(1f).padding(start = 24.dp)) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
                 item(key = "back") { TvButton(TvStyle.Secondary, onClick = back) { Text("◀ Back") } }
+                item(key = "follow") {
+                    TvButton(if (show.following) TvStyle.Primary else TvStyle.Secondary, onClick = { scope.launch { state.say(state.toggleFollow(show)) } }) {
+                        Text(if (show.following) "★ Following" else "☆ Follow")
+                    }
+                }
                 trailer?.let { url -> item(key = "trailer") { TvButton(TvStyle.Secondary, onClick = { uk.berrie.tv.ui.common.openUrl(ctx, url) }) { Text("Trailer") } } }
                 items(show.seasons, key = { it.season }) { s -> TvChoice(s.season == season, "Season ${s.season}") { state.rememberSeason(show.id, s.season) } }
             }
@@ -389,6 +450,7 @@ internal fun ShowPage(state: AppState, id: String, back: () -> Unit) {
                                 when {
                                     ep.watched -> Text("✓ watched", color = Palette.green, fontSize = 13.sp)
                                     pos != null -> Text("${Fmt.duration(pos)} watched", color = Palette.cyan, fontSize = 13.sp)
+                                    ep.id in show.newEpisodes -> Text("new", color = Palette.red, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                             if (pos != null) Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(3.dp).background(Palette.surface2)) {

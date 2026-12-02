@@ -460,6 +460,7 @@ class PlayerActivity : ComponentActivity() {
         variant = chosen
         title = g.name
         app.launch { app.sessions.update { it.copy(lastChannelKey = g.key) } }
+        if (tried.isEmpty()) app.addRecent("live", g.key)          // Today: Last watched (this profile)
         // a recording on this same channel shares the one provider stream (server side): not busy
         val busy = app.status.value.takeIf { it.state == "recording" }?.recording?.takeIf { it.channel != chosen.name }
         if (busy != null && busy.id == followId) { playRecordingLive(busy, false); return }

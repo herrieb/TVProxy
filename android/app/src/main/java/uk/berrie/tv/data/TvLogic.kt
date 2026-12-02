@@ -359,6 +359,148 @@ object TodayLogic {
         (t?.copy(generatedAt = 0.0)?.hashCode() ?: 0).toString() + "/" + (cont?.hashCode() ?: 0)
 }
 
+/** A channel ("live", the group key) or a station ("radio", its id) this profile played, at Unix seconds [at]. */
+@Serializable
+data class RecentItem(val kind: String, val id: String, val at: Double = 0.0)
+
+/** Viewing of one channel per hour of the day (local): 24 decayed seconds, as of [at]. */
+@Serializable
+data class HourWatch(val h: List<Double> = emptyList(), val at: Double = 0.0)
+
+/**
+ * Today for the one watching (webOS logic.js greeting/addRecent/addHourWatch/usualNow, app.js
+ * todayHello/lastWatched/notOver/newRecCard/noticeNewEpisodes): plain rules, tested in TodayForTest.
+ */
+object TodayFor {
+    /** "Good morning" (5-12), "Good afternoon" (12-18), "Good evening" (18-24), "Good night" (0-5). */
+    fun greeting(hour: Int): String =
+        if (hour < 5) "Good night" else if (hour < 12) "Good morning" else if (hour < 18) "Good afternoon" else "Good evening"
+
+    /** "Good evening, Tuğçe" (the profile watching), or "Today" without a name. */
+    fun hello(name: String?, hour: Int): String = if (name.isNullOrBlank()) "Today" else "${greeting(hour)}, $name"
+
+    const val RECENT_MAX = 12
+    /** Last watched shows at most this many. */
+    const val RECENT_SHOWN = 10
+
+    /** [kind] [id] played now: first in the list (once), at most [RECENT_MAX]. */
+    fun addRecent(list: List<RecentItem>, kind: String, id: String, at: Double): List<RecentItem> =
+        (listOf(RecentItem(kind, id, at)) + list.filter { !(it.kind == kind && it.id == id) }).take(RECENT_MAX)
+
+    /** The recent items still in the lists ([find] null: gone), newest first, at most [RECENT_SHOWN]. */
+    fun <T : Any> lastWatched(list: List<RecentItem>, find: (RecentItem) -> T?): List<T> =
+        list.mapNotNull(find).take(RECENT_SHOWN)
+
+    /** Half of the viewing at an hour is forgotten after three weeks. */
+    const val HOUR_HALF_LIFE = 21 * 86400.0
+    /** "Usually on now": at least 20 minutes (weighted) at this hour. */
+    const val USUAL_MIN_S = 1200.0
+    /** The "Usually on now" row shows with at least this many channels. */
+    const val USUAL_ROW_MIN = 2
+
+    private fun hourOf(at: Double, zone: java.time.ZoneId): Int =
+        java.time.Instant.ofEpochSecond(at.toLong()).atZone(zone).hour
+
+    private fun decay(since: Double, at: Double) = 0.5.pow(max(0.0, at - since) / HOUR_HALF_LIFE)
+
+    /** +[seconds] of viewing of channel [key] at [at] (its hour of the day in [zone]); the rest decays. */
+    fun addHourWatch(hours: Map<String, HourWatch>, key: String, seconds: Double, at: Double,
+                     zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Map<String, HourWatch> {
+        val e = hours[key]
+        val k = if (e == null) 1.0 else decay(e.at, at)
+        val h = MutableList(24) { i -> (e?.h?.getOrNull(i) ?: 0.0) * k }
+        h[hourOf(at, zone)] += seconds
+        return hours + (key to HourWatch(h, at))
+    }
+
+    /** The channels usually watched at this hour (the hour before and after count half), best first, at most [max]. */
+    fun usualNow(hours: Map<String, HourWatch>, at: Double, max: Int = 8,
+                 zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<String> {
+        val hr = hourOf(at, zone)
+        return hours.mapNotNull { (key, e) ->
+            fun v(i: Int) = e.h.getOrNull(i) ?: 0.0
+            val s = (v(hr) + 0.5 * (v((hr + 23) % 24) + v((hr + 1) % 24))) * decay(e.at, at)
+            if (s >= USUAL_MIN_S) key to s else null
+        }.sortedByDescending { it.second }.take(max).map { it.first }
+    }
+
+    /** Live now or still to come: the page may have been loaded a while ago (no end: kept). */
+    fun notOver(end: Double, now: Double): Boolean = end <= 0 || end > now
+    fun matches(t: Today, now: Double): List<Match> = t.matches.filter { notOver(it.end, now) }
+    fun films(t: Today, now: Double): List<TonightFilm> = t.films.filter { notOver(it.end, now) }
+
+    /** The tip, unless the match or film it points at is over since the page was loaded. */
+    fun tip(t: Today, now: Double): Tip? {
+        val tip = t.tip ?: return null
+        val end = TodayLogic.tipMatch(t)?.end ?: TodayLogic.tipFilm(t)?.end
+        return if (end != null && end <= now) null else tip
+    }
+
+    /** "Today 20:25–22:17 · NL: SBS 9 HD"; from an older server (no start): "Recorded today until 22:17". */
+    fun recordingLine(n: NewRecording, now: Double, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+        val hm = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+        fun at(t: Double) = java.time.Instant.ofEpochSecond(t.toLong()).atZone(zone)
+        fun day(t: Double): String {
+            val d = at(t).toLocalDate()
+            val today = at(now).toLocalDate()
+            return when (java.time.temporal.ChronoUnit.DAYS.between(today, d)) {
+                0L -> "Today"; -1L -> "Yesterday"; 1L -> "Tomorrow"
+                else -> java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.ENGLISH).format(at(t))
+            }
+        }
+        return if (n.start > 0) listOf(day(n.start) + " " + hm.format(at(n.start)) + "–" + hm.format(at(n.end)), n.channel)
+            .filter { it.isNotBlank() }.joinToString(" · ")
+        else "Recorded " + day(n.end).lowercase() + " until " + hm.format(at(n.end))
+    }
+
+    /** The told list keeps the last this many episode ids. */
+    const val TOLD_MAX = 300
+
+    /** The new episodes not told yet, and the told ids with them (the last [TOLD_MAX]). */
+    fun untold(told: List<String>, items: List<NewEpisodes>): Pair<List<NewEpisodes>, List<String>> {
+        val known = told.toMutableSet()
+        val fresh = items.filter { it.episode.id.isNotBlank() && known.add(it.episode.id) }
+        return fresh to (told + fresh.map { it.episode.id }).takeLast(TOLD_MAX)
+    }
+
+    /** "New episode: Slow Horses S04 E02", or "3 new episodes of series you follow (Today)"; null for none. */
+    fun newEpisodesText(fresh: List<NewEpisodes>): String? = when (fresh.size) {
+        0 -> null
+        1 -> "New episode: ${fresh[0].title} " + Series.episodeCode(fresh[0].episode.season, fresh[0].episode.episode)
+        else -> "${fresh.size} new episodes of series you follow (Today)"
+    }
+
+    /** The card's line under a new-episodes poster: "S04 E02 · Title". */
+    fun newEpisodeLine(n: NewEpisodes): String =
+        Series.episodeCode(n.episode.season, n.episode.episode) + if (n.episode.title.isNotBlank()) " · " + n.episode.title else ""
+
+    /** "3 new" / "new" on the poster. */
+    fun newBadge(n: NewEpisodes): String = if (n.count > 1) "${n.count} new" else "new"
+
+    /** A suggestion's line: "2019 · Series · ★ 7.8". */
+    fun suggestionLine(x: Suggestion): String =
+        listOfNotNull(x.year.ifBlank { null }, if (x.type == "series") "Series" else null, x.rating?.let { "★ $it" }).joinToString(" · ")
+
+    /** A suggested film as a provider film: the one in the films list (with its progress), else made from what is known. */
+    fun suggestionFilm(x: Suggestion, films: List<Film>): Film =
+        films.firstOrNull { it.id == x.id }?.let { if (it.vod == null) it.copy(vod = x.vod) else it }
+            ?: Film(id = x.id, kind = "provider", title = x.title, year = x.year, vod = x.vod, poster = x.poster,
+                overview = x.overview, rating = x.rating)
+
+    /** The first new episode of [n] in the series list (with its progress), or one made from what Today knows. */
+    fun newEpisode(n: NewEpisodes, shows: List<SeriesShow>): Pair<SeriesShow, SeriesEpisode> {
+        val show = shows.firstOrNull { it.id == n.showId }
+        val ep = show?.let { s -> Series.episodes(s).firstOrNull { it.id == n.episode.id } }
+        if (show != null && ep != null) return show to ep
+        val e = SeriesEpisode(n.episode.id, n.episode.vod, n.episode.season, n.episode.episode, n.episode.title)
+        return (show ?: SeriesShow(n.showId, n.title, poster = n.poster)) to e
+    }
+
+    /** "Following X: new episodes come on Today" / "Not following X any more". */
+    fun followText(on: Boolean, title: String): String =
+        if (on) "Following $title: new episodes come on Today" else "Not following $title any more"
+}
+
 object Series {
     /** "S01 E03" */
     fun episodeCode(season: Int, episode: Int): String =

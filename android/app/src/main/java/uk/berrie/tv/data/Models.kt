@@ -489,7 +489,49 @@ data class Highlight(
 )
 
 @Serializable
-data class NewRecording(val id: Long, val title: String = "", val end: Double = 0.0)
+data class NewRecording(
+    val id: Long,
+    val title: String = "",
+    val start: Double = 0.0,                     // 0 from an older server
+    val end: Double = 0.0,
+    val channel: String = "",                    // "NL: SBS 9 HD"
+)
+
+/** The first new episode of a followed show (play it like a provider film: /vod/<vod>). */
+@Serializable
+data class NewEpisodeRef(
+    val id: String = "",                         // "p123"
+    val vod: Long? = null,
+    val season: Int = 0,
+    val episode: Int = 0,
+    val title: String = "",
+)
+
+/** Today: a followed show with new episodes (app/follow.py new_episodes). */
+@Serializable
+data class NewEpisodes(
+    @SerialName("show_id") val showId: String = "",
+    val title: String = "",
+    val count: Int = 0,
+    val poster: String = "",
+    val episode: NewEpisodeRef = NewEpisodeRef(),
+)
+
+/** A film or series of a "Because you watched" row (app/recommend.py). */
+@Serializable
+data class Suggestion(
+    val type: String = "film",                   // "film" | "series"
+    val id: String = "",                         // "p555" (film) or "s…" (series)
+    val vod: Long? = null,
+    val title: String = "",
+    val year: String = "",
+    val poster: String = "",
+    val rating: Double? = null,
+    val overview: String = "",
+)
+
+@Serializable
+data class SuggestionRow(val because: String = "", val items: List<Suggestion> = emptyList())
 
 @Serializable
 data class Today(
@@ -501,6 +543,8 @@ data class Today(
     val films: List<TonightFilm> = emptyList(),
     val highlight: Highlight? = null,
     @SerialName("new_recordings") val newRecordings: List<NewRecording> = emptyList(),
+    @SerialName("new_episodes") val newEpisodes: List<NewEpisodes> = emptyList(),
+    val suggestions: List<SuggestionRow> = emptyList(),
 )
 
 @Serializable
@@ -528,6 +572,8 @@ data class SeriesShow(
     val overview: String = "",
     val rating: Double? = null,
     val seasons: List<SeriesSeason> = emptyList(),
+    val following: Boolean = false,
+    @SerialName("new_episodes") val newEpisodes: List<String> = emptyList(),   // episode ids, followed shows only
 )
 
 @Serializable

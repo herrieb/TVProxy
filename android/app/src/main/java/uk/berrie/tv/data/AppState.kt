@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -309,11 +312,79 @@ class AppState(private val context: Context) {
         }, { it.message ?: "Could not give more time" })
     }
 
-    /** +[seconds] of watch time for channel [key] (live TV plays), kept on the device. */
+    /** +[seconds] of watch time for channel [key] (live TV plays), kept on the device; also per hour of the day ("Usually on now"). */
     fun addWatch(key: String, seconds: Double = Favourites.TICK.toDouble()) {
-        val w = Favourites.addWatch(_watch.value, key, seconds, System.currentTimeMillis() / 1000.0)
+        val now = System.currentTimeMillis() / 1000.0
+        val w = Favourites.addWatch(_watch.value, key, seconds, now)
         _watch.value = w
         scope.launch { runCatching { sessions.setWatch(w) } }
+        scope.launch {
+            runCatching { personalEdit("watch_hours") { TodayFor.addHourWatch(hoursOf(it), key, seconds, now).let { h -> json.encodeToString(hoursSer, h) } } }
+        }
+    }
+
+    // --- Today for the one watching: last watched, usually on now, new episodes told (per profile) ---
+
+    private val personalLock = Mutex()
+    private val recentSer = kotlinx.serialization.serializer<List<RecentItem>>()
+    private val hoursSer = kotlinx.serialization.serializer<Map<String, HourWatch>>()
+    private val toldSer = kotlinx.serialization.serializer<List<String>>()
+    private fun recentOf(text: String?): List<RecentItem> = text?.let { runCatching { json.decodeFromString(recentSer, it) }.getOrNull() } ?: emptyList()
+    private fun hoursOf(text: String?): Map<String, HourWatch> = text?.let { runCatching { json.decodeFromString(hoursSer, it) }.getOrNull() } ?: emptyMap()
+
+    /** Changes a personal value of the profile watching (one at a time). */
+    private suspend fun personalEdit(name: String, change: (String?) -> String?) = personalLock.withLock {
+        sessions.setPersonal(name, change(sessions.personal(name)))
+    }
+
+    /** The channels and stations this profile played last, newest first (Today: Last watched). */
+    val recent: StateFlow<List<RecentItem>> = sessions.personalFlow("recent").map { recentOf(it) }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    /** This profile's viewing per channel per hour of the day (Today: Usually on now). */
+    val watchHours: StateFlow<Map<String, HourWatch>> = sessions.personalFlow("watch_hours").map { hoursOf(it) }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    /** A live channel ("live", group key) or a radio station ("radio", id) started playing. */
+    fun addRecent(kind: String, id: String) = scope.launch {
+        runCatching { personalEdit("recent") { json.encodeToString(recentSer, TodayFor.addRecent(recentOf(it), kind, id, System.currentTimeMillis() / 1000.0)) } }
+    }
+
+    /** Last watched: empty. */
+    fun clearRecent() = scope.launch {
+        runCatching { personalEdit("recent") { null } }
+        say("Last watched is cleared")
+    }
+
+    /** A message once per new episode of a followed show (when Today learns of it), remembered per profile. */
+    private suspend fun noticeNewEpisodes(t: Today) {
+        if (t.newEpisodes.isEmpty()) return
+        var fresh: List<NewEpisodes> = emptyList()
+        runCatching {
+            personalEdit("told_episodes") { text ->
+                val told = text?.let { runCatching { json.decodeFromString(toldSer, it) }.getOrNull() } ?: emptyList()
+                val (f, all) = TodayFor.untold(told, t.newEpisodes)
+                fresh = f
+                if (f.isEmpty()) text else json.encodeToString(toldSer, all)
+            }
+        }
+        TodayFor.newEpisodesText(fresh)?.let { say(it) }
+    }
+
+    /** Follow / stop following [show] (PUT/DELETE /series/{id}/follow): new episodes of a followed show come on Today. */
+    suspend fun toggleFollow(show: SeriesShow): String {
+        val on = !show.following
+        return attempt { if (on) it.followSeries(show.id) else it.unfollowSeries(show.id) }.fold(
+            onSuccess = {
+                _series.value?.let { l -> _series.value = l.copy(items = l.items.map { s -> if (s.id == show.id) s.copy(following = on, newEpisodes = emptyList()) else s }) }
+                scope.launch { refreshToday(withContinue = false) }
+                TodayFor.followText(on, show.title)
+            },
+            onFailure = { "Could not " + (if (on) "follow" else "unfollow") + ": " + (it.message ?: "") },
+        )
+    }
+
+    /** A followed show's page opened: its new episodes are seen (POST /series/{id}/seen); Today again. */
+    fun seriesOpened(show: SeriesShow) {
+        if (!show.following || show.newEpisodes.isEmpty()) return
+        scope.launch { if (guard(quiet = true) { it.seriesSeen(show.id) } != null) refreshToday(withContinue = false) }
     }
 
     /**
@@ -551,7 +622,7 @@ class AppState(private val context: Context) {
     suspend fun refreshToday(withContinue: Boolean = true) {
         todayAt = System.currentTimeMillis()
         listOf(
-            scope.async { guard(quiet = _today.value != null) { it.today() }.let { t -> if (t != null) _today.value = t else if (_today.value == null) _today.value = Today() } },
+            scope.async { guard(quiet = _today.value != null) { it.today() }.let { t -> if (t != null) { _today.value = t; noticeNewEpisodes(t) } else if (_today.value == null) _today.value = Today() } },
             if (withContinue) scope.async { guard(quiet = true) { it.continueWatching() }.let { c -> if (c != null) _continue.value = c.items else if (_continue.value == null) _continue.value = emptyList() } } else null,
         ).filterNotNull().awaitAll()
     }
@@ -748,6 +819,7 @@ class AppState(private val context: Context) {
     /** The radio station playing is remembered (Today's radio row starts with the last one). */
     private val stationWatch = scope.launch {
         uk.berrie.tv.player.RadioPlayer.station.collect { st ->
+            if (st != null) addRecent("radio", st.id.toString())
             if (st != null && st.id != settings.value.lastStationId) runCatching { sessions.update { it.copy(lastStationId = st.id) } }
         }
     }
