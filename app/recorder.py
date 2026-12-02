@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import os
 import re
@@ -82,6 +83,29 @@ def _live_url(channel: dict, viewer: dict) -> str:
     return f"{INTERNAL_URL.rstrip('/')}/live/{channel['slug']}.m3u8?token={viewer['token']}"
 
 
+_PART = re.compile(r"\.part(\d+)\.ts$")
+
+
+def _parts(local_path: Path) -> list[tuple[int, Path]]:
+    """The part files ffmpeg wrote for a recording (<name>.part<N>.ts), in order, empty ones left out."""
+    out = []
+    for p in local_path.parent.glob(local_path.stem + ".part*.ts"):
+        m = _PART.search(p.name)
+        if m and p.stat().st_size:
+            out.append((int(m.group(1)), p))
+    return sorted(out)
+
+
+def _save_index(path: Path, index: list) -> None:
+    """The (time, bytes) samples, kept on disk so a restart does not lose them."""
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(index))
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
 def _safe_name(value: str) -> str:
     value = re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-")
     return value[:100] or "recording"
@@ -97,12 +121,19 @@ class RecorderWorker:
 
     async def run(self) -> None:
         RECORDING_DIR.mkdir(parents=True, exist_ok=True)
-        # A process restart cannot safely resume an ffmpeg process from the old worker.
+        # A restart killed the old ffmpeg, but its part files are on disk: a recording still running goes on
+        # (a few seconds missing), one whose end passed gets its parts joined.
         for row in await self.stores["recordings"].list_all():
             if row["status"] == "recording":
-                await self.stores["recordings"].update(
-                    row["id"], status="failed", error="recorder restarted before completion"
-                )
+                parts = _parts(Path(row["local_path"])) if row.get("local_path") else []
+                if row["end_at"] > time.time() or parts:
+                    logger.warning("recording-resume id=%s parts=%d", row["id"], len(parts))
+                    self.streaming.add(row["id"])
+                    self.tasks[row["id"]] = asyncio.create_task(self._record(row, resume=True))
+                else:
+                    await self.stores["recordings"].update(
+                        row["id"], status="failed", error="recorder restarted before completion"
+                    )
             elif row["status"] == "uploading" and row.get("local_path") and LIBRARY_UPLOAD_URL and LIBRARY_UPLOAD_TOKEN:
                 self.tasks[row["id"]] = asyncio.create_task(self._upload_existing(row))
             elif row["status"] == "uploading":
@@ -187,13 +218,13 @@ class RecorderWorker:
         if self.tasks:
             await asyncio.gather(*self.tasks.values(), return_exceptions=True)
 
-    async def _record(self, row: dict) -> None:
+    async def _record(self, row: dict, resume: bool = False) -> None:
         try:
-            await self._record_inner(row)
+            await (self._record_inner(row, resume=True) if resume else self._record_inner(row))
         finally:
             self.streaming.discard(row["id"])
 
-    async def _record_inner(self, row: dict) -> None:
+    async def _record_inner(self, row: dict, resume: bool = False) -> None:
         store = self.stores["recordings"]
         recording_id = row["id"]
         viewer = await self.stores["viewers"].get(row["viewer_id"])
@@ -208,7 +239,10 @@ class RecorderWorker:
         stamp = datetime.fromtimestamp(row["start_at"], timezone.utc).strftime("%Y%m%d-%H%M%S")
         filename = f"{stamp}-{_safe_name(row['title'] or channel['display_name'])}-{recording_id}.ts"
         local_path = RECORDING_DIR / filename
-        await store.update(recording_id, status="recording", local_path=str(local_path), error="")
+        if resume and row.get("local_path"):
+            local_path = Path(row["local_path"])
+        else:
+            await store.update(recording_id, status="recording", local_path=str(local_path), error="")
         # Same channel in other qualities (FHD/HD/plain/SD...): used when the
         # current one keeps dropping. The requested channel is always first.
         variants = channel_variants(channel, await self.stores["channels"].list_all(),
@@ -222,6 +256,20 @@ class RecorderWorker:
         written = 0                          # bytes in the chunks before the current one
         last_error = ""
         attempt = 0
+        index_file = local_path.with_suffix(".index.json")
+        if resume:                           # after a restart: the parts so far, and the index kept next to them
+            for n, part in _parts(local_path):
+                chunks.append(part)
+                written += part.stat().st_size
+                attempt = n + 1
+            try:
+                index = json.loads(index_file.read_text())
+            except (OSError, ValueError):
+                index = []
+            note = f"{time.strftime('%H:%M')} the recorder restarted: a few seconds are missing"
+            switch_notes.append(note)
+            if time.time() < deadline:
+                await store.update(recording_id, error=note)
         while time.time() < deadline:
             if storage_status()["free_bytes"] <= DISK_RESERVE:
                 await store.update(recording_id, status="disk_rejected", error="10 GB disk reserve reached")
@@ -247,6 +295,7 @@ class RecorderWorker:
                     size = chunk.stat().st_size if chunk.exists() else 0
                     if size:
                         index.append([round(time.time(), 1), written + size])
+                        _save_index(index_file, index)
                 stderr = (await stderr_task).decode("utf-8", "replace")[-500:]
                 if chunk.exists() and chunk.stat().st_size:
                     chunks.append(chunk)
@@ -284,6 +333,7 @@ class RecorderWorker:
                 with open(chunk, "rb") as part:
                     shutil.copyfileobj(part, output)
                 chunk.unlink(missing_ok=True)
+        index_file.unlink(missing_ok=True)
         await asyncio.to_thread(self._write_markers, recording_id, local_path, index)
         if LIBRARY_UPLOAD_URL and LIBRARY_UPLOAD_TOKEN:
             await store.update(recording_id, status="uploading")
