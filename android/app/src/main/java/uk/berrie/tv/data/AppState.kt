@@ -145,6 +145,77 @@ class AppState(private val context: Context) {
         }
     }
 
+    /**
+     * Ask Berrie's "Remind me": a reminder for [programId] (never removes one). Kept on the Pi; the device's list
+     * then follows the Pi's (with the channel to tune to). Returns the message to show.
+     */
+    suspend fun remindProgramme(programId: Long, title: String, channel: String, start: Double): String {
+        if (sessions.reminders.first().any { it.programmeId == programId }) return "A reminder for “$title” is already set"
+        val onPi = guard(quiet = true) { it.addReminder(programId) } != null
+        if (onPi) refreshReminders()
+        if (sessions.reminders.first().none { it.programmeId == programId }) {
+            val g = _groups.value.firstOrNull { it.name == channel || it.variants.any { v -> v.name == channel } }
+            val r = Reminder(programId, g?.key ?: "", start, title, channel)
+            sessions.setReminders(sessions.reminders.first() + r)
+            uk.berrie.tv.notify.Reminders.schedule(context, r)
+        }
+        return "Berrie TV reminds you 2 minutes before $title starts"
+    }
+
+    // --- Ask Berrie (POST /assistant; webOS askView … askBerrie) -------------------------------------------
+
+    private val _askLog = MutableStateFlow<List<AskEntry>>(emptyList())
+    /** This profile's conversation with Berrie (the last [Assistant.KEEP]; kept on the device per profile). */
+    val askLog = _askLog.asStateFlow()
+    private val _askChosen = MutableStateFlow(false)
+    /** "Continue" or "Start new" was chosen (or a question asked) since the screen opened. */
+    val askChosen = _askChosen.asStateFlow()
+    /** The profile whose conversation [askLog] holds (null: not loaded yet). */
+    private var askProfile: Long? = null
+
+    /** The Ask screen opens: this profile's conversation from the device; with one, ask Continue / Start new. */
+    suspend fun askOpen() {
+        val id = sessions.profile.value
+        if (askProfile != id) {
+            _askLog.value = Assistant.parse(runCatching { sessions.personal(Assistant.STORE) }.getOrNull())
+            askProfile = id
+        }
+        // a question still on its way: carry on with it
+        _askChosen.value = _askLog.value.any { it.busy }
+    }
+
+    fun askContinue() { _askChosen.value = true }
+
+    /** "Start a new conversation" / "New": the conversation is forgotten (on the device too). */
+    fun askNew() {
+        _askLog.value = emptyList(); _askChosen.value = true
+        val id = sessions.profile.value
+        askProfile = id
+        scope.launch { runCatching { sessions.setPersonal(Assistant.STORE, null) } }
+    }
+
+    /** Asks Berrie [q] with the last answered turns and the profile's language; the answer lands in [askLog]. */
+    fun askBerrie(q: String) = scope.launch {
+        val text = q.trim()
+        if (text.isEmpty()) return@launch
+        val id = sessions.profile.value
+        if (askProfile != id) {
+            // asked before the screen loaded (the voice button): this profile's conversation first
+            _askLog.value = Assistant.parse(runCatching { sessions.personal(Assistant.STORE) }.getOrNull())
+            askProfile = id
+        }
+        _askChosen.value = true
+        val key = System.nanoTime()
+        val req = Assistant.request(text, _askLog.value, _lang.value)
+        _askLog.value = Assistant.push(_askLog.value, AskEntry(text, busy = true, key = key))
+        val r = attempt { it.assistant(req) }
+        if (askProfile != id || sessions.profile.value != id) return@launch      // another profile watches now
+        _askLog.value = Assistant.update(_askLog.value, key) { e ->
+            r.fold({ Assistant.answered(e, it) }, { Assistant.failed(e, it) })
+        }
+        runCatching { sessions.setPersonal(Assistant.STORE, Assistant.serialise(_askLog.value)) }
+    }
+
     /** L12: the audio language chosen on a channel is used again next time. */
     fun rememberAudio(channelKey: String, language: String?) = scope.launch {
         sessions.update { s -> s.copy(audioByChannel = if (language.isNullOrBlank()) s.audioByChannel - channelKey else s.audioByChannel + (channelKey to language)) }

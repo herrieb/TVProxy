@@ -288,7 +288,7 @@ private fun TvMain(state: AppState) {
     val kid = profile?.kid == true
     // the tabs; the locked Adult section only when the server offers it AND it was switched on in Settings;
     // "Profile" (who is watching) when there is more than one profile
-    val tabs = listOfNotNull("Today", "Channels", "Guide", if (kid) null else "Recordings", if (kid) null else "Upcoming", "Films", "Radio", "Search",
+    val tabs = listOfNotNull("Today", "Channels", "Guide", if (kid) null else "Recordings", if (kid) null else "Upcoming", "Films", "Radio", "Search", "Ask Berrie",
         if (!kid && adult.available && adultShown) "Adult" else null, if ((profiles?.items?.size ?: 0) > 1) "Profile" else null,
         if (kid) null else "Settings")
     val tab = tabs.indexOf(tabName).coerceAtLeast(0)
@@ -328,6 +328,7 @@ private fun TvMain(state: AppState) {
                     "Films" -> FilmsTab(state) { page = it }
                     "Radio" -> RadioTab(state)
                     "Search" -> TvSearchTab(state) { page = it }
+                    "Ask Berrie" -> TvAskTab(state) { page = it }
                     "Adult" -> AdultTab(state)
                     "Profile" -> ProfileTab(state)
                     else -> SettingsTab(state)

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Downloading
@@ -110,7 +111,7 @@ import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.common.Tone
 
 @Composable
-fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Unit = {}, openSearch: () -> Unit = {}) {
+fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Unit = {}, openSearch: () -> Unit = {}, openAsk: () -> Unit = {}) {
     val me = state.me ?: return
     val manager = me.account.isManager
     val settings by state.settings.collectAsState()
@@ -150,6 +151,13 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     supportingContent = { Text("Channels, the guide, films, series and radio") },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = openSearch),
+                )
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.QuestionAnswer, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text("Ask Berrie") },
+                    supportingContent = { Text("Ask in words, or speak: what is on, record it, play it") },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(onClick = openAsk),
                 )
                 ListItem(
                     leadingContent = { Icon(Icons.Filled.Radio, null, tint = MaterialTheme.colorScheme.primary) },

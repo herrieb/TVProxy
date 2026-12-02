@@ -118,8 +118,8 @@ class Api(
      * closing an https response writes to the socket, and on the main thread
      * Android throws NetworkOnMainThreadException for it.
      */
-    suspend fun <T> call(req: Request, ser: KSerializer<T>): T = withContext(Dispatchers.IO) {
-        http.newCall(req).await().use { resp ->
+    suspend fun <T> call(req: Request, ser: KSerializer<T>, client: OkHttpClient = http): T = withContext(Dispatchers.IO) {
+        client.newCall(req).await().use { resp ->
             val body = resp.body?.string() ?: ""
             if (!resp.isSuccessful) fail(resp, body)
             json.decodeFromString(ser, body)
@@ -366,6 +366,11 @@ class Api(
 
     /** One search over channels, guide, films, series and radio (at least 2 letters). */
     suspend fun searchAll(q: String): SearchResult = get("/search?q=" + enc(q))
+
+    /** Ask Berrie: the server asks the model (up to 90 s), so this one waits longer than other requests. */
+    suspend fun assistant(body: AskRequest): AskAnswer =
+        call(request("/assistant").post(bodyOf(body)).build(), serializer(), slowHttp)
+    private val slowHttp: OkHttpClient by lazy { http.newBuilder().readTimeout(120, TimeUnit.SECONDS).callTimeout(130, TimeUnit.SECONDS).build() }
 
     suspend fun reminders(): ServerReminderList = get("/reminders")
     suspend fun addReminder(programId: Long) = callNoBody(request("/reminders").post(bodyOf(ReminderBody(programId))).build())

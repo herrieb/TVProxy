@@ -97,6 +97,8 @@ class PhoneActivity : ComponentActivity() {
         const val ADULT = 7
         /** Search everything: opened from More (and the Guide's Search). */
         const val SEARCH = 8
+        /** Ask Berrie: opened from More (and the voice screen's "Ask Berrie"). */
+        const val ASK = 9
     }
     private var startTab by mutableIntStateOf(0)
     private var startUpcoming by mutableStateOf(false)
@@ -143,6 +145,18 @@ class PhoneActivity : ComponentActivity() {
             "films" -> startTab = FILMS
             "radio" -> startTab = RADIO
             "search" -> startTab = SEARCH
+            "ask" -> {
+                startTab = ASK
+                // a question spoken on the voice screen: asked once signed in
+                uri.getQueryParameter("q")?.takeIf { it.isNotBlank() }?.let { q ->
+                    val state = appState
+                    state.launch {
+                        withTimeoutOrNull(20_000) { state.session.first { it is SessionState.SignedIn } } ?: return@launch
+                        withTimeoutOrNull(10_000) { state.profiles.first { it != null } }
+                        state.askBerrie(q)
+                    }
+                }
+            }
             "soon" -> {
                 fun q(k: String) = uri.getQueryParameter(k) ?: ""
                 soon = Soon(q("id").toLongOrNull() ?: -1, q("title"), q("channel"), q("channel_id").toLongOrNull() ?: -1,
@@ -247,7 +261,7 @@ class PhoneActivity : ComponentActivity() {
                         // (in place of the flat indicator) so the layout stays the same
                         val shown by animateFloatAsState(if (tab == i) 1f else 0f, label = "nav")
                         NavigationBarItem(
-                            selected = tab == i || ((tab == RADIO || tab == ADULT || tab == SEARCH) && i == dests.lastIndex), onClick = { tab = i },
+                            selected = tab == i || ((tab == RADIO || tab == ADULT || tab == SEARCH || tab == ASK) && i == dests.lastIndex), onClick = { tab = i },
                             alwaysShowLabel = false,     // six destinations: the label of the chosen one
                             icon = {
                                 Icon(if (tab == i) d.selected else d.unselected, d.label,
@@ -288,7 +302,8 @@ class PhoneActivity : ComponentActivity() {
                         RADIO -> RadioScreen(state) { tab = MORE }
                         ADULT -> AdultScreen(state) { tab = MORE }
                         SEARCH -> SearchScreen(state, back = { tab = MORE })
-                        else -> MoreScreen(state, openRadio = { tab = RADIO }, openAdult = { tab = ADULT }, openSearch = { tab = SEARCH })
+                        ASK -> AskScreen(state) { tab = MORE }
+                        else -> MoreScreen(state, openRadio = { tab = RADIO }, openAdult = { tab = ADULT }, openSearch = { tab = SEARCH }, openAsk = { tab = ASK })
                     }
                 }
                 // §12: what a Cast device plays (tap: the full remote)
@@ -296,7 +311,7 @@ class PhoneActivity : ComponentActivity() {
                 // the radio's play bar, on every screen while it plays
                 RadioBar()
             }
-            androidx.activity.compose.BackHandler(enabled = tab == RADIO || tab == SEARCH) { tab = MORE }
+            androidx.activity.compose.BackHandler(enabled = tab == RADIO || tab == SEARCH || tab == ASK) { tab = MORE }
         }
         soon?.let { s -> SoonDialog(state, s) { soon = null } }
         uk.berrie.tv.ui.common.ErrorReportsDialog(state)

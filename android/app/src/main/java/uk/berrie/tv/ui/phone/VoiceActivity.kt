@@ -78,6 +78,8 @@ class VoiceActivity : ComponentActivity() {
     }
 
     private var stage by mutableStateOf<Stage>(Stage.Listening)
+    /** What was said last: the "Ask Berrie" button sends it to Berrie as a question. */
+    private var said by mutableStateOf("")
     private var countdown: Job? = null
 
     private val recognizer = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -105,8 +107,17 @@ class VoiceActivity : ComponentActivity() {
         }
     }
 
+    /** The words go to Ask Berrie (the app opens on it, the question asked there). */
+    private fun askBerrie(text: String) {
+        countdown?.cancel()
+        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("tvproxy://ask?q=" + android.net.Uri.encode(text.trim())),
+            this, PhoneActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
+    }
+
     /** What was said → search → the best hit (or a short list). */
     private fun heard(text: String) {
+        said = text.trim()
         stage = Stage.Working("“$text”")
         lifecycleScope.launch {
             withTimeoutOrNull(10_000) { app.session.first { it !is SessionState.Loading } }
@@ -193,11 +204,13 @@ class VoiceActivity : ComponentActivity() {
                         is Stage.Message -> {
                             Text(s.text)
                             Buttons { TextButton(onClick = { finish() }) { Text("Close") }; Button(onClick = { listen() }) { Text("Try again") } }
+                            AskBerrieButton()
                         }
                         is Stage.Pick -> {
                             Text("Which one?", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             s.hits.forEach { h -> Choice(h.label, Icons.Filled.Tv) { chosen(s.ask, h) } }
                             Buttons { TextButton(onClick = { finish() }) { Text("Cancel") }; TextButton(onClick = { listen() }) { Text("Say it again") } }
+                            AskBerrieButton()
                         }
                         is Stage.Where -> {
                             Text("Where should “${s.hit.label}” play?", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -216,10 +229,20 @@ class VoiceActivity : ComponentActivity() {
                                 OutlinedButton(onClick = { countdown?.cancel(); finish() }) { Text("Undo") }
                                 Button(onClick = { countdown?.cancel(); lifecycleScope.launch { go(s.hit, s.item, s.pos, s.device) } }) { Text("Now") }
                             }
+                            AskBerrieButton()
                         }
                     }
                 }
             }
+        }
+    }
+
+    /** "Ask Berrie" with what was said: a question for Berrie instead of a search. */
+    @Composable
+    private fun AskBerrieButton() {
+        if (said.isBlank()) return
+        OutlinedButton(onClick = { askBerrie(said) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Ask Berrie: “$said”", maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 

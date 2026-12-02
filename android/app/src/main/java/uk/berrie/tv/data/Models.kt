@@ -875,3 +875,35 @@ data class TimeLeft(
 
 @Serializable
 data class Deleted(val deleted: Long = 0)
+
+// --- Ask Berrie (POST /assistant, app/assistant.py) ---
+
+/** One earlier turn sent along with a question. */
+@Serializable
+data class AskTurn(val role: String, val content: String)
+
+/** POST /assistant: the question, the last answered turns, the profile's language. */
+@Serializable
+data class AskRequest(val message: String, val history: List<AskTurn>, val lang: String)
+
+/**
+ * A button the assistant offers; nothing happens until it is pressed.
+ * kind record|remind: [programId], [title], [channel], [start], [end] (unix seconds).
+ * kind play: [what] channel|film|series|recording|radio, [id] (a string), [title], [vod] for a provider film.
+ */
+@Serializable
+data class AskAction(
+    val kind: String = "",
+    @SerialName("program_id") val programId: Long? = null,
+    val title: String = "",
+    val channel: String = "",
+    val start: Double? = null,
+    val end: Double? = null,
+    val what: String = "",
+    val id: String = "",
+    val vod: Long? = null,
+)
+
+/** The answer of POST /assistant. */
+@Serializable
+data class AskAnswer(val reply: String = "", val actions: List<AskAction> = emptyList(), val model: String = "")
