@@ -728,6 +728,9 @@ async def app_cg_radio_viz(request: web.Request) -> web.Response:
     m = request.config_dict["radio_viz"].get(request.query.get("s", ""))
     if m is None:
         return api._error("NOT_FOUND", "No measured sound for this stream", 404)
+    if request.query.get("stop") == "1":          # the TV shows no visualizer now (Dimmed): stop measuring
+        await radio_viz.close_meter(request.config_dict, m)
+        return web.json_response({"stopped": True})
     try:
         start = max(0.0, float(request.query.get("from", "0")))
     except ValueError:

@@ -81,9 +81,15 @@ async def test_the_relay_measures_what_it_sends_in_stream_time(app, tmp_path):  
         loudest = max(range(8), key=lambda b: avg[b])
         assert loudest in (3, 4), avg                                             # 720 / 1440 Hz around 1 kHz
         assert avg[0] < avg[loudest] - 30 and avg[7] < avg[loudest] - 30, avg     # bass and treble quiet
-        assert (await client.get(rel["path"].replace("/radio/", "/radio/") + "/viz?s=other1&from=0")).status == 404
-        audio.close()
+        assert (await client.get(rel["path"] + "/viz?s=other1&from=0")).status == 404
         mgr = next(a for a in client.app._subapps if "radio_viz" in a)["radio_viz"]
+        proc = mgr["tvabc123"].proc
+        # Dimmed on the TV: the meter stops, the sound plays on
+        assert (await (await client.get(rel["path"] + "/viz?s=tvabc123&stop=1")).json()) == {"stopped": True}
+        assert "tvabc123" not in mgr and proc.returncode is not None
+        assert len(await audio.content.read(4000)) > 0, "the sound goes on"
+        assert (await client.get(rel["path"] + "/viz?s=tvabc123&from=0")).status == 404
+        audio.close()
         for _ in range(100):
             if not mgr:
                 break

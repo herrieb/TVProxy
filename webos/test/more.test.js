@@ -305,3 +305,26 @@ test('radio: a relay stream that breaks: the same station again, straight from t
   await settle(); await settle();
   assert.strictEqual(d.getElementById('radio-audio').src, 'https://station.example/a');
 });
+
+test('radio: Dimmed (only the station and the song) measures nothing; switching modes stops and starts it', async () => {
+  const asked = [];
+  const { d, w, calls } = bootRadio({ [RELAY + '/viz']: (b, p) => { asked.push(p); return { fps: 20, start: 0, levels: [], ended: false }; } });
+  w.localStorage.setItem('tvproxy.vizMode', JSON.stringify('dim'));
+  const relays = () => calls.filter((c) => c.url.indexOf('/relay') > 0).length;
+  await startRadio(d);
+  let audio = d.getElementById('radio-audio');
+  assert.ok(audio.src.endsWith(RELAY), 'Dimmed: the relay without measuring: ' + audio.src);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.strictEqual(asked.length, 0, 'no levels asked for in Dimmed');
+  // → a picture: the stream again, now measured
+  key(w, 39); await settle(); await settle();
+  audio = d.getElementById('radio-audio');
+  assert.match(audio.src, /\?viz=[a-z0-9]+$/);
+  assert.ok(await waitFor(() => asked.length > 0));
+  // ← back to Dimmed: the server is told to stop; the sound plays on (same stream)
+  const src = audio.src, before = relays();
+  key(w, 37); await settle(); await settle();
+  assert.ok(await waitFor(() => asked.some((p) => p.endsWith('&stop=1'))), 'the meter was not stopped');
+  assert.strictEqual(d.getElementById('radio-audio').src, src, 'the sound was restarted');
+  assert.strictEqual(relays(), before);
+});

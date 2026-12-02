@@ -1408,6 +1408,16 @@
     });
   }
 
+  /** Dimmed: the server stops measuring. From Dimmed to a picture: the stream again, measured from its start
+   * (the levels are matched by stream time, so they cannot start half-way); a short pause in the sound. */
+  function vizModeChanged() {
+    var r = S.radio; if (!r || r.stage !== 'relay') return;
+    if (vizMode() === 'dim') {
+      if (vizFeed) { fetch(vizFeed.url + '&stop=1', { cache: 'no-store' }).catch(function () {}); stopVizFeed(); }
+      r.measured = false;
+    } else if (!r.measured) playRadio(r.station);
+  }
+
   /**
    * The radio. First through this server's relay (GET /radio/<id>/relay), which also measures the sound for the
    * visualizer; when that does not work: straight from the station, with the made-up visualizer (stage 'direct').
@@ -1432,7 +1442,9 @@
     if (direct) go(st.stream_url);
     else api('GET', '/radio/' + st.id + '/relay').then(function (x) {
       if (S.radio !== r) return;
+      if (vizMode() === 'dim') { r.measured = false; go(S.server + x.path); return; }   // no picture: nothing to measure
       var id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+      r.measured = true;
       go(S.server + x.path + '?viz=' + id);
       startVizFeed(S.server + x.path + '/viz?s=' + id);
     }, function () { if (S.radio === r) { r.stage = 'direct'; go(st.stream_url); } });
@@ -1462,6 +1474,7 @@
     var id = S.radio.station.id;
     S.radio = null;
     clearInterval(nowTimer); clearInterval(dimTimer);
+    if (vizFeed) fetch(vizFeed.url + '&stop=1', { cache: 'no-store' }).catch(function () {});   // (the relay ends too)
     stopVizFeed();
     radioAudio.pause(); radioAudio.removeAttribute('src'); radioAudio.load();
     if (viz) viz.stop();
@@ -1517,7 +1530,7 @@
   function radioKey(k) {
     if (k === K.CH_UP || k === K.UP) { zapRadio(1); return true; }
     if (k === K.CH_DOWN || k === K.DOWN) { zapRadio(-1); return true; }
-    if ((k === K.LEFT || k === K.RIGHT) && viz) { store.set('vizMode', viz.next(k === K.RIGHT ? 1 : -1)); renderRadio(); toast(viz.name()); return true; }
+    if ((k === K.LEFT || k === K.RIGHT) && viz) { store.set('vizMode', viz.next(k === K.RIGHT ? 1 : -1)); vizModeChanged(); renderRadio(); toast(viz.name()); return true; }
     if (k === K.OK || k === K.INFO) { renderRadio(); return true; }
     if (k === K.PAUSE || k === K.PLAY) { if (radioAudio.paused) radioAudio.play(); else radioAudio.pause(); return true; }
     if (k === K.STOP) { stopRadio(); return true; }
