@@ -45,24 +45,53 @@ function menuItem(d, label) {
   return [...d.querySelectorAll('#app .menu .item')].find((e) => e.textContent.includes(label));
 }
 
+/** Settings -> Adult section -> Show (the menu item is hidden until then, every start again). */
+async function showAdult(d) {
+  menuItem(d, 'Settings').click();
+  await settle();
+  const on = d.querySelector('[data-id="adult-on"]');
+  assert.ok(on, 'Settings has no Adult switch');
+  on.click();
+  await settle();
+}
+
 async function openAdult(w, d) {
+  if (!menuItem(d, 'Adult')) await showAdult(d);
   const item = menuItem(d, 'Adult');
   assert.ok(item, 'the menu has no Adult item');
   item.click();
   await settle();
 }
 
-test('the menu item is only there when the server has the section switched on', async () => {
+test('the menu item is hidden at the start, shown from Settings, hidden and locked again by Hide', async () => {
   const { d } = bootAdult();
   await settle(); await settle(); await settle();
-  assert.ok(menuItem(d, 'Adult'), 'no Adult item in the menu');
+  assert.strictEqual(menuItem(d, 'Adult'), undefined, 'Adult is in the menu before it was switched on');
+  await showAdult(d);
+  assert.ok(menuItem(d, 'Adult'), 'no Adult item in the menu after Show');
   assert.match(menuItem(d, 'Adult').textContent, /🔒/);
+  d.querySelector('[data-id="adult-off"]').click();
+  await settle();
+  assert.strictEqual(menuItem(d, 'Adult'), undefined, 'still in the menu after Hide');
+});
+
+test('opened again from the launcher: hidden again', async () => {
+  const { d } = bootAdult();
+  await settle(); await settle(); await settle();
+  await showAdult(d);
+  assert.ok(menuItem(d, 'Adult'));
+  d.dispatchEvent(new d.defaultView.Event('webOSRelaunch'));
+  await settle(); await settle();
+  assert.strictEqual(menuItem(d, 'Adult'), undefined, 'still in the menu after a relaunch');
 });
 
 test('no section on this TV: no menu item', async () => {
   const { d } = bootAdult({ available: false });
   await settle(); await settle(); await settle();
   assert.strictEqual(menuItem(d, 'Adult'), undefined, 'the menu has an Adult item');
+  menuItem(d, 'Settings').click();
+  await settle();
+  assert.strictEqual(d.querySelector('[data-id="adult-on"]'), null, 'an Adult switch without the section');
 });
 
 test('the PIN opens the section: the categories and the videos are there', async () => {
@@ -181,12 +210,14 @@ test('the PIN can be changed in the app: the current one, then the new one twice
   assert.strictEqual(d.querySelectorAll('#overlay .scrim').length, 0, 'the dialog is closed');
 });
 
-test('switched on later on the website: the menu item appears without restarting the app', async () => {
+test('switched on later on the website: the Settings switch appears without restarting the app (the menu stays clean)', async () => {
   const { w, d, state } = bootAdult({ available: false });
   await settle(); await settle(); await settle();
   assert.ok(!menuItem(d, 'Adult'), 'no item while it is off');
   state.available = true;
   d.dispatchEvent(new w.Event('webOSRelaunch'));
   await settle(); await settle(); await settle();
-  assert.ok(menuItem(d, 'Adult'), 'the item came on the Today page');
+  assert.ok(!menuItem(d, 'Adult'), 'not in the menu before Show');
+  await showAdult(d);
+  assert.ok(menuItem(d, 'Adult'), 'no item after Show');
 });

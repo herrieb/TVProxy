@@ -21,7 +21,7 @@
     hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: [], remShown: [],
     watch: store.get('watch', {}), filmQ: '', liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), filmGenre: store.get('filmGenre', '*'), clTab: null,
     guideTab: 'channel', searchQ: '', searchItems: null, gridFilter: 'fav', gridItems: {}, gridLoaded: null,
-    adult: { available: false, unlocked: false, categories: [], items: null, category: '', q: '', key: null },
+    adult: { available: false, shown: false, unlocked: false, categories: [], items: null, category: '', q: '', key: null },
     pinOpen: null,
     today: null, cont: null, todayAt: 0, series: null, seriesShow: null, radioBack: null,
     details: null, detailsBack: null, history: null,
@@ -356,7 +356,8 @@
     }
     var links = [item('today', 'Today'), item('live', 'Live TV'), item('guide', 'Guide'), item('search', 'Search'), item('recordings', 'Recordings'),
       item('films', 'Films'), item('radio', 'Radio')];
-    if (S.adult.available) links.push(item('adult', '🔒 Adult'));
+    // only after Settings → Adult section → Show; never remembered: hidden again when Berrie TV starts
+    if (S.adult.available && S.adult.shown) links.push(item('adult', '🔒 Adult'));
     links.push(h('div', { class: 'spacer' }));
     links.push(item('settings', 'Settings'));
     return h('div', { class: 'menu', 'data-zone': 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'Berrie TV' })), links);
@@ -855,6 +856,11 @@
       [btn('Cancel', function () { S.pinOpen = null; closeDialog(); }, null, null, true)]);
   }
   /** Change the PIN: the current one, then the new one twice. */
+  function hideAdult() {
+    S.adult.shown = false;
+    S.adult.key = null; S.adult.unlocked = false; S.adult.items = null; S.adult.categories = [];   // locked again
+  }
+
   function adultChangePin() {
     pinDialog('Change PIN', 'The current PIN.', function (old) {
       closeDialog();
@@ -1521,6 +1527,9 @@
         row('Equal volume', 'Evens out loud adverts and quiet speech (Web Audio on this TV). Even: a little; Night: strongly, quieter peaks. Off: the sound as broadcast. Also in the player options (RED)',
           Logic.EQ_MODES.map(function (m) { return btn(Logic.eqLabel(m), function () { store.set('eqMode', m); render(); }, eqMode() === m ? 'on primary' : '', 'eqs-' + m); })),
         row('Subtitles', subSummary(), [btn('Subtitle settings…', function () { subSettingsDialog(); }, null, 'subs-settings')]),
+        S.adult.available ? row('Adult section', 'Show the locked Adult section in the menu. Until Berrie TV is closed: it is hidden again at the next start. Hide also locks it again',
+          [btn('Show', function () { S.adult.shown = true; render(); }, S.adult.shown ? 'on primary' : '', 'adult-on'),
+           btn('Hide', function () { hideAdult(); render(); }, !S.adult.shown ? 'on primary' : '', 'adult-off')]) : null,
         row('Channel groups', S.hidden.length ? S.hidden.length + ' hidden: ' + S.hidden.join(', ') : 'All groups are shown',
           [btn('Choose groups', groupsDialog, null, 'groups')]),
         S.reminders.length ? row('Reminders', S.reminders.length + ' programme(s) · a reminder 2 minutes before the start', S.reminders.map(function (r) {
@@ -2428,7 +2437,11 @@
   });
 
   // webOS: pause when the app goes to the background, continue when it comes back
-  document.addEventListener('webOSRelaunch', function () { if (S.token) loadAll(); });
+  // opened again from the launcher (webOS keeps the app in the background): like a fresh start, Adult hidden and locked
+  document.addEventListener('webOSRelaunch', function () {
+    if (S.adult.shown || S.adult.key) { hideAdult(); if (S.view === 'adult') S.view = 'today'; if (!S.playing || S.playing.mode !== 'adult') render(); }
+    if (S.token) loadAll();
+  });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { saveProgress(false); if (S.playing && S.playing.mode !== 'recording') stopVideo(); else video.pause(); }
     else if (S.token) { loadAll(); hello(); pollCast(); }   // back in the app: check what changed meanwhile

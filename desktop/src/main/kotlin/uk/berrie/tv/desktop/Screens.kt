@@ -868,6 +868,9 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
                 Row2("Send error reports", "Crashes and playback errors go to your server; nothing else") {
                     Switch(s.errorReports == "yes", { v -> state.setErrorReports(v) })
                 }
+                if (state.adult.available) Row2("Show Adult section", "Until the app is closed: hidden again at the next start. Off also locks it again") {
+                    Switch(state.adultShown, { v -> state.showAdult(v) })
+                }
                 Text("Only the error: the type, the message with its stack trace, the app version, the computer and the operating system. " +
                     "No passwords, no tokens, no viewing history.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))

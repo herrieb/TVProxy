@@ -246,6 +246,7 @@ class TvActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val state = appState
+        if (savedInstanceState == null) state.showAdult(false)       // a fresh start: Adult hidden until switched on
         // T5: start straight on the last channel, like a set-top box
         state.launch {
             val s = state.settings.value
@@ -274,11 +275,15 @@ class TvActivity : ComponentActivity() {
 @Composable
 private fun TvMain(state: AppState) {
     var page by remember { mutableStateOf<TvPage>(TvPage.Main) }
-    var tab by remember { mutableIntStateOf(0) }
+    // the selected tab by name: the Adult tab coming or going must not move the selection to another tab
+    var tabName by remember { mutableStateOf("Today") }
     val message by state.message.collectAsState()
     val adult by state.adult.collectAsState()
-    // the tabs; the locked Adult section only when the server offers it
-    val tabs = listOfNotNull("Today", "Channels", "Guide", "Recordings", "Upcoming", "Films", "Radio", "Search", if (adult.available) "Adult" else null, "Settings")
+    val adultShown by state.adultShown.collectAsState()
+    // the tabs; the locked Adult section only when the server offers it AND it was switched on in Settings
+    val tabs = listOfNotNull("Today", "Channels", "Guide", "Recordings", "Upcoming", "Films", "Radio", "Search",
+        if (adult.available && adultShown) "Adult" else null, "Settings")
+    val tab = tabs.indexOf(tabName).coerceAtLeast(0)
 
     LaunchedEffect(message) { if (message != null) { delay(4000); state.say(null) } }
     // overscan-safe margins
@@ -296,7 +301,7 @@ private fun TvMain(state: AppState) {
                     }
                 }) {
                     tabs.forEachIndexed { i, t ->
-                        Tab(selected = tab == i, onFocus = { tab = i },
+                        Tab(selected = tab == i, onFocus = { tabName = t },
                             colors = TabDefaults.pillIndicatorTabColors(
                                 contentColor = Palette.muted, selectedContentColor = Color.White,
                                 focusedContentColor = Color.White, focusedSelectedContentColor = Color.White,
@@ -693,6 +698,8 @@ private fun GuideTab(state: AppState, open: (TvPage) -> Unit) {
 private fun SettingsTab(state: AppState) {
     val me = state.me ?: return
     val settings by state.settings.collectAsState()
+    val adultAvailable = state.adult.collectAsState().value.available
+    val adultShown by state.adultShown.collectAsState()
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(6.dp)) {
@@ -741,6 +748,14 @@ private fun SettingsTab(state: AppState) {
                 uk.berrie.tv.ui.common.SubtitleSettings(state, labelColor = Palette.muted) { sel, label, click -> TvChoice(sel, label, click) }
             }
         }
+        if (adultAvailable) item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Adult section", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                TvChoice(adultShown, "Show", { state.showAdult(true) })
+                TvChoice(!adultShown, "Hide", { state.showAdult(false) })
+            }
+        }
+        if (adultAvailable) item { Text("Shown until the app is closed: hidden again at the next start. Hide also locks it again.", color = Palette.muted) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("When the app starts", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))

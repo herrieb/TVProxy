@@ -112,6 +112,7 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
     val status by state.status.collectAsState()
     val reminders by state.reminders.collectAsState()
     val adult by state.adult.collectAsState()
+    val adultShown by state.adultShown.collectAsState()
     val downloads by uk.berrie.tv.download.Downloads.items.collectAsState()
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -149,8 +150,8 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = openRadio),
                 )
-                // the locked Adult section: only when the server offers it
-                if (adult.available) ListItem(
+                // the locked Adult section: only when the server offers it and it was switched on below (this session)
+                if (adult.available && adultShown) ListItem(
                     leadingContent = { Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.primary) },
                     headlineContent = { Text("Adult") },
                     supportingContent = { Text(if (adult.unlocked) "Unlocked for this session" else "Locked with a PIN") },
@@ -261,6 +262,8 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                 SwitchRow(Icons.Filled.BugReport, "Send error reports", "Crashes and playback errors go to your server; nothing else", settings.errorReports == "yes") { on ->
                     state.setErrorReports(on)
                 }
+                if (adult.available) SwitchRow(Icons.Filled.Lock, "Show Adult section",
+                    "Until the app is closed: hidden again at the next start. Off also locks it again", adultShown) { on -> state.showAdult(on) }
                 Text("Only the error: the type, the message with its stack trace, the app version, the device model and the Android version. " +
                     "No passwords, no tokens, no viewing history.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))

@@ -120,6 +120,17 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     private var todayAt = 0L
     /** The Adult section: in the navigation only when available; unlocked with the PIN for this app session. */
     var adult by mutableStateOf(AdultInfo()); private set
+    /** Settings -> "Show Adult section": in memory only, so hidden again whenever the app starts. */
+    var adultShown by mutableStateOf(false); private set
+
+    /** Shows or hides the Adult section. Hiding also locks it again (the key is forgotten). */
+    fun showAdult(on: Boolean) {
+        adultShown = on
+        if (!on) {
+            api?.adultKey = null
+            adult = adult.copy(unlocked = false, categories = emptyList())
+        }
+    }
     /** The next episode counting down after an episode ended. */
     var nextUp by mutableStateOf<NextUp?>(null); private set
     var message by mutableStateOf<String?>(null)

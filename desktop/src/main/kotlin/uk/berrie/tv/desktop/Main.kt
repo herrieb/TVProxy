@@ -234,8 +234,9 @@ private val DESTS = mapOf(
 @Composable
 fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Unit) {
     var wanted by remember { mutableStateOf(Nav.TODAY) }
-    val sections = Nav.sections(state.adult.available)
-    val tab = Nav.shown(wanted, state.adult.available)
+    val adultInMenu = state.adult.available && state.adultShown       // switched on in Settings, this session only
+    val sections = Nav.sections(adultInMenu)
+    val tab = Nav.shown(wanted, adultInMenu)
     var guideFor by remember { mutableStateOf<uk.berrie.tv.data.ChannelGroup?>(null) }
     var expanded by remember { mutableStateOf(false) }      // the player fills the content area
     val snack = remember { SnackbarHostState() }

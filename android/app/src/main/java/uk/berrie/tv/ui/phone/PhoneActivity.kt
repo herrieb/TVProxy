@@ -120,6 +120,7 @@ class PhoneActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         val state = appState
+        if (savedInstanceState == null) state.showAdult(false)       // a fresh start: Adult hidden until switched on
         // §12: Google Cast (no Google Play services: nothing, the Cast buttons stay hidden)
         uk.berrie.tv.cast.GoogleCast.context(this)
         setContent { AppTheme { Root(state) } }

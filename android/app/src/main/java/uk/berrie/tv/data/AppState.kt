@@ -85,6 +85,19 @@ class AppState(private val context: Context) {
     /** The Adult section: shown only when available; unlocked once the PIN was entered in this app session. */
     val adult = _adult.asStateFlow()
 
+    private val _adultShown = MutableStateFlow(false)
+    /** Settings -> "Adult section": in memory only, so the section is hidden again whenever the app starts. */
+    val adultShown = _adultShown.asStateFlow()
+
+    /** Shows or hides the Adult section (in the menu). Hiding also locks it again (the key is forgotten). */
+    fun showAdult(on: Boolean) {
+        _adultShown.value = on
+        if (!on) {
+            api?.adultKey = null
+            _adult.value = _adult.value.copy(unlocked = false, categories = emptyList())
+        }
+    }
+
     private val _watch = MutableStateFlow<Map<String, Watched>>(emptyMap())
     val watch = _watch.asStateFlow()
     private val _homeOk = MutableStateFlow<Map<String, Boolean>>(emptyMap())
