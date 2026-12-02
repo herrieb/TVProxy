@@ -150,7 +150,163 @@ class AppState(private val context: Context) {
     init {
         scope.launch { restore() }
         scope.launch { sessions.settings.collect { _errorReportsAllowed.value = Reports.allowed(it) } }
-        scope.launch { _watch.value = sessions.watch() }
+    }
+
+    // --- family profiles (app/family.py; webOS loadProfiles … blockedByTime) ----------------------------
+
+    private val _profiles = MutableStateFlow<ProfileList?>(null)
+    /** GET /profiles: the main profile (id 0) first, then the others; null until loaded (or a server without profiles). */
+    val profiles = _profiles.asStateFlow()
+    private val _profile = MutableStateFlow<Profile?>(null)
+    /** The profile watching on this device; null = the main profile (the account itself, no X-Profile header). */
+    val profile = _profile.asStateFlow()
+    private val _lang = MutableStateFlow("en")
+    /** The language of the profile watching: en | nl | tr (G6 shows the UI in it). */
+    val lang = _lang.asStateFlow()
+    private val _timeLeft = MutableStateFlow<Long?>(null)
+    /** A kids profile with a daily limit: seconds of TV left today (null: no limit, or not known yet). */
+    val timeLeft = _timeLeft.asStateFlow()
+    private val _timeUp = MutableStateFlow(false)
+    /** True while "Time's up for today" shows: the player and the radio stop. */
+    val timeUp = _timeUp.asStateFlow()
+    private val _familyAsk = MutableStateFlow<FamilyAsk?>(null)
+    /** The family dialog to show ("Who's watching?", edit a profile, the parent PIN). */
+    val familyAsk = _familyAsk.asStateFlow()
+    /** Set by the player: a video plays now (a kids profile's time counts). */
+    @Volatile var videoPlaying = false
+    private var usageJob: Job? = null
+    private var timeWarned = false
+
+    /** The profile watching, never null: the chosen one or the main profile. */
+    fun currentProfile(): Profile = Family.current(_profile.value, _profiles.value, me?.account?.name?.ifBlank { me?.account?.email?.substringBefore('@') } ?: "")
+    fun isKid(): Boolean = _profile.value?.kid == true
+    fun ask(a: FamilyAsk?) { _familyAsk.value = a }
+
+    /** Uses profile [p] (null: the main one) for the requests and the settings on this device. */
+    private fun useProfile(a: Api?, p: Profile?) {
+        val id = p?.takeIf { !it.main }?.id ?: 0L
+        a?.profileId = id
+        sessions.profile.value = id
+        _profile.value = p?.takeIf { !it.main }
+    }
+
+    /** The profile's language; kept on the device too, so the app starts in it before the server answers. */
+    private suspend fun updateLang() {
+        val stored = runCatching { sessions.personal("lang") }.getOrNull() ?: ""
+        val l = Family.lang(_profile.value, _profiles.value, stored)
+        _lang.value = l
+        if (_profiles.value != null && l != stored) runCatching { sessions.setPersonal("lang", l) }
+    }
+
+    /** GET /profiles; [atStart]: ask "Who's watching?" when there are more profiles (not on a kids profile). */
+    suspend fun loadProfiles(atStart: Boolean = false) {
+        val list = guard(quiet = true) { it.profiles() } ?: return
+        _profiles.value = list
+        val chosen = _profile.value
+        if (chosen != null) {
+            val fresh = Family.refreshed(chosen, list)
+            if (fresh == null) { applyProfile(null).join(); return }       // deleted elsewhere: the main profile
+            if (fresh != chosen) { _profile.value = fresh; runCatching { sessions.saveProfile(fresh) } }
+        }
+        updateLang()
+        startUsage()
+        if (atStart && Family.askAtStart(_profile.value, list)) _familyAsk.value = FamilyAsk.Who
+    }
+
+    /** Another profile on this device ([p] null or id 0: the main one): its own lists and settings, the server answers for it. */
+    fun applyProfile(p: Profile?) = scope.launch {
+        val a = api ?: return@launch
+        uk.berrie.tv.player.RadioPlayer.stop(context)
+        useProfile(a, p)
+        runCatching { sessions.saveProfile(_profile.value) }
+        if (_familyAsk.value == FamilyAsk.Who) _familyAsk.value = null
+        _timeLeft.value = null; _timeUp.value = false; timeWarned = false
+        showAdult(false)
+        _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
+        _series.value = null; _today.value = null; _continue.value = null; todayAt = 0
+        _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
+        _watch.value = runCatching { sessions.watch() }.getOrDefault(emptyMap())
+        updateLang()
+        runCatching { loadCopies(a) }
+        say(Family.Text.watchingAs(currentProfile().name))
+        refreshAll()
+        refreshToday()
+        startUsage()
+    }
+
+    /** Checks the parent PIN on the server: null when right, else the message (wrong, too many tries). */
+    suspend fun checkParentPin(pin: String): String? =
+        attempt { it.checkParentPin(pin) }.fold({ null }, { it.message ?: "Wrong PIN" })
+
+    /** Adds ([p] null) or saves a profile; null when it worked, else the message. */
+    suspend fun saveProfile(p: Profile?, body: ProfileBody): String? =
+        attempt { a -> if (p == null) a.addProfile(body) else a.editProfile(p.id, body) }.fold({
+            val kidNoPin = body.kind == "kid" && _profiles.value?.pinSet != true
+            say((if (p == null) Family.Text.added(body.name) else Family.Text.saved(body.name)) + if (kidNoPin) Family.Text.SET_PIN_HINT else "")
+            loadProfiles(); null
+        }, { it.message ?: "Could not save" })
+
+    suspend fun deleteProfile(p: Profile, pin: String): String? =
+        attempt { it.deleteProfile(p.id, pin) }.fold({ say(Family.Text.deleted(p.name)); loadProfiles(); null }, { it.message ?: "Could not delete" })
+
+    /** Sets the parent PIN ([old]: the current one, "" when none is set yet); null when it worked. */
+    suspend fun setParentPin(pin: String, old: String): String? =
+        attempt { it.setParentPin(pin, old) }.fold({
+            _profiles.value = (_profiles.value ?: ProfileList()).copy(pinSet = true)
+            say(Family.Text.PIN_SET_DONE); null
+        }, { it.message ?: "Could not set the PIN" })
+
+    /** Something plays now (video or radio): a kids profile's time counts. */
+    fun watchingNow(): Boolean = videoPlaying || uk.berrie.tv.player.RadioPlayer.playing.value
+
+    /** A kids profile with a daily limit: reports every minute while it is open (the seconds played). */
+    private fun startUsage() {
+        usageJob?.cancel(); usageJob = null
+        if (!Family.limited(_profile.value)) { _timeLeft.value = null; return }
+        usageJob = scope.launch {
+            reportUsage(0)
+            while (isActive) {
+                delay(Family.REPORT_EVERY_S * 1000L)
+                val watching = watchingNow()
+                if (watching || foreground) reportUsage(Family.reportSeconds(watching))
+            }
+        }
+    }
+
+    private suspend fun reportUsage(seconds: Int) {
+        val p = _profile.value ?: return
+        val r = guard(quiet = true) { it.reportUsage(seconds) } ?: return
+        if (_profile.value?.id != p.id) return
+        _timeLeft.value = r.leftS
+        when (Family.usage(r.leftS, watchingNow(), timeWarned)) {
+            Family.Usage.WARN -> { timeWarned = true; say(Family.Text.FIVE_MINUTES) }
+            Family.Usage.TIME_UP -> timeIsUp()
+            Family.Usage.NONE -> {}
+        }
+    }
+
+    /** The time is up: the radio stops, the player leaves (it watches [timeUp]), "Time's up" shows. */
+    fun timeIsUp() {
+        uk.berrie.tv.player.RadioPlayer.stop(context)
+        _timeUp.value = true
+    }
+
+    fun closeTimeUp() { _timeUp.value = false }
+
+    /** True (and "Time's up" shows) when a kids profile may not start playing now. */
+    fun blockedByTime(): Boolean {
+        if (!Family.blocked(_profile.value, _timeLeft.value)) return false
+        timeIsUp()
+        return true
+    }
+
+    /** [minutes] more today with the parent [pin]; null when it worked, else the message. */
+    suspend fun moreTime(pin: String, minutes: Int): String? {
+        val p = _profile.value ?: return null
+        return attempt { it.extraTime(p.id, pin, minutes) }.fold({
+            _timeLeft.value = it.leftS; timeWarned = false; _timeUp.value = false
+            say(Family.Text.extraGiven(minutes)); null
+        }, { it.message ?: "Could not give more time" })
     }
 
     /** +[seconds] of watch time for channel [key] (live TV plays), kept on the device. */
@@ -191,6 +347,10 @@ class AppState(private val context: Context) {
         }
         val a = Api(saved.server, saved.token, context.cacheDir)
         api = a
+        // the profile chosen on this device: its own lists and settings from the start
+        useProfile(a, runCatching { sessions.savedProfile() }.getOrNull())
+        updateLang()
+        _watch.value = runCatching { sessions.watch() }.getOrDefault(emptyMap())
         runCatching { loadCopies(a) }
         try {
             _session.value = SessionState.SignedIn(a.me())
@@ -212,11 +372,15 @@ class AppState(private val context: Context) {
         }
         refreshAll()
         maybeAskErrorReports()
+        loadProfiles(atStart = true)
     }
 
     private suspend fun retryMe() {
         val a = api ?: return
-        runCatching { a.me() }.onSuccess { _session.value = SessionState.SignedIn(it); _online.value = true; refreshAll() }
+        runCatching { a.me() }.onSuccess {
+            _session.value = SessionState.SignedIn(it); _online.value = true; refreshAll()
+            loadProfiles(atStart = _profiles.value == null)
+        }
     }
 
     private suspend fun signedOut(server: String, email: String, why: String? = null) {
@@ -227,6 +391,8 @@ class AppState(private val context: Context) {
         _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
         _series.value = null; _today.value = null; _continue.value = null; _adult.value = AdultInfo(); todayAt = 0
         _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
+        usageJob?.cancel(); usageJob = null
+        _profiles.value = null; _timeLeft.value = null; _timeUp.value = false; _familyAsk.value = null
         _session.value = SessionState.SignedOut(server, email)
         why?.let { say(it) }
     }
@@ -244,6 +410,10 @@ class AppState(private val context: Context) {
             a.token = r.token
             a.clearCache()
             sessions.save(SavedSession(base, r.token, email.trim()))
+            // a new sign-in starts as the main profile ("Who's watching?" follows when there are more)
+            useProfile(a, null)
+            runCatching { sessions.saveProfile(null) }
+            _watch.value = runCatching { sessions.watch() }.getOrDefault(emptyMap())
             api = a
             // The sign-in screen leaves the composition as soon as the session
             // changes, and that cancels this coroutine: the work after it must
@@ -253,6 +423,7 @@ class AppState(private val context: Context) {
                 _online.value = true
                 refreshAll()
                 maybeAskErrorReports()
+                loadProfiles(atStart = true)
             }
             null
         } catch (e: ApiException) {

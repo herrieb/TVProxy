@@ -220,6 +220,9 @@ class PhoneActivity : ComponentActivity() {
         val snack = remember { SnackbarHostState() }
         val message by state.message.collectAsState()
         val online by state.online.collectAsState()
+        // a kids profile: no Recordings (webOS: no Recordings and no Settings in its menu)
+        val kid = state.profile.collectAsState().value?.kid == true
+        LaunchedEffect(kid) { if (kid && (tab == RECORDINGS || tab == ADULT)) tab = TODAY }
         var update by remember { mutableStateOf<AppRelease?>(null) }
         val scope = rememberCoroutineScope()
         LaunchedEffect(message) {
@@ -239,7 +242,7 @@ class PhoneActivity : ComponentActivity() {
             bottomBar = {
                 val look = LocalLook.current
                 NavigationBar(Modifier.glassBar(edgeAtTop = true), containerColor = Color.Transparent, tonalElevation = 0.dp) {
-                    dests.forEachIndexed { i, d ->
+                    dests.withIndex().filter { !(kid && it.index == RECORDINGS) }.forEach { (i, d) ->
                         // the selected item: the red gradient pill with a glow, drawn behind the icon
                         // (in place of the flat indicator) so the layout stays the same
                         val shown by animateFloatAsState(if (tab == i) 1f else 0f, label = "nav")
@@ -297,6 +300,8 @@ class PhoneActivity : ComponentActivity() {
         }
         soon?.let { s -> SoonDialog(state, s) { soon = null } }
         uk.berrie.tv.ui.common.ErrorReportsDialog(state)
+        // family profiles: who is watching, a profile's settings, the parent PIN, "Time's up"
+        uk.berrie.tv.ui.common.FamilyDialogs(state)
         update?.let { rel ->
             AlertDialog(
                 onDismissRequest = { update = null },

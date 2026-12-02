@@ -86,6 +86,8 @@ import kotlinx.coroutines.launch
 import uk.berrie.tv.BuildConfig
 import uk.berrie.tv.appState
 import uk.berrie.tv.data.AppState
+import uk.berrie.tv.data.Family
+import uk.berrie.tv.data.FamilyAsk
 import uk.berrie.tv.data.ChannelGroup
 import uk.berrie.tv.data.Film
 import uk.berrie.tv.data.FilmTab
@@ -280,9 +282,15 @@ private fun TvMain(state: AppState) {
     val message by state.message.collectAsState()
     val adult by state.adult.collectAsState()
     val adultShown by state.adultShown.collectAsState()
-    // the tabs; the locked Adult section only when the server offers it AND it was switched on in Settings
-    val tabs = listOfNotNull("Today", "Channels", "Guide", "Recordings", "Upcoming", "Films", "Radio", "Search",
-        if (adult.available && adultShown) "Adult" else null, "Settings")
+    val profiles by state.profiles.collectAsState()
+    val profile by state.profile.collectAsState()
+    // a kids profile: no Recordings, Upcoming, Adult or Settings (as on webOS)
+    val kid = profile?.kid == true
+    // the tabs; the locked Adult section only when the server offers it AND it was switched on in Settings;
+    // "Profile" (who is watching) when there is more than one profile
+    val tabs = listOfNotNull("Today", "Channels", "Guide", if (kid) null else "Recordings", if (kid) null else "Upcoming", "Films", "Radio", "Search",
+        if (!kid && adult.available && adultShown) "Adult" else null, if ((profiles?.items?.size ?: 0) > 1) "Profile" else null,
+        if (kid) null else "Settings")
     val tab = tabs.indexOf(tabName).coerceAtLeast(0)
 
     LaunchedEffect(message) { if (message != null) { delay(4000); state.say(null) } }
@@ -305,7 +313,10 @@ private fun TvMain(state: AppState) {
                             colors = TabDefaults.pillIndicatorTabColors(
                                 contentColor = Palette.muted, selectedContentColor = Color.White,
                                 focusedContentColor = Color.White, focusedSelectedContentColor = Color.White,
-                            )) { Text(t, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) }
+                            )) {
+                            val label = if (t == "Profile") (if (kid) "🧸 " else "👤 ") + state.currentProfile().name else t
+                            Text(label, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+                        }
                     }
                 }
                 when (tabs.getOrElse(tab) { "Today" }) {
@@ -318,6 +329,7 @@ private fun TvMain(state: AppState) {
                     "Radio" -> RadioTab(state)
                     "Search" -> TvSearchTab(state) { page = it }
                     "Adult" -> AdultTab(state)
+                    "Profile" -> ProfileTab(state)
                     else -> SettingsTab(state)
                 }
             }
@@ -335,8 +347,19 @@ private fun TvMain(state: AppState) {
     }
     if (page != TvPage.Main) BackHandler { page = TvPage.Main }
     uk.berrie.tv.ui.common.ErrorReportsDialog(state)
+    // family profiles: who is watching, a profile's settings, the parent PIN, "Time's up"
+    uk.berrie.tv.ui.common.FamilyDialogs(state) { sel, label, click -> TvChoice(sel, label, click) }
     // a reminder: "Starts in 2 min — Watch / Close"
     uk.berrie.tv.ui.common.ReminderDueDialog(state)
+}
+
+/** Who is watching: the profiles to choose from (leaving a kids profile needs the parent PIN). */
+@Composable
+private fun ProfileTab(state: AppState) {
+    Column(Modifier.padding(6.dp)) {
+        RowTitle(Family.Text.WHO)
+        uk.berrie.tv.ui.common.ProfilePicker(state, autoFocus = false)
+    }
 }
 
 @Composable
@@ -697,6 +720,7 @@ private fun GuideTab(state: AppState, open: (TvPage) -> Unit) {
 @Composable
 private fun SettingsTab(state: AppState) {
     val me = state.me ?: return
+    val profiles by state.profiles.collectAsState()
     val settings by state.settings.collectAsState()
     val adultAvailable = state.adult.collectAsState().value.available
     val adultShown by state.adultShown.collectAsState()
@@ -704,6 +728,27 @@ private fun SettingsTab(state: AppState) {
     val ctx = LocalContext.current
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(6.dp)) {
         item { Text("${me.account.email} · watching as ${me.viewer.name} · ${me.server.name}", color = Palette.muted) }
+        // family profiles: owner-only changes behind the parent PIN (webOS profilesRow)
+        profiles?.let { list ->
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(Family.Text.PROFILES)
+                    Text(Family.Text.PROFILES_ABOUT + " " + Family.summary(list), color = Palette.muted)
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(list.items, key = { "pf" + it.id }) { p ->
+                            TvButton(TvStyle.Secondary, onClick = { state.ask(FamilyAsk.Edit(p)) }) { Text("✎ " + p.name) }
+                        }
+                        item { TvButton(TvStyle.Secondary, onClick = { state.ask(FamilyAsk.Edit(null, "kid")) }) { Text(Family.Text.ADD_KID) } }
+                        item { TvButton(TvStyle.Secondary, onClick = { state.ask(FamilyAsk.Edit(null, "adult")) }) { Text(Family.Text.ADD_PERSON) } }
+                        item {
+                            TvButton(TvStyle.Secondary, onClick = { state.ask(FamilyAsk.ParentPin) }) {
+                                Text(if (list.pinSet) Family.Text.CHANGE_PIN else Family.Text.SET_PIN)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Quality", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))

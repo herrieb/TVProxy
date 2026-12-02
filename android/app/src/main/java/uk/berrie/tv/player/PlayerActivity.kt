@@ -284,6 +284,8 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch { while (true) { nowS = Fmt.now(); delay(10_000) } }
         lifecycleScope.launch { startLoop() }
         lifecycleScope.launch { watchTimeLoop() }
+        // a kids profile's time is up: stop and leave (the app's screen shows "Time's up", more time with the parent PIN)
+        lifecycleScope.launch { app.timeUp.collect { up -> if (up) { saveProgress(); player?.stop(); finish() } } }
         RadioPlayer.stop(this)          // TV and the radio do not play at once
         if (!isTv) androidx.core.content.ContextCompat.registerReceiver(this, pipReceiver,
             android.content.IntentFilter(PIP_TOGGLE), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -326,6 +328,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun handle(i: Intent) {
+        // a kids profile whose time is up today: nothing starts
+        if (app.blockedByTime()) { finish(); return }
         error = null
         subJob?.cancel(); subs = uk.berrie.tv.data.SubtitleList(); subtitle = null; subtitleFile = null; filmDownload = null
         cancelNext(); showId = null
@@ -802,6 +806,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            app.videoPlaying = isPlaying        // a kids profile's time counts while something plays
             // a channel without video (radio in the channel list): playing counts as "the picture runs"
             if (isPlaying && player?.currentTracks?.isTypeSelected(C.TRACK_TYPE_VIDEO) != true) startWatch?.started = true
             // keep the screen on while playing; normal screensaver when paused
@@ -950,6 +955,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        app.videoPlaying = false
         if (!isTv) runCatching { unregisterReceiver(pipReceiver) }
         RadioService.stopEars(this)
         equalFx.release()

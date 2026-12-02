@@ -13,6 +13,10 @@ import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.integration.android.AndroidKeysetManager
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -102,6 +106,19 @@ class SessionStore(private val context: Context) {
     private val kSubPrefs = stringPreferencesKey("subtitle_prefs")
     private val kEqualVolume = stringPreferencesKey("equal_volume")
     private val kLastCast = stringPreferencesKey("last_cast_device")
+    private val kProfile = stringPreferencesKey("profile")
+
+    /**
+     * The family profile watching (0: the main profile). Its personal settings ([Family.PERSONAL]: watch
+     * counts, subtitles, last channel, …) are read and written under its own keys ("p<id>.<name>").
+     */
+    val profile = MutableStateFlow(0L)
+
+    /** This key as profile [id] keeps it (personal settings of another profile: "p<id>.<name>"). */
+    @JvmName("ofString") private fun Preferences.Key<String>.of(id: Long) = Family.key(name, id).let { if (it == name) this else stringPreferencesKey(it) }
+    @JvmName("ofBoolean") private fun Preferences.Key<Boolean>.of(id: Long) = Family.key(name, id).let { if (it == name) this else booleanPreferencesKey(it) }
+    @JvmName("ofLong") private fun Preferences.Key<Long>.of(id: Long) = Family.key(name, id).let { if (it == name) this else longPreferencesKey(it) }
+    @JvmName("ofInt") private fun Preferences.Key<Int>.of(id: Long) = Family.key(name, id).let { if (it == name) this else androidx.datastore.preferences.core.intPreferencesKey(it) }
 
     // Tink AEAD; its keyset is wrapped by a key in the Android Keystore.
     private val aead: Aead by lazy {
@@ -141,68 +158,70 @@ class SessionStore(private val context: Context) {
     suspend fun lastServer(): String? = context.store.data.first()[kServer]
     suspend fun lastEmail(): String? = context.store.data.first()[kEmail]
 
-    val settings = context.store.data.map { it.toSettings() }
+    /** The settings of the profile watching (again when the profile changes). */
+    val settings = combine(context.store.data, profile) { p, id -> p.toSettings(id) }
 
-    private fun Preferences.toSettings() = Settings(
-        showServerTime = this[kServerTime] ?: false,
-        preferQuality = this[kQuality] ?: "auto",
-        homeMode = this[kHome] ?: "auto",
-        tvStartOnLive = this[kTvLive] ?: false,
-        lastChannelKey = this[kLastChannel] ?: "",
-        hiddenGroups = (this[kHidden] ?: "").split('\n').filter { it.isNotBlank() }.toSet(),
-        themeMode = this[kTheme] ?: "system",
-        dynamicColor = this[kDynamic] ?: false,
-        notifyRecordings = this[kNotifyRec] ?: true,
-        notifyStream = this[kNotifyStream] ?: true,
-        notifySystem = this[kNotifySystem] ?: true,
-        audioByChannel = (this[kAudio] ?: "").split('\n').mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap(),
-        guideGrid = this[kGrid] ?: true,
-        bufferSeconds = this[kBuffer] ?: 2,
-        downloadWifiOnly = this[kDlWifi] ?: true,
-        errorReports = this[kErrorReports] ?: "",
-        liveTab = this[kLiveTab] ?: "",
-        radioTab = this[kRadioTab] ?: "",
-        visMode = this[kVisMode] ?: "SPECTRUM",
-        filmTab = this[kFilmTab] ?: "",
-        filmGenre = this[kFilmGenre] ?: "",
-        lastStationId = this[kLastStation] ?: -1,
-        seriesSeasons = (this[kSeriesSeasons] ?: "").split('\n').mapNotNull { l ->
+    private fun Preferences.toSettings(id: Long) = Settings(
+        showServerTime = this[kServerTime.of(id)] ?: false,
+        preferQuality = this[kQuality.of(id)] ?: "auto",
+        homeMode = this[kHome.of(id)] ?: "auto",
+        tvStartOnLive = this[kTvLive.of(id)] ?: false,
+        lastChannelKey = this[kLastChannel.of(id)] ?: "",
+        hiddenGroups = (this[kHidden.of(id)] ?: "").split('\n').filter { it.isNotBlank() }.toSet(),
+        themeMode = this[kTheme.of(id)] ?: "system",
+        dynamicColor = this[kDynamic.of(id)] ?: false,
+        notifyRecordings = this[kNotifyRec.of(id)] ?: true,
+        notifyStream = this[kNotifyStream.of(id)] ?: true,
+        notifySystem = this[kNotifySystem.of(id)] ?: true,
+        audioByChannel = (this[kAudio.of(id)] ?: "").split('\n').mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap(),
+        guideGrid = this[kGrid.of(id)] ?: true,
+        bufferSeconds = this[kBuffer.of(id)] ?: 2,
+        downloadWifiOnly = this[kDlWifi.of(id)] ?: true,
+        errorReports = this[kErrorReports.of(id)] ?: "",
+        liveTab = this[kLiveTab.of(id)] ?: "",
+        radioTab = this[kRadioTab.of(id)] ?: "",
+        visMode = this[kVisMode.of(id)] ?: "SPECTRUM",
+        filmTab = this[kFilmTab.of(id)] ?: "",
+        filmGenre = this[kFilmGenre.of(id)] ?: "",
+        lastStationId = this[kLastStation.of(id)] ?: -1,
+        seriesSeasons = (this[kSeriesSeasons.of(id)] ?: "").split('\n').mapNotNull { l ->
             l.split('\t').takeIf { it.size == 2 }?.let { p -> p[1].toIntOrNull()?.let { p[0] to it } } }.toMap(),
-        subtitles = this[kSubPrefs]?.let { runCatching { json.decodeFromString(SubtitlePrefs.serializer(), it) }.getOrNull() }
+        subtitles = this[kSubPrefs.of(id)]?.let { runCatching { json.decodeFromString(SubtitlePrefs.serializer(), it) }.getOrNull() }
             ?.let { it.copy(order = SubtitleStyle.order(it.order)) } ?: SubtitlePrefs(),
-        equalVolume = EqualVolume.of(this[kEqualVolume]),
-        lastCastDevice = this[kLastCast] ?: "",
+        equalVolume = EqualVolume.of(this[kEqualVolume.of(id)]),
+        lastCastDevice = this[kLastCast.of(id)] ?: "",
     )
 
     suspend fun update(f: (Settings) -> Settings) {
+        val id = profile.value
         context.store.edit { p ->
-            val s = f(p.toSettings())
-            p[kServerTime] = s.showServerTime
-            p[kQuality] = s.preferQuality
-            p[kHome] = s.homeMode
-            p[kTvLive] = s.tvStartOnLive
-            p[kLastChannel] = s.lastChannelKey
-            p[kHidden] = s.hiddenGroups.joinToString("\n")
-            p[kTheme] = s.themeMode
-            p[kDynamic] = s.dynamicColor
-            p[kNotifyRec] = s.notifyRecordings
-            p[kNotifyStream] = s.notifyStream
-            p[kNotifySystem] = s.notifySystem
-            p[kAudio] = s.audioByChannel.entries.joinToString("\n") { "${it.key}\t${it.value}" }
-            p[kGrid] = s.guideGrid
-            p[kBuffer] = s.bufferSeconds
-            p[kDlWifi] = s.downloadWifiOnly
-            p[kErrorReports] = s.errorReports
-            p[kLiveTab] = s.liveTab
-            p[kRadioTab] = s.radioTab
-            p[kVisMode] = s.visMode
-            p[kFilmTab] = s.filmTab
-            p[kFilmGenre] = s.filmGenre
-            p[kLastStation] = s.lastStationId
-            p[kSeriesSeasons] = s.seriesSeasons.entries.joinToString("\n") { "${it.key}\t${it.value}" }
-            p[kSubPrefs] = json.encodeToString(SubtitlePrefs.serializer(), s.subtitles)
-            p[kEqualVolume] = s.equalVolume
-            p[kLastCast] = s.lastCastDevice
+            val s = f(p.toSettings(id))
+            p[kServerTime.of(id)] = s.showServerTime
+            p[kQuality.of(id)] = s.preferQuality
+            p[kHome.of(id)] = s.homeMode
+            p[kTvLive.of(id)] = s.tvStartOnLive
+            p[kLastChannel.of(id)] = s.lastChannelKey
+            p[kHidden.of(id)] = s.hiddenGroups.joinToString("\n")
+            p[kTheme.of(id)] = s.themeMode
+            p[kDynamic.of(id)] = s.dynamicColor
+            p[kNotifyRec.of(id)] = s.notifyRecordings
+            p[kNotifyStream.of(id)] = s.notifyStream
+            p[kNotifySystem.of(id)] = s.notifySystem
+            p[kAudio.of(id)] = s.audioByChannel.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+            p[kGrid.of(id)] = s.guideGrid
+            p[kBuffer.of(id)] = s.bufferSeconds
+            p[kDlWifi.of(id)] = s.downloadWifiOnly
+            p[kErrorReports.of(id)] = s.errorReports
+            p[kLiveTab.of(id)] = s.liveTab
+            p[kRadioTab.of(id)] = s.radioTab
+            p[kVisMode.of(id)] = s.visMode
+            p[kFilmTab.of(id)] = s.filmTab
+            p[kFilmGenre.of(id)] = s.filmGenre
+            p[kLastStation.of(id)] = s.lastStationId
+            p[kSeriesSeasons.of(id)] = s.seriesSeasons.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+            p[kSubPrefs.of(id)] = json.encodeToString(SubtitlePrefs.serializer(), s.subtitles)
+            p[kEqualVolume.of(id)] = s.equalVolume
+            p[kLastCast.of(id)] = s.lastCastDevice
         }
     }
 
@@ -217,9 +236,9 @@ class SessionStore(private val context: Context) {
 
     /** Watch time per channel (Favourites "Most watched"), as JSON {key: {s, at}}. */
     suspend fun watch(): Map<String, Watched> = runCatching {
-        json.decodeFromString<Map<String, Watched>>(context.store.data.first()[kWatch] ?: "{}")
+        json.decodeFromString<Map<String, Watched>>(context.store.data.first()[kWatch.of(profile.value)] ?: "{}")
     }.getOrDefault(emptyMap())
-    suspend fun setWatch(w: Map<String, Watched>) = context.store.edit { it[kWatch] = json.encodeToString(w) }
+    suspend fun setWatch(w: Map<String, Watched>) { val k = kWatch.of(profile.value); context.store.edit { it[k] = json.encodeToString(w) } }
 
     /** What the background check already notified about (ids and flags), as text. */
     suspend fun notifyState(): String = context.store.data.first()[kNotifyState] ?: ""
@@ -235,13 +254,16 @@ class SessionStore(private val context: Context) {
 
     /** The subtitle language used last, per account ("server|account id"): "nl", "en", "tr", "off" or null. */
     suspend fun subtitleLang(account: String): String? = runCatching {
-        json.decodeFromString<Map<String, String>>(context.store.data.first()[kSubLang] ?: "{}")[account]
+        json.decodeFromString<Map<String, String>>(context.store.data.first()[kSubLang.of(profile.value)] ?: "{}")[account]
     }.getOrNull()
     /** The subtitle settings changed: the languages chosen in the player are forgotten (the settings decide again). */
-    suspend fun clearSubtitleLangs() = context.store.edit { it.remove(kSubLang) }
-    suspend fun setSubtitleLang(account: String, lang: String) = context.store.edit { p ->
-        val m = runCatching { json.decodeFromString<Map<String, String>>(p[kSubLang] ?: "{}") }.getOrDefault(emptyMap())
-        p[kSubLang] = json.encodeToString(m + (account to lang))
+    suspend fun clearSubtitleLangs() { val k = kSubLang.of(profile.value); context.store.edit { it.remove(k) } }
+    suspend fun setSubtitleLang(account: String, lang: String) {
+        val k = kSubLang.of(profile.value)
+        context.store.edit { p ->
+            val m = runCatching { json.decodeFromString<Map<String, String>>(p[k] ?: "{}") }.getOrDefault(emptyMap())
+            p[k] = json.encodeToString(m + (account to lang))
+        }
     }
 
     /** Progress of downloaded films/recordings watched offline, sent when online again. */
@@ -249,4 +271,28 @@ class SessionStore(private val context: Context) {
         json.decodeFromString<List<DownloadLogic.PendingProgress>>(context.store.data.first()[kPending] ?: "[]")
     }.getOrDefault(emptyList())
     suspend fun setPendingProgress(list: List<DownloadLogic.PendingProgress>) = context.store.edit { it[kPending] = json.encodeToString(list) }
+
+    // --- family profiles ---
+
+    /** The profile chosen on this device (null: the main profile), kept so the app starts as it. */
+    suspend fun savedProfile(): Profile? = runCatching {
+        context.store.data.first()[kProfile]?.let { json.decodeFromString(Profile.serializer(), it) }
+    }.getOrNull()?.takeIf { !it.main }
+    suspend fun saveProfile(p: Profile?) = context.store.edit {
+        if (p == null || p.main) it.remove(kProfile) else it[kProfile] = json.encodeToString(Profile.serializer(), p)
+    }
+
+    /**
+     * A personal value of the profile watching (one of [Family.PERSONAL], e.g. "recent", "ask_log",
+     * "watch_hours"), as text (JSON); null when there is none. For the features that come next.
+     */
+    suspend fun personal(name: String): String? = context.store.data.first()[stringPreferencesKey(Family.key(name, profile.value))]
+    /** Saves (or with null removes) a personal value of the profile watching. */
+    suspend fun setPersonal(name: String, value: String?) {
+        val k = stringPreferencesKey(Family.key(name, profile.value))
+        context.store.edit { if (value == null) it.remove(k) else it[k] = value }
+    }
+    /** A personal value of the profile watching as it changes (again when the profile changes). */
+    fun personalFlow(name: String): Flow<String?> =
+        combine(context.store.data, profile) { p, id -> p[stringPreferencesKey(Family.key(name, id))] }.distinctUntilChanged()
 }

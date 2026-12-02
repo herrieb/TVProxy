@@ -138,6 +138,7 @@ object RadioPlayer {
 
     /** Plays [st]; [background] (phone): also in the background, with a media notification. */
     fun play(ctx: Context, st: RadioStation, background: Boolean) {
+        if (ctx.appState.blockedByTime()) return          // a kids profile's time is up today
         val p = player(ctx)
         _station.value = st; _now.value = ""; _error.value = null; _loading.value = true
         tap.clear()

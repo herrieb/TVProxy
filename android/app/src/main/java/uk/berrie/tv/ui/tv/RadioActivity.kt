@@ -1,5 +1,7 @@
 package uk.berrie.tv.ui.tv
 
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -68,6 +70,8 @@ class RadioActivity : ComponentActivity() {
         mode = VisMode.entries.firstOrNull { it.name == app.settings.value.visMode } ?: VisMode.SPECTRUM
         if (!play(intent)) { finish(); return }
         setContent { AppTheme(forceDark = true) { Screen() } }
+        // a kids profile's time is up: the radio stops (RadioPlayer) and this screen goes
+        lifecycleScope.launch { app.timeUp.collect { up -> if (up) finish() } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -78,6 +82,7 @@ class RadioActivity : ComponentActivity() {
     private fun play(i: Intent): Boolean {
         val id = i.getLongExtra(STATION, -1)
         val st = app.radio.value?.firstOrNull { it.id == id } ?: return false
+        if (app.blockedByTime()) return false
         if (RadioPlayer.station.value?.id != st.id) RadioPlayer.play(this, st, background = false)
         return true
     }

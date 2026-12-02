@@ -733,3 +733,78 @@ data class GoogleCastAnswer(
     val subtitle: String = "",
     val image: String = "",
 )
+
+// --- family profiles (app/family.py): who is watching, kids with a parent PIN and a daily time ---
+
+/**
+ * One profile of GET /profiles (id 0: the main profile, the account itself). A kids profile ([kind] "kid")
+ * sees only kids content (the server filters by the X-Profile header); [leftS] is null without a daily limit.
+ */
+@Serializable
+data class Profile(
+    val id: Long = 0,
+    val name: String = "",
+    val kind: String = "adult",                                   // adult | kid
+    val lang: String = "",                                        // en | nl | tr ("" = not chosen)
+    @SerialName("max_age") val maxAge: Int? = null,
+    @SerialName("minutes_per_day") val minutesPerDay: Int = 0,    // 0 = no limit
+    @SerialName("used_s") val usedS: Long = 0,
+    @SerialName("limit_s") val limitS: Long = 0,
+    @SerialName("left_s") val leftS: Long? = null,
+) {
+    val kid get() = kind == "kid"
+    val main get() = id == 0L
+}
+
+/** GET /profiles: every profile (the main one first) and whether the parent PIN is set. */
+@Serializable
+data class ProfileList(
+    val items: List<Profile> = emptyList(),
+    @SerialName("pin_set") val pinSet: Boolean = false,
+)
+
+/**
+ * POST /profiles, PUT /profiles/<id>. The main profile (id 0) takes only [name], [lang] and [pin]:
+ * leave [kind], [maxAge] and [minutesPerDay] null (null fields are not sent).
+ */
+@Serializable
+data class ProfileBody(
+    val name: String,
+    val lang: String,
+    val pin: String,
+    val kind: String? = null,
+    @SerialName("max_age") val maxAge: Int? = null,
+    @SerialName("minutes_per_day") val minutesPerDay: Int? = null,
+)
+
+@Serializable
+data class ParentPinBody(val pin: String)
+
+/** PUT /profiles/pin: the new parent PIN and the current one ("" when none is set yet). */
+@Serializable
+data class ParentPinChange(val pin: String, val old: String)
+
+@Serializable
+data class PinCheck(val ok: Boolean = false)
+
+@Serializable
+data class PinSet(@SerialName("pin_set") val pinSet: Boolean = false)
+
+/** POST /profiles/usage: seconds watched since the last report (0: just ask). */
+@Serializable
+data class UsageBody(val seconds: Int)
+
+/** POST /profiles/<id>/extra: more time today, with the parent PIN. */
+@Serializable
+data class ExtraTimeBody(val pin: String, val minutes: Int)
+
+/** The kids profile's time today (POST /profiles/usage, /extra); [leftS] null: no limit. */
+@Serializable
+data class TimeLeft(
+    @SerialName("used_s") val usedS: Long = 0,
+    @SerialName("limit_s") val limitS: Long = 0,
+    @SerialName("left_s") val leftS: Long? = null,
+)
+
+@Serializable
+data class Deleted(val deleted: Long = 0)

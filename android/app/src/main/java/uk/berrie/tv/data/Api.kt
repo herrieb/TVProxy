@@ -79,9 +79,16 @@ class Api(
      */
     @Volatile var adultKey: String? = null
 
+    /**
+     * The family profile watching (GET /profiles; 0 = the main profile, the account itself). Any other
+     * goes as [PROFILE_HEADER] with every request, and has its own copies of the lists on the device.
+     */
+    @Volatile var profileId: Long = 0
+
     fun request(path: String): Request.Builder {
         val b = Request.Builder().url(apiRoot + path).header("Accept", "application/json")
         token?.let { b.header("Authorization", "Bearer $it") }
+        profileHeader(profileId)?.let { b.header(PROFILE_HEADER, it) }
         if (path.startsWith("/adult")) adultKey?.let { b.header(ADULT_KEY_HEADER, it) }
         return b
     }
@@ -94,6 +101,9 @@ class Api(
         if (url.startsWith("$apiRoot/adult/")) adultKey?.let { h[ADULT_KEY_HEADER] = it }
         return h
     }
+
+    /** The copies of the lists of this profile: the main profile's in api/, another's in api/p<id>/. */
+    private fun cacheRoot(): File = profileCacheDir(File(cacheDir, "api"), profileId)
 
     private suspend fun execute(req: Request): Response = withContext(Dispatchers.IO) { http.newCall(req).await() }
 
@@ -134,7 +144,7 @@ class Api(
      * server answers 304, and also when the network fails (offline start).
      */
     suspend fun <T> getCached(path: String, name: String, ser: KSerializer<T>, offlineOk: Boolean = true): T {
-        val dir = File(cacheDir, "api").apply { mkdirs() }
+        val dir = cacheRoot().apply { mkdirs() }
         val bodyFile = File(dir, "$name.json")
         val tagFile = File(dir, "$name.etag")
         val b = request(path).get()
@@ -164,7 +174,7 @@ class Api(
      * shown when the network fails. [idKey] is the field that names an item.
      */
     suspend fun <T> getSynced(path: String, name: String, ser: KSerializer<T>, idKey: String = "id"): T {
-        val dir = File(cacheDir, "api").apply { mkdirs() }
+        val dir = cacheRoot().apply { mkdirs() }
         val bodyFile = File(dir, "$name.json")
         val tagFile = File(dir, "$name.etag")
         val have = bodyFile.exists() && tagFile.exists()
@@ -197,9 +207,10 @@ class Api(
 
     /** The copy on the device of list [name] (null when there is none), to show before the sync. */
     fun <T> cached(name: String, ser: KSerializer<T>): T? = runCatching {
-        File(File(cacheDir, "api"), "$name.json").takeIf { it.exists() }?.readText()?.let { json.decodeFromString(ser, it) }
+        File(cacheRoot(), "$name.json").takeIf { it.exists() }?.readText()?.let { json.decodeFromString(ser, it) }
     }.getOrNull()
 
+    /** Forgets the copies of every profile (a sign-in, another viewer). */
     fun clearCache() = File(cacheDir, "api").deleteRecursively()
 
     // --- endpoints -----------------------------------------------------------
@@ -268,6 +279,21 @@ class Api(
     suspend fun series(): SeriesList = getSynced("/series", "series", serializer())
     /** The last 20 things this account started and did not finish, newest first. */
     suspend fun continueWatching(): ContinueList = get("/continue")
+
+    // --- family profiles (app/family.py) ---
+    suspend fun profiles(): ProfileList = get("/profiles")
+    suspend fun addProfile(body: ProfileBody): Profile = send("POST", "/profiles", body)
+    /** Id 0 is the main profile: only name and language (see [ProfileBody]). */
+    suspend fun editProfile(id: Long, body: ProfileBody): Profile = send("PUT", "/profiles/$id", body)
+    suspend fun deleteProfile(id: Long, pin: String): Deleted =
+        call(request("/profiles/$id?pin=" + java.net.URLEncoder.encode(pin, "UTF-8")).delete().build(), serializer())
+    /** Sets the parent PIN (4-8 digits); [old] is the current one ("" when none is set yet). */
+    suspend fun setParentPin(pin: String, old: String): PinSet = send("PUT", "/profiles/pin", ParentPinChange(pin, old))
+    /** A wrong PIN throws ApiException 403 PIN_WRONG (429 PIN_LOCKED after 5 wrong ones in 10 minutes). */
+    suspend fun checkParentPin(pin: String): PinCheck = send("POST", "/profiles/pin-check", ParentPinBody(pin))
+    /** A kids profile watching: [seconds] since the last report (0: only ask how much time is left). */
+    suspend fun reportUsage(seconds: Int): TimeLeft = send("POST", "/profiles/usage", UsageBody(seconds))
+    suspend fun extraTime(id: Long, pin: String, minutes: Int): TimeLeft = send("POST", "/profiles/$id/extra", ExtraTimeBody(pin, minutes))
 
     // --- the locked Adult section (the key goes with every call, see adultKey) ---
     suspend fun adult(): AdultInfo = get("/adult")
@@ -355,6 +381,15 @@ class Api(
 }
 
 val JSON_TYPE_PUBLIC = JSON_TYPE
+
+/** The header that names the family profile watching (app/family.py; none = the main profile). */
+const val PROFILE_HEADER = "X-Profile"
+
+/** The [PROFILE_HEADER] value for profile [id]: none for the main profile (0). */
+fun profileHeader(id: Long): String? = if (id > 0) id.toString() else null
+
+/** Where the list copies of profile [id] are kept under [root]: the main profile in [root] itself. */
+fun profileCacheDir(root: File, id: Long): File = if (id > 0) File(root, "p$id") else root
 
 /** The header that carries the Adult key (app/adult.py ADULT_KEY_HEADER). */
 const val ADULT_KEY_HEADER = "X-Adult-Key"

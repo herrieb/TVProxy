@@ -27,6 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Delete
@@ -92,6 +95,8 @@ import uk.berrie.tv.BuildConfig
 import uk.berrie.tv.R
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.Device
+import uk.berrie.tv.data.Family
+import uk.berrie.tv.data.FamilyAsk
 import uk.berrie.tv.data.Rule
 import uk.berrie.tv.data.RulePatch
 import uk.berrie.tv.data.SystemInfo
@@ -114,6 +119,9 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
     val adult by state.adult.collectAsState()
     val adultShown by state.adultShown.collectAsState()
     val downloads by uk.berrie.tv.download.Downloads.items.collectAsState()
+    val profiles by state.profiles.collectAsState()
+    val profile by state.profile.collectAsState()
+    val kid = profile?.kid == true
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var rules by remember { mutableStateOf<List<Rule>?>(null) }
@@ -150,6 +158,14 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = openRadio),
                 )
+                // family profiles: who is watching (a kids profile leaves it with the parent PIN)
+                if ((profiles?.items?.size ?: 0) > 1) ListItem(
+                    leadingContent = { Icon(Icons.Filled.Face, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text(Family.Text.watchingAs(state.currentProfile().name)) },
+                    supportingContent = { Text(Family.Text.SWITCH) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable { state.ask(FamilyAsk.Who) },
+                )
                 // the locked Adult section: only when the server offers it and it was switched on below (this session)
                 if (adult.available && adultShown) ListItem(
                     leadingContent = { Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.primary) },
@@ -159,6 +175,8 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     modifier = Modifier.clickable(onClick = openAdult),
                 )
             }
+            // a kids profile: no settings (webOS: no Settings in its menu)
+            if (!kid) {
             Spacer(Modifier.height(12.dp))
             // account
             GroupCard {
@@ -176,6 +194,25 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                 if (manager) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { scope.launch { viewers = state.guard { it.viewers() }?.items } }) {
                         Icon(Icons.Filled.SwapHoriz, null, Modifier.size(18.dp)); Text("  Switch viewer")
+                    }
+                }
+            }
+
+            // family profiles: owner-only changes behind the parent PIN (webOS profilesRow)
+            if (profiles != null) {
+                SectionTitle(Family.Text.PROFILES)
+                GroupCard {
+                    SettingRow(Icons.Filled.Group, Family.Text.PROFILES, Family.Text.PROFILES_ABOUT + " " + Family.summary(profiles))
+                    profiles?.items.orEmpty().forEach { p ->
+                        Divider()
+                        SettingRow(Icons.Filled.Edit, Family.describe(p) + if (p.main) " · main" else "", onClick = { state.ask(FamilyAsk.Edit(p)) })
+                    }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { state.ask(FamilyAsk.Edit(null, "kid")) }) { Text(Family.Text.ADD_KID) }
+                        TextButton(onClick = { state.ask(FamilyAsk.Edit(null, "adult")) }) { Text(Family.Text.ADD_PERSON) }
+                        TextButton(onClick = { state.ask(FamilyAsk.ParentPin) }) {
+                            Text(if (profiles?.pinSet == true) Family.Text.CHANGE_PIN else Family.Text.SET_PIN)
+                        }
                     }
                 }
             }
@@ -432,6 +469,7 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                 Divider()
                 SettingRow(Icons.AutoMirrored.Filled.Logout, "Sign out", "This device is signed out on the server too", tint = MaterialTheme.colorScheme.error, onClick = { confirmLogout = true })
             }
+            }   // if (!kid)
             Spacer(Modifier.height(32.dp))
         }
     }
