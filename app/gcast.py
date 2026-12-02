@@ -144,11 +144,12 @@ async def probe(key, source: str = "pipe:0", data: bytes = b"", headers: dict | 
     except asyncio.TimeoutError:
         out = b""
     finally:
-        if feeder is not None:
-            feeder.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await feeder
+        # stop ffprobe first: its stdin closes, so the feeder's drain() ends (BrokenPipe, caught there). Cancelling the
+        # feeder mid-drain instead leaves asyncio's drain waiter with an unretrieved BrokenPipeError in the log.
         await audio_mod.shielded(audio_mod._stop(proc))
+        if feeder is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(feeder, 5)
     codecs = parse_probe(out.decode("utf-8", "replace"))
     logger.info("google cast probe %s: video=%s audio=%s", key, codecs[0] or "?", codecs[1] or "?")
     if codecs[0] or codecs[1]:
