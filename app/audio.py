@@ -81,8 +81,24 @@ async def _stop(proc: asyncio.subprocess.Process | None) -> None:
     if proc.returncode is None:
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
+    # asyncio's wait() only returns once the pipes are closed too: a paused stdout (nobody read it) would keep it
+    # waiting for ever, so read what is left up to EOF (the dead process closed its end)
+    if proc.stdout is not None:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(proc.stdout.read(), 5)
     with contextlib.suppress(Exception):
         await asyncio.wait_for(proc.wait(), 10)
+
+
+async def shielded(coro) -> None:
+    """Run clean-up to the end even when the request's task is cancelled (aiohttp cancels the handler when the
+    client goes away): cancelled half-way, the process would stay a zombie and the session slot stay taken."""
+    task = asyncio.ensure_future(coro)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.wait([task])          # finish first, then let the cancellation through
+        raise
 
 
 async def _feed(proc: asyncio.subprocess.Process, sub) -> None:
@@ -158,7 +174,13 @@ async def app_audio_live(request: web.Request) -> web.StreamResponse:
                     len(sessions.running))
         next_check = time.monotonic() + PRIORITY_CHECK_SECONDS
         while True:
-            chunk = await proc.stdout.read(READ_SIZE)
+            try:
+                chunk = await asyncio.wait_for(proc.stdout.read(READ_SIZE), 2.0)
+            except asyncio.TimeoutError:            # no sound for a moment: is the listener still there?
+                if request.transport is None or request.transport.is_closing():
+                    logger.info("audio listener left slug=%s", channel["slug"])
+                    break
+                continue
             if not chunk:
                 break
             await out.write(chunk)
@@ -176,9 +198,14 @@ async def app_audio_live(request: web.Request) -> web.StreamResponse:
             feeder.cancel()
         if shared is not None and sub is not None:
             shared.unsubscribe(sub)      # the last one out closes the provider connection
-        await _stop(proc)
-        if feeder is not None:
-            await asyncio.gather(feeder, return_exceptions=True)
-        if stream_id is not None:
-            streams.remove(stream_id)
-        sessions.release(sid)
+
+        async def cleanup():
+            try:
+                await _stop(proc)
+                if feeder is not None:
+                    await asyncio.gather(feeder, return_exceptions=True)
+            finally:
+                if stream_id is not None:
+                    streams.remove(stream_id)
+                sessions.release(sid)
+        await shielded(cleanup())

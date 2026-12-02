@@ -235,3 +235,27 @@ in the `MediaMetadata` (shown on the Nest Hub screen). Errors from 422 → a cle
     the SDK's media notification is on. 422 → toast with the server's reason. Without Google Play services (or
     on Android TV) the Cast buttons are hidden. "Play on…" in the phone player bar now has a devices icon so the
     two buttons differ.
+
+## 12 notes — Google Cast server (as built, 2 Dec 2026)
+- `POST /cast/google {"item": {...as /cast...}, "position_s"}` → `{"url", "content_type", "stream_type", "title",
+  "subtitle", "image", "seekable"}`. 422 `NOT_CASTABLE` (HEVC/4K only, no https `public_url`), 404 `NOT_FOUND` /
+  `NOT_ON_SERVER`, 409 `RECORDING` (a recording on another channel needs the provider), 502 `UPSTREAM`.
+- **Live: the LOWEST quality that is H.264** (user's choice): SD → plain → HD/720p → HD 50/60 → FHD; never a
+  4K/UHD/HEVC name. A higher quality is only tried when the lower one is not H.264 (ffprobe, cached 7 days per
+  channel) or its ffmpeg does not produce a playlist (does not start). Live joins the shared provider stream
+  (one provider connection per channel, like the TV/recorder/ears-only) and feeds ffmpeg via stdin.
+- Signed path: `/api/app/v1/cg/<exp>-<hmac>/<session>/index.m3u8` and `…/segNNNNN.ts`; radio relay
+  `/cg/<exp>-<hmac>/radio/<id>`. Links last 12 h. CORS `*` on all of them (the App API's CORS hook).
+- **Deviation: films/episodes/recordings are always HLS** (no `video/mp4` direct mode), remuxed at playing speed
+  (`-re`) into a sliding window (6 × 4 s) — RAM on a 1 GB Pi cannot hold a whole film. So `stream_type` is `LIVE`
+  and `"seekable": false` for every video cast: **to seek, the phone sends `POST /cast/google` again with
+  `position_s`** (ffmpeg `-ss`). Home films (12-hex `film_id`) are read from the home server's file URL;
+  recordings only when the file is on the Pi.
+- Radio: https + `audio/mpeg|aac` (checked with one GET of the headers) → the station's own URL; otherwise
+  relayed through the Pi (`audio/mpeg`, or ADTS `audio/aac` via ffmpeg `-c:a copy` for HLS stations).
+- One session at a time (a new one stops the old: ffmpeg killed and reaped, folder removed); stopped after 60 s
+  without a fetch, when ffmpeg ends, or when a recording on another channel takes priority (checked every 5 s).
+- Segments folder (tmpfs): `$TVPROXY_CAST_DIR`, else `$RUNTIME_DIRECTORY/cast` (systemd `RuntimeDirectory=`),
+  else `/run/tv-proxy/cast`, else `/dev/shm/tv-proxy-cast`, else the temp dir. The tv-proxy unit is not in the
+  repo; on the Pi `/run/tv-proxy` is only writable with `RuntimeDirectory=tv-proxy` (recommended), but without
+  it the `/dev/shm` fallback (also tmpfs) works, so no unit change is required.

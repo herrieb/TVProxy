@@ -136,6 +136,12 @@ CORS: every App API answer, media included (also 206), has `Access-Control-Allow
 (Web Audio). The live streams (`/live/…`, `/tv/<code>/….m3u8`, `/proxy`, the relay's `/tv/<code>/<slug>.ts`)
 and home media files carry the same headers.
 
+### `POST /cast/google {"item": {…as /cast…}, "position_s": 0}` — Google Cast (Nest Hub, Chromecast)
+→ `{"url", "content_type", "stream_type", "title", "subtitle", "image", "seekable"}`: a signed https HLS URL
+(`/cg/<exp>-<hmac>/<session>/index.m3u8`, no header needed, CORS `*`) or, for radio, the station URL / a
+signed relay `/cg/<exp>-<hmac>/radio/<id>`. 422 `NOT_CASTABLE` (HEVC/4K only). One cast at a time; it stops
+60 s after the last fetch. Seeking a film = a new call with `position_s`. Details: docs/MORE-FEATURES.md §12.
+
 ### `GET /upcoming[?all=1]` (`all` **M**)
 `{"items": [{"kind": "recording|autorecord", "id", "title", "channel", "channel_id", "start", "end",
 "state": "scheduled|waiting|recording|cancelling|conflict|skipped", "note", "viewer", "badges",

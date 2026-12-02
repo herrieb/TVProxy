@@ -474,6 +474,8 @@ async def app_auth_middleware(request: web.Request, handler):
     sub = request.path[len("/api/app/v1"):] if request.path.startswith("/api/app/v1") else request.path
     if sub.rstrip("/") in PUBLIC_PATHS or re.fullmatch(r"/radio/\d+/logo|/img/[0-9a-f]{32}", sub):
         return await handler(request)      # (radio logos are public pictures: a TV's <img> sends no header)
+    if sub.startswith("/cg/"):
+        return await handler(request)      # Google Cast: the signature is in the path (gcast.check)
     auth = request.headers.get("Authorization", "")
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
     signed_device = None if token else _signed_device_id(request, sub)
@@ -1962,6 +1964,12 @@ def make_app_api(stores: dict) -> web.Application:
     app["audio_sessions"] = audio_mod.AudioSessions()
     r = app.router
     r.add_get("/audio/live/{id}", audio_mod.app_audio_live)
+    from . import gcast as gcast_mod
+    app["gcast"] = gcast_mod.CastManager()
+    app.on_cleanup.append(gcast_mod.on_cleanup)
+    r.add_post("/cast/google", gcast_mod.app_cast_google)
+    r.add_get(r"/cg/{sig:\d+-[0-9a-f]{32}}/radio/{id:\d+}", gcast_mod.app_cg_radio)
+    r.add_get(r"/cg/{sig:\d+-[0-9a-f]{32}}/{session:[0-9a-f]{16}}/{name}", gcast_mod.app_cg_file)
     r.add_get("", app_info)
     r.add_get("/", app_info)
     r.add_post("/login", app_login)
