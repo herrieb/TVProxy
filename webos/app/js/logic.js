@@ -91,6 +91,17 @@
     return watch;
   }
 
+  /** The profile's last played channels and stations, newest first ({kind:'live'|'radio', id, at}), at most 12. */
+  function addRecent(list, kind, id, at) {
+    var out = (list || []).filter(function (x) { return !(x.kind === kind && String(x.id) === String(id)); });
+    out.unshift({ kind: kind, id: id, at: at });
+    return out.slice(0, 12);
+  }
+  /** "Good morning" (5-12), "Good afternoon" (12-18), "Good evening" (18-24), "Good night" (0-5). */
+  function greeting(hour) {
+    return hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  }
+
   /** The favourites in order, as sections: most watched (5, at least 5 min), Nederland, Türkiye, other. */
   function orderFavourites(favs, watch, at) {
     var top = favs.filter(function (g) { return watchScore(watch, g.key, at) >= 300; })
@@ -314,7 +325,7 @@
   var L = { adAt: adAt, shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
-    orderFavourites: orderFavourites, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey,
+    orderFavourites: orderFavourites, addRecent: addRecent, greeting: greeting, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey,
     EQ_MODES: EQ_MODES, eqParams: eqParams, eqLabel: eqLabel, eqCheck: eqCheck,
     SUB_LANGS: SUB_LANGS, SUB_SIZES: SUB_SIZES, SUB_STYLES: SUB_STYLES, SUB_POSITIONS: SUB_POSITIONS,
     subSettings: subSettings, subFirst: subFirst, subPick: subPick, subClasses: subClasses, cueLine: cueLine };

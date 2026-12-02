@@ -397,6 +397,11 @@
     ['▶ Continue the conversation', '▶ Verder met het gesprek', '▶ Sohbete devam et'],
     ['✚ Start a new conversation', '✚ Nieuw gesprek beginnen', '✚ Yeni sohbet başlat'],
     ['✚ New', '✚ Nieuw', '✚ Yeni'],
+    ['Last watched', 'Laatst bekeken', 'Son izlenenler'],
+    ['Good morning', 'Goedemorgen', 'Günaydın'],
+    ['Good afternoon', 'Goedemiddag', 'İyi günler'],
+    ['Good evening', 'Goedenavond', 'İyi akşamlar'],
+    ['Good night', 'Goedenacht', 'İyi geceler'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });

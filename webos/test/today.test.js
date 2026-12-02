@@ -307,3 +307,22 @@ test('Because you watched: rows from /today; a film opens its details, a series 
   d.querySelector('[data-id="sg-p901"]').click(); await settle(); await settle();
   assert.strictEqual(app.state.view, 'details');
 });
+
+test('Today for the one watching: greeting by name, Last watched (channels and radio, newest first)', async () => {
+  const L = require('../app/js/logic.js');
+  assert.strictEqual(L.greeting(8), 'Good morning'); assert.strictEqual(L.greeting(14), 'Good afternoon');
+  assert.strictEqual(L.greeting(20), 'Good evening'); assert.strictEqual(L.greeting(2), 'Good night');
+  let r = L.addRecent([], 'live', 'a', 1); r = L.addRecent(r, 'radio', 5, 2); r = L.addRecent(r, 'live', 'a', 3);
+  assert.deepStrictEqual(r.map((x) => x.kind + ':' + x.id), ['live:a', 'radio:5']);
+  const { boot, settle, closeAll, key } = require('./helpers');
+  const { d, w, app } = boot();
+  await settle(); await settle();
+  assert.match(d.querySelector('#app .today-head .title').textContent, /^Good (morning|afternoon|evening|night), /);
+  const g = app.state.groups[1];
+  d.querySelector('[data-id="menu-live"]').click(); await settle();
+  d.querySelector('[data-id="ch-' + g.key + '"]').click(); await settle();
+  key(w, 461); await settle();
+  d.querySelector('[data-id="menu-today"]').click(); await settle(); await settle();
+  assert.ok(d.querySelector('[data-id="tr-live-' + g.key + '"]'), 'the channel under Last watched');
+  closeAll();
+});

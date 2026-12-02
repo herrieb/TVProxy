@@ -9,7 +9,7 @@
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
 
   // Family profiles (app/family.py): these settings are kept per profile on this TV; the rest is the TV's own.
-  var PERSONAL = ['askLog', 'watch', 'watchHours', 'subSettings', 'subLang', 'seriesSeason', 'lastChannel', 'lastStation', 'vizMode',
+  var PERSONAL = ['askLog', 'recent', 'watch', 'watchHours', 'subSettings', 'subLang', 'seriesSeason', 'lastChannel', 'lastStation', 'vizMode',
     'toldEpisodes', 'filmGenre', 'hiddenGroups', 'startLast', 'eqMode', 'liveTab', 'radioTab', 'lang'];
   var PROFILE = null;
   try { PROFILE = JSON.parse(localStorage.getItem('tvproxy.profile') || 'null'); } catch (e) { PROFILE = null; }
@@ -1458,13 +1458,30 @@
         h('div', { class: 'tip-actions' }, actions)));
   }
 
+  /** "Good evening, Tuğçe" (the profile watching), or "Today" before the profiles are known. */
+  function todayHello() {
+    var name = S.profile ? S.profile.name : (S.profiles ? profileName(0) : '');
+    return name ? T(Logic.greeting(new Date().getHours())) + ', ' + name : T('Today');
+  }
+  /** The channels and stations this profile played last (newest first), the ones still in the lists. */
+  function lastWatched() {
+    return store.get('recent', []).map(function (x) {
+      var item = x.kind === 'live' ? S.groups.filter(function (g) { return g.key === x.id; })[0]
+        : (S.stations || []).filter(function (st) { return String(st.id) === String(x.id); })[0];
+      return item ? { kind: x.kind, item: item } : null;
+    }).filter(Boolean).slice(0, 10);
+  }
   function todayView() {
     var TD = S.today, list = h('div', { class: 'scroll today' });
-    list.appendChild(h('div', { class: 'today-head' }, h('div', { class: 'grow' }, h('div', { class: 'title', text: T('Today') }),
+    list.appendChild(h('div', { class: 'today-head' }, h('div', { class: 'grow' }, h('div', { class: 'title', text: todayHello() }),
       h('div', { class: 'today-date', text: todayDate(TD || {}) })), TD ? weatherCard(TD.weather) : null));
     if (!TD) { list.appendChild(h('div', { class: 'sub', text: T('Loading…') })); return [list]; }
-    var tip = tipCard(TD); if (tip) list.appendChild(tip);
+    todayRow(list, 'recent', T('Last watched'), lastWatched(), function (x) {
+      var c = x.kind === 'live' ? liveCard(x.item) : radioCard(x.item);
+      c.setAttribute('data-id', 'tr-' + x.kind + '-' + (x.kind === 'live' ? x.item.key : x.item.id)); return c;
+    });
     todayRow(list, 'continue', T('Continue watching'), S.cont, contCard);
+    var tip = tipCard(TD); if (tip) list.appendChild(tip);
     todayRow(list, 'matches', T('Matches today'), TD.matches, matchCard);
     var favs = S.groups.filter(function (g) { return g.favorite; }), live = [];
     Logic.orderFavourites(favs, S.watch, now()).forEach(function (p) { live = live.concat(p.items); });
@@ -1688,6 +1705,7 @@
     var direct = stage === 'direct';
     var r = S.radio = { station: st, title: '', stage: direct ? 'direct' : 'relay' };
     store.set('lastStation', st.id);
+    store.set('recent', Logic.addRecent(store.get('recent', []), 'radio', st.id, now()));
     document.body.classList.add('radio');
     radioAudio.pause();
     stopVizFeed();
@@ -2112,6 +2130,7 @@
     S.playing = { mode: 'live', group: g, variant: v, title: g.number + '  ' + g.name, tried: (tried || []).concat([v.id]),
       started: false, since: Date.now(), lastData: Date.now() };
     store.set('lastChannel', g.key);
+    store.set('recent', Logic.addRecent(store.get('recent', []), 'live', g.key, now()));
     playUrl(url, 0);
     watchStart(S.playing);
     tsKeep(S.playing);
