@@ -10,6 +10,9 @@ Kinds in the cache (``query`` is the normalised title unless noted):
   tv        search/tv     -> {"id", "name", "year", "origin_country", "poster", "overview", "rating"} | null
   movie     search/movie  -> {"id", "title", "year", "poster", "overview", "rating"} | null
   season    tv/{id}/season/{n}: query = tv id, year = season number -> {"episodes": {"1": "Pilot", ...}}
+  popular   movie/popular: query = page number (app/taste.py), same shape as top_rated
+  genres    genre/movie/list: query = language -> {"names": {"18": "Drama", ...}}
+  details   movie/<id> with videos, credits, age: query = id, year = language (app/taste.py)
   top_rated movie/top_rated: query = page number -> {"results": [{"id", "title", "original_title", "year",
             "poster", "overview", "rating"}]}
 """
@@ -71,7 +74,7 @@ def norm_title(text: str) -> str:
 
 
 def ttl(kind: str, answer) -> float:
-    if kind == "top_rated":
+    if kind in ("top_rated", "popular", "genres"):
         return TOP_RATED_TTL
     return FOUND_TTL if answer is not None else MISSING_TTL
 
@@ -249,7 +252,8 @@ async def lookup_movie(client: Client, title: str, year: str = "") -> dict | Non
 def movie_json(hit: dict) -> dict:
     return {"id": hit.get("id"), "title": hit.get("title") or "", "original_title": hit.get("original_title") or "",
             "year": _year(hit.get("release_date")), "poster": _poster(hit.get("poster_path")),
-            "overview": hit.get("overview") or "", "rating": round(float(hit.get("vote_average") or 0), 1)}
+            "overview": hit.get("overview") or "", "rating": round(float(hit.get("vote_average") or 0), 1),
+            "genres": list(hit.get("genre_ids") or [g.get("id") for g in hit.get("genres") or [] if g.get("id")])}
 
 
 async def lookup_season(client: Client, tv_id: int, season: int) -> dict | None:
@@ -311,6 +315,8 @@ def todo(db, now: float | None = None) -> list[tuple]:
                     out.append(("season", str(show["id"]), str(s)))
     from . import recommend                 # what people watched, and what is like it ("Because you watched")
     out.extend(w for w in recommend.todo_items(db, now) if w not in out)
+    from . import taste                     # Berrie picks: the popular list and the genre names
+    out.extend(w for w in taste.todo_items(db) if w not in out)
     from . import family                    # age ratings for the kids profiles (a few hundred a round, last)
     out.extend(w for w in family.todo_items(db) if w not in out)
     return out
@@ -345,6 +351,9 @@ async def run_once(db_path: str, session: aiohttp.ClientSession | None = None) -
                         answer, q = await lookup_recs(client, kind, int(query)), query
                     elif kind == "tv":
                         answer, q = await lookup_tv(client, query, year), norm_title(query)
+                    elif kind in ("popular", "genres"):
+                        from . import taste
+                        answer, q, year = await taste.lookup(client, kind, query)
                     elif kind == "season":
                         answer, q = await lookup_season(client, int(query), int(year)), query
                     else:

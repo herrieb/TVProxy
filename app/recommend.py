@@ -17,6 +17,7 @@ WATCH_DAYS = 90
 MIN_SECONDS = 600            # a film or episode counts as watched after 10 minutes (or when finished)
 SOURCES = 4                  # rows: the last 4 different titles watched
 PER_ROW = 12
+LIKED_SOURCES = 3            # plus rows for the last 3 films liked in Berrie picks (app/taste.py)
 
 
 def _watched(db, who: int | None, now: float) -> list[dict]:
@@ -89,7 +90,14 @@ def build(db, who: int, allowed: list[int], img, now: float | None = None) -> li
     from . import today
     from .app_api import provider_films
     now = now or time.time()
+    from . import taste
     sources = [s for s in _sources(db, who, now) if s["tmdb"]][:SOURCES]
+    seen_ids = {s["tmdb"]["id"] for s in sources if s["kind"] == "movie"}
+    for v in taste.liked(db, who, LIKED_SOURCES):          # Berrie picks: "Because you liked ..."
+        if v["id"] not in seen_ids:
+            sources.append({"kind": "movie", "title": v["title"], "year": v["year"], "liked": True,
+                            "tmdb": {"id": v["id"], "title": v["title"]}})
+    disliked = taste.disliked_ids(db, who)
     if not sources:
         return []
     mine = {r["film_id"] for r in db.execute("SELECT film_id FROM app_film_progress WHERE account_id=?", (who,))}
@@ -107,6 +115,8 @@ def build(db, who: int, allowed: list[int], img, now: float | None = None) -> li
         recs = tmdb.known(db, "recs" if src["kind"] == "movie" else "tv_recs", str(src["tmdb"]["id"])) or {}
         items = []
         for t in recs.get("results") or []:
+            if t.get("id") in disliked:
+                continue
             if src["kind"] == "movie":
                 f = films.get((norm_title(t.get("title") or ""), t.get("year") or "")) or \
                     films.get((norm_title(t.get("original_title") or ""), t.get("year") or ""))
@@ -125,5 +135,5 @@ def build(db, who: int, allowed: list[int], img, now: float | None = None) -> li
                 break
         if len(items) >= 2:
             rows.append({"because": (src["tmdb"].get("title") or src["tmdb"].get("name") or src["title"]),
-                         "items": items})
+                         "liked": bool(src.get("liked")), "items": items})
     return rows

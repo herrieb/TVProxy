@@ -166,7 +166,15 @@ def watch_history(db_path: str, who: int, now: float | None = None, days: int = 
             done = bool(r["watched"]) or (r["duration_s"] and r["position_s"] >= 0.9 * r["duration_s"])
             recordings.append({"title": r["title"], "channel": r["ch"], "when": _when(r["updated_at"], "en"),
                                "state": "finished" if done else "started"})
-        return {"films": films[:15], "episodes": episodes[:15], "recordings": recordings[:10]}
+        from . import taste                  # what this person said in Berrie picks
+        try:
+            vs = taste.votes(db, who)
+        except sqlite3.OperationalError:
+            vs = []
+        liked = [f"{v['title']} ({v['year']})" for v in vs if v["vote"] == 1][:25]
+        disliked = [f"{v['title']} ({v['year']})" for v in vs if v["vote"] == -1][:25]
+        return {"films": films[:15], "episodes": episodes[:15], "recordings": recordings[:10],
+                "liked_films": liked, "disliked_films": disliked}
     finally:
         db.close()
 
@@ -261,7 +269,7 @@ def channel_key(name: str) -> str:
 HISTORY_TOOL = {"type": "function", "function": {
     "name": "my_history",
     "description": "What this profile watched lately (films, series episodes, recordings; finished or where it "
-                   "stopped). Use it for 'what did I watch', 'where was I', or to suggest something they will like.",
+                   "stopped), and the films they said they like or do not like in Berrie picks. Use it for 'what did I watch', 'where was I', or to suggest something they will like.",
     "parameters": {"type": "object", "properties": {}}}}
 
 WEB_TOOL = {"type": "function", "function": {

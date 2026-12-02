@@ -1,0 +1,506 @@
+"""Berrie picks: learn what a person likes, 10 films at a time (docs/STATUS.md, open item 10).
+
+Berrie chooses 10 films; the person says "like", "don't like" or "don't know" for each; Berrie chooses the
+next 10 from those answers, and so on. Every card has the poster, the backdrop, the trailer (YouTube), the
+synopsis in the person's language, genres, runtime, rating, age rating, director and cast, and "watch" when the
+film is in the catalogue.
+
+Where the films come from (all in the TMDB cache, app/tmdb.py): TMDB's top-rated list (500), its popular list
+(POPULAR_PAGES x 20) and the provider's films that TMDB knows. The details of a film (kind "details", query = id,
+year = language) are fetched when a card is first shown (at most 10 at once, rate limited); the 20 films most
+likely to come next are fetched in the background right after, so the next round opens at once. The film's
+"people who liked this also liked" list is kept as kind "recs" too, so recommend.py ("Because you liked ...")
+uses it.
+
+How Berrie chooses (choose):
+  * a film already judged or already watched never comes back; a kids profile only gets films rated for its age;
+  * per genre a score (likes - dislikes) / (judged + 2); TMDB's "also liked" of a liked film counts +1.5,
+    of a disliked one -0.75; well known films first while little is known ("don't know" often = not famous);
+  * the first round (fewer than 5 likes/dislikes): one well known film per genre, as many genres as possible;
+  * after that 7 films that fit best (at most 3 of one main genre) and 3 from genres Berrie knows least about.
+
+Votes: table taste_votes, per person (who = account id, or -profile id, as everywhere).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import random
+import sqlite3
+import time
+
+import aiohttp
+from aiohttp import web
+
+from . import tmdb
+
+logger = logging.getLogger("tvproxy.taste")
+
+ROUND = 10
+POPULAR_PAGES = 10
+READY = 20                     # likes + dislikes before Berrie "knows" someone
+BACKDROPS = "https://image.tmdb.org/t/p/w780"
+LANGS = {"nl": "nl-NL", "tr": "tr-TR", "en": "en-US"}
+VOTES = {"like": 1, "dislike": -1, "unknown": 0}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS taste_votes (
+    who      INTEGER NOT NULL,
+    tmdb_id  INTEGER NOT NULL,
+    vote     INTEGER NOT NULL,
+    at       REAL NOT NULL,
+    title    TEXT NOT NULL DEFAULT '',
+    year     TEXT NOT NULL DEFAULT '',
+    genres   TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (who, tmdb_id)
+);
+"""
+
+_BUSY: set[tuple[int, str]] = set()          # (tmdb id, lang) being fetched in the background
+
+
+def ensure(db) -> None:
+    db.executescript(SCHEMA)
+
+
+def lang_of(value: str | None) -> str:
+    v = (value or "en").lower()[:2]
+    return v if v in LANGS else "en"
+
+
+# ---- the votes -------------------------------------------------------------------------------------------------
+
+def votes(db, who: int) -> list[dict]:
+    ensure(db)
+    return [{"id": r[0], "vote": r[1], "at": r[2], "title": r[3], "year": r[4], "genres": json.loads(r[5] or "[]")}
+            for r in db.execute("SELECT tmdb_id, vote, at, title, year, genres FROM taste_votes WHERE who=? "
+                                "ORDER BY at DESC", (who,))]
+
+
+def counts(vs: list[dict]) -> dict:
+    out = {"like": 0, "dislike": 0, "unknown": 0}
+    for v in vs:
+        out[{1: "like", -1: "dislike"}.get(v["vote"], "unknown")] += 1
+    out["total"] = len(vs)
+    out["ready"] = out["like"] + out["dislike"] >= READY
+    return out
+
+
+def set_vote(db, who: int, tmdb_id: int, vote: int, now: float | None = None) -> None:
+    ensure(db)
+    info = pool_index(db).get(tmdb_id) or {}
+    det = tmdb.known(db, "details", str(tmdb_id), "en") or {}
+    title = info.get("title") or det.get("title") or ""
+    year = info.get("year") or det.get("year") or ""
+    genres = info.get("genres") or det.get("genre_ids") or []
+    db.execute("INSERT OR REPLACE INTO taste_votes (who, tmdb_id, vote, at, title, year, genres) VALUES (?,?,?,?,?,?,?)",
+               (who, tmdb_id, vote, now or time.time(), title, year, json.dumps(genres)))
+    db.commit()
+
+
+def drop_vote(db, who: int, tmdb_id: int | None = None) -> None:
+    ensure(db)
+    if tmdb_id is None:
+        db.execute("DELETE FROM taste_votes WHERE who=?", (who,))
+    else:
+        db.execute("DELETE FROM taste_votes WHERE who=? AND tmdb_id=?", (who, tmdb_id))
+    db.commit()
+
+
+def liked(db, who: int, limit: int = 10) -> list[dict]:
+    """The films this person liked, newest first (for "Because you liked" and Ask Berrie)."""
+    return [v for v in votes(db, who) if v["vote"] == 1][:limit]
+
+
+def disliked_ids(db, who: int) -> set[int]:
+    return {v["id"] for v in votes(db, who) if v["vote"] == -1}
+
+
+# ---- the films to choose from ------------------------------------------------------------------------------------
+
+def pool(db) -> list[dict]:
+    """Every film Berrie can ask about, best known first: {"id", "title", "year", "poster", "rating", "genres",
+    "overview", "fame"} (fame: 0 = most famous)."""
+    out: dict[int, dict] = {}
+    popular = tmdb.bulk(db, "popular")
+    lists = [[(r, i) for i, r in enumerate(tmdb.top_rated(db))]]
+    pop = []
+    for n in range(1, POPULAR_PAGES + 1):
+        pop.extend((popular.get((str(n), "")) or {}).get("results") or [])
+    lists.append([(r, i) for i, r in enumerate(pop)])
+    for lst in lists:
+        for r, i in lst:
+            if not r.get("id") or not r.get("poster"):
+                continue
+            have = out.get(r["id"])
+            if have is None:
+                out[r["id"]] = dict(r, fame=i)
+            else:
+                have["fame"] = min(have["fame"], i)
+    for (q, year), r in tmdb.bulk(db, "movie").items():        # the provider's films that TMDB knows
+        if isinstance(r, dict) and r.get("id") and r.get("poster") and r["id"] not in out:
+            out[r["id"]] = dict(r, fame=600 + int(10 * (10 - float(r.get("rating") or 0))))
+    return sorted(out.values(), key=lambda r: r["fame"])
+
+
+def pool_index(db) -> dict[int, dict]:
+    return {r["id"]: r for r in pool(db)}
+
+
+def catalogue(db, allowed: list[int]) -> dict[tuple[str, str], int]:
+    """(normalised title, year) -> the channel id of that film in this playlist."""
+    from . import today
+    from .app_api import _IS_FILM, vod_title
+    sql, params = today._in_playlist(f"SELECT id, display_name FROM channels WHERE enabled=1 AND {_IS_FILM}",
+                                     allowed or None)
+    out = {}
+    for r in db.execute(sql, params):
+        title, year = vod_title(r[1])
+        out.setdefault((tmdb.norm_title(title), year), r[0])
+    return out
+
+
+def watched_ids(db, who: int) -> set[int]:
+    """TMDB ids of the films this person watched (> 10 minutes)."""
+    from . import recommend
+    return {s["tmdb"]["id"] for s in recommend._sources(db, who, time.time())
+            if s["kind"] == "movie" and s["tmdb"]}
+
+
+# ---- choosing ----------------------------------------------------------------------------------------------------
+
+def profile(vs: list[dict]) -> dict[int, float]:
+    """Genre id -> how much this person likes it (-1 .. 1)."""
+    plus: dict[int, int] = {}
+    seen: dict[int, int] = {}
+    for v in vs:
+        if v["vote"] == 0:
+            continue
+        for g in v["genres"]:
+            seen[g] = seen.get(g, 0) + 1
+            plus[g] = plus.get(g, 0) + v["vote"]
+    return {g: plus[g] / (seen[g] + 2) for g in seen}
+
+
+def _rec_boost(db, vs: list[dict]) -> dict[int, float]:
+    boost: dict[int, float] = {}
+    for v in vs:
+        if v["vote"] == 0:
+            continue
+        recs = tmdb.known(db, "recs", str(v["id"])) or {}
+        for r in (recs.get("results") or [])[:20]:
+            if r.get("id"):
+                boost[r["id"]] = boost.get(r["id"], 0) + (1.5 if v["vote"] == 1 else -0.75)
+    return boost
+
+
+def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | None = None, n: int = ROUND,
+           seed: int = 0) -> list[dict]:
+    """The next n films (see the module text). candidates: pool films not judged or watched, best known first."""
+    rnd = random.Random(seed)
+    boost = boost or {}
+    decided = [v for v in vs if v["vote"] != 0]
+    unknown_share = (len(vs) - len(decided)) / len(vs) if vs else 0.0
+    fame_cap = 150 if unknown_share > 0.4 else 400           # many "don't know": stay with famous films
+    if len(decided) < 5:
+        picked, genres = [], set()
+        famous = [c for c in candidates if c["fame"] < fame_cap] or candidates
+        top = famous[:120]
+        rnd.shuffle(top)
+        for c in top:                                  # one film per new main genre
+            g = (c.get("genres") or [0])[0]
+            if g not in genres:
+                genres.add(g)
+                picked.append(c)
+            if len(picked) == n:
+                return picked
+        for c in top:
+            if c not in picked:
+                picked.append(c)
+            if len(picked) == n:
+                break
+        return picked
+    taste = profile(vs)
+
+    def fit(c):
+        gs = c.get("genres") or []
+        g = sum(taste.get(x, 0.0) for x in gs) / max(1, len(gs))
+        return 2 * g + boost.get(c["id"], 0.0) + 0.05 * float(c.get("rating") or 0) - c["fame"] / 1000 \
+            + rnd.random() * 0.15
+    best = sorted(candidates, key=fit, reverse=True)
+    picked, per = [], {}
+    exploit = n - n * 3 // 10
+    for c in best:
+        g = (c.get("genres") or [0])[0]
+        if per.get(g, 0) >= 3 or fit(c) < -0.5:
+            continue
+        per[g] = per.get(g, 0) + 1
+        picked.append(c)
+        if len(picked) == exploit:
+            break
+    seen_g: dict[int, int] = {}
+    for v in decided:
+        for g in v["genres"]:
+            seen_g[g] = seen_g.get(g, 0) + 1
+    rest = [c for c in candidates if c not in picked and c["fame"] < fame_cap]
+    rest.sort(key=lambda c: (min((seen_g.get(g, 0) for g in (c.get("genres") or [0])), default=0), c["fame"]))
+    for c in rest:
+        if len(picked) >= n:
+            break
+        picked.append(c)
+    for c in best:                                       # a small pool: fill up
+        if len(picked) >= n:
+            break
+        if c not in picked:
+            picked.append(c)
+    rnd.shuffle(picked)
+    return picked
+
+
+def ranked_next(db, who: int, allowed_age: int | None, n: int) -> list[dict]:
+    """The films to show next for this person (judged and watched ones left out)."""
+    vs = votes(db, who)
+    gone = {v["id"] for v in vs} | watched_ids(db, who)
+    cands = [c for c in pool(db) if c["id"] not in gone]
+    if allowed_age is not None:
+        certs = tmdb.bulk(db, "cert")
+        dets = tmdb.bulk(db, "details")
+
+        def age(c):
+            a = (certs.get((str(c["id"]), "")) or {}).get("age")
+            if a is None:
+                a = (dets.get((str(c["id"]), "en")) or {}).get("age")
+            return a
+        cands = [c for c in cands if age(c) is not None and age(c) <= allowed_age]
+    return choose(cands, vs, _rec_boost(db, vs), n, seed=who * 7919 + len(vs))
+
+
+# ---- the details of one film (TMDB, cached) ----------------------------------------------------------------------
+
+def _trailer(videos: list[dict], lang: str) -> str:
+    """The YouTube key of the best trailer: official trailer in the language, then English, then any."""
+    yt = [v for v in videos if v.get("site") == "YouTube" and v.get("key")]
+    order = lambda v: (v.get("type") != "Trailer", v.get("iso_639_1") not in (lang, None),   # noqa: E731
+                       v.get("iso_639_1") != "en", not v.get("official"))
+    yt.sort(key=order)
+    return yt[0]["key"] if yt else ""
+
+
+async def fetch_details(client: tmdb.Client, tmdb_id: int, lang: str) -> tuple[dict | None, dict | None]:
+    """(details, recs) of one film from TMDB."""
+    from . import family
+    data = await client.get(f"/movie/{tmdb_id}", language=LANGS[lang], include_video_language=f"{lang},en,null",
+                            append_to_response="videos,credits,release_dates,recommendations")
+    if not data:
+        return None, None
+    crew = (data.get("credits") or {}).get("crew") or []
+    det = {
+        "id": tmdb_id, "title": data.get("title") or "", "original_title": data.get("original_title") or "",
+        "year": (data.get("release_date") or "")[:4], "overview": data.get("overview") or "",
+        "tagline": data.get("tagline") or "", "genres": [g.get("name") for g in data.get("genres") or [] if g.get("name")],
+        "genre_ids": [g.get("id") for g in data.get("genres") or [] if g.get("id")],
+        "runtime": int(data.get("runtime") or 0), "rating": round(float(data.get("vote_average") or 0), 1),
+        "votes": int(data.get("vote_count") or 0),
+        "poster": tmdb._poster(data.get("poster_path")),
+        "backdrop": BACKDROPS + data["backdrop_path"] if data.get("backdrop_path") else "",
+        "director": ", ".join(c.get("name") for c in crew if c.get("job") == "Director" and c.get("name"))[:80],
+        "cast": [c.get("name") for c in ((data.get("credits") or {}).get("cast") or [])[:6] if c.get("name")],
+        "trailer": _trailer((data.get("videos") or {}).get("results") or [], lang),
+        "age": family.movie_age(data.get("release_dates") or {}),
+    }
+    recs = {"results": [tmdb.movie_json(r) for r in (data.get("recommendations") or {}).get("results") or []]}
+    return det, recs
+
+
+async def ensure_details(db_path: str, ids: list[int], lang: str, session: aiohttp.ClientSession | None = None,
+                         budget: float = 8.0) -> None:
+    """Fetch the details that are not in the cache yet (also English, for the synopsis when the language has none).
+    Stops after `budget` seconds: a card without details still shows the poster and the short text."""
+    from .app_api import _run
+
+    def missing(db):
+        want = []
+        for i in ids:
+            for lg in dict.fromkeys([lang, "en"]):
+                if not tmdb.fresh(db, "details", str(i), lg) and (i, lg) not in _BUSY:
+                    want.append((i, lg))
+        return want, tmdb.tmdb_key(db)
+    want, key = await _run(db_path, missing)
+    if not want or not key:
+        return
+    own = session is None
+    session = session or aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10))
+    client = tmdb.Client(key, session)
+    _BUSY.update(want)
+    try:
+        end = time.monotonic() + budget
+        for i, lg in want:
+            if time.monotonic() > end:
+                break
+            try:
+                det, recs = await fetch_details(client, i, lg)
+            except tmdb.KeyRefused:
+                logger.warning("TMDB refused the key (401)")
+                break
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                logger.info("TMDB details %s failed: %s", i, exc)
+                continue
+            await _run(db_path, tmdb.store, "details", str(i), lg, det)
+            if recs is not None and lg == "en":
+                await _run(db_path, tmdb.store, "recs", str(i), "", recs)
+    finally:
+        _BUSY.difference_update(want)
+        if own:
+            await session.close()
+
+
+def card(c: dict, det: dict | None, en: dict | None, vod: int | None, img) -> dict:
+    det = det or {}
+    en = en or {}
+    poster = det.get("poster") or c.get("poster") or ""
+    trailer = det.get("trailer") or en.get("trailer") or ""
+    return {
+        "id": c["id"], "title": det.get("title") or c.get("title") or "", "year": c.get("year") or det.get("year") or "",
+        "original_title": det.get("original_title") or c.get("original_title") or "",
+        "overview": det.get("overview") or en.get("overview") or c.get("overview") or "",
+        "tagline": det.get("tagline") or "",
+        "genres": det.get("genres") or en.get("genres") or [],
+        "runtime": det.get("runtime") or en.get("runtime") or 0,
+        "rating": det.get("rating") or c.get("rating") or 0, "age": det.get("age", en.get("age")),
+        "director": det.get("director") or en.get("director") or "", "cast": det.get("cast") or en.get("cast") or [],
+        "poster": img(poster) if poster else "",
+        "backdrop": img(det.get("backdrop") or en.get("backdrop")) if (det.get("backdrop") or en.get("backdrop")) else "",
+        "trailer": trailer, "trailer_url": f"https://www.youtube.com/watch?v={trailer}" if trailer else "",
+        "vod": vod,
+    }
+
+
+def genre_names(db, lang: str) -> dict[int, str]:
+    got = tmdb.known(db, "genres", lang) or tmdb.known(db, "genres", "en") or {}
+    return {int(k): v for k, v in (got.get("names") or {}).items()}
+
+
+def summary(db, vs: list[dict], lang: str) -> dict:
+    """{"likes": [genre names], "dislikes": [...]} for "Berrie thinks you like ..."."""
+    names = genre_names(db, lang)
+    taste = profile(vs)
+    good = [names.get(g, "") for g, s in sorted(taste.items(), key=lambda x: -x[1]) if s >= 0.25]
+    bad = [names.get(g, "") for g, s in sorted(taste.items(), key=lambda x: x[1]) if s <= -0.25]
+    return {"likes": [x for x in good if x][:4], "dislikes": [x for x in bad if x][:3]}
+
+
+# ---- the warm-up (tmdb.todo) -------------------------------------------------------------------------------------
+
+def todo_items(db) -> list[tuple]:
+    out = []
+    for n in range(1, POPULAR_PAGES + 1):
+        if not tmdb.fresh(db, "popular", str(n)):
+            out.append(("popular", str(n), ""))
+    for lg in LANGS:
+        if not tmdb.fresh(db, "genres", lg):
+            out.append(("genres", lg, ""))
+    # the top-rated pages of before genres were kept: once again
+    first = (tmdb.known(db, "top_rated", "1") or {}).get("results") or []
+    if first and "genres" not in first[0]:
+        out.extend(("top_rated", str(n), "") for n in range(1, tmdb.TOP_RATED_PAGES + 1))
+    return out
+
+
+async def lookup(client: tmdb.Client, kind: str, query: str) -> tuple[object, str, str]:
+    """For tmdb.run_once: (answer, query, year) of kinds "popular" and "genres"."""
+    if kind == "popular":
+        data = await client.get("/movie/popular", page=int(query))
+        return {"results": [tmdb.movie_json(r) for r in (data or {}).get("results") or []]}, query, ""
+    data = await client.get("/genre/movie/list", language=LANGS.get(query, "en-US"))
+    return {"names": {str(g["id"]): g.get("name") or "" for g in (data or {}).get("genres") or [] if g.get("id")}}, \
+        query, ""
+
+
+# ---- the App API -------------------------------------------------------------------------------------------------
+
+def _max_age(request) -> int | None:
+    p = request.get("profile")
+    return int(p["max_age"]) if p and p["kind"] == "kid" else None
+
+
+async def app_taste(request: web.Request) -> web.Response:
+    """GET /taste?lang=nl -> the next 10 films and what Berrie knows so far."""
+    from .app_api import _allowed_ids, _db_path, _img_url, _public_url, _run, _who
+    who = _who(request)
+    lang = lang_of(request.query.get("lang") or (request.get("profile") or {}).get("lang"))
+    db_path = _db_path(request)
+    max_age = _max_age(request)
+
+    def pick(db):
+        db.row_factory = sqlite3.Row
+        nxt = ranked_next(db, who, max_age, ROUND * 3)
+        return nxt, bool(tmdb.tmdb_key(db))
+    nxt, has_key = await _run(db_path, pick)
+    now, later = nxt[:ROUND], nxt[ROUND:]
+    await ensure_details(db_path, [c["id"] for c in now], lang)
+    if later:                                       # the likely next round, in the background
+        asyncio.get_running_loop().create_task(ensure_details(db_path, [c["id"] for c in later], lang, budget=60))
+    public = await _public_url(request)
+
+    def build(db):
+        db.row_factory = sqlite3.Row
+        cat = catalogue(db, _allowed_ids(request["viewer"]))
+        img = lambda u: _img_url(public, db_path, u)      # noqa: E731
+        cards = []
+        for c in now:
+            det = tmdb.known(db, "details", str(c["id"]), lang)
+            en = tmdb.known(db, "details", str(c["id"]), "en")
+            vod = cat.get((tmdb.norm_title(c.get("title") or ""), c.get("year") or "")) or \
+                cat.get((tmdb.norm_title(c.get("original_title") or ""), c.get("year") or ""))
+            cards.append(card(c, det, en, vod, img))
+        vs = votes(db, who)
+        return {"cards": cards, "counts": counts(vs), "taste": summary(db, vs, lang), "round": ROUND,
+                "ready_at": READY, "available": has_key and bool(cards)}
+    return web.json_response(await _run(db_path, build))
+
+
+async def app_taste_vote(request: web.Request) -> web.Response:
+    """PUT /taste/{id} {"vote": "like" | "dislike" | "unknown"}; DELETE /taste/{id} takes it back."""
+    from .app_api import _db_path, _error, _int, _run, _who
+    tid = _int(request.match_info["id"], 0)
+    if tid <= 0:
+        return _error("BAD_REQUEST", "Unknown film", 400)
+    who = _who(request)
+    if request.method == "DELETE":
+        vote = None
+    else:
+        try:
+            body = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            body = {}
+        vote = VOTES.get(str((body or {}).get("vote") or ""))
+        if vote is None:
+            return _error("BAD_REQUEST", "vote must be like, dislike or unknown", 400)
+
+    def go(db):
+        db.row_factory = sqlite3.Row
+        if vote is None:
+            drop_vote(db, who, tid)
+        else:
+            set_vote(db, who, tid, vote)
+        return {"counts": counts(votes(db, who))}
+    return web.json_response(await _run(_db_path(request), go))
+
+
+async def app_taste_reset(request: web.Request) -> web.Response:
+    """DELETE /taste: start again."""
+    from .app_api import _db_path, _run, _who
+    who = _who(request)
+
+    def go(db):
+        drop_vote(db, who)
+        return {"counts": counts([])}
+    return web.json_response(await _run(_db_path(request), go))
+
+
+def routes(r) -> None:
+    r.add_get("/taste", app_taste)
+    r.add_delete("/taste", app_taste_reset)
+    r.add_put("/taste/{id}", app_taste_vote)
+    r.add_delete("/taste/{id}", app_taste_vote)
