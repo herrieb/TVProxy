@@ -291,3 +291,19 @@ test('follow a series: the button on the show page; new episodes on Today with a
   assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/series/s2/follow')));
   assert.match(d.querySelector('[data-id="show-follow"]').textContent, /☆ Follow/);
 });
+
+test('Because you watched: rows from /today; a film opens its details, a series its page', async () => {
+  const T = today();
+  T.suggestions = [{ because: 'Heat', items: [
+    { type: 'film', id: 'p901', vod: 901, title: 'Collateral', year: '2004', poster: '', rating: 7.5, overview: 'A cab.' },
+    { type: 'series', id: 's2', title: 'Andor', year: '2022', poster: '', rating: 8.4, overview: '' }] }];
+  const { d, app } = bootToday({ routes: { '/today': () => T, '/continue': CONTINUE, '/series': SERIES, '/radio': RADIO, '/channels': channels,
+    '/films': () => ({ available: false, items: [] }), '/details': () => ({ title: 'Collateral', overview: 'A cab.' }) } });
+  await settle(); await settle(); await settle();
+  assert.ok(sections(d).includes('Because you watched Heat'), sections(d).join(', '));
+  d.querySelector('[data-id="sg-s2"]').click(); await settle();
+  assert.strictEqual(app.state.seriesShow, 's2');
+  d.querySelector('[data-id="menu-today"]').click(); await settle(); await settle();
+  d.querySelector('[data-id="sg-p901"]').click(); await settle(); await settle();
+  assert.strictEqual(app.state.view, 'details');
+});

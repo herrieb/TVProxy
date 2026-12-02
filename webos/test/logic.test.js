@@ -97,3 +97,14 @@ test('songAt / lyricLine: the song and the line at a stream time', () => {
   assert.strictEqual(L.lyricLine(lines, 4), 1);
   assert.strictEqual(L.lyricLine(lines, 99), 2);
 });
+
+test('usualNow: the channels watched at this hour of the day (neighbour hours half), fading over weeks', () => {
+  const at = (d, h) => new Date(2026, 11, d, h, 30).getTime() / 1000;
+  let hrs = {};
+  for (let d = 1; d <= 5; d++) { hrs = L.addHourWatch(hrs, 'npo1', 900, at(d, 20)); hrs = L.addHourWatch(hrs, 'espn', 600, at(d, 21)); }
+  hrs = L.addHourWatch(hrs, 'rtl4', 300, at(5, 20));                         // only 5 min: not a habit
+  assert.deepStrictEqual(L.usualNow(hrs, at(6, 20)), ['npo1', 'espn']);
+  assert.deepStrictEqual(L.usualNow(hrs, at(6, 21)), ['espn', 'npo1']);
+  assert.deepStrictEqual(L.usualNow(hrs, at(6, 9)), []);
+  assert.deepStrictEqual(L.usualNow(hrs, at(6, 20) + 120 * 86400), [], 'months later: forgotten');
+});

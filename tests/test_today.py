@@ -615,7 +615,7 @@ async def test_today_shape(app, monkeypatch):
     await stores["settings"].set_many({"weather_name": "Weert", "weather_lat": "51.25", "weather_lon": "5.7"})
     out = await (await client.get(f"{API}/today", headers=H(token))).json()
     assert set(out) == {"date", "generated_at", "weather", "tip", "matches", "films", "highlight", "new_recordings",
-                        "new_episodes"}
+                        "new_episodes", "suggestions"}
     assert out["date"] == "2026-12-01" and out["generated_at"] == int(now)
     assert out["weather"]["place"] == "Weert" and out["weather"]["code"] == 61
     assert [m["title"] for m in out["matches"]] == ["Ajax – PSV"]
@@ -628,3 +628,66 @@ async def test_today_shape(app, monkeypatch):
     await stores["settings"].set_many({"weather_name": "", "weather_lat": "", "weather_lon": ""})
     out = await (await client.get(f"{API}/today", headers=H(token))).json()
     assert out["weather"] is None
+
+
+async def test_because_you_watched_films_and_series_in_the_catalogue(app, monkeypatch):
+    """Heat watched (> 10 min) and an episode of The Simpsons: the warm-up looks both up and asks TMDB what is like
+    them; Today shows the ones in the catalogue, not what was watched already, rows of 2 or more."""
+    client, stores, data, token = app
+    asked = []
+
+    async def search_movie(request):
+        asked.append(("search", request.query.get("query"), request.query.get("year")))
+        if request.query["query"] == "Heat":
+            return web.json_response({"results": [{"id": 949, "title": "Heat", "original_title": "Heat", "release_date": "1995-12-15"}]})
+        return web.json_response({"results": []})
+
+    async def recs(request):
+        asked.append(("recs", request.match_info["id"]))
+        mk = lambda i, t, y: {"id": i, "title": t, "original_title": t, "release_date": f"{y}-01-01", "vote_average": 7.5}  # noqa: E731
+        return web.json_response({"results": [mk(1, "Collateral", 2004), mk(2, "Not In Catalogue", 2000),
+                                              mk(3, "The Insider", 1999), mk(4, "Heat", 1995)]})
+
+    async def tv_recs(request):
+        asked.append(("tv_recs", request.match_info["id"]))
+        return web.json_response({"results": [{"id": 1433, "name": "American Dad!", "first_air_date": "2005-02-06"},
+                                              {"id": 1434, "name": "Family Guy", "first_air_date": "1999-01-31"}]})
+    srv = web.Application()
+    srv.router.add_get("/search/movie", search_movie)
+    srv.router.add_get("/movie/{id}/recommendations", recs)
+    srv.router.add_get("/tv/{id}/recommendations", tv_recs)
+    srv.router.add_get("/movie/top_rated", lambda r: web.json_response({"results": []}))
+    server = TestServer(srv)
+    await server.start_server()
+    monkeypatch.setattr(tmdb, "TMDB_API", str(server.make_url("")).rstrip("/"))
+    monkeypatch.setattr(tmdb, "MIN_INTERVAL", 0.001)
+    try:
+        d = db(stores)
+        await stores["settings"].set("tmdb_key", "abc123")
+        heat = add_channel(d, "NL: Heat - 1995", "Movies: NL", "http://prov.example/movie/u/p/1.mkv")
+        add_channel(d, "NL: Collateral - 2004", "Movies: NL", "http://prov.example/movie/u/p/2.mkv")
+        add_channel(d, "NL: The Insider - 1999", "Movies: NL", "http://prov.example/movie/u/p/3.mkv")
+        ep = add_channel(d, "The Simpsons (1989) S01 E01", "Series: Other", "http://prov.example/series/u/p/4.mkv")
+        add_channel(d, "American Dad! (2005) S01 E01", "Series: Other", "http://prov.example/series/u/p/5.mkv")
+        add_channel(d, "Family Guy (1999) S01 E01", "Series: Other", "http://prov.example/series/u/p/6.mkv")
+        for q, y, i in [("the simpsons", "1989", 456), ("american dad", "2005", 1433), ("family guy", "1999", 1434)]:
+            cache(d, "tv", q, y, tv_answer(i, {"the simpsons": "The Simpsons", "american dad": "American Dad!",
+                                               "family guy": "Family Guy"}[q], "US", y))
+            for s in ("1",):
+                cache(d, "season", str(i), s, {"episodes": {}})
+        await client.put(f"{API}/films/p{heat}/progress", headers=H(token), json={"position_s": 2000, "duration_s": 10000})
+        await client.put(f"{API}/films/p{ep}/progress", headers=H(token), json={"position_s": 1300, "duration_s": 1320})
+        assert (await (await client.get(f"{API}/today", headers=H(token))).json())["suggestions"] == []
+        await tmdb.run_once(stores["recordings"].path)
+        assert ("search", "Heat", "1995") in asked and ("recs", "949") in asked and ("tv_recs", "456") in asked
+        rows = (await (await client.get(f"{API}/today", headers=H(token))).json())["suggestions"]
+        assert [r["because"] for r in rows] == ["The Simpsons", "Heat"], rows        # newest watched first
+        assert [(i["type"], i["title"]) for i in rows[0]["items"]] == [("series", "American Dad!"), ("series", "Family Guy")]
+        films = rows[1]["items"]
+        assert [(i["type"], i["title"], i["year"]) for i in films] == [("film", "Collateral", "2004"), ("film", "The Insider", "1999")]
+        assert films[0]["vod"] and films[0]["id"].startswith("p")
+        asked.clear()
+        await tmdb.run_once(stores["recordings"].path)
+        assert not [a for a in asked if a[0] != "search"], "kept: not asked again"
+    finally:
+        await server.close()

@@ -904,7 +904,18 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
     return {"date": day.isoformat(), "generated_at": int(now), "weather": None,
             "tip": choose_tip(matches, films, highlight, now), "matches": matches, "films": films,
             "highlight": highlight, "new_recordings": new_recordings(db, viewer_id, now),
-            "new_episodes": _new_episodes(db, who, allowed, img)}
+            "new_episodes": _new_episodes(db, who, allowed, img),
+            "suggestions": _suggestions(db, who, allowed, img, now)}
+
+
+def _suggestions(db, who, allowed, img, now) -> list[dict]:
+    if who is None:
+        return []
+    from . import recommend
+    try:
+        return recommend.build(db, who, allowed, img, now)
+    except sqlite3.OperationalError:
+        return []
 
 
 def _new_episodes(db, who, allowed, img) -> list[dict]:

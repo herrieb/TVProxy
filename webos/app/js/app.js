@@ -1197,6 +1197,16 @@
     return h('div', { class: 'tcard small f', 'data-id': 'nr-' + n.id, onclick: function () { openRecording(n.id); } },
       h('div', { class: 't', text: n.title }), h('div', { class: 'sub', text: 'Recorded ' + fmtDay(n.end).toLowerCase() + ' until ' + fmtTime(n.end) }));
   }
+  /** A suggestion: a film (its details: Play / trailer / subtitles) or a series (its page). */
+  function suggestCard(x) {
+    return h('div', { class: 'poster-card f', 'data-id': 'sg-' + x.id, onclick: function () {
+      if (x.type === 'series') { var show = seriesById(x.id); if (show) openShow(show); else toast(x.title + ' is not in the series list (yet)'); return; }
+      var f = providerFilm(x); if (!f.vod) f.vod = x.vod; openDetails({ film: f });
+    } },
+      h('div', { class: 'poster' }, h('div', { class: 'poster-none', text: x.title }), x.poster ? posterImg(x.poster) : null),
+      h('div', { class: 'poster-title ellipsis', text: x.title }),
+      h('div', { class: 'sub ellipsis', text: [x.year, x.type === 'series' ? 'Series' : '', x.rating ? '★ ' + x.rating : ''].filter(Boolean).join(' · ') }));
+  }
   /** A followed show with new episodes: plays the first new one (the show page from the list). */
   function newEpCard(n) {
     var ep = n.episode;
@@ -1261,10 +1271,14 @@
     var favs = S.groups.filter(function (g) { return g.favorite; }), live = [];
     Logic.orderFavourites(favs, S.watch, now()).forEach(function (p) { live = live.concat(p.items); });
     todayRow(list, 'live', 'Live now', live.slice(0, 24), liveCard);
+    var usual = Logic.usualNow(S.watchHours || store.get('watchHours', {}), now(), 8).map(function (k) {
+      return S.groups.filter(function (g) { return g.key === k; })[0]; }).filter(Boolean);
+    if (usual.length >= 2) todayRow(list, 'usual', 'Usually on now', usual, function (g) { var c = liveCard(g); c.setAttribute('data-id', 'tu-' + g.key); return c; });
     todayRow(list, 'films', 'Films tonight', T.films, filmTonightCard);
     todayRow(list, 'highlight', 'Best film of the day', T.highlight ? [T.highlight] : null, highlightCard);
     todayRow(list, 'recs', 'New recordings', T.new_recordings, newRecCard);
     todayRow(list, 'neweps', 'New episodes', T.new_episodes, newEpCard);
+    (T.suggestions || []).forEach(function (row, i) { todayRow(list, 'sug' + i, 'Because you watched ' + row.because, row.items, suggestCard); });
     var stations = S.stations || [], last = store.get('lastStation', null);
     var lastSt = stations.filter(function (s) { return s.id === last; })[0];
     todayRow(list, 'radio', 'Radio', (lastSt ? [lastSt] : []).concat(stations.filter(function (s) { return s !== lastSt; })).slice(0, 10), radioCard);
@@ -2425,6 +2439,8 @@
     if (!p || p.mode !== 'live' || video.paused || video.readyState < 2) return;
     Logic.addWatch(S.watch, p.group.key, 30, now());
     store.set('watch', S.watch);
+    S.watchHours = Logic.addHourWatch(S.watchHours || store.get('watchHours', {}), p.group.key, 30, now());
+    store.set('watchHours', S.watchHours);
   }, 30000);
   setInterval(function () { if (S.token) { loadUpcoming(); loadNowNext(); loadReminders(); if (S.view === 'recordings') loadLibrary(); } }, 60000);
   // the rest now and then: usually "304, nothing changed"

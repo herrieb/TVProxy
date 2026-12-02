@@ -260,6 +260,18 @@ async def lookup_season(client: Client, tv_id: int, season: int) -> dict | None:
                          for e in data.get("episodes") or [] if e.get("episode_number") is not None}}
 
 
+async def lookup_recs(client: Client, kind: str, tmdb_id: int) -> dict:
+    """TMDB's "people who liked this also liked" for a film ("recs") or a series ("tv_recs")."""
+    if kind == "recs":
+        data = await client.get(f"/movie/{tmdb_id}/recommendations")
+        return {"results": [movie_json(r) for r in (data or {}).get("results") or []]}
+    data = await client.get(f"/tv/{tmdb_id}/recommendations")
+    return {"results": [{"id": r.get("id"), "name": r.get("name") or "", "year": _year(r.get("first_air_date")),
+                         "origin_country": r.get("origin_country") or [], "poster": _poster(r.get("poster_path")),
+                         "rating": round(float(r.get("vote_average") or 0), 1)}
+                        for r in (data or {}).get("results") or []]}
+
+
 async def lookup_top_rated(client: Client, page: int) -> dict:
     data = await client.get("/movie/top_rated", page=page)
     return {"results": [movie_json(r) for r in (data or {}).get("results") or []]}
@@ -289,6 +301,8 @@ def todo(db, now: float | None = None) -> list[tuple]:
             for s in sorted(seasons):
                 if not fresh(db, "season", str(show["id"]), str(s)):
                     out.append(("season", str(show["id"]), str(s)))
+    from . import recommend                 # what people watched, and what is like it ("Because you watched")
+    out.extend(w for w in recommend.todo_items(db, now) if w not in out)
     return out
 
 
@@ -314,7 +328,9 @@ async def run_once(db_path: str, session: aiohttp.ClientSession | None = None) -
                 kind, query, year = item
                 try:
                     if kind == "movie":
-                        answer, q = await lookup_movie(client, query), norm_title(query)
+                        answer, q = await lookup_movie(client, query, year), norm_title(query)
+                    elif kind in ("recs", "tv_recs"):
+                        answer, q = await lookup_recs(client, kind, int(query)), query
                     elif kind == "tv":
                         answer, q = await lookup_tv(client, query, year), norm_title(query)
                     elif kind == "season":
