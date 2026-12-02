@@ -17,13 +17,20 @@ async def _fake_ollama(script):
         body = await request.json()
         seen.append({"auth": request.headers.get("Authorization"), **body})
         return web.json_response({"model": body["model"], "message": {"role": "assistant", **script[len(seen) - 1]},
-                                  "done": True, "done_reason": "stop"})
+                                  "done": True, "done_reason": "stop", "prompt_eval_count": 100, "eval_count": 10})
+
+    async def web_search(request):
+        body = await request.json()
+        seen.append({"web_search": body, "auth": request.headers.get("Authorization")})
+        script.insert(len(seen) - 1, None)          # keeps the chat script in step
+        return web.json_response({"results": [{"title": "PSV wint", "url": "https://nos.nl/psv", "content": "PSV won 3-1."}]})
 
     async def tags(request):
         return web.json_response({"models": [{"name": "gemma4:31b"}, {"name": "qwen3:235b"}]})
     srv = web.Application()
     srv.router.add_post("/api/chat", chat)
     srv.router.add_get("/api/tags", tags)
+    srv.router.add_post("/api/web_search", web_search)
     server = TestServer(srv)
     await server.start_server()
     return server, seen
@@ -165,3 +172,93 @@ async def test_the_guide_of_a_channel_for_a_day_then_record_and_open_it(app, mon
     assert out["actions"][0]["program_id"] == film
     assert out["actions"][1] == {"kind": "play", "what": "channel", "id": str(hd), "title": "NL: SBS 9 HD"}
     assert "guide" in {t["function"]["name"] for t in seen[0]["tools"]}
+
+
+async def test_every_question_is_logged_with_tokens_for_14_days(app, monkeypatch):  # noqa: F811
+    client, stores, data, token = app
+    path, vid = stores["recordings"].path, data["viewer"]["id"]
+    assistant.set_config(path, vid, "k-test", None)
+    server, seen = await _fake_ollama([call("search", query="PSV"), {"content": "Niets gevonden."}])
+    monkeypatch.setattr(assistant, "OLLAMA", str(server.make_url("")).rstrip("/"))
+    try:
+        r = await client.post(f"{API}/assistant", headers=H(token), json={"message": "wanneer speelt PSV", "lang": "nl"})
+        out = await r.json()
+    finally:
+        await server.close()
+    assert "_log" not in out, "the log details stay on the server"
+    log = assistant.read_log(path, vid)
+    assert len(log) == 1
+    e = log[0]
+    assert (e["question"], e["reply"], e["lang"], e["tools"]) == ("wanneer speelt PSV", "Niets gevonden.", "nl", "search")
+    assert (e["tokens_in"], e["tokens_out"]) == (200, 20), "two rounds of 100 + 10"
+    assert assistant.read_log(path, vid + 1) == [], "per viewer"
+    # older than 14 days: removed when the next question is logged
+    old = time.time() - 15 * 86400
+    assistant.log_entry(path, {"viewer_id": vid, "question": "oud"}, now=old)
+    assistant.log_entry(path, {"viewer_id": vid, "question": "nieuw"})
+    assert [x["question"] for x in assistant.read_log(path, vid)] == ["nieuw", "wanneer speelt PSV"]
+
+
+async def test_web_search_for_adults_not_for_kids(app, monkeypatch):  # noqa: F811
+    client, stores, data, token = app
+    path, vid = stores["recordings"].path, data["viewer"]["id"]
+    assistant.set_config(path, vid, "k-test", None)
+    server, seen = await _fake_ollama([call("web_search", query="PSV uitslag"), {"content": "PSV won met 3-1 (NOS)."}])
+    monkeypatch.setattr(assistant, "OLLAMA", str(server.make_url("")).rstrip("/"))
+    try:
+        out = await (await client.post(f"{API}/assistant", headers=H(token), json={"message": "hoe speelde PSV"})).json()
+    finally:
+        await server.close()
+    assert out["reply"] == "PSV won met 3-1 (NOS)."
+    chats = [x for x in seen if "messages" in x]
+    assert "web_search" in {t["function"]["name"] for t in chats[0]["tools"]}
+    searched = [x for x in seen if "web_search" in x]
+    assert searched[0]["web_search"]["query"] == "PSV uitslag" and searched[0]["auth"] == "Bearer k-test"
+    result = json.loads(chats[1]["messages"][-1]["content"])
+    assert result["results"][0]["url"] == "https://nos.nl/psv"
+    assert assistant.read_log(path, vid)[0]["tools"] == "web_search"
+    # a kids profile has no web search
+    assert "web_search" not in {t["function"]["name"] for t in assistant.tools_for({"kind": "kid"})}
+    assert "web_search" in {t["function"]["name"] for t in assistant.tools_for({"kind": "adult"})}
+
+
+
+async def test_the_watch_history_of_the_profile_on_by_default_and_optional(app, monkeypatch):  # noqa: F811
+    client, stores, data, token = app
+    d = db(stores)
+    path, vid = stores["recordings"].path, data["viewer"]["id"]
+    film = add_channel(d, "NL: Heat - 1995", "Movies: NL", "http://p/movie/u/p/10.mkv")
+    ep = add_channel(d, "NL: The Simpsons S01 E02", "Series: NL", "http://p/series/u/p/11.mkv")
+    # what this person watched (the account itself; a profile would be -id)
+    client_me = await (await client.get(f"{API}/me", headers=H(token))).json()
+    who = int(client_me["account"]["id"])
+    now = time.time()
+    for fid, pos, dur, w in ((f"p{film}", 7000, 7200, 1), (f"p{ep}", 300, 1300, 0)):
+        await client.put(f"{API}/films/{fid}/progress", headers=H(token),
+                         json={"position_s": pos, "duration_s": dur, "watched": bool(w)})
+    h = assistant.watch_history(path, who)
+    assert [f["title"] for f in h["films"]] == ["Heat"] and h["films"][0]["state"] == "finished"
+    assert h["episodes"][0]["series"] == "The Simpsons" and h["episodes"][0]["state"].startswith("stopped at 23")
+    # on by default: the tool is there and answers
+    assert assistant.uses_history(path, vid) is True
+    assistant.set_config(path, vid, "k-test", None)
+    server, seen = await _fake_ollama([call("my_history"), {"content": "Je keek Heat."}])
+    monkeypatch.setattr(assistant, "OLLAMA", str(server.make_url("")).rstrip("/"))
+    try:
+        await client.post(f"{API}/assistant", headers=H(token), json={"message": "wat keek ik"})
+    finally:
+        await server.close()
+    assert "my_history" in {t["function"]["name"] for t in seen[0]["tools"]}
+    assert json.loads(seen[1]["messages"][-1]["content"])["films"][0]["title"] == "Heat"
+    # switched off on the website: no tool, and a call is refused
+    assistant.set_history(path, vid, False)
+    assert assistant.uses_history(path, vid) is False
+    assert assistant.get_config(path, vid)[0] == "k-test", "the key is kept"
+    server, seen = await _fake_ollama([call("my_history"), {"content": "Dat weet ik niet."}])
+    monkeypatch.setattr(assistant, "OLLAMA", str(server.make_url("")).rstrip("/"))
+    try:
+        await client.post(f"{API}/assistant", headers=H(token), json={"message": "wat keek ik"})
+    finally:
+        await server.close()
+    assert "my_history" not in {t["function"]["name"] for t in seen[0]["tools"]}
+    assert "error" in json.loads(seen[1]["messages"][-1]["content"])

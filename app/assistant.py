@@ -44,6 +44,133 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS viewer_assistant (
 )"""
 
 
+KEEP_LOG_DAYS = 14
+LOG_SCHEMA = """CREATE TABLE IF NOT EXISTS assistant_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          REAL NOT NULL,
+    viewer_id   INTEGER NOT NULL,
+    profile_id  INTEGER NOT NULL DEFAULT 0,
+    profile     TEXT NOT NULL DEFAULT '',
+    lang        TEXT NOT NULL DEFAULT '',
+    question    TEXT NOT NULL,
+    reply       TEXT NOT NULL DEFAULT '',
+    actions     TEXT NOT NULL DEFAULT '[]',
+    tools       TEXT NOT NULL DEFAULT '',
+    tokens_in   INTEGER NOT NULL DEFAULT 0,
+    tokens_out  INTEGER NOT NULL DEFAULT 0,
+    model       TEXT NOT NULL DEFAULT '',
+    took_s      REAL NOT NULL DEFAULT 0,
+    error       TEXT NOT NULL DEFAULT ''
+)"""
+
+
+def log_entry(db_path: str, e: dict, now: float | None = None) -> None:
+    """One question with its answer, tokens and buttons; entries older than 14 days are removed."""
+    now = time.time() if now is None else now
+    db = sqlite3.connect(db_path, timeout=10)
+    try:
+        db.execute(LOG_SCHEMA)
+        db.execute("INSERT INTO assistant_log (at, viewer_id, profile_id, profile, lang, question, reply, actions, tools, "
+                   "tokens_in, tokens_out, model, took_s, error) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (now, e["viewer_id"], e.get("profile_id", 0), e.get("profile", ""), e.get("lang", ""),
+                    e["question"], e.get("reply", ""), json.dumps(e.get("actions") or [], ensure_ascii=False),
+                    e.get("tools", ""), int(e.get("tokens_in") or 0), int(e.get("tokens_out") or 0),
+                    e.get("model", ""), round(float(e.get("took_s") or 0), 1), e.get("error", "")))
+        db.execute("DELETE FROM assistant_log WHERE at < ?", (now - KEEP_LOG_DAYS * 86400,))
+        db.commit()
+    finally:
+        db.close()
+
+
+def read_log(db_path: str, viewer_id: int, limit: int = 200) -> list[dict]:
+    """This viewer's questions of the last 14 days, newest first."""
+    db = sqlite3.connect(db_path, timeout=10)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute(LOG_SCHEMA)
+        rows = db.execute("SELECT * FROM assistant_log WHERE viewer_id=? AND at >= ? ORDER BY at DESC LIMIT ?",
+                          (viewer_id, time.time() - KEEP_LOG_DAYS * 86400, limit)).fetchall()
+        return [dict(r, actions=json.loads(r["actions"] or "[]")) for r in rows]
+    finally:
+        db.close()
+
+
+def _ensure_history_column(db) -> None:
+    db.execute(SCHEMA)
+    cols = {r[1] for r in db.execute("PRAGMA table_info(viewer_assistant)")}
+    if "history" not in cols:
+        db.execute("ALTER TABLE viewer_assistant ADD COLUMN history INTEGER NOT NULL DEFAULT 1")
+
+
+def uses_history(db_path: str, viewer_id: int) -> bool:
+    """May Berrie read what this viewer's profiles watched? On unless switched off on the website."""
+    db = sqlite3.connect(db_path, timeout=10)
+    try:
+        _ensure_history_column(db)
+        r = db.execute("SELECT history FROM viewer_assistant WHERE viewer_id=?", (viewer_id,)).fetchone()
+        return bool(r[0]) if r else True
+    finally:
+        db.close()
+
+
+def set_history(db_path: str, viewer_id: int, on: bool) -> None:
+    db = sqlite3.connect(db_path, timeout=10)
+    try:
+        _ensure_history_column(db)
+        db.execute("INSERT OR IGNORE INTO viewer_assistant (viewer_id) VALUES (?)", (viewer_id,))
+        db.execute("UPDATE viewer_assistant SET history=? WHERE viewer_id=?", (1 if on else 0, viewer_id))
+        db.commit()
+    finally:
+        db.close()
+
+
+def watch_history(db_path: str, who: int, now: float | None = None, days: int = 60) -> dict:
+    """What this person (account, or -profile id) watched lately: films, episodes and recordings, newest first.
+    Never the locked Adult section: it is a catalogue of its own and keeps no progress."""
+    from . import today
+    from .app_api import vod_title
+    now = time.time() if now is None else now
+    since = now - days * 86400
+    db = sqlite3.connect(db_path, timeout=10)
+    db.row_factory = sqlite3.Row
+    try:
+        films, episodes, recordings = [], [], []
+        try:
+            rows = db.execute(
+                "SELECT p.film_id, p.position_s, p.duration_s, p.watched, p.updated_at, c.display_name, "
+                "c.upstream_path FROM app_film_progress p JOIN channels c ON 'p' || c.id = p.film_id "
+                "WHERE p.account_id=? AND p.updated_at>? ORDER BY p.updated_at DESC LIMIT 60", (who, since)).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        for r in rows:
+            done = bool(r["watched"]) or (r["duration_s"] and r["position_s"] >= 0.9 * r["duration_s"])
+            state = "finished" if done else (f"stopped at {int(100 * r['position_s'] / r['duration_s'])}%"
+                                             if r["duration_s"] else "started")
+            when = _when(r["updated_at"], "en")
+            if "/series/" in (r["upstream_path"] or ""):
+                ep = today.parse_episode(r["display_name"])
+                episodes.append({"series": ep[0] if ep else r["display_name"], "episode": r["display_name"],
+                                 "when": when, "state": state})
+            else:
+                title, year = vod_title(r["display_name"])
+                films.append({"title": title, "year": year, "when": when, "state": state})
+        try:
+            rows = db.execute(
+                "SELECT p.position_s, p.duration_s, p.watched, p.updated_at, r.title, COALESCE(c.display_name, '') AS ch "
+                "FROM app_progress p JOIN recordings r ON r.id = p.recording_id "
+                "LEFT JOIN channels c ON c.id = r.channel_id WHERE p.account_id=? AND p.updated_at>? "
+                "ORDER BY p.updated_at DESC LIMIT 30", (who, since)).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        for r in rows:
+            done = bool(r["watched"]) or (r["duration_s"] and r["position_s"] >= 0.9 * r["duration_s"])
+            recordings.append({"title": r["title"], "channel": r["ch"], "when": _when(r["updated_at"], "en"),
+                               "state": "finished" if done else "started"})
+        return {"films": films[:15], "episodes": episodes[:15], "recordings": recordings[:10]}
+    finally:
+        db.close()
+
+
 def get_config(db_path: str, viewer_id: int) -> tuple[str, str]:
     """(key, model) of this viewer's assistant; ("", "") when not set up."""
     db = sqlite3.connect(db_path, timeout=10)
@@ -131,6 +258,26 @@ def channel_key(name: str) -> str:
     return "".join(k.replace("-", " ").split())
 
 
+HISTORY_TOOL = {"type": "function", "function": {
+    "name": "my_history",
+    "description": "What this profile watched lately (films, series episodes, recordings; finished or where it "
+                   "stopped). Use it for 'what did I watch', 'where was I', or to suggest something they will like.",
+    "parameters": {"type": "object", "properties": {}}}}
+
+WEB_TOOL = {"type": "function", "function": {
+    "name": "web_search",
+    "description": "Search the internet, for what Berrie TV itself does not know: news, results, who plays in a "
+                   "film, when a series returns, background on a programme. Not for what is on TV (use guide/search).",
+    "parameters": {"type": "object", "required": ["query"],
+                   "properties": {"query": {"type": "string", "description": "a short search query"}}}}}
+
+
+def tools_for(profile: dict | None, history: bool = True) -> list[dict]:
+    """The tools of a profile: a kids profile does not search the internet; the watch history only when it is on."""
+    out = TOOLS + ([HISTORY_TOOL] if history else [])
+    return out if profile and profile.get("kind") == "kid" else out + [WEB_TOOL]
+
+
 def _when(ts: float, lang: str) -> str:
     from .today import local_now
     d = local_now(ts)
@@ -153,7 +300,8 @@ def system_prompt(lang: str, profile: dict | None, now: float) -> str:
         f" Now it is {DAYS['en'][d.weekday()]} {d:%Y-%m-%d %H:%M} (local time)."
         " Use the tools to look things up; never invent programmes, times, channels or titles. For a channel's programme"
         " at a time or day use guide; to put a channel on, find its channel_id (guide, on_now or search) and call"
-        " propose_play with kind channel. Only items returned by "
+        " propose_play with kind channel. For things outside Berrie TV (news, results, actors, background) use"
+        " web_search when you have it, and say briefly where it comes from. Only items returned by "
         "the tools exist for this viewer. To record, remind or play something, call the propose_ tools: that shows "
         "the viewer a button; say it is ready to confirm, not that it is done. If nothing matches, say so briefly.")
 
@@ -161,7 +309,7 @@ def system_prompt(lang: str, profile: dict | None, now: float) -> str:
 class Session:
     """One question: the tools reach this server's own API as the asking device and profile."""
 
-    def __init__(self, request: web.Request, lang: str) -> None:
+    def __init__(self, request: web.Request, lang: str, key: str = "") -> None:
         port = (request.transport.get_extra_info("sockname") or ("127.0.0.1", 8080))[1] if request.transport else 8080
         self.base = f"http://127.0.0.1:{port}/api/app/v1"
         self.headers = {k: v for k, v in request.headers.items() if k in ("Authorization", "X-Profile")}
@@ -169,6 +317,10 @@ class Session:
         self.known: dict[tuple[str, str], dict] = {}        # (kind, id) -> what the tools saw (for the buttons)
         self.actions: list[dict] = []
         self.used: list[str] = []                             # the tools called, for the log
+        self.key = key                                        # Ollama Cloud: also its web search
+        self.request = request
+        self.history = True                                   # may it read the watch history (ask() sets it)
+        self.kid = bool(request.get("profile") and request["profile"].get("kind") == "kid")
         self.http: aiohttp.ClientSession | None = None
 
     async def get(self, path: str, **params) -> dict:
@@ -226,6 +378,24 @@ class Session:
             return {"items": out[:15]} if out else {"items": [], "note": "no such channel, or no guide for it"}
         if name == "guide":
             return await self._guide(args)
+        if name == "my_history":
+            if not self.history:
+                return {"error": "the watch history is switched off for this viewer"}
+            from .app_api import _db_path, _who
+            return await asyncio.to_thread(watch_history, _db_path(self.request), _who(self.request))
+        if name == "web_search":
+            if self.kid:
+                return {"error": "not for this profile"}
+            q = str(args.get("query") or "").strip()[:200]
+            if len(q) < 2:
+                return {"error": "query needs 2 or more characters"}
+            async with self.http.post(OLLAMA + "/api/web_search", headers={"Authorization": f"Bearer {self.key}"},
+                                      json={"query": q, "max_results": 4}) as r:
+                if r.status != 200:
+                    return {"error": f"web search answered HTTP {r.status}"}
+                found = (await r.json()).get("results") or []
+            return {"results": [{"title": x.get("title", ""), "url": x.get("url", ""),
+                                 "text": (x.get("content") or "")[:700]} for x in found[:4]]}
         if name == "tonight":
             t = await self.get("/today")
             if "error" in t:
@@ -330,9 +500,10 @@ class Session:
             self.actions.append(act)
 
 
-async def _chat(http: aiohttp.ClientSession, key: str, model: str, messages: list) -> dict:
+async def _chat(http: aiohttp.ClientSession, key: str, model: str, messages: list, tools: list | None = None) -> dict:
     async with http.post(OLLAMA + "/api/chat", headers={"Authorization": f"Bearer {key}"},
-                         json={"model": model, "messages": messages, "tools": TOOLS, "stream": False}) as r:
+                         json={"model": model, "messages": messages, "tools": TOOLS if tools is None else tools,
+                               "stream": False}) as r:
         text = await r.text()
         if r.status != 200:
             raise RuntimeError(f"Ollama answered {r.status}: {text[:200]}")
@@ -340,7 +511,11 @@ async def _chat(http: aiohttp.ClientSession, key: str, model: str, messages: lis
 
 
 async def ask(request: web.Request, message: str, history: list, lang: str, key: str, model: str) -> dict:
-    s = Session(request, lang)
+    from .app_api import _db_path
+    s = Session(request, lang, key)
+    s.history = await asyncio.to_thread(uses_history, _db_path(request), int(request["viewer"]["id"]))
+    tools = tools_for(request.get("profile"), s.history)
+    tokens = [0, 0]                                           # in, out (all rounds)
     messages: list[dict] = [{"role": "system", "content": system_prompt(lang, request.get("profile"), time.time())}]
     for h in history[-MAX_HISTORY:]:
         if isinstance(h, dict) and h.get("role") in ("user", "assistant") and isinstance(h.get("content"), str):
@@ -350,7 +525,9 @@ async def ask(request: web.Request, message: str, history: list, lang: str, key:
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT)) as http:
         s.http = http
         for _ in range(MAX_ROUNDS):
-            out = await _chat(http, key, model, messages)
+            out = await _chat(http, key, model, messages, tools)
+            tokens[0] += int(out.get("prompt_eval_count") or 0)
+            tokens[1] += int(out.get("eval_count") or 0)
             msg = out.get("message") or {}
             calls = msg.get("tool_calls") or []
             messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
@@ -377,7 +554,8 @@ async def ask(request: web.Request, message: str, history: list, lang: str, key:
         else:
             reply = reply or ""
     logger.info("assistant tools=%s", ",".join(s.used) or "-")
-    return {"reply": reply, "actions": s.actions[:6], "model": model}
+    return {"reply": reply, "actions": s.actions[:6], "model": model,
+            "_log": {"tools": ",".join(s.used), "tokens_in": tokens[0], "tokens_out": tokens[1]}}
 
 
 async def app_assistant(request: web.Request) -> web.Response:
@@ -398,12 +576,21 @@ async def app_assistant(request: web.Request) -> web.Response:
     lang = str(data.get("lang") or (prof or {}).get("lang") or "en")
     lang = lang if lang in LANG_NAMES else "en"
     t = time.monotonic()
+    prof = request.get("profile") or {}
+    entry = {"viewer_id": int(request["viewer"]["id"]), "profile_id": int(prof.get("id") or 0),
+             "profile": str(prof.get("name") or ""), "lang": lang, "question": message, "model": model}
     try:
         out = await ask(request, message, data.get("history") or [], lang, key, model)
     except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError, ValueError) as exc:
         logger.warning("assistant failed: %s", exc)
+        await asyncio.to_thread(log_entry, _db_path(request), {**entry, "error": str(exc)[:300],
+                                                               "took_s": time.monotonic() - t})
         return _error("ASSISTANT_FAILED", "The assistant could not answer right now", 502)
-    logger.info("assistant model=%s took=%.1fs actions=%d", model, time.monotonic() - t, len(out["actions"]))
+    info = out.pop("_log", {})
+    logger.info("assistant model=%s took=%.1fs actions=%d tokens=%s+%s", model, time.monotonic() - t,
+                len(out["actions"]), info.get("tokens_in"), info.get("tokens_out"))
+    await asyncio.to_thread(log_entry, _db_path(request), {**entry, **info, "reply": out["reply"],
+                                                           "actions": out["actions"], "took_s": time.monotonic() - t})
     return web.json_response(out)
 
 

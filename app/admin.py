@@ -1942,6 +1942,7 @@ async def admin_viewers_edit_get(request: web.Request) -> web.Response:
             submit="Save changes",
         )
         + await _assistant_form(request, vid)
+        + await _assistant_log(request, vid)
     )
     return _render(request, f"Edit viewer #{vid}",
                    "/admin/viewers", body)
@@ -1984,6 +1985,7 @@ async def _assistant_form(request: web.Request, vid: int) -> str:
     csrf = await _emit_csrf_field(request)
     key, model = await asyncio.to_thread(assistant.get_config, request.app["viewers"].path, vid)
     model = model or assistant.DEFAULT_MODEL
+    history = await asyncio.to_thread(assistant.uses_history, request.app["viewers"].path, vid)
     names: list[str] = []
     if key:
         try:
@@ -2000,10 +2002,45 @@ async def _assistant_form(request: web.Request, vid: int) -> str:
             '<div><label>Model</label>'
             f'<input type="text" name="model" list="ollama-models" value="{_html_escape(model)}">'
             f'<datalist id="ollama-models">{options}</datalist></div>'
-            '<div style="align-self:end"><button class="primary" type="submit">Save</button> '
+            '<div style="align-self:end"><label style="display:block;margin-bottom:.5rem">'
+            f'<input type="hidden" name="history_shown" value="1"><input type="checkbox" name="history" value="1"'
+            f'{" checked" if history else ""}> Berrie may use the watch history (films, series, recordings; never the '
+            'Adult section)</label><button class="primary" type="submit">Save</button> '
             + ('<button type="submit" name="clear" value="1" class="danger">Remove the key</button>' if key else "")
             + f'</div></div><p class="muted">“Ask Berrie” in the apps of this viewer: {state}. It only looks things up '
             'as the asking profile; recording or playing is always confirmed with a button on the TV.</p></form></div>')
+
+
+async def _assistant_log(request: web.Request, vid: int) -> str:
+    """What this viewer asked Berrie in the last 14 days: question, answer, buttons, tokens (newest first)."""
+    from . import assistant
+    rows = await asyncio.to_thread(assistant.read_log, request.app["viewers"].path, vid)
+    if not rows:
+        return ('<div class="login-card" style="margin:1rem 0"><strong>Ask Berrie log</strong>'
+                '<p class="muted">No questions in the last 14 days.</p></div>')
+    per: dict[str, list[int]] = {}
+    for r in rows:
+        t = per.setdefault(r["profile"] or "main profile", [0, 0, 0])
+        t[0] += 1
+        t[1] += r["tokens_in"]
+        t[2] += r["tokens_out"]
+    totals = " · ".join(f"{_html_escape(n)}: {c} questions, {i + o:,} tokens ({i:,} in, {o:,} out)"
+                        for n, (c, i, o) in sorted(per.items()))
+    body = []
+    for r in rows:
+        buttons = ", ".join(_html_escape(a.get("kind", "") + ": " + (a.get("title") or "")) for a in r["actions"])
+        answer = (f'<span class="danger">{_html_escape(r["error"])}</span>' if r["error"] else _html_escape(r["reply"]))
+        body.append(
+            f'<tr><td style="white-space:nowrap">{time.strftime("%d-%m %H:%M", time.localtime(r["at"]))}</td>'
+            f'<td>{_html_escape(r["profile"] or "main")}</td><td>{_html_escape(r["question"])}</td>'
+            f'<td>{answer}' + (f'<br><span class="muted">buttons: {buttons}</span>' if buttons else "")
+            + (f'<br><span class="muted">looked up: {_html_escape(r["tools"])}</span>' if r["tools"] else "")
+            + f'</td><td style="white-space:nowrap">{r["tokens_in"]:,} + {r["tokens_out"]:,}</td>'
+            f'<td style="white-space:nowrap">{r["took_s"]:.0f} s</td></tr>')
+    return ('<div class="login-card" style="margin:1rem 0"><strong>Ask Berrie log (last 14 days)</strong>'
+            f'<p class="muted">{totals}</p><div style="overflow-x:auto"><table><thead><tr><th>When</th><th>Profile</th>'
+            '<th>Question</th><th>Answer</th><th>Tokens (in + out)</th><th>Took</th></tr></thead><tbody>'
+            + "".join(body) + '</tbody></table></div></div>')
 
 
 async def admin_viewers_assistant(request: web.Request) -> web.Response:
@@ -2021,9 +2058,12 @@ async def admin_viewers_assistant(request: web.Request) -> web.Response:
     key = str(data.get("key", "")).strip()
     model = str(data.get("model", "")).strip()[:100]
     await asyncio.to_thread(assistant.set_config, path, vid, key or None, model or None)
+    if data.get("history_shown"):
+        await asyncio.to_thread(assistant.set_history, path, vid, bool(data.get("history")))
     if key:
         await _audit(request, "viewer.assistant_key_set", "viewer", vid, {})        # (never the key itself)
-    _flash_set(request.app, "ok", "Assistant: " + ", ".join(x for x in ("key saved" if key else "", f"model {model}" if model else "") if x) + ".")
+    _flash_set(request.app, "ok", "Assistant: " + ", ".join(x for x in ("key saved" if key else "", f"model {model}" if model else "",
+               ("watch history on" if data.get("history") else "watch history off") if data.get("history_shown") else "") if x) + ".")
     raise web.HTTPFound(f"/admin/viewers/{vid}/edit")
 
 
