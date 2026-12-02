@@ -2081,6 +2081,8 @@ def make_app_api(stores: dict) -> web.Application:
     follow_mod.routes(r)
     from . import family as family_mod
     family_mod.routes(r)
+    from . import assistant as assistant_mod
+    assistant_mod.routes(r)
     r.add_get("/radio/{id}/relay", app_radio_relay)
     r.add_get("/radio/{id}/logo", app_radio_logo)
     r.add_get("/img/{sig}", app_img)

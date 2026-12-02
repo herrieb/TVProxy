@@ -410,10 +410,18 @@ async def api_logs(request):
     return web.json_response(_paged(rows, page, per_page))
 
 
+_SECRET_SETTINGS = ("_key", "_password", "_token", "_secret")
+
+
+def _shown_settings(values: dict) -> dict:
+    """The settings without the secrets in them (API keys, passwords): only whether they are set."""
+    return {k: (("set" if v else "") if k.endswith(_SECRET_SETTINGS) else v) for k, v in values.items()}
+
+
 async def api_settings(request):
     store = request.app["settings_store"]
     if request.method == "GET":
-        return web.json_response(await store.get_all())
+        return web.json_response(_shown_settings(await store.get_all()))
     try:
         data = await request.json()
     except Exception:
@@ -422,7 +430,7 @@ async def api_settings(request):
     if not set(data).issubset(allowed):
         return _error("VALIDATION_ERROR", "Unknown or sensitive setting", 422)
     await store.set_many({k: str(v) for k, v in data.items()})
-    return web.json_response(await store.get_all())
+    return web.json_response(_shown_settings(await store.get_all()))
 
 
 async def api_system_status(request):

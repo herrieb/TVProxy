@@ -558,6 +558,7 @@ def make_admin_subapp(stores: dict) -> web.Application:
     sub.router.add_post("/viewers/{id}", admin_viewers_update)
     sub.router.add_post("/viewers/{id}/delete", admin_viewers_delete)
     sub.router.add_post("/viewers/{id}/token", admin_viewers_regen_token)
+    sub.router.add_post("/viewers/{id}/assistant", admin_viewers_assistant)
     sub.router.add_post("/viewers/{id}/short", admin_viewers_short_toggle)
     sub.router.add_post("/viewers/{id}/short-code", admin_viewers_short_regen)
 
@@ -1940,6 +1941,7 @@ async def admin_viewers_edit_get(request: web.Request) -> web.Response:
             action=f"/admin/viewers/{vid}",
             submit="Save changes",
         )
+        + await _assistant_form(request, vid)
     )
     return _render(request, f"Edit viewer #{vid}",
                    "/admin/viewers", body)
@@ -1974,6 +1976,55 @@ async def admin_viewers_update(request: web.Request) -> web.Response:
                  {"name": name, "disabled": disabled})
     _flash_set(request.app, "ok", "Viewer updated.")
     raise web.HTTPFound("/admin/viewers")
+
+
+async def _assistant_form(request: web.Request, vid: int) -> str:
+    """Ask Berrie (app/assistant.py) for this viewer: their Ollama Cloud key and model."""
+    from . import assistant
+    csrf = await _emit_csrf_field(request)
+    key, model = await asyncio.to_thread(assistant.get_config, request.app["viewers"].path, vid)
+    model = model or assistant.DEFAULT_MODEL
+    names: list[str] = []
+    if key:
+        try:
+            names = await assistant.models(key)
+        except Exception:                                   # noqa: BLE001 (the page shows without the list)
+            names = []
+    options = "".join(f'<option value="{_html_escape(n)}">' for n in names)
+    state = ("on, model " + _html_escape(model) + (f" ({len(names)} models available to this key)" if names else
+             " (the model list could not be read: check the key)")) if key else "off (no key)"
+    return ('<div class="login-card" style="margin:1rem 0"><strong>Assistant (Ollama Cloud)</strong>'
+            f'<form method="post" action="/admin/viewers/{vid}/assistant">{csrf}<div class="grid">'
+            '<div><label>Ollama Cloud API key (ollama.com → Settings → Keys)</label>'
+            f'<input type="password" name="key" autocomplete="off" placeholder="{"set (leave empty to keep it)" if key else "not set"}"></div>'
+            '<div><label>Model</label>'
+            f'<input type="text" name="model" list="ollama-models" value="{_html_escape(model)}">'
+            f'<datalist id="ollama-models">{options}</datalist></div>'
+            '<div style="align-self:end"><button class="primary" type="submit">Save</button> '
+            + ('<button type="submit" name="clear" value="1" class="danger">Remove the key</button>' if key else "")
+            + f'</div></div><p class="muted">“Ask Berrie” in the apps of this viewer: {state}. It only looks things up '
+            'as the asking profile; recording or playing is always confirmed with a button on the TV.</p></form></div>')
+
+
+async def admin_viewers_assistant(request: web.Request) -> web.Response:
+    from . import assistant
+    vid = int(request.match_info["id"])
+    if not await request.app["viewers"].get(vid):
+        raise web.HTTPFound("/admin/viewers")
+    data = await request.post()
+    path = request.app["viewers"].path
+    if data.get("clear"):
+        await asyncio.to_thread(assistant.set_config, path, vid, "", None)
+        await _audit(request, "viewer.assistant_key_removed", "viewer", vid, {})
+        _flash_set(request.app, "ok", "Assistant key removed: Ask Berrie is off for this viewer.")
+        raise web.HTTPFound(f"/admin/viewers/{vid}/edit")
+    key = str(data.get("key", "")).strip()
+    model = str(data.get("model", "")).strip()[:100]
+    await asyncio.to_thread(assistant.set_config, path, vid, key or None, model or None)
+    if key:
+        await _audit(request, "viewer.assistant_key_set", "viewer", vid, {})        # (never the key itself)
+    _flash_set(request.app, "ok", "Assistant: " + ", ".join(x for x in ("key saved" if key else "", f"model {model}" if model else "") if x) + ".")
+    raise web.HTTPFound(f"/admin/viewers/{vid}/edit")
 
 
 async def admin_viewers_delete(request: web.Request) -> web.Response:
