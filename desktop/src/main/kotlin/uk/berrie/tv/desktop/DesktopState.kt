@@ -59,6 +59,7 @@ import uk.berrie.tv.data.FamilyAsk
 import uk.berrie.tv.data.I18n
 import uk.berrie.tv.data.Profile
 import uk.berrie.tv.data.T
+import uk.berrie.tv.data.Timeshift
 import uk.berrie.tv.ui.common.Fmt
 import java.io.File
 import java.net.InetAddress
@@ -741,7 +742,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                     }
                     playing = when ((o["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content) {
                         "time-pos" -> p.copy(pos = Mpv.double(v) ?: p.pos)
-                        "pause" -> p.copy(paused = Mpv.bool(v) ?: false)
+                        "pause" -> p.copy(paused = Mpv.bool(v) ?: false).also { q -> if (q.mode == "live") livePauseChanged(q.paused) }
                         "paused-for-cache" -> p.copy(buffering = Mpv.bool(v) ?: false)
                         "demuxer-cache-duration" -> p.copy(cacheS = Mpv.double(v) ?: 0.0)
                         "duration" -> p.copy(duration = Mpv.double(v) ?: p.duration)
@@ -758,10 +759,20 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                         "channels" -> if (playing?.mode == "live") channelList = !channelList
                         "escape" -> if (nextUp != null) cancelNext() else fullscreenExit++
                         "close" -> stop()
+                        "pause" -> pause()
+                        "back" -> stepKey(false)
+                        "forward" -> stepKey(true)
+                        "enter" -> enterKey()
+                        "down" -> downKey()
+                        "up" -> if (playing?.mode == "live") channelList = false
                     }
                 }
                 "end-file" -> {
                     val reason = (o["reason"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    // playing from the Pi's buffer and it is gone (or ended): live again
+                    if (p != null && p.mode == "live" && tsShiftAt != null && (reason == "error" || reason == "eof")) {
+                        say(T("The paused part is not available")); tsLive(); return@launch
+                    }
                     // a quality that fails before its first picture: the next quality of the channel
                     if (p != null && p.mode == "live" && (reason == "error" || reason == "eof") && startFailed("error")) return@launch
                     if (p != null && reason == "eof") {
@@ -798,6 +809,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         startWatch = StartWatch(g, v, tried + v.id)
         startArmed = false; liveStarted = false; cacheBytes = -1
         updateSettings { it.copy(lastChannel = g.key) }
+        tsPausedAt = null; tsShiftAt = null; tsSeekAt = null; tsSeekJob?.cancel()
+        if (tsCid != v.id || tsJob?.isActive != true) tsKeep(v.id)        // pause & rewind: the Pi keeps this channel
         withMpv { it.load(url, headersFor(url), 0.0, live = true, bufferS = settings.bufferS) }
     }
 
@@ -863,6 +876,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         cancelNext()
         stopRadio()
         saveProgress()
+        tsDrop()                 // not live TV any more: the Pi need not keep the channel
         val src = orderedSources(r).firstOrNull()
         if (src == null) { say("This recording is not reachable from here (only on srv01 at home)"); return@launch }
         val url = skipUrl(src, startByte)
@@ -886,6 +900,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             say(if (f.provider) "${f.title} cannot be played: not signed in" else "${f.title} is only available at home (srv01 is not reachable from here)")
             return@launch
         }
+        tsDrop()                 // not live TV any more: the Pi need not keep the channel
         stopRadio()
         saveProgress()
         playing = Playing("film", f.title, f.group, film = f, duration = Films.lengthOf(f), showId = showId)
@@ -905,6 +920,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val a = api ?: return@launch
         stopRadio()
         saveProgress()
+        tsDrop()                 // not live TV any more: the Pi need not keep the channel
         val url = a.adultStreamUrl(item.id)
         clearSubtitles()
         playing = Playing("adult", item.title, "Adult", duration = item.durationS)
@@ -977,12 +993,182 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         cancelNext()
         stopRadio()
         val a = api ?: return@launch
+        tsDrop()                 // not live TV any more: the Pi need not keep the channel
         val url = a.liveUrl(id, fromStart)
         clearSubtitles()
         playing = Playing("reclive", "$title · recording", "A few seconds behind live", recordingId = id)
         withMpv { it.load(url, headersFor(url), 0.0, live = !fromStart, bufferS = settings.bufferS) }
     }
 
+
+    // --- pause & rewind live TV (app/timeshift.py; webOS tsKeep … tsProgrammeStart; Android PlayerActivity) -----
+    // While a channel plays this computer renews a lease every minute (POST /timeshift/<channel>); the Pi then keeps
+    // the last part (up to 90 min) on disk. Pause = remember the moment on screen; play = the channel from that moment
+    // out of the Pi's buffer (/timeshift/<channel>/stream?at=…); ← → = 30 s back / forward; "Live" = back to live.
+
+    /** The channel the lease is for (0: none), the oldest moment kept, the server clock minus this computer's. */
+    private var tsCid = 0L
+    private var tsSince = 0.0
+    private var tsSkew = 0.0
+    /** The Pi keeps this channel: pause and rewind can play from its buffer. */
+    var tsOk by mutableStateOf(false); private set
+    private var tsJob: Job? = null
+    /** Paused by the viewer: the moment on screen then (server time). */
+    var tsPausedAt by mutableStateOf<Double?>(null); private set
+    /** Playing from the buffer: the moment the stream started at (null: live). */
+    var tsShiftAt by mutableStateOf<Double?>(null); private set
+    /** ← → pressed: where the picture will go (after a short wait for more presses). */
+    var tsSeekAt by mutableStateOf<Double?>(null); private set
+    private var tsSeekJob: Job? = null
+    /** Counts the seconds while not live: the bar's "behind live" redraws with it. */
+    var tsTick by mutableStateOf(0); private set
+    /** The pause / play is our own (mpv's pause property follows it): not taken as the viewer's. */
+    private var tsOwnPause = false
+
+    private fun tsNow() = Timeshift.serverNow(System.currentTimeMillis() / 1000.0, tsSkew)
+    fun tsShifted() = playing?.mode == "live" && (tsShiftAt != null || tsPausedAt != null || tsSeekAt != null)
+    private fun tsOnScreen() = Timeshift.onScreen(tsNow(), tsPausedAt, tsShiftAt, if (tsShiftAt != null) playing?.pos ?: 0.0 else 0.0)
+
+    /** Ask the Pi to keep channel (quality) [cid], now and every minute while it plays here. */
+    private fun tsKeep(cid: Long) {
+        if (tsCid != 0L && tsCid != cid) tsDrop()
+        if (tsCid != cid) { tsSince = 0.0; tsOk = false }
+        tsCid = cid
+        tsJob?.cancel()
+        tsJob = scope.launch {
+            while (isActive && playing?.mode == "live" && playing?.variantId == cid) {
+                val a = api ?: break
+                try {
+                    val r = a.timeshiftKeep(cid)
+                    if (tsCid == cid) {
+                        tsOk = r.buffering
+                        if (r.buffering) { tsSince = r.since; tsSkew = Timeshift.skew(r, System.currentTimeMillis() / 1000.0) }
+                    }
+                } catch (_: Exception) { if (tsCid == cid) tsOk = false }     // 409: a recording on another channel needs the connection
+                delay(Timeshift.RENEW_MS)
+            }
+        }
+    }
+
+    /** Leaving the channel: the Pi ends the buffer at once (frees the provider connection). */
+    private fun tsDrop() {
+        tsJob?.cancel(); tsJob = null
+        tsSeekJob?.cancel(); tsSeekJob = null
+        val cid = tsCid
+        tsCid = 0; tsSince = 0.0; tsOk = false
+        tsPausedAt = null; tsShiftAt = null; tsSeekAt = null
+        if (cid > 0) api?.let { a -> scope.launch { runCatching { a.timeshiftDrop(cid) } } }
+    }
+
+    /** Play the channel from moment [at] out of the Pi's buffer (or live, when [at] is about now). */
+    fun tsPlay(at: Double) {
+        tsPausedAt = null; tsSeekAt = null
+        val p = playing ?: return
+        val a = api
+        val start = Timeshift.startAt(tsNow(), tsSince, at, tsOk)
+        if (start == null || a == null || p.mode != "live") { tsLive(); return }
+        tsShiftAt = start
+        startWatch = null              // no quality fallback for the buffer
+        playing = p.copy(pos = 0.0, paused = false)
+        val url = a.timeshiftUrl(p.variantId, start)
+        tsOwnPause = true
+        scope.launch { withMpv { it.load(url, headersFor(url), 0.0, live = true, bufferS = settings.bufferS) }; delay(500); tsOwnPause = false }
+    }
+
+    /** Back to live. */
+    fun tsLive() {
+        tsPausedAt = null; tsShiftAt = null; tsSeekAt = null; tsSeekJob?.cancel()
+        val p = playing ?: return
+        p.group?.let { g -> playLive(g, g.variants.firstOrNull { it.id == p.variantId }) }
+    }
+
+    private fun tsPause() {
+        if (tsPausedAt != null) return
+        tsPausedAt = tsOnScreen()
+        tsOwnPause = true
+        scope.launch { runCatching { mpv?.set("pause", true) }; delay(500); tsOwnPause = false }
+        osd(tsBarText())
+    }
+
+    private fun tsResume() {
+        val at = tsPausedAt ?: tsOnScreen()
+        tsPausedAt = null
+        if (!tsOk) { tsLive(); return }
+        tsPlay(at)
+    }
+
+    fun tsToggle() { if (tsPausedAt != null) tsResume() else tsPause() }
+
+    /** Live TV paused or played with mpv's own controls: remember the moment / play from it out of the Pi's buffer. */
+    private fun livePauseChanged(paused: Boolean) {
+        if (tsOwnPause) return
+        if (paused && tsPausedAt == null) tsPausedAt = tsOnScreen()
+        else if (!paused && tsPausedAt != null) tsResume()
+    }
+
+    /** ← →: [delta] seconds; the picture follows after 0.8 s without another press. */
+    fun tsSeek(delta: Double) {
+        if (!tsOk) { say(T("Rewinding starts a moment after the channel starts")); return }
+        val from = tsSeekAt ?: tsOnScreen()
+        tsSeekAt = Timeshift.seek(tsNow(), tsSince, from, delta)
+        osd(tsBarText())
+        tsSeekJob?.cancel()
+        tsSeekJob = scope.launch {
+            delay(800)
+            val at = tsSeekAt ?: return@launch
+            if (playing?.mode == "live") tsPlay(at)
+        }
+    }
+
+    /** The programme on now, when the buffer holds its start (⏮ Start). */
+    fun tsProgramme(): uk.berrie.tv.data.Programme? {
+        val prog = playing?.group?.let { nowFor(it) }?.now ?: return null
+        return prog.takeIf { Timeshift.canStartProgramme(tsSince, it.start, tsOk) }
+    }
+
+    /** "⏸ Paused · −02:00 behind live" (redrawn every second by [tsTick]). */
+    fun tsBarText(): String {
+        @Suppress("UNUSED_VARIABLE") val t = tsTick
+        val now = tsNow()
+        val on = tsOnScreen()
+        return Timeshift.barText(now, on, tsPausedAt != null, tsSeekAt, on)
+    }
+
+    // --- skipping ads in recordings (app/adskip.py; webOS adNow, checkAds, skipAds) ----------------------------
+
+    /** The ad break playing now (a recording the Pi found breaks in): "⏭ Skip ads" shows. */
+    var adNow by mutableStateOf<uk.berrie.tv.data.AdBreak?>(null); private set
+
+    private fun adCheck(): uk.berrie.tv.data.AdBreak? {
+        val p = playing ?: return null
+        val r = p.recording ?: return null
+        if (p.mode != "recording" || r.ads.isEmpty()) return null
+        return uk.berrie.tv.data.AdSkip.at(r.ads, p.offset + p.pos)
+    }
+
+    /** Jump to the end of the break playing (false: none). */
+    fun skipAds(): Boolean {
+        val a = adCheck() ?: return false
+        val p = playing ?: return false
+        say(uk.berrie.tv.data.AdSkip.skippedText(a, p.offset + p.pos))
+        adNow = null
+        scope.launch { runCatching { mpv?.command("seek", (a.endS - p.offset).coerceAtLeast(0.0), "absolute") } }
+        return true
+    }
+
+    /** A line on the picture (mpv's own text: Compose cannot draw over mpv's window, also in full screen). */
+    private fun osd(text: String, ms: Int = 1500) { scope.launch { runCatching { mpv?.takeIf { it.running }?.command("show-text", text, ms) } } }
+
+    /** Every second: the "behind live" count and "Skip ads" (also on the picture). */
+    private suspend fun playerTick() {
+        while (true) {
+            delay(1000)
+            if (tsShifted()) { tsTick++; osd(tsBarText(), 1100) }
+            val ad = adCheck()
+            if (ad != adNow) adNow = ad
+            if (ad != null) osd(T("⏭ Skip ads (Enter)"), 1100)
+        }
+    }
 
     fun follow(id: Long) { followId = id }
 
@@ -996,7 +1182,21 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         }
     }
 
-    fun pause() = scope.launch { runCatching { mpv?.command("cycle", "pause") } }
+    /** Space / the pause button: live TV pauses into the Pi's buffer, the rest pauses in mpv. */
+    fun pause() { if (playing?.mode == "live") tsToggle() else scope.launch { runCatching { mpv?.command("cycle", "pause") } } }
+
+    /** ← / →: live TV 30 s back / forward in the Pi's buffer; recordings and films 10 s back, 30 s forward. */
+    fun stepKey(forward: Boolean) {
+        val p = playing ?: return
+        if (p.mode == "live") { if (!forward || tsShifted()) tsSeek(if (forward) Timeshift.STEP else -Timeshift.STEP) }
+        else if (p.mode != "reclive" || !forward) seek(if (forward) 30 else -10)
+    }
+
+    /** Enter: in an ad break it skips the ads; else pause / play. */
+    fun enterKey() { if (!skipAds()) pause() }
+
+    /** ↓ while live TV plays: the channel list beside the picture. */
+    fun downKey() { if (playing?.mode == "live") channelList = true }
     fun audioTrack() = scope.launch { runCatching { mpv?.command("cycle", "aid") } }
     fun seek(seconds: Int) = scope.launch { runCatching { mpv?.command("seek", seconds, "relative") } }
 
@@ -1006,6 +1206,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         if (save) scope.launch { saveProgress(current = p) }
         mpv?.stopPlayback()
         playing = null
+        tsDrop()
+        adNow = null
         clearSubtitles()
     }
 
@@ -1037,6 +1239,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     init {
         scope.launch { while (isActive) { delay(15_000); if ((playing?.mode == "recording" || playing?.mode == "film") && playing?.paused == false) saveProgress() } }
+        scope.launch { playerTick() }
     }
 
     // --- radio ----------------------------------------------------------------------------------------

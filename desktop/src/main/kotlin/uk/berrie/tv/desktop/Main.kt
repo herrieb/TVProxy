@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.foundation.lazy.LazyColumn
@@ -149,7 +150,16 @@ fun main() {
             onCloseRequest = { saveWindow(); state.shutdown(); exitApplication() },
             state = windowState, title = "Berrie TV", icon = painterResource("icon.png"),
             onKeyEvent = { e ->
-                if (e.type == KeyEventType.KeyDown && e.key == Key.Spacebar && state.playing != null && state.videoShown) { state.pause(); true } else false
+                // the player's keys while the picture shows (in the picture itself mpv has the keys: input.conf)
+                if (e.type != KeyEventType.KeyDown || state.playing == null || !state.videoShown || state.radio != null) false
+                else when (e.key) {
+                    Key.Spacebar -> { state.pause(); true }
+                    Key.DirectionLeft -> { state.stepKey(false); true }
+                    Key.DirectionRight -> { state.stepKey(true); true }
+                    Key.Enter, Key.NumPadEnter -> { state.enterKey(); true }
+                    Key.DirectionDown -> if (state.playing?.mode == "live") { state.downKey(); true } else false
+                    else -> false
+                }
             },
             onPreviewKeyEvent = { e ->
                 if (e.type != KeyEventType.KeyDown) return@Window false
@@ -324,6 +334,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                 }
                 // the next episode: under the picture (Compose cannot draw over mpv), also in full screen
                 state.nextUp?.let { NextEpisodeBar(state, it) }
+                if (videoOnly && playing?.mode == "recording") state.adNow?.let { SkipAdsBar(state) }
                 if (miniOn && playing != null) MiniBar(state, playing)
                 if (playing != null && !videoOnly) PlayerBar(state, playing, expanded, fullscreen, { expanded = it }, setFullscreen)
             }
@@ -401,11 +412,18 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
                 Text(p.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val pos = p.offset + p.pos
                 Text(listOfNotNull(
-                    when (p.mode) { "live" -> "Live" + (p.sub.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""); "reclive" -> p.sub; else -> "${Fmt.duration(pos)} of ${Fmt.duration(p.recording?.durationS ?: p.duration)}" },
+                    when (p.mode) { "live" -> if (state.tsShifted()) state.tsBarText() else "Live" + (p.sub.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""); "reclive" -> p.sub; else -> "${Fmt.duration(pos)} of ${Fmt.duration(p.recording?.durationS ?: p.duration)}" },
                     if (p.buffering) "buffering…" else if (p.cacheS > 1) "buffer ${p.cacheS.toInt()} s" else null,
                 ).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             if (p.mode == "live") {
+                // pause & rewind (the Pi's buffer): the programme's start, 30 s back / forward, back to live
+                if (state.tsOk) {
+                    state.tsProgramme()?.let { prog -> TextButton(onClick = { state.tsPlay(prog.start) }) { Text("⏮ " + uk.berrie.tv.data.T("Start")) } }
+                    IconButton(onClick = { state.tsSeek(-uk.berrie.tv.data.Timeshift.STEP) }) { Icon(Icons.Filled.Replay30, uk.berrie.tv.data.T("30 s back (←)")) }
+                    if (state.tsShifted()) IconButton(onClick = { state.tsSeek(uk.berrie.tv.data.Timeshift.STEP) }) { Icon(Icons.Filled.Forward30, uk.berrie.tv.data.T("30 s forward (→)")) }
+                }
+                if (state.tsShifted()) FilledTonalButton(onClick = { state.tsLive() }) { Text("● " + uk.berrie.tv.data.T("Live"), color = MaterialTheme.colorScheme.error) }
                 IconButton(onClick = { if (!expanded) setExpanded(true); state.channelList = !state.channelList }) { Icon(Icons.AutoMirrored.Filled.List, "Channel list (C)") }
                 IconButton(onClick = { state.zap(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, "Previous channel") }
                 IconButton(onClick = { state.zap(1) }) { Icon(Icons.Filled.KeyboardArrowUp, "Next channel") }
@@ -415,11 +433,13 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
                 IconButton(onClick = { state.seek(30) }) { Icon(Icons.Filled.Forward30, "30 s forward") }
             }
             if (p.mode == "recording") {
+                state.adNow?.let { FilledTonalButton(onClick = { state.skipAds() }) { Text("⏭ " + uk.berrie.tv.data.T("Skip ads")) } }
                 p.recording?.markers?.forEach { m -> FilledTonalButton(onClick = { state.playRecording(p.recording, m.byte, m.at - p.recording.start) }) { Text("▶ ${m.label}") } }
                 IconButton(onClick = { state.seek(-10) }) { Icon(Icons.Filled.Replay10, "10 s back") }
                 IconButton(onClick = { state.seek(30) }) { Icon(Icons.Filled.Forward30, "30 s forward") }
             }
-            IconButton(onClick = { state.pause() }) { Icon(if (p.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (p.paused) "Play (Space)" else "Pause (Space)") }
+            val paused = if (p.mode == "live") state.tsPausedAt != null || p.paused else p.paused
+            IconButton(onClick = { state.pause() }) { Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (paused) "Play (Space)" else "Pause (Space)") }
             IconButton(onClick = { state.audioTrack() }) { Icon(Icons.AutoMirrored.Filled.VolumeUp, "Audio track") }
             SubtitleButton(state)
             CastButton(state, p)
@@ -442,6 +462,17 @@ private fun MiniBar(state: DesktopState, p: Playing) {
             IconButton(onClick = { state.pause() }) { Icon(if (p.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (p.paused) "Play" else "Pause") }
             IconButton(onClick = { state.mini = false }) { Icon(Icons.Filled.OpenInFull, "Back to the full window") }
             IconButton(onClick = { state.stop() }) { Icon(Icons.Filled.Close, "Stop") }
+        }
+    }
+}
+
+/** In full screen, while an ad break of a recording plays: "⏭ Skip ads" (Enter presses it too). */
+@Composable
+private fun SkipAdsBar(state: DesktopState) {
+    val look = LocalLook.current
+    Surface(color = look.panel, contentColor = MaterialTheme.colorScheme.onSurface) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
+            Button(onClick = { state.skipAds() }) { Text("⏭ " + uk.berrie.tv.data.T("Skip ads") + " (Enter)") }
         }
     }
 }

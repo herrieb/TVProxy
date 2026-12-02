@@ -240,6 +240,11 @@ fun writeInputConf(dir: File): File = File(dir, "input.conf").apply {
             "MBTN_LEFT_DBL script-message tvproxy fullscreen", "ESC script-message tvproxy escape",
             "F11 script-message tvproxy fullscreen", "q script-message tvproxy close",
             "c script-message tvproxy channels",
+            // live TV pauses and rewinds in the Pi's buffer; Enter skips ads in a recording (the app decides)
+            "SPACE script-message tvproxy pause", "p script-message tvproxy pause",
+            "LEFT script-message tvproxy back", "RIGHT script-message tvproxy forward",
+            "ENTER script-message tvproxy enter", "KP_ENTER script-message tvproxy enter",
+            "DOWN script-message tvproxy down", "UP script-message tvproxy up",
         ).joinToString("\n") + "\n",
     )
 }

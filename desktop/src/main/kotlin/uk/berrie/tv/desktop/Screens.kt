@@ -883,7 +883,7 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
             Card { Row2("5 minutes before a recording", "Cancel it, or watch it while it records") { Switch(s.notifySoon, { v -> state.updateSettings { it.copy(notifySoon = v) } }) } }
             SectionTitle("Keys")
             Card {
-                Text("Page Up / Page Down: next / previous channel · Backspace: last channel · C: channel list · Space: pause · F or double click: full screen · Esc: leave full screen · ← →: 10 s back / forward · #: audio track. Radio: ↑ ↓ station · ← → visualizer · Esc: stop",
+                Text("Page Up / Page Down: next / previous channel · Backspace: last channel · C or ↓: channel list · Space: pause / play (live TV goes on where it was paused) · ← →: live TV 30 s back / forward, recordings and films 10 s back / 30 s forward · Enter: skip ads in a recording · F or double click: full screen · Esc: leave full screen · #: audio track. Radio: Space pause / play · ← → 30 s back / forward · ↑ ↓ visualizer · Page Up / Page Down station · Esc: stop",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
             }
             SectionTitle("Privacy")
