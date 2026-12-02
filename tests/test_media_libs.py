@@ -36,10 +36,10 @@ def test_prepare_copies_marked_libraries_once(tmp_path, monkeypatch):
     src.write_bytes(open(sys.executable, "rb").read())
     _set_exec_stack(src)
     monkeypatch.setenv("TVPROXY_MEDIA_LIBS", str(tmp_path / "out"))
-    monkeypatch.setattr(media_libs, "_linked_libs", lambda b: [str(src), sys.executable])
-    assert media_libs.prepare(["ffmpeg"]) == ["libx264.so.163"]
+    monkeypatch.setattr(media_libs, "_system_libs", lambda: [str(src), sys.executable])
+    assert media_libs.prepare() == ["libx264.so.163"]
     assert not media_libs.needs_exec_stack(tmp_path / "out" / "libx264.so.163")
-    assert media_libs.prepare(["ffmpeg"]) == ["libx264.so.163"]    # up to date: kept
+    assert media_libs.prepare() == ["libx264.so.163"]    # up to date: kept
 
 
 def test_no_copies_no_env(tmp_path, monkeypatch):

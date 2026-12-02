@@ -1540,9 +1540,8 @@ async def _run() -> None:
 
     epg_task = asyncio.create_task(run_daily(DB_PATH))
     # ffmpeg/ffprobe under MemoryDenyWriteExecute: private copies of libraries marked "executable stack"
-    from . import media_libs, audio as audio_mod2
-    from .gcast import ffprobe_path
-    await asyncio.to_thread(media_libs.prepare, [audio_mod2.ffmpeg_path(), ffprobe_path()])
+    from . import media_libs
+    await asyncio.to_thread(media_libs.prepare)
     from .app_api import warm_posters
     poster_task = asyncio.create_task(warm_posters(DB_PATH))
     from .tmdb import warm_tmdb

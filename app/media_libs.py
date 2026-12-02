@@ -75,21 +75,25 @@ def copy_without_exec_stack(src: str | Path, dst: str | Path) -> None:
     os.replace(tmp, dst)
 
 
-def _linked_libs(binary: str) -> list[str]:
-    try:
-        out = subprocess.run(["ldd", binary], capture_output=True, text=True, timeout=20).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    return re.findall(r"=>\s+(/\S+)", out)
+def _system_libs() -> list[str]:
+    """All libraries in the loader cache. (Not `ldd ffmpeg`: under MemoryDenyWriteExecute ldd itself fails on
+    the very library we are looking for.) Reading their headers is cheap: ~500 files, 64 bytes each."""
+    for ldconfig in ("ldconfig", "/sbin/ldconfig", "/usr/sbin/ldconfig"):
+        try:
+            out = subprocess.run([ldconfig, "-p"], capture_output=True, text=True, timeout=20).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        return sorted(set(re.findall(r"=>\s+(/\S+)", out)))
+    return []
 
 
-def prepare(binaries: list[str]) -> list[str]:
-    """Make the no-exec-stack copies for the libraries of these binaries; returns the names patched."""
+def prepare() -> list[str]:
+    """Make the no-exec-stack copies of the system libraries marked "executable stack"; returns their names."""
     target = lib_dir()
     done = []
     seen = set()
-    for b in binaries:
-        for lib in _linked_libs(b):
+    for _ in (0,):
+        for lib in _system_libs():
             real = os.path.realpath(lib)
             if real in seen or not needs_exec_stack(real):
                 continue
