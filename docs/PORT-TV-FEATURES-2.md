@@ -111,3 +111,15 @@ webOS: `i18n.js` (`T('English')`, rows `[en, nl, tr]`), `applyLang`, `profileLan
 
 Version `2026.12.23` (code 23) in `android/app/build.gradle.kts`, `testReleaseUnitTest assembleRelease`,
 check the signer (HANDOVER.md "How to publish an Android build"), publish to the Pi only with the user's OK.
+
+## The desktop app (Windows + Ubuntu), after Android
+
+`desktop/` (Compose Desktop, last release **2026.12.21**) gets the same six groups, reusing the shared files
+(`data/{Models,Channels,Api,TvLogic}.kt`, `ui/common/Format.kt` are copied in by `syncShared`). Its own UI:
+`desktop/src/main/kotlin/uk/berrie/tv/desktop/*` (`DesktopState.kt` = app state, `Screens.kt`, `TodayScreen.kt`,
+`RadioScreen.kt`, `More.kt` = settings, `Mpv.kt` = the player (mpv in the window)). Keyboard instead of a remote:
+Space = pause/play, ←/→ = ±30 s, as the Android TV keys otherwise.
+
+- Test: `cd desktop && export JAVA_HOME=~/Android/jdk17 && ./gradlew --no-daemon -q test`
+- Version `2026.12.23` in `desktop/build.gradle.kts`; build the .deb and .exe as in HANDOVER.md
+  "The Windows and Ubuntu build"; publish to the Pi only with the user's OK.
