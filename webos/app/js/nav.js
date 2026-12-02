@@ -12,6 +12,7 @@
   'use strict';
   var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461, ESC: 27, BACKSPACE: 8 };
   var current = null;
+  var zoneEl = null;          // the zone the focus is in
   var lastIn = {};            // zone name -> element focused there last
 
   function layer() {
@@ -41,6 +42,11 @@
     if (!noScroll) scrollIntoView(el);
     var z = zoneOf(el);
     if (z) lastIn[z.getAttribute('data-zone')] = el;
+    if (z !== zoneEl) {                 // the zone with the focus gets .zone-focus (the menu opens on it)
+      if (zoneEl) zoneEl.classList.remove('zone-focus');
+      zoneEl = z;
+      if (z) z.classList.add('zone-focus');
+    }
     moreNear(el);
   }
 

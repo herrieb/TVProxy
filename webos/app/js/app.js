@@ -337,6 +337,7 @@
     if (S.view === 'today') page = todayView();
     else if (S.view === 'search') page = searchView();
     else if (S.view === 'ask') page = askView();
+    else if (S.view === 'picks') page = picksView();
     else if (S.view === 'details' && S.details) page = detailsView();
     else if (S.view === 'guide') page = guideView();
     else if (S.view === 'recordings') page = recordingsView();
@@ -365,7 +366,8 @@
   }
 
   function menu() {
-    function item(view, label) {
+    // a rail of icons; with the focus in it, it opens over the page with the names (zone-focus, nav.js)
+    function item(view, label, icon) {
       return h('div', { class: 'item f' + (S.view === view ? ' active' : ''), 'data-id': 'menu-' + view,
         onclick: function () {
           if (view === 'today') { openToday(); return; }
@@ -376,18 +378,21 @@
           if (list) sync(list);
           if (view === 'films') sync('series');                      // a quick "anything new?" (usually 304)
           if (view === 'recordings') loadUpcoming(); // the page that changes most: always checked
-        } }, label);
+          if (view === 'picks' && (!S.picks || S.picks.error)) loadPicks();
+        } }, h('span', { class: 'ic', text: icon }), h('span', { class: 'lb', text: label }));
     }
     var kid = isKid();
-    var links = [item('today', T('Today')), item('live', T('Live TV')), item('guide', T('Guide')), item('search', T('Search')), item('ask', T('Ask Berrie')), kid ? null : item('recordings', T('Recordings')),
-      item('films', T('Films')), item('radio', T('Radio'))];
+    var links = [item('today', T('Today'), '☀'), item('live', T('Live TV'), '📺'), item('guide', T('Guide'), '📅'),
+      item('search', T('Search'), '🔍'), item('ask', T('Ask Berrie'), '💬'), item('picks', T('Berrie picks'), '👍'),
+      kid ? null : item('recordings', T('Recordings'), '⏺'), item('films', T('Films'), '🎬'), item('radio', T('Radio'), '📻')];
     // only after Settings → Adult section → Show; never remembered: hidden again when Berrie TV starts
-    if (!kid && S.adult.available && S.adult.shown) links.push(item('adult', T('🔒 Adult')));
+    if (!kid && S.adult.available && S.adult.shown) links.push(item('adult', T('Adult'), '🔒'));
     links.push(h('div', { class: 'spacer' }));
     if ((S.profiles || []).length > 1) links.push(h('div', { class: 'item f profile-item', 'data-id': 'menu-profile', onclick: function () { profilePicker(); } },
-      (kid ? '🧸 ' : '👤 ') + (S.profile ? S.profile.name : profileName(0))));
-    if (!kid) links.push(item('settings', T('Settings')));
-    return h('div', { class: 'menu', 'data-zone': 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'Berrie TV' })), links);
+      h('span', { class: 'ic', text: kid ? '🧸' : '👤' }), h('span', { class: 'lb', text: S.profile ? S.profile.name : profileName(0) })));
+    if (!kid) links.push(item('settings', T('Settings'), '⚙'));
+    return h('div', { class: 'menu-slot', 'data-zone': 'menu' }, h('div', { class: 'menu' },
+      h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'Berrie TV' })), links));
   }
 
   function statusText(s) {
@@ -913,7 +918,7 @@
     S.watch = store.get('watch', {}); S.watchHours = null; S.hidden = store.get('hiddenGroups', []); S.startLast = store.get('startLast', false);
     S.filmGenre = store.get('filmGenre', '*'); S.liveTab = store.get('liveTab', ''); S.radioTab = store.get('radioTab', '');
     copies = {}; S.channels = []; S.groups = []; S.nowNext = {}; S.films = null; S.series = null; S.library = null;
-    S.askLog = store.get('askLog', []); S.askChosen = false;
+    S.askLog = store.get('askLog', []); S.askChosen = false; S.picks = null;
     S.today = null; S.cont = null; S.seriesShow = null; S.details = null; S.timeLeft = null; S.timeWarned = false;
     hideAdult();
     applyLang();
@@ -1509,7 +1514,13 @@
       TD.highlights && TD.highlights.length ? TD.highlights : TD.highlight ? [TD.highlight] : null, highlightCard);
     todayRow(list, 'recs', T('Recorded today and yesterday'), TD.new_recordings, newRecCard);
     todayRow(list, 'neweps', T('New episodes'), TD.new_episodes, newEpCard);
-    (TD.suggestions || []).forEach(function (row, i) { todayRow(list, 'sug' + i, T('Because you watched ') + row.because, row.items, suggestCard); });
+    (TD.suggestions || []).forEach(function (row, i) { todayRow(list, 'sug' + i, (row.liked ? T('Because you liked ') : T('Because you watched ')) + row.because, row.items, suggestCard); });
+    todayRow(list, 'picks', T('Berrie picks'), [1], function () {
+      return h('div', { class: 'card f pk-entry', 'data-id': 'pk-entry', onclick: openPicks },
+        h('div', { class: 'pk-entry-ic', text: '👍 🤷 👎' }),
+        h('div', { class: 'tip-title', text: T('Help Berrie learn your taste') }),
+        h('div', { class: 'sub', text: T('10 films at a time: like it, don\'t like it or don\'t know it. Better suggestions for you.') }));
+    });
     var stations = S.stations || [], last = store.get('lastStation', null);
     var lastSt = stations.filter(function (s) { return s.id === last; })[0];
     todayRow(list, 'radio', T('Radio'), (lastSt ? [lastSt] : []).concat(stations.filter(function (s) { return s !== lastSt; })).slice(0, 10), radioCard);
@@ -2863,6 +2874,95 @@
     else playRecording(f, 0, 0, 0);
   }
   function filmCastItem(f) { return f.vod ? { kind: 'provider', vod: f.vod } : { kind: 'film', film_id: f.id }; }
+  // --- Berrie picks: 10 films a round; like / don't like / don't know; the next 10 from the answers (app/taste.py) ---
+  function loadPicks() {
+    S.picks = { loading: true, cards: [], i: 0, round: { like: 0, dislike: 0, unknown: 0 }, done: [] };
+    if (S.view === 'picks') render();
+    api('GET', '/taste?lang=' + T.lang()).then(function (r) {
+      if (!S.picks) return;
+      S.picks.loading = false; S.picks.cards = r.cards || []; S.picks.counts = r.counts || {}; S.picks.taste = r.taste || {};
+      S.picks.available = r.available; S.picks.readyAt = r.ready_at || 20;
+      if (S.view === 'picks' && !S.playing) { render(); Nav.refresh('pk-like'); }
+    }, function (e) {
+      if (!S.picks) return;
+      S.picks.loading = false; S.picks.error = e.message;
+      if (S.view === 'picks' && !S.playing) render();
+    });
+  }
+  function openPicks() { S.view = 'picks'; if (!S.picks || S.picks.error) loadPicks(); render(); Nav.refresh('pk-like'); }
+  function picksCard() { var P = S.picks; return P && !P.loading && P.cards[P.i] || null; }
+  function pickVote(v) {
+    var P = S.picks, c = picksCard(); if (!c) return;
+    P.round[v]++; P.done.push({ id: c.id, v: v }); P.i++;
+    api('PUT', '/taste/' + c.id, { vote: v }).then(function (r) { if (r && r.counts) { P.counts = r.counts; if (S.view === 'picks' && !S.playing && !picksCard()) render(); } },
+      function (e) { toast(e.message); });
+    render(); Nav.refresh(picksCard() ? 'pk-like' : 'pk-next');
+  }
+  function pickUndo() {
+    var P = S.picks, last = P && P.done.pop(); if (!last) return;
+    P.i--; P.round[last.v]--;
+    api('DELETE', '/taste/' + last.id).then(function (r) { if (r && r.counts) P.counts = r.counts; }, function () {});
+    render(); Nav.refresh('pk-like');
+  }
+  var PICK_WORDS = { like: '👍', dislike: '👎', unknown: '🤷' };
+  function picksView() {
+    var P = S.picks, title = h('div', { class: 'title', text: T('Berrie picks') });
+    if (!P || P.loading) return [title, h('div', { class: 'sub', text: T('Berrie is choosing 10 films for you…') })];
+    if (P.error) return [title, h('div', { class: 'sub', text: P.error }), h('div', { class: 'tabs' }, btn(T('Try again'), loadPicks, 'primary', 'pk-next', true))];
+    if (!P.available) return [title, h('div', { class: 'sub', text: T('Berrie has no films to choose from yet: a TMDB key is needed on the website (Media). Try again later.') })];
+    var c = picksCard(), n = P.counts || {};
+    var total = (n.like || 0) + (n.dislike || 0);
+    var known = n.ready ? T('Berrie knows your taste: your suggestions on Today use it.')
+      : T('Berrie knows your taste after ') + (P.readyAt || 20) + T(' likes or dislikes. So far: ') + total;
+    if (!c) {                                    // the round is done
+      var t = P.taste || {};
+      return [title,
+        h('div', { class: 'pk-done' },
+          h('div', { class: 'd-title', text: T('Round done!') }),
+          h('div', { class: 'pk-score', text: '👍 ' + P.round.like + '   👎 ' + P.round.dislike + '   🤷 ' + P.round.unknown }),
+          t.likes && t.likes.length ? h('div', { class: 'sub', text: T('Berrie thinks you like: ') + t.likes.join(', ') }) : null,
+          t.dislikes && t.dislikes.length ? h('div', { class: 'sub', text: T('…and not so much: ') + t.dislikes.join(', ') }) : null,
+          h('div', { class: 'sub pk-known', text: known }),
+          h('div', { class: 'd-actions' },
+            btn(T('▶ Next 10'), loadPicks, 'primary', 'pk-next', true),
+            P.done.length ? btn(T('↶ Back'), pickUndo, null, 'pk-undo') : null,
+            btn(T('Today'), function () { openToday(); }, null, 'pk-today'),
+            btn(T('Start again'), function () {
+              dialog(T('Start again?'), h('p', { text: T('Forget all your answers and start again?') }), [
+                btn(T('Start again'), function () {
+                  closeDialog();
+                  api('DELETE', '/taste').then(function () { loadPicks(); }, function (e) { toast(e.message); });
+                }, 'primary', 'pk-reset-yes'),
+                btn(T('Cancel'), closeDialog, null, 'pk-reset-no', true)]);
+            }, null, 'pk-reset')))];
+    }
+    var facts = [c.year, c.runtime ? fmtDur(c.runtime * 60) : '', c.rating ? '★ ' + c.rating : '', c.age != null ? c.age + '+' : '',
+      (c.genres || []).join(', ')].filter(Boolean).join(' · ');
+    var actions = [
+      btn('👍 ' + T('Like it'), function () { pickVote('like'); }, 'primary', 'pk-like', true),
+      btn('🤷 ' + T("Don't know it"), function () { pickVote('unknown'); }, null, 'pk-unknown'),
+      btn('👎 ' + T("Don't like it"), function () { pickVote('dislike'); }, null, 'pk-dislike'),
+      c.trailer ? btn('▶ ' + T('Trailer'), function () { playTrailer({ youtube: c.trailer, url: c.trailer_url }); }, null, 'pk-trailer') : null,
+      c.vod ? btn('▶ ' + T('Watch'), function () { playItem({ kind: 'provider', vod: c.vod, title: c.title }, 0); }, null, 'pk-watch') : null,
+      P.done.length ? btn('↶', pickUndo, null, 'pk-undo') : null];
+    return [c.backdrop ? h('div', { class: 'pk-backdrop' }, posterImg(c.backdrop)) : null,
+      h('div', { class: 'row pk-head' }, h('div', { class: 'title grow', text: T('Berrie picks') }),
+        h('div', { class: 'pk-count', text: (P.i + 1) + ' / ' + P.cards.length }),
+        h('div', { class: 'pk-sofar', text: '👍 ' + (n.like || 0) + '  👎 ' + (n.dislike || 0) + '  🤷 ' + (n.unknown || 0) })),
+      h('div', { class: 'details pk-card' },
+        h('div', { class: 'poster big' }, h('div', { class: 'poster-none', text: c.title }), c.poster ? posterImg(c.poster) : null),
+        h('div', { class: 'grow d-body' },
+          h('div', { class: 'd-title ellipsis', text: c.title }),
+          c.original_title && c.original_title !== c.title ? h('div', { class: 'sub ellipsis', text: c.original_title }) : null,
+          h('div', { class: 'sub', text: facts }),
+          c.director ? h('div', { class: 'sub ellipsis', text: T('Director: ') + c.director }) : null,
+          c.cast && c.cast.length ? h('div', { class: 'sub ellipsis', text: T('With ') + c.cast.join(', ') }) : null,
+          c.tagline ? h('div', { class: 'pk-tagline ellipsis', text: '“' + c.tagline + '”' }) : null,
+          h('div', { class: 'overview d-overview', text: c.overview || '' }),
+          h('div', { class: 'd-actions' }, actions),
+          h('div', { class: 'sub pk-keys', text: T('Remote: GREEN like · YELLOW don\'t know · RED don\'t like') })))];
+  }
+
   function detailsView() {
     var D = S.details, src = D.src, d = D.data || {}, f = src.film, show = src.show;
     var title = d.title || (f ? f.title : show.title), year = d.year || (f ? f.year : show.year) || '';
@@ -3162,6 +3262,9 @@
       if (k === K.STOP) { stopVideo(); return; }
       if (k === K.INFO || k === K.UP || k === K.DOWN) { renderOsd(true); }
       if (k === 46 || k === K.BACKSPACE) return;
+    }
+    if (!S.playing && !hasDialog && S.view === 'picks' && (k === K.GREEN || k === K.RED || k === K.YELLOW) && picksCard()) {
+      pickVote(k === K.GREEN ? 'like' : k === K.RED ? 'dislike' : 'unknown'); e.preventDefault(); return;
     }
     if (!S.playing && !hasDialog && (k === K.RED || k === K.INFO)) {
       var fg = focusedGroup();
