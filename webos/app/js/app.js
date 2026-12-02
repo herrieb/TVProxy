@@ -1757,24 +1757,47 @@
     var i = Math.max(0, S.groups.indexOf(S.playing.group));
     playLive(S.groups[(i + step + S.groups.length) % S.groups.length]);
   }
+  /** GET /vod/<id>/info once per film (the sound format): null when the server does not know (play as it is). */
+  var vodInfos = {};
+  function vodInfo(r) {
+    if (vodInfos[r.vod]) return Promise.resolve(vodInfos[r.vod]);
+    return api('GET', '/vod/' + r.vod + '/info').then(function (i) { if (i && i.known) vodInfos[r.vod] = i; return i; },
+      function () { return null; });
+  }
   function mediaLink(path) {
     // a link into the locked section needs the key too
     return (path.indexOf('/adult/') === 0 ? adultApi : api)('GET', '/media-link?path=' + encodeURIComponent(path)).then(function (r) { return r.url; });
   }
   /** Play a recording from second t: the file starts at the matching byte (the TV cannot seek in TS). */
   /** Films in MP4/MKV seek with the TV's own player; TS files (recordings) by byte. */
-  function nativeSeek(r) { return !!(r && r.film && r.container && r.container !== 'ts'); }
+  function nativeSeek(r) { return !!(r && r.film && r.container && r.container !== 'ts' && !r.convertAudio); }
   function playFrom(r, t) {
-    if (nativeSeek(r)) { playRecording(r, 0, 0, t); return; }
+    if (nativeSeek(r) || r.convertAudio) { playRecording(r, 0, 0, t); return; }
     var byte = Logic.seekByte(t, r.duration_s || 0, Logic.recSize(r));
     if (byte > 0) playRecording(r, byte, t, 0); else playRecording(r, 0, 0, t);
   }
   function playRecording(r, byte, offset, startS) {
     if (r.vod) {                          // a provider film: through the server, the TV seeks itself
+      var was = S.playing && S.playing.rec === r ? S.playing.sub : null;   // (a jump keeps the chosen subtitles)
       saveProgress(false);
       S.playing = { mode: 'recording', rec: r, byte: 0, offset: 0, title: r.title };
       var pv = S.playing;
-      mediaLink('/vod/' + r.vod).then(function (url) { playUrl(url, startS); autoSubs(pv); }, function (e) { stopVideo(); toast(e.message); });
+      vodInfo(r).then(function (info) {
+        if (S.playing !== pv) return null;
+        // sound the TV cannot play (DTS, TrueHD): converted to AC3 on the server; a jump = the stream again from there
+        if (info && info.convert) {
+          r.convertAudio = true;
+          if (!r.duration_s && info.duration_s) r.duration_s = info.duration_s;
+          var from = Math.max(0, Math.floor(startS || 0));
+          pv.offset = from;
+          return mediaLink('/vod/' + r.vod + '?audio=ac3' + (from > 0 ? '&start=' + from : '')).then(function (url) { return [url, 0]; });
+        }
+        return mediaLink('/vod/' + r.vod).then(function (url) { return [url, startS]; });
+      }).then(function (x) {
+        if (!x || S.playing !== pv) return;
+        playUrl(x[0], x[1]);
+        if (was) showSub(pv, was); else autoSubs(pv);
+      }, function (e) { stopVideo(); toast(e.message); });
       return;
     }
     var sources = orderedSources(r);
@@ -1941,7 +1964,7 @@
   function saveProgress(ended) {
     var p = S.playing;
     if (!p || p.mode !== 'recording' || !S.token) return;
-    var pos = p.offset + (video.currentTime || 0), dur = p.rec.duration_s || video.duration || 0;
+    var pos = p.offset + (video.currentTime || 0), dur = p.rec.duration_s || (isFinite(video.duration) ? video.duration : 0);
     var watched = ended || (dur > 0 && pos >= dur * 0.95);
     if (pos < 5 && !watched) return;
     // remembered here too, so 'Resume' is offered straight away (the list is not loaded again)
@@ -2007,6 +2030,7 @@
       renderOsd(true, true); return;
     }
     if (nativeSeek(p.rec)) { try { video.currentTime = Math.max(0, t); } catch (e) { toast('Cannot jump in this film'); } renderOsd(true, true); return; }
+    if (p.rec.convertAudio) { playFrom(p.rec, t); return; }        // converted sound: the stream again from there
     // Start the file again at the matching byte. The TV's own seek (currentTime)
     // does nothing on a TS stream on webOS 6 (found on the 75UP7700: back did not move).
     var local = t - p.offset;
@@ -2340,6 +2364,7 @@
     }).then(function (text) {
       if (S.playing !== p) return;
       clearSubs();
+      text = Logic.shiftVtt(text, p.offset || 0);        // a film restarted at a position: its clock starts there
       var src = window.URL && URL.createObjectURL ? URL.createObjectURL(new Blob([text], { type: 'text/vtt' })) : 'data:text/vtt;charset=utf-8,' + encodeURIComponent(text);
       var el = h('track', { kind: 'subtitles', srclang: item.lang, label: item.name, src: src, default: true });
       var show = function () { if (el.track) { el.track.mode = 'showing'; subPosition(el.track); } };

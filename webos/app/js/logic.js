@@ -240,7 +240,32 @@
   /** VTTCue.line: 'auto' = the bottom line; -3 = two lines higher. */
   function cueLine(s) { return s.pos === 'higher' ? -3 : 'auto'; }
 
-  var L = { clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
+  /** WebVTT for a video whose clock starts at `offset` seconds of the film (a film restarted at a position, its
+   * sound converted on the server): every cue `offset` earlier; cues that ended before it are left out. */
+  function shiftVtt(text, offset) {
+    if (!(offset > 0)) return text;
+    var T = /(\d{2,}):(\d{2}):(\d{2})\.(\d{3})/g;
+    function sec(m) { var p = /(\d{2,}):(\d{2}):(\d{2})\.(\d{3})/.exec(m); return +p[1] * 3600 + +p[2] * 60 + +p[3] + +p[4] / 1000; }
+    function fmt(t) {
+      var ms = Math.round(Math.max(0, t) * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60;
+      function z(n, w) { n = String(n); while (n.length < w) n = '0' + n; return n; }
+      return z(h, 2) + ':' + z(m, 2) + ':' + z(s, 2) + '.' + z(ms % 1000, 3);
+    }
+    var blocks = text.replace(/\r\n/g, '\n').split(/\n\s*\n/), out = [];
+    blocks.forEach(function (b) {
+      var lines = b.split('\n'), i = -1;
+      for (var k = 0; k < lines.length; k++) if (lines[k].indexOf('-->') >= 0) { i = k; break; }
+      if (i < 0) { out.push(b); return; }                                  // the header, notes
+      var times = lines[i].match(T);
+      if (!times || times.length < 2 || sec(times[1]) - offset <= 0) return; // over before the video starts
+      var j = 0;
+      lines[i] = lines[i].replace(T, function (m) { return j++ < 2 ? fmt(sec(m) - offset) : m; });
+      out.push(lines.join('\n'));
+    });
+    return out.join('\n\n');
+  }
+
+  var L = { shiftVtt: shiftVtt, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
     orderFavourites: orderFavourites, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey,

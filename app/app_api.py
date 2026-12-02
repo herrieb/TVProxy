@@ -1353,10 +1353,8 @@ async def app_films(request: web.Request) -> web.Response:
     return _delta_response(request, _scope(request), items, {"available": available, "reason": reason}, etag)
 
 
-async def app_vod(request: web.Request) -> web.StreamResponse:
-    """A provider film or series episode (an entry of the playlist with a …/movie/… or …/series/… link), passed through with
-    Range, so the player can seek and resume. Token or signed link (/media-link)."""
-    import aiohttp
+async def _vod_source(request: web.Request):
+    """(provider URL, headers) of film/episode {id}, or an error response."""
     cid = _int(request.match_info["id"], 0)
     allowed = _allowed_ids(request["viewer"])
     if allowed and cid not in allowed:
@@ -1373,10 +1371,34 @@ async def app_vod(request: web.Request) -> web.StreamResponse:
     if not url.startswith(("http://", "https://")):
         url = ch["base_url"].rstrip("/") + "/" + url.lstrip("/")
     headers = {"User-Agent": request.headers.get("User-Agent", "Mozilla/5.0")}
-    if request.headers.get("Range"):
-        headers["Range"] = request.headers["Range"]
     if ch.get("auth_header"):
         headers["Authorization"] = ch["auth_header"]
+    return url, headers
+
+
+async def app_vod_info(request: web.Request) -> web.Response:
+    """GET /vod/{id}/info: the film's sound format and length; "convert": the TV needs ?audio=ac3 (vod_audio)."""
+    from . import vod_audio
+    src = await _vod_source(request)
+    if isinstance(src, web.StreamResponse):
+        return src
+    return await vod_audio.info(request, src[0], src[1], _db_path(request))
+
+
+async def app_vod(request: web.Request) -> web.StreamResponse:
+    """A provider film or series episode (an entry of the playlist with a …/movie/… or …/series/… link), passed through with
+    Range, so the player can seek and resume. Token or signed link (/media-link). ?audio=ac3&start=S: the sound
+    converted (DTS/TrueHD films on an LG TV, vod_audio)."""
+    import aiohttp
+    src = await _vod_source(request)
+    if isinstance(src, web.StreamResponse):
+        return src
+    url, headers = src
+    if request.query.get("audio") == "ac3":
+        from . import vod_audio
+        return await vod_audio.converted(request, url, headers)
+    if request.headers.get("Range"):
+        headers["Range"] = request.headers["Range"]
     session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(sock_connect=15, sock_read=60))
     try:
         up = await session.get(url, headers=headers, allow_redirects=True)
@@ -2023,6 +2045,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/img/{sig}", app_img)
     r.add_put("/films/{id}/progress", app_film_progress_put)
     r.add_get("/vod/{id}", app_vod)
+    r.add_get("/vod/{id}/info", app_vod_info)
     from . import today as today_mod
     r.add_get("/series", today_mod.app_series)
     r.add_get("/continue", today_mod.app_continue)

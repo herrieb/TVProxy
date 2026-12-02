@@ -78,3 +78,10 @@ test('the quality setting also finds "HD 50" when HD is chosen; auto is the best
   assert.strictEqual(L.pick(g, 'SD').id, 1);          // not there: the best one
   assert.strictEqual(L.pick(g, 'auto').id, 1);
 });
+
+test('shiftVtt: subtitles for a film restarted at a position (its clock starts there)', () => {
+  const L = require('../app/js/logic.js');
+  const v = 'WEBVTT\n\n00:00:01.000 --> 00:00:03.500\nHallo\n\n00:10:05.000 --> 00:10:07.250 line:-3\nLater\n\n01:00:00.000 --> 01:00:02.000\nEnd';
+  assert.strictEqual(L.shiftVtt(v, 600), 'WEBVTT\n\n00:00:05.000 --> 00:00:07.250 line:-3\nLater\n\n00:50:00.000 --> 00:50:02.000\nEnd');
+  assert.strictEqual(L.shiftVtt(v, 0), v);
+});

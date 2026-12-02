@@ -641,3 +641,46 @@ test('films: the provider\'s films from the playlist in their own tab, with genr
   assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/vod/51'))));
   assert.match(d.getElementById('video').getAttribute('src'), /\/api\/app\/v1\/vod\/51/);
 });
+
+test('films: DTS sound (the TV cannot play it) converted on the server; resume and jumps start the stream there', async () => {
+  const film = { id: 'p51', kind: 'provider', vod: 51, title: 'Ten Things', year: '1999', group: 'Action', state: 'ready',
+    container: 'mkv', duration_s: 0, sources: [], posters: [], poster: '', progress: { position_s: 600, duration_s: 5900, watched: 0, updated_at: 1 } };
+  const asked = [];
+  const { d, w, calls } = boot({ routes: {
+    '/films': () => ({ available: false, items: [film] }),
+    '/vod/51/info': () => { asked.push('info'); return { audio: 'dts', duration_s: 5913.8, convert: true, known: true }; },
+  } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  d.querySelector('[data-id="f-p51"]').click(); await settle();
+  const resume = button(d, /Resume|Continue|▶/);
+  resume.click(); await settle(); await settle(); await settle();
+  const video = d.getElementById('video');
+  const links = () => calls.filter((c) => c.url.includes('/media-link?path=')).map((c) => decodeURIComponent(c.url.split('path=')[1]));
+  assert.ok(asked.length === 1, 'the sound format was asked');
+  const first = links().pop();
+  assert.match(first, /^\/vod\/51\?audio=ac3(&start=600)?$/, first);
+  assert.match(video.getAttribute('src'), /\/vod\/51\?audio=ac3/);
+  const startedAt = /start=600/.test(first) ? 600 : 0;
+  // ▶ one minute on: not the TV's own seek (it cannot seek in this stream) but the stream again, a minute later
+  key(w, 39); await settle(1000); await settle();
+  const second = links().pop();
+  assert.strictEqual(second, '/vod/51?audio=ac3&start=' + (startedAt + 60));
+  assert.match(video.getAttribute('src'), new RegExp('start=' + (startedAt + 60)));
+  assert.strictEqual(asked.length, 1, 'the format is asked once per film');
+});
+
+test('films: a film whose sound the TV plays is passed through as before (the TV seeks itself)', async () => {
+  const film = { id: 'p52', kind: 'provider', vod: 52, title: 'Plain', year: '2001', group: 'Action', state: 'ready',
+    container: 'mkv', duration_s: 0, sources: [], posters: [], poster: '', progress: null };
+  const { d, calls } = boot({ routes: {
+    '/films': () => ({ available: false, items: [film] }),
+    '/vod/52/info': () => ({ audio: 'ac3', duration_s: 5000, convert: false, known: true }),
+  } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-films"]').click(); await settle();
+  d.querySelector('[data-id="f-p52"]').click(); await settle();
+  button(d, /^▶ Play$/).click(); await settle(); await settle(); await settle();
+  assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/vod/52'))));
+  assert.match(d.getElementById('video').getAttribute('src'), /\/vod\/52&dev=1/);
+});
