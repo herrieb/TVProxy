@@ -265,7 +265,21 @@
     return out.join('\n\n');
   }
 
-  var L = { shiftVtt: shiftVtt, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
+  /** The song playing at stream second `t`: the last title change at or before it ({title, at_s, exact}; null
+   * before the first, or when that title is empty: news, adverts). */
+  function songAt(songs, t) {
+    var cur = null;
+    for (var i = 0; i < (songs || []).length; i++) if (songs[i].at_s <= t + 0.01) cur = songs[i]; else break;
+    return cur && cur.title ? cur : null;
+  }
+  /** The timed lyric line sung `s` seconds into the song (-1: before the first). */
+  function lyricLine(lines, s) {
+    var k = -1;
+    for (var i = 0; i < (lines || []).length; i++) if (lines[i][0] <= s) k = i; else break;
+    return k;
+  }
+
+  var L = { shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
     orderFavourites: orderFavourites, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey,

@@ -1414,7 +1414,9 @@
   /** Dimmed: the server pauses measuring (no picture, nothing to draw). Back to a picture: it measures again from
    * where the stream is (it keeps the stream time); the sound plays on, nothing is reloaded. */
   function vizModeChanged() {
-    var r = S.radio; if (!r || r.stage !== 'relay' || !r.vizUrl) return;
+    var r = S.radio; if (!r) return;
+    if (lyricsMode() && !LY.timer) startLyrics(); else if (!lyricsMode() && LY.timer) stopLyrics();
+    if (r.stage !== 'relay' || !r.vizUrl) return;
     if (vizMode() === 'dim') {
       if (vizFeed) { fetch(r.vizUrl + '&pause=1', { cache: 'no-store' }).catch(function () {}); stopVizFeed(); }
     } else if (!vizFeed) {
@@ -1446,7 +1448,8 @@
       radioAudio.load();
       var pr = radioAudio.play(); if (pr && pr.catch) pr.catch(function () {});
     }
-    if (direct) go(st.stream_url);
+    stopLyrics();
+    if (direct) { go(st.stream_url); if (lyricsMode()) startLyrics(); }
     else api('GET', '/radio/' + st.id + '/relay').then(function (x) {
       if (S.radio !== r) return;
       var id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
@@ -1455,7 +1458,8 @@
       // in Dimmed the server only measures the first seconds (to keep the stream time for later), then pauses
       go(S.server + x.path + '?viz=' + id + (vizMode() === 'dim' ? '&dim=1' : ''));
       if (vizMode() !== 'dim') startVizFeed(r.vizUrl);
-    }, function () { if (S.radio === r) { r.stage = 'direct'; go(st.stream_url); } });
+      if (lyricsMode()) startLyrics();
+    }, function () { if (S.radio === r) { r.stage = 'direct'; go(st.stream_url); if (lyricsMode()) startLyrics(); } });
     S.radio.history = null;
     renderRadio();
     clearInterval(nowTimer);
@@ -1482,12 +1486,12 @@
     if (!S.radio) return;
     var id = S.radio.station.id, vizUrl = S.radio.vizUrl;
     S.radio = null;
-    clearInterval(nowTimer); clearInterval(dimTimer); clearTimeout(rsTimer);
+    clearInterval(nowTimer); clearInterval(dimTimer); clearTimeout(rsTimer); stopLyrics();
     if (vizUrl) fetch(vizUrl + '&stop=1&end=1', { cache: 'no-store' }).catch(function () {});   // meter and buffer go
     stopVizFeed();
     radioAudio.pause(); radioAudio.removeAttribute('src'); radioAudio.load();
     if (viz) viz.stop();
-    document.body.classList.remove('radio');
+    document.body.classList.remove('radio'); document.body.classList.remove('radio-lyrics');
     document.getElementById('radio-info').innerHTML = '';
     S.view = S.radioBack || 'radio'; S.radioBack = null; render(); Nav.refresh((S.view === 'today' ? 'tr-' : 'st-') + id);
   }
@@ -1506,6 +1510,7 @@
     var song = splitSong(r.title), dim = vizMode() === 'dim';
     var loading = radioAudio.readyState < 3 && !radioAudio.paused;
     document.body.classList.toggle('radio-dim', dim);
+    document.body.classList.toggle('radio-lyrics', lyricsMode());
     box.innerHTML = '';
     if (dim) {
       box.appendChild(h('div', { class: 'dim-card', id: 'dim-card' }, stationLogo(r.station, 'dim-logo'),
@@ -1529,7 +1534,7 @@
           (r.pausedAt !== undefined ? '  ·  ⏸ paused' : '') + (rsBehind(r) >= 3 ? '  ·  ' + fmtBehind(rsBehind(r)) + ' behind live' : '') }),
         h('div', { class: 'rc-title ellipsis', text: song[1] || (r.title ? r.title : 'Live') }),
         h('div', { class: 'rc-artist ellipsis', text: song[0] || r.station.country || '' }),
-        h('div', { class: 'rc-hint', text: 'CH ▲▼ station   ◀ ▶ ' + (viz ? viz.name() : '') + (r.src ? '   ⏯ pause   ⏪⏩ 30 s' : '') + '   Back stop' }))));
+        h('div', { class: 'rc-hint', text: 'CH +/− station   ▲▼ ' + (viz ? viz.name() : '') + (r.src ? '   ◀▶ 30 s   OK pause' : '') + '   Back stop' }))));
   }
   /** Dimmed: the logo and the song wander slowly over the screen (no burn-in). */
   function moveDim() {
@@ -1537,6 +1542,69 @@
     c.style.left = (120 + Math.floor(Math.random() * 900)) + 'px';
     c.style.top = (120 + Math.floor(Math.random() * 460)) + 'px';
   }
+  // ---- lyrics (the "Lyrics" visualization): the song from the buffer's title changes, the words from LRCLIB -------
+  // Timed lyrics: line k shows when stream time - the song's start >= its time. The start is exact when the
+  // station sends titles in the stream (radio_shift notes the byte); else (website titles, the song already on when
+  // the radio began) the words scroll along the song instead.
+  var LY = { timer: null, songsTimer: null, cache: {}, shown: '' };
+  function lyricsMode() { return vizMode() === 'lyrics'; }
+  function lyricsFor(title) {
+    var c = LY.cache[title];
+    if (!c) {
+      c = LY.cache[title] = { state: 'loading' };
+      api('GET', '/lyrics?title=' + encodeURIComponent(title)).then(function (x) { c.state = 'done'; c.data = x; },
+        function () { c.state = 'error'; setTimeout(function () { if (LY.cache[title] === c) delete LY.cache[title]; }, 30000); });
+    }
+    return c;
+  }
+  function startLyrics() {
+    stopLyrics();
+    var box = document.getElementById('lyrics'); if (box) box.innerHTML = '';
+    LY.shown = '';
+    var r = S.radio; if (!r) return;
+    var songs = function () { if (S.radio === r && r.vizUrl) rsPos(r).then(function (p) { if (p && S.radio === r) r.songs = p.songs || []; }); };
+    songs();
+    LY.songsTimer = setInterval(songs, 10000);
+    LY.timer = setInterval(tickLyrics, 250);
+    tickLyrics();
+  }
+  function stopLyrics() {
+    clearInterval(LY.timer); clearInterval(LY.songsTimer); LY.timer = LY.songsTimer = null;
+    var box = document.getElementById('lyrics'); if (box) box.innerHTML = '';
+  }
+  function tickLyrics() {
+    var r = S.radio, box = document.getElementById('lyrics'); if (!r || !box) return;
+    var t = radioTime();
+    var song = r.songs ? Logic.songAt(r.songs, t) : null;
+    if (!song && !r.vizUrl && r.title) song = { title: r.title, at_s: 0, exact: false, noStart: true };   // straight from the station
+    var view, key;
+    if (!song) { key = 'none'; view = [h('div', { class: 'ly-note', text: r.songs ? 'Lyrics come with the next song' : 'Looking for the song…' })]; }
+    else {
+      var c = lyricsFor(song.title), d = c.data, since = t - song.at_s;
+      if (c.state === 'loading') { key = 'load' + song.title; view = [h('div', { class: 'ly-note', text: 'Looking up the lyrics of ' + song.title + '…' })]; }
+      else if (!d || !d.found) { key = 'nf' + song.title; view = [h('div', { class: 'ly-note', text: 'No lyrics found for ' + song.title })]; }
+      else if (d.instrumental) { key = 'ins' + song.title; view = [h('div', { class: 'ly-note', text: '♪ ' + song.title + ' — instrumental' })]; }
+      else if (song.exact && d.lines.length) {
+        var k = Logic.lyricLine(d.lines, since);
+        key = 'l' + song.title + k;
+        view = [];
+        for (var i = k - 2; i <= k + 3; i++) {
+          if (i < 0 || i >= d.lines.length) { view.push(h('div', { class: 'ly-line', text: ' ' })); continue; }
+          view.push(h('div', { class: 'ly-line' + (i === k ? ' now' : ''), text: d.lines[i][1] || '♪' }));
+        }
+      } else {
+        var text = d.plain || d.lines.map(function (x) { return x[1]; }).join('\n');
+        var frac = song.noStart || !d.duration_s ? 0 : Math.max(0, Math.min(1, since / d.duration_s));
+        key = 'p' + song.title + Math.round(frac * 200);
+        view = [h('div', { class: 'ly-plain', style: { transform: 'translateY(' + Math.round(-frac * Math.max(0, text.split('\n').length * 57 - 420)) + 'px)' }, text: text })];
+      }
+    }
+    if (key === LY.shown) return;
+    LY.shown = key;
+    box.innerHTML = '';
+    view.forEach(function (v) { box.appendChild(v); });
+  }
+
   // ---- pause & rewind (the relay keeps the last hour: app/radio_shift.py) ----------------------------------------
   var RS_STEP = 30, rsTimer = null;
   /** Where live is in this TV's buffer: {live_s, since_s} (null: no buffer, e.g. straight from the station). */
@@ -1595,13 +1663,15 @@
   }
   function fmtBehind(s) { s = Math.round(s); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
 
+  /** The radio on the remote: CH +/- station, ▲▼ visualization, ◀▶ 30 s back / forward, OK pause / play.
+   * (The media keys do the same where a remote has them.) */
   function radioKey(k) {
-    if (k === K.CH_UP || k === K.UP) { zapRadio(1); return true; }
-    if (k === K.CH_DOWN || k === K.DOWN) { zapRadio(-1); return true; }
-    if ((k === K.LEFT || k === K.RIGHT) && viz) { store.set('vizMode', viz.next(k === K.RIGHT ? 1 : -1)); vizModeChanged(); renderRadio(); toast(viz.name()); return true; }
-    if (k === K.OK || k === K.INFO) { renderRadio(); return true; }
-    if (k === K.PAUSE || k === K.PLAY) { if (radioAudio.paused || S.radio.pausedAt !== undefined) rsResume(); else rsPause(); return true; }
-    if (k === K.REW || k === K.FF) { rsSeek(k === K.REW ? -RS_STEP : RS_STEP); return true; }
+    if (k === K.CH_UP) { zapRadio(1); return true; }
+    if (k === K.CH_DOWN) { zapRadio(-1); return true; }
+    if ((k === K.UP || k === K.DOWN) && viz) { store.set('vizMode', viz.next(k === K.UP ? 1 : -1)); vizModeChanged(); renderRadio(); toast(viz.name()); return true; }
+    if (k === K.OK || k === K.PAUSE || k === K.PLAY) { if (radioAudio.paused || S.radio.pausedAt !== undefined) rsResume(); else rsPause(); return true; }
+    if (k === K.LEFT || k === K.RIGHT || k === K.REW || k === K.FF) { rsSeek(k === K.LEFT || k === K.REW ? -RS_STEP : RS_STEP); return true; }
+    if (k === K.INFO) { renderRadio(); return true; }
     if (k === K.STOP) { stopRadio(); return true; }
     return false;
   }

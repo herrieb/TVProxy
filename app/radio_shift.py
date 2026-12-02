@@ -47,6 +47,8 @@ class RadioBuffer(timeshift.Buffer):
         self.readers = 0
         self.left_at = time.time()
         self.meter = None
+        self.songs: list[tuple[int, str, bool]] = []    # (stream byte, "Artist - Title", exact) per title change
+        self.poller: asyncio.Task | None = None
         self.write_bytes = 4096          # radio is ~16 kB/s: hand it on at once (live TV gathers 256 kB)
 
     def rate(self) -> float:
@@ -71,6 +73,36 @@ class RadioBuffer(timeshift.Buffer):
         r = self.rate()
         return int(seconds * r) if r else 0
 
+    def song_list(self) -> list[dict]:
+        """The title changes in stream seconds (the lyrics view times its lines from these)."""
+        r = self.rate()
+        return [{"at_s": round(b / r, 2) if r else 0.0, "title": t, "exact": exact} for b, t, exact in self.songs]
+
+    def _title(self, title: str, exact: bool) -> None:
+        from . import radio
+        if radio._AD_MARKER.search(title or ""):
+            title = ""
+        if self.songs and self.songs[-1][1] == title:
+            return
+        if not self.songs and not title:
+            return
+        # the first title: that song was already on when this buffer began (its start is not known)
+        self.songs.append((self.written, title, exact and bool(self.songs)))
+        del self.songs[:-200]
+
+    async def _poll_titles(self) -> None:
+        """Stations without titles in the stream: the station's website (radio.now_playing), noted when it changes
+        (up to ~20 s late: not exact)."""
+        from . import radio
+        while not self.ended:
+            with contextlib.suppress(Exception):
+                self._title(await radio.now_playing(self.station["stream_url"]), False)
+            await asyncio.sleep(10)
+
+    def _start_poller(self) -> None:
+        if self.poller is None:
+            self.poller = asyncio.create_task(self._poll_titles())
+
     def _seen(self, chunk: bytes) -> None:
         if self.mark is None and time.time() - self.started > BURST_SECONDS:
             self.mark = (time.time(), self.written)
@@ -80,7 +112,7 @@ class RadioBuffer(timeshift.Buffer):
     async def icy_source(self):
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(sock_connect=10, sock_read=60)) as session:
             async with session.get(self.station["stream_url"],
-                                   headers={"User-Agent": "Mozilla/5.0", "Icy-MetaData": "0"}) as up:
+                                   headers={"User-Agent": "Mozilla/5.0", "Icy-MetaData": "1"}) as up:
                 if up.status != 200:
                     self.why = f"the station answered {up.status}"
                     return
@@ -91,14 +123,57 @@ class RadioBuffer(timeshift.Buffer):
                         self.icy_rate = br * 125.0
                 except ValueError:
                     pass
+                try:
+                    metaint = int(up.headers.get("icy-metaint") or 0)
+                except ValueError:
+                    metaint = 0
+                if not 0 < metaint <= 256 * 1024:
+                    metaint = 0
+                    self._start_poller()
+                left, meta, need = metaint, b"", -1     # audio bytes to the next block; the block being read
                 async for chunk in up.content.iter_chunked(16 * 1024):
-                    self._seen(chunk)
-                    yield chunk
+                    if not metaint:
+                        self._seen(chunk)
+                        yield chunk
+                        continue
+                    audio = bytearray()
+                    i = 0
+                    while i < len(chunk):
+                        if need < 0 and left > 0:              # audio
+                            take = min(left, len(chunk) - i)
+                            audio += chunk[i:i + take]
+                            i += take
+                            left -= take
+                        elif need < 0:                         # the length byte of a metadata block
+                            need = chunk[i] * 16
+                            i += 1
+                            meta = b""
+                        else:                                  # the block itself
+                            take = min(need - len(meta), len(chunk) - i)
+                            meta += chunk[i:i + take]
+                            i += take
+                        if need >= 0 and len(meta) == need:
+                            if audio:
+                                self._seen(bytes(audio))
+                                yield bytes(audio)
+                                audio = bytearray()
+                            if need:
+                                from . import radio
+                                title = radio.parse_title(meta)
+                                if title and not radio._STATION_ONLY.search(title):
+                                    self._title(title, True)
+                                elif radio.web_source(self.station["stream_url"]):
+                                    self._start_poller()
+                            need, left = -1, metaint
+                    if audio:
+                        self._seen(bytes(audio))
+                        yield bytes(audio)
 
     async def hls_source(self):
         from . import audio as audio_mod
         from . import media_libs
         self.ctype = "audio/aac"
+        self._start_poller()
         proc = await asyncio.create_subprocess_exec(
             audio_mod.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-i", self.station["stream_url"], "-vn",
             "-c:a", "copy", "-f", "adts", "pipe:1", stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
@@ -140,6 +215,8 @@ async def close(app, b: RadioBuffer) -> None:
     reg = _reg(app)
     if reg.get(b.vid) is b:
         del reg[b.vid]
+    if b.poller is not None:
+        b.poller.cancel()
     await b.stop("closed")
     await radio_viz.close_meter(app, b.meter)
     b.meter = None
@@ -199,4 +276,5 @@ def position(app, vid: str) -> dict | None:
     b = _reg(app).get(vid)
     if b is None:
         return None
-    return {"live_s": round(b.live_seconds(), 2), "since_s": round(b.since_seconds(), 2), "ended": b.ended}
+    return {"live_s": round(b.live_seconds(), 2), "since_s": round(b.since_seconds(), 2), "ended": b.ended,
+            "songs": b.song_list()}

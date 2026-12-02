@@ -306,7 +306,7 @@ test('radio: pause and rewind read the relay\'s buffer; the levels follow the st
   const audio = d.getElementById('radio-audio');
   const base = audio.src;
   // ⏪ twice: 60 s back from 100 s -> from=40, one new source after the presses
-  key(w, 412); key(w, 412);
+  key(w, 37); key(w, 37);                               // ◀ ◀
   await settle(); clock.t = 0;                           // (the new source's clock starts at 0)
   assert.ok(await waitFor(() => audio.src !== base, 3000), 'no jump');
   assert.strictEqual(audio.src, base + '&from=40.00');
@@ -315,22 +315,48 @@ test('radio: pause and rewind read the relay\'s buffer; the levels follow the st
   clock.t = 5; asked.length = 0;
   assert.ok(await waitFor(() => asked.some((p) => /&from=44\.50$/.test(p)), 3000), asked.join(' '));
   // ⏩ far past live: live again
-  key(w, 417); key(w, 417); key(w, 417); key(w, 417);
+  key(w, 39); key(w, 39); key(w, 39); key(w, 39);       // ▶ x4
   assert.ok(await waitFor(() => /&from=12\d\./.test(audio.src), 3000), audio.src);
   assert.doesNotMatch(d.getElementById('radio-info').textContent, /behind live/);
   // pause: the sound stops where it is; a long pause later reads the buffer from that point
   clock.t = 2;                                           // stream time 120 + 2
   const offset = +audio.src.split('&from=')[1];
-  key(w, 19);
+  key(w, 13);                                            // OK: pause
   assert.match(d.getElementById('radio-info').textContent, /paused/);
   const t0 = Date.now(); const realNow = Date.now; w.Date.now = Date.now = () => t0 + 60000; live += 60;
   try {
-    key(w, 415);
+    key(w, 13);                                          // OK: play
     assert.ok(await waitFor(() => audio.src.endsWith('&from=' + (offset + 2).toFixed(2)), 3000), audio.src);
   } finally { w.Date.now = Date.now = realNow; }
   d.querySelector('#radio-audio');
   key(w, 413);                                           // stop: meter and buffer go
   assert.ok(await waitFor(() => calls.some((c) => c.url.endsWith('&stop=1&end=1'))), 'the buffer is not ended');
+});
+
+test('radio: the Lyrics view shows the line sung now, timed from the song\'s start in the stream', async () => {
+  const lyr = { found: true, artist: 'Queen', title: 'Bohemian Rhapsody', duration_s: 355, instrumental: false, plain: 'a\nb',
+    lines: [[0.5, 'Is this the real life?'], [4, 'Is this just fantasy?'], [8, 'Caught in a landslide']] };
+  const asked = [];
+  const { d, w, clock } = bootRadio({
+    [RELAY + '/viz']: (b, p) => (p.includes('&pos=1')
+      ? { live_s: 60, since_s: 0, ended: false, songs: [{ at_s: 0, title: 'ABBA - Waterloo', exact: false }, { at_s: 30, title: 'Queen - Bohemian Rhapsody', exact: true }] }
+      : { fps: 20, bands: 8, start: 0, levels: [], ended: false }),
+    '/lyrics': (b, p) => { asked.push(decodeURIComponent(p)); return p.includes('Queen') ? lyr : { found: false, lines: [], plain: '' }; },
+  });
+  w.localStorage.setItem('tvproxy.vizMode', JSON.stringify('lyrics'));
+  clock.t = 35;                                            // 5 s into Bohemian Rhapsody
+  await startRadio(d);
+  const box = d.getElementById('lyrics');
+  assert.ok(d.body.classList.contains('radio-lyrics'));
+  assert.ok(await waitFor(() => box.querySelector('.ly-line.now')), box.textContent);
+  assert.strictEqual(box.querySelector('.ly-line.now').textContent, 'Is this just fantasy?');
+  assert.deepStrictEqual(asked, ['/lyrics?title=Queen - Bohemian Rhapsody']);
+  clock.t = 39;
+  assert.ok(await waitFor(() => box.querySelector('.ly-line.now').textContent === 'Caught in a landslide'));
+  clock.t = 10;                                            // (rewound) the song before: no lyrics for it
+  assert.ok(await waitFor(() => /No lyrics found for ABBA - Waterloo/.test(box.textContent)), box.textContent);
+  key(w, 38);                                              // another visualization: the words go
+  assert.ok(await waitFor(() => !box.textContent && !d.body.classList.contains('radio-lyrics')));
 });
 
 test('radio: the relay fails: straight from the station', async () => {
@@ -360,12 +386,12 @@ test('radio: Dimmed (only the station and the song) pauses measuring; switching 
   assert.strictEqual(asked.length, 0, 'no levels asked for in Dimmed');
   const before = relays();
   // → a picture: measuring resumes, the levels come, the same stream plays on
-  key(w, 39); await settle(); await settle();
+  key(w, 38); await settle(); await settle();
   assert.ok(await waitFor(() => asked.some((p) => p.endsWith('&resume=1'))), 'measuring was not resumed');
   assert.ok(await waitFor(() => asked.some((p) => /&from=/.test(p))), 'no levels asked for');
   assert.strictEqual(audio.src, src, 'the sound was restarted');
   // ← back to Dimmed: paused; still the same stream
-  key(w, 37); await settle(); await settle();
+  key(w, 40); await settle(); await settle();
   assert.ok(await waitFor(() => asked.some((p) => p.endsWith('&pause=1'))), 'the meter was not paused');
   assert.strictEqual(audio.src, src, 'the sound was restarted');
   assert.strictEqual(relays(), before, 'the relay was asked again');

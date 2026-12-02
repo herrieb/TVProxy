@@ -24,7 +24,7 @@ function load() {
 
 test('visualizer: 14 modes, every one draws with and without the server levels', () => {
   const { V, canvas, calls, root } = load();
-  assert.strictEqual(V.MODES.length, 14);
+  assert.strictEqual(V.MODES.length, 15);
   V.MODES.forEach((m) => assert.ok(V.NAMES[m], 'no name for ' + m));
   assert.strictEqual(V.MODES[V.MODES.length - 1], 'dim');
   const v = V(canvas);

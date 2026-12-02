@@ -12,10 +12,10 @@
   'use strict';
 
   var MODES = ['bars', 'mirror', 'led', 'dots', 'scope', 'radial', 'rings', 'milk', 'tunnel', 'stars', 'aurora',
-    'fall', 'vu', 'dim'];
+    'fall', 'vu', 'lyrics', 'dim'];
   var NAMES = {
     bars: 'Spectrum', mirror: 'Mirror', led: 'LED', dots: 'Dots', scope: 'Wave', radial: 'Sunburst', rings: 'Rings',
-    milk: 'Plasma', tunnel: 'Tunnel', stars: 'Stars', aurora: 'Aurora', fall: 'Waterfall', vu: 'VU meters', dim: 'Dimmed',
+    milk: 'Plasma', tunnel: 'Tunnel', stars: 'Stars', aurora: 'Aurora', fall: 'Waterfall', vu: 'VU meters', lyrics: 'Lyrics', dim: 'Dimmed',
   };
 
   function Visualizer(canvas) {
@@ -385,6 +385,7 @@
     var DRAW = {
       bars: drawBars, mirror: drawMirror, led: drawLed, dots: drawDots, scope: drawScope, radial: drawRadial,
       rings: drawRings, milk: drawMilk, tunnel: drawTunnel, stars: drawStars, aurora: drawAurora, fall: drawFall, vu: drawVu,
+      lyrics: drawAurora,               // (the words are on the page above it: app.js)
     };
 
     function frame() {

@@ -1499,6 +1499,16 @@ async def app_radio_now(request: web.Request) -> web.Response:
     return web.json_response({"id": sid, "title": title, "at": time.time()})
 
 
+async def app_lyrics(request: web.Request) -> web.Response:
+    """GET /lyrics?title=Artist - Title -> the song's lyrics (app/lyrics.py: LRCLIB, kept on the Pi)."""
+    from . import lyrics as lyrics_mod
+    title = (request.query.get("title") or "").strip()[:200]
+    if not title:
+        return _error("BAD_REQUEST", "Which song?", 400)
+    return web.json_response(await lyrics_mod.lookup(_db_path(request), title),
+                             headers={"Cache-Control": "private, max-age=3600"})
+
+
 # ---------------------------------------------------------------------------
 # auto-record
 # ---------------------------------------------------------------------------
@@ -2047,6 +2057,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/films", app_films)
     r.add_get("/radio", app_radio)
     r.add_get("/radio/{id}/now", app_radio_now)
+    r.add_get("/lyrics", app_lyrics)
     r.add_get("/radio/{id}/relay", app_radio_relay)
     r.add_get("/radio/{id}/logo", app_radio_logo)
     r.add_get("/img/{sig}", app_img)

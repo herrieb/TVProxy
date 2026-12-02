@@ -85,3 +85,15 @@ test('shiftVtt: subtitles for a film restarted at a position (its clock starts t
   assert.strictEqual(L.shiftVtt(v, 600), 'WEBVTT\n\n00:00:05.000 --> 00:00:07.250 line:-3\nLater\n\n00:50:00.000 --> 00:50:02.000\nEnd');
   assert.strictEqual(L.shiftVtt(v, 0), v);
 });
+
+test('songAt / lyricLine: the song and the line at a stream time', () => {
+  const songs = [{ at_s: 0, title: 'A - x', exact: false }, { at_s: 30, title: '', exact: true }, { at_s: 60, title: 'B - y', exact: true }];
+  assert.strictEqual(L.songAt(songs, 10).title, 'A - x');
+  assert.strictEqual(L.songAt(songs, 40), null, 'news: no song');
+  assert.strictEqual(L.songAt(songs, 61).title, 'B - y');
+  assert.strictEqual(L.songAt([], 5), null);
+  const lines = [[0.5, 'a'], [4, 'b'], [8, 'c']];
+  assert.strictEqual(L.lyricLine(lines, 0.2), -1);
+  assert.strictEqual(L.lyricLine(lines, 4), 1);
+  assert.strictEqual(L.lyricLine(lines, 99), 2);
+});
