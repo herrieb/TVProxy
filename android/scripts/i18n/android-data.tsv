@@ -93,3 +93,6 @@ Unexpected answer from the server; is the app up to date?	Onverwacht antwoord va
 No connection to the server	Geen verbinding met de server	Sunucuya bağlantı yok
 Could not unlock	Ontgrendelen lukte niet	Kilit açılamadı
 Could not send it to %s: %s	Kon het niet naar %s sturen: %s	%s cihazına gönderilemedi: %s
+Updates	Updates	Güncellemeler
+New version available	Nieuwe versie beschikbaar	Yeni sürüm var
+Berrie TV %s is ready to install. Tap to update.	Berrie TV %s staat klaar om te installeren. Tik om bij te werken.	Berrie TV %s kurulmaya hazır. Güncellemek için dokun.

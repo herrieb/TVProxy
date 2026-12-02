@@ -216,6 +216,11 @@ class AppState(private val context: Context) {
         runCatching { sessions.setPersonal(Assistant.STORE, Assistant.serialise(_askLog.value)) }
     }
 
+    // --- Berrie picks (GET /taste; webOS loadPicks … pickUndo) ------------------------------------------------
+
+    /** The round of Berrie picks of the profile watching, kept while the app runs. */
+    val picks = PicksModel(scope, { api }, { _lang.value }, { say(it) })
+
     /** L12: the audio language chosen on a channel is used again next time. */
     fun rememberAudio(channelKey: String, language: String?) = scope.launch {
         sessions.update { s -> s.copy(audioByChannel = if (language.isNullOrBlank()) s.audioByChannel - channelKey else s.audioByChannel + (channelKey to language)) }
@@ -301,6 +306,7 @@ class AppState(private val context: Context) {
         showAdult(false)
         _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
         _series.value = null; _today.value = null; _continue.value = null; todayAt = 0
+        picks.clear()
         _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
         _watch.value = runCatching { sessions.watch() }.getOrDefault(emptyMap())
         updateLang()
@@ -539,6 +545,7 @@ class AppState(private val context: Context) {
         api = null
         _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
         _series.value = null; _today.value = null; _continue.value = null; _adult.value = AdultInfo(); todayAt = 0
+        picks.clear()
         _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
         usageJob?.cancel(); usageJob = null
         _profiles.value = null; _timeLeft.value = null; _timeUp.value = false; _familyAsk.value = null

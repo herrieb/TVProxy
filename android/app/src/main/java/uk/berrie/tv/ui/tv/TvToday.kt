@@ -240,9 +240,19 @@ internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
                 TodayFor.newBadge(n)) { TodayActions.playNewEpisode(ctx, state, n) }
         }
         t.suggestions.forEachIndexed { i, sr ->
-            todayRow("sug$i", T("Because you watched ") + sr.because, sr.items, { _, x -> "sg-" + x.id }) { x ->
+            todayRow("sug$i", uk.berrie.tv.data.Picks.rowTitle(sr), sr.items, { _, x -> "sg-" + x.id }) { x ->
                 PosterTile(TodayActions.posterFilm(x.id, x.title, x.poster), x.poster.ifBlank { null }, x.title, TodayFor.suggestionLine(x)) {
                     TodayActions.openSuggestion(ctx, state, x, details = { open(TvPage.FilmP(it)) }, show = { open(TvPage.ShowP(it.id)) })
+                }
+            }
+        }
+        // Berrie picks: help Berrie learn the taste (10 films at a time)
+        todayRow("picks", T("Berrie picks"), listOf(Unit), { _, _ -> "pk-entry" }) {
+            TvCard(onClick = { open(TvPage.PicksP) }, modifier = Modifier.width(520.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("👍 🤷 👎", fontSize = 26.sp)
+                    Text(T("Help Berrie learn your taste"), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                    Text(T("10 films at a time: like it, don't like it or don't know it. Better suggestions for you."), color = Palette.muted, fontSize = 14.sp)
                 }
             }
         }

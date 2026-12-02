@@ -1363,3 +1363,28 @@ object LyricsLogic {
         return LyricsShown("p$title" + Math.round(frac * 200), plain = text, frac = frac)
     }
 }
+
+/**
+ * "A new version is available" in the notification center (Android) or the tray (desktop): once per
+ * new version. Android counts version codes, the desktop compares version names (2026.12.24).
+ */
+object UpdateNotice {
+    /** Release [latest] is newer than the [installed] code and was not told about yet ([notified]: the last code told). */
+    fun due(latest: Int, installed: Int, notified: Int): Boolean = latest > installed && latest > notified
+
+    /** The same by version name; [notified] null or blank: none told yet. */
+    fun due(latest: String, installed: String, notified: String?): Boolean =
+        newer(latest, installed) && (notified.isNullOrBlank() || newer(latest, notified))
+
+    /** "2026.12.24" newer than "2026.12.23" (numbers per part; a missing part is 0). */
+    fun newer(a: String, b: String): Boolean {
+        val pa = a.split('.').map { it.toIntOrNull() ?: 0 }
+        val pb = b.split('.').map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val x = pa.getOrElse(i) { 0 }
+            val y = pb.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
+    }
+}

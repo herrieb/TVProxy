@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.QuestionAnswer
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Downloading
@@ -112,7 +113,7 @@ import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.common.Tone
 
 @Composable
-fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Unit = {}, openSearch: () -> Unit = {}, openAsk: () -> Unit = {}) {
+fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Unit = {}, openSearch: () -> Unit = {}, openAsk: () -> Unit = {}, openPicks: () -> Unit = {}) {
     val me = state.me ?: return
     val manager = me.account.isManager
     val settings by state.settings.collectAsState()
@@ -159,6 +160,13 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     supportingContent = { Text(T("Ask in words, or speak: what is on, record it, play it")) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = openAsk),
+                )
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.ThumbUp, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text(T("Berrie picks")) },
+                    supportingContent = { Text(T("Help Berrie learn your taste")) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(onClick = openPicks),
                 )
                 ListItem(
                     leadingContent = { Icon(Icons.Filled.Radio, null, tint = MaterialTheme.colorScheme.primary) },

@@ -84,6 +84,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uk.berrie.tv.BuildConfig
+import kotlinx.coroutines.flow.first
 import uk.berrie.tv.appState
 import uk.berrie.tv.data.T
 import uk.berrie.tv.data.AppState
@@ -243,9 +244,28 @@ internal sealed interface TvPage {
     data class MatchP(val m: uk.berrie.tv.data.Match) : TvPage
     data class TonightP(val f: uk.berrie.tv.data.TonightFilm) : TvPage
     data class ShowP(val id: String) : TvPage
+    /** Berrie picks, opened from its card on Today. */
+    data object PicksP : TvPage
 }
 
 class TvActivity : ComponentActivity() {
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        readDeepLink(intent)
+    }
+
+    /** tvproxy://update (the "New version available" notification): check and open the installer. */
+    private fun readDeepLink(i: android.content.Intent?) {
+        if (i?.data?.host != "update") return
+        val state = appState
+        state.launch {
+            kotlinx.coroutines.withTimeoutOrNull(20_000) { state.session.first { it is SessionState.SignedIn } } ?: return@launch
+            val rel = Actions.checkUpdate(state)
+            if (rel == null) state.say(T("The app is up to date (%s)", BuildConfig.VERSION_NAME))
+            else state.api?.let { api -> state.say(runCatching { Actions.installUpdate(this@TvActivity, api, rel) }.getOrElse { it.message?.let { m -> T(m) } }) }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val state = appState
@@ -257,6 +277,12 @@ class TvActivity : ComponentActivity() {
                 repeat(20) { if (state.groups.value.isNotEmpty()) return@repeat; delay(250) }
                 state.groupByKey(s.lastChannelKey)?.let { PlayerActivity.live(this@TvActivity, it.key) }
             }
+        }
+        readDeepLink(intent)
+        // "New version available" in the notification center (Android 13+ asks once)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         setContent {
             AppTheme(forceDark = true) {
@@ -289,7 +315,7 @@ private fun TvMain(state: AppState) {
     val kid = profile?.kid == true
     // the tabs; the locked Adult section only when the server offers it AND it was switched on in Settings;
     // "Profile" (who is watching) when there is more than one profile
-    val tabs = listOfNotNull("Today", "Channels", "Guide", if (kid) null else "Recordings", if (kid) null else "Upcoming", "Films", "Radio", "Search", "Ask Berrie",
+    val tabs = listOfNotNull("Today", "Channels", "Guide", if (kid) null else "Recordings", if (kid) null else "Upcoming", "Films", "Radio", "Search", "Ask Berrie", "Berrie picks",
         if (!kid && adult.available && adultShown) "Adult" else null, if ((profiles?.items?.size ?: 0) > 1) "Profile" else null,
         if (kid) null else "Settings")
     val tab = tabs.indexOf(tabName).coerceAtLeast(0)
@@ -330,6 +356,7 @@ private fun TvMain(state: AppState) {
                     "Radio" -> RadioTab(state)
                     "Search" -> TvSearchTab(state) { page = it }
                     "Ask Berrie" -> TvAskTab(state) { page = it }
+                    "Berrie picks" -> TvPicks(state, autoFocus = false) { tabName = "Today" }
                     "Adult" -> AdultTab(state)
                     "Profile" -> ProfileTab(state)
                     else -> SettingsTab(state)
@@ -342,6 +369,7 @@ private fun TvMain(state: AppState) {
             is TvPage.MatchP -> MatchPage(state, p.m) { page = TvPage.Main }
             is TvPage.TonightP -> TonightPage(state, p.f) { page = TvPage.Main }
             is TvPage.ShowP -> ShowPage(state, p.id) { page = TvPage.Main }
+            TvPage.PicksP -> TvPicks(state, autoFocus = true) { page = TvPage.Main; tabName = "Today" }
         }
         message?.let {
             Text(it, color = Color.Black, modifier = Modifier.align(Alignment.BottomCenter).background(Palette.cyan, RoundedCornerShape(8.dp)).padding(12.dp))

@@ -295,6 +295,16 @@ class Api(
     /** The last 20 things this account started and did not finish, newest first. */
     suspend fun continueWatching(): ContinueList = get("/continue")
 
+    // --- Berrie picks (app/taste.py) ---
+    /** The next 10 films to vote on, in [lang] (nl, en, tr), and what Berrie knows so far. */
+    suspend fun taste(lang: String): TastePage = get("/taste?lang=" + enc(lang))
+    /** [vote]: "like", "dislike" or "unknown". */
+    suspend fun tasteVote(id: Long, vote: String): TasteAnswer = send("PUT", "/taste/$id", TasteVote(vote))
+    /** Takes the vote on film [id] back (undo). */
+    suspend fun tasteUndo(id: Long): TasteAnswer = call(request("/taste/$id").delete().build(), serializer())
+    /** Forgets every vote: start again. */
+    suspend fun tasteReset(): TasteAnswer = call(request("/taste").delete().build(), serializer())
+
     // --- family profiles (app/family.py) ---
     suspend fun profiles(): ProfileList = get("/profiles")
     suspend fun addProfile(body: ProfileBody): Profile = send("POST", "/profiles", body)

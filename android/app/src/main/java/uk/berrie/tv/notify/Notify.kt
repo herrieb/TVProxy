@@ -47,6 +47,7 @@ object Notify {
     const val CH_STREAM = "stream"
     const val CH_REMINDERS = "reminders"
     const val CH_SYSTEM = "system"
+    const val CH_UPDATES = "updates"
 
 
     fun channels(ctx: Context) {
@@ -60,6 +61,8 @@ object Notify {
                 .apply { description = T("A programme you asked to be reminded of starts soon") },
             NotificationChannel(CH_SYSTEM, T("Server"), NotificationManager.IMPORTANCE_LOW)
                 .apply { description = T("Disk space and server problems (owner)") },
+            NotificationChannel(CH_UPDATES, T("Updates"), NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = T("A newer version of Berrie TV is available.") },
         ))
     }
 
@@ -92,6 +95,22 @@ object Notify {
     }
 
     fun cancel(ctx: Context, id: Int) = NotificationManagerCompat.from(ctx).cancel(id)
+
+    /** Opens the app at [uri] in the interface of this device: the TV one on a TV box, else the phone one. */
+    fun openApp(ctx: Context, uri: String, code: Int): PendingIntent {
+        if (!uk.berrie.tv.data.AppState.isTv(ctx)) return open(ctx, uri, code)
+        return PendingIntent.getActivity(ctx, code, Intent(Intent.ACTION_VIEW, Uri.parse(uri), ctx, uk.berrie.tv.ui.tv.TvActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    /** The update check in the background (phone and TV): every 3 hours while there is a network. */
+    fun scheduleUpdates(ctx: Context) {
+        val req = PeriodicWorkRequestBuilder<UpdateWorker>(3, TimeUnit.HOURS)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("update-check", ExistingPeriodicWorkPolicy.KEEP, req)
+    }
 
     /** Every 15 minutes while there is a network (phones only). */
     fun schedule(ctx: Context) {
@@ -179,6 +198,38 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             Result.success()
         } catch (e: Exception) {
             Result.retry()
+        }
+    }
+}
+
+/**
+ * "New version available" in the notification center, once per new version (the last code told is kept);
+ * tapping it opens the app's update dialog (tvproxy://update).
+ */
+class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        val state = ctx.appState
+        val session = withTimeoutOrNull(20_000) { state.session.first { it !is SessionState.Loading } }
+        if (session !is SessionState.SignedIn) return Result.success()
+        val api = state.api ?: return Result.success()
+        val rel = runCatching { api.latestApp() }.getOrElse { return Result.retry() }
+        notifyIfNew(ctx, rel.code, rel.version)
+        return Result.success()
+    }
+
+    companion object {
+        private const val PREFS = "update_notice"
+        private const val KEY = "notified_code"
+        const val NOTIFICATION = 9500
+
+        fun notifyIfNew(ctx: Context, code: Int, version: String) {
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!uk.berrie.tv.data.UpdateNotice.due(code, uk.berrie.tv.BuildConfig.VERSION_CODE, prefs.getInt(KEY, 0))) return
+            if (!Notify.allowed(ctx)) return
+            Notify.post(ctx, NOTIFICATION, Notify.CH_UPDATES, T("New version available"),
+                T("Berrie TV %s is ready to install. Tap to update.", version), Notify.openApp(ctx, "tvproxy://update", NOTIFICATION))
+            prefs.edit().putInt(KEY, code).apply()
         }
     }
 }

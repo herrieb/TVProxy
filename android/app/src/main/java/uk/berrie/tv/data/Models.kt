@@ -518,7 +518,7 @@ data class NewEpisodes(
     val episode: NewEpisodeRef = NewEpisodeRef(),
 )
 
-/** A film or series of a "Because you watched" row (app/recommend.py). */
+/** A film or series of a "Because you watched" / "Because you liked" row (app/recommend.py). */
 @Serializable
 data class Suggestion(
     val type: String = "film",                   // "film" | "series"
@@ -531,8 +531,9 @@ data class Suggestion(
     val overview: String = "",
 )
 
+/** [liked]: the row comes from a film liked in Berrie picks ("Because you liked X"), else one watched. */
 @Serializable
-data class SuggestionRow(val because: String = "", val items: List<Suggestion> = emptyList())
+data class SuggestionRow(val because: String = "", val items: List<Suggestion> = emptyList(), val liked: Boolean = false)
 
 @Serializable
 data class Today(
@@ -909,3 +910,58 @@ data class AskAction(
 /** The answer of POST /assistant. */
 @Serializable
 data class AskAnswer(val reply: String = "", val actions: List<AskAction> = emptyList(), val model: String = "")
+
+// --- Berrie picks (app/taste.py): 10 films a round, like / don't like / don't know ---
+
+/** A film to vote on; [id] is the TMDB id, [vod] the provider film (channel id) when it is in the catalogue. */
+@Serializable
+data class TasteCard(
+    val id: Long,
+    val title: String = "",
+    @SerialName("original_title") val originalTitle: String = "",
+    val year: String = "",
+    val overview: String = "",
+    val tagline: String = "",
+    val genres: List<String> = emptyList(),
+    val runtime: Int = 0,                        // minutes
+    val rating: Double = 0.0,
+    val age: Int? = null,
+    val director: String = "",
+    val cast: List<String> = emptyList(),
+    val poster: String = "",
+    val backdrop: String = "",
+    val trailer: String = "",                    // YouTube key
+    @SerialName("trailer_url") val trailerUrl: String = "",
+    val vod: Long? = null,
+)
+
+@Serializable
+data class TasteCounts(
+    val like: Int = 0,
+    val dislike: Int = 0,
+    val unknown: Int = 0,
+    val total: Int = 0,
+    val ready: Boolean = false,
+)
+
+/** What Berrie thinks so far: genre names. */
+@Serializable
+data class TasteSummary(val likes: List<String> = emptyList(), val dislikes: List<String> = emptyList())
+
+/** GET /taste?lang=. */
+@Serializable
+data class TastePage(
+    val cards: List<TasteCard> = emptyList(),
+    val counts: TasteCounts = TasteCounts(),
+    val taste: TasteSummary = TasteSummary(),
+    val round: Int = 10,
+    @SerialName("ready_at") val readyAt: Int = 20,
+    val available: Boolean = false,
+)
+
+@Serializable
+data class TasteVote(val vote: String)
+
+/** The answer of PUT/DELETE /taste/{id} and DELETE /taste. */
+@Serializable
+data class TasteAnswer(val counts: TasteCounts = TasteCounts())

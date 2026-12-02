@@ -100,11 +100,15 @@ class PhoneActivity : ComponentActivity() {
         const val SEARCH = 8
         /** Ask Berrie: opened from More (and the voice screen's "Ask Berrie"). */
         const val ASK = 9
+        /** Berrie picks: opened from More and from its card on Today. */
+        const val PICKS = 10
     }
     private var startTab by mutableIntStateOf(0)
     private var startUpcoming by mutableStateOf(false)
     private var tabRequest by mutableIntStateOf(0)
     private var soon by mutableStateOf<Soon?>(null)
+    /** The "New version" notification was tapped: check and offer the update at once. */
+    private var updateRequest by mutableIntStateOf(0)
 
     /** "Recording in 5 minutes" choice, from the notification. */
     data class Soon(val id: Long, val title: String, val channel: String, val channelId: Long, val start: Double,
@@ -116,7 +120,7 @@ class PhoneActivity : ComponentActivity() {
         // a TV box that starts the phone launcher entry gets the TV interface
         // (super.onCreate() has to run first, or Android kills the app)
         if (AppState.isTv(this)) {
-            startActivity(Intent(this, TvActivity::class.java)); finish(); return
+            startActivity(Intent(this, TvActivity::class.java).setData(intent?.data)); finish(); return
         }
         readDeepLink(intent)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -146,6 +150,8 @@ class PhoneActivity : ComponentActivity() {
             "films" -> startTab = FILMS
             "radio" -> startTab = RADIO
             "search" -> startTab = SEARCH
+            "picks" -> startTab = PICKS
+            "update" -> { updateRequest++; return }
             "ask" -> {
                 startTab = ASK
                 // a question spoken on the voice screen: asked once signed in
@@ -243,6 +249,11 @@ class PhoneActivity : ComponentActivity() {
         LaunchedEffect(message) {
             message?.let { snack.showSnackbar(it); state.say(null) }
         }
+        LaunchedEffect(updateRequest) {
+            if (updateRequest == 0) return@LaunchedEffect
+            withTimeoutOrNull(20_000) { state.session.first { it is SessionState.SignedIn } }
+            update = Actions.checkUpdate(state) ?: run { state.say(T("The app is up to date (%s)", uk.berrie.tv.BuildConfig.VERSION_NAME)); null }
+        }
         LaunchedEffect(Unit) {
             // once a day: is there a newer APK on the server?
             val last = state.sessions.updateCheckedAt()
@@ -262,7 +273,7 @@ class PhoneActivity : ComponentActivity() {
                         // (in place of the flat indicator) so the layout stays the same
                         val shown by animateFloatAsState(if (tab == i) 1f else 0f, label = "nav")
                         NavigationBarItem(
-                            selected = tab == i || ((tab == RADIO || tab == ADULT || tab == SEARCH || tab == ASK) && i == dests.lastIndex), onClick = { tab = i },
+                            selected = tab == i || ((tab == RADIO || tab == ADULT || tab == SEARCH || tab == ASK || tab == PICKS) && i == dests.lastIndex), onClick = { tab = i },
                             alwaysShowLabel = false,     // six destinations: the label of the chosen one
                             icon = {
                                 Icon(if (tab == i) d.selected else d.unselected, d.label,
@@ -295,7 +306,7 @@ class PhoneActivity : ComponentActivity() {
                 }
                 Box(Modifier.weight(1f)) {
                     when (tab) {
-                        TODAY -> TodayScreen(state) { tab = RECORDINGS }
+                        TODAY -> TodayScreen(state, openPicks = { tab = PICKS }) { tab = RECORDINGS }
                         LIVE -> LiveScreen(state) { g -> guideKey = g.key; tab = GUIDE }
                         GUIDE -> GuideScreen(state, guideKey)
                         RECORDINGS -> RecordingsScreen(state, startUpcoming)
@@ -304,7 +315,9 @@ class PhoneActivity : ComponentActivity() {
                         ADULT -> AdultScreen(state) { tab = MORE }
                         SEARCH -> SearchScreen(state, back = { tab = MORE })
                         ASK -> AskScreen(state) { tab = MORE }
-                        else -> MoreScreen(state, openRadio = { tab = RADIO }, openAdult = { tab = ADULT }, openSearch = { tab = SEARCH }, openAsk = { tab = ASK })
+                        PICKS -> PicksScreen(state, back = { tab = MORE }, openToday = { tab = TODAY })
+                        else -> MoreScreen(state, openRadio = { tab = RADIO }, openAdult = { tab = ADULT }, openSearch = { tab = SEARCH }, openAsk = { tab = ASK },
+                            openPicks = { tab = PICKS })
                     }
                 }
                 // §12: what a Cast device plays (tap: the full remote)
@@ -312,7 +325,7 @@ class PhoneActivity : ComponentActivity() {
                 // the radio's play bar, on every screen while it plays
                 RadioBar()
             }
-            androidx.activity.compose.BackHandler(enabled = tab == RADIO || tab == SEARCH || tab == ASK) { tab = MORE }
+            androidx.activity.compose.BackHandler(enabled = tab == RADIO || tab == SEARCH || tab == ASK || tab == PICKS) { tab = MORE }
         }
         soon?.let { s -> SoonDialog(state, s) { soon = null } }
         uk.berrie.tv.ui.common.ErrorReportsDialog(state)

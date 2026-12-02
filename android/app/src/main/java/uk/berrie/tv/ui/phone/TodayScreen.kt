@@ -99,7 +99,7 @@ private sealed interface TodayPick {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TodayScreen(state: AppState, openRecordings: () -> Unit) {
+fun TodayScreen(state: AppState, openPicks: () -> Unit = {}, openRecordings: () -> Unit) {
     val today by state.today.collectAsState()
     val cont by state.continueItems.collectAsState()
     val groups by state.groups.collectAsState()
@@ -249,7 +249,7 @@ fun TodayScreen(state: AppState, openRecordings: () -> Unit) {
                 }
             }
             t.suggestions.forEachIndexed { i, sr ->
-                row(this, "sug$i", T("Because you watched ") + sr.because, sr.items) {
+                row(this, "sug$i", uk.berrie.tv.data.Picks.rowTitle(sr), sr.items) {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(sr.items, key = { "sg-" + it.id }) { x ->
                             PosterCard(x.id, x.title, x.poster, TodayFor.suggestionLine(x)) {
@@ -257,6 +257,17 @@ fun TodayScreen(state: AppState, openRecordings: () -> Unit) {
                             }
                         }
                     }
+                }
+            }
+            // Berrie picks: help Berrie learn the taste (10 films at a time)
+            item(key = "t_picks") { SectionTitle(T("Berrie picks")) }
+            item(key = "r_picks") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).glass(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp)).clickable(onClick = openPicks).padding(16.dp)) {
+                    Text("👍 🤷 👎", fontSize = 22.sp)
+                    Text(T("Help Berrie learn your taste"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+                    Text(T("10 films at a time: like it, don't like it or don't know it. Better suggestions for you."),
+                        style = MaterialTheme.typography.bodySmall, color = Tone.muted)
                 }
             }
             row(this, "radio", T("Radio"), radioRow) {

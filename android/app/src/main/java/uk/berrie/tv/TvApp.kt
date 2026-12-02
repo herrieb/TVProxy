@@ -35,6 +35,7 @@ class TvApp : Application(), ImageLoaderFactory {
             state.settings.collect { uk.berrie.tv.download.Downloads.setWifiOnly(it.downloadWifiOnly) }
         }
         uk.berrie.tv.notify.Notify.channels(this)
+        uk.berrie.tv.notify.Notify.scheduleUpdates(this)        // "New version available" (phone and TV)
         if (!AppState.isTv(this)) {
             uk.berrie.tv.notify.Notify.schedule(this)
             state.launch { runCatching { uk.berrie.tv.notify.Reminders.rescheduleAll(this@TvApp) } }
