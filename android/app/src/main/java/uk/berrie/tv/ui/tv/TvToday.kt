@@ -208,20 +208,16 @@ internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
             PosterTile(TodayActions.posterFilm("ft", f.title, f.poster), f.poster.ifBlank { null }, f.title,
                 "${Fmt.time(f.start)} · ${TodayLogic.channelLabel(f.channel)}" + (f.rating?.let { " · ★ $it" } ?: ""), mark) { open(TvPage.TonightP(f)) }
         }
-        t.highlight?.let { h ->
-            item(key = "row_highlight") {
-                Column {
-                    RowTitle(T("Best film of the day"))
-                    TvCard(onClick = { TodayActions.playHighlight(ctx, state, h) }, modifier = Modifier.width(720.dp).padding(6.dp), focusedScale = 1.02f) {
-                        Row(Modifier.padding(12.dp)) {
-                            FilmPoster(TodayActions.posterFilm(h.id, h.title, h.poster), h.poster.ifBlank { null }, Modifier.width(100.dp), badges = false, titleSize = 13.sp)
-                            Column(Modifier.padding(start = 16.dp)) {
-                                Text(h.title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(listOfNotNull(h.year.ifBlank { null }, h.rating?.let { "★ $it" }, h.reason.ifBlank { null }).joinToString(" · "),
-                                    color = Palette.muted, fontSize = 13.sp)
-                                if (h.overview.isNotBlank()) Text(h.overview, fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-                            }
-                        }
+        todayRow("highlight", T("Best film of the day: today and the next 2 days"), TodayFor.highlights(t), { _, h -> "hl-${h.id}" }) { h ->
+            TvCard(onClick = { TodayActions.playHighlight(ctx, state, h) }, modifier = Modifier.width(560.dp), focusedScale = 1.02f) {
+                Row(Modifier.padding(12.dp)) {
+                    FilmPoster(TodayActions.posterFilm(h.id, h.title, h.poster), h.poster.ifBlank { null }, Modifier.width(96.dp), badges = false, titleSize = 13.sp)
+                    Column(Modifier.padding(start = 16.dp)) {
+                        val day = TodayFor.highlightDay(h.day, Fmt.now())
+                        if (day.isNotEmpty()) Text(day.uppercase(), color = Palette.cyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(h.title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(h.year.ifBlank { null }, h.rating?.let { "★ $it" }).joinToString(" · "), color = Palette.muted, fontSize = 13.sp)
+                        if (h.overview.isNotBlank()) Text(h.overview, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
             }

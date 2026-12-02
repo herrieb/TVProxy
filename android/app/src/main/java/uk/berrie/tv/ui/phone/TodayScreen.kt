@@ -203,18 +203,24 @@ fun TodayScreen(state: AppState, openRecordings: () -> Unit) {
                     itemsIndexed(films, key = { i, f -> "ft-${f.programId ?: i}" }) { _, f -> TonightCard(f) { pick = TodayPick.F(f) } }
                 }
             }
-            t.highlight?.let { h ->
-                item(key = "t_highlight") { SectionTitle(T("Best film of the day")) }
-                item(key = "highlight") {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).glass(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
-                        .clickable { TodayActions.playHighlight(ctx, state, h) }.padding(12.dp)) {
-                        FilmPoster(TodayActions.posterFilm(h.id, h.title, h.poster), h.poster.ifBlank { null }, Modifier.width(80.dp), badges = false, titleSize = 12.sp)
-                        Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                            Text(h.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(listOfNotNull(h.year.ifBlank { null }, h.rating?.let { "★ $it" }, h.reason.ifBlank { null }).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall, color = Tone.muted)
-                            if (h.overview.isNotBlank()) Text(h.overview, style = MaterialTheme.typography.bodySmall, maxLines = 4,
-                                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            val best = TodayFor.highlights(t)
+            row(this, "highlight", T("Best film of the day: today and the next 2 days"), best) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(best, key = { "hl-${it.id}" }) { h ->
+                        // the film page: Play, and Download to watch it later (planned ahead)
+                        Row(Modifier.width(320.dp).glass(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+                            .clickable { film = TodayLogic.highlightFilm(h, state.films.value?.items ?: emptyList()) }.padding(12.dp)) {
+                            FilmPoster(TodayActions.posterFilm(h.id, h.title, h.poster), h.poster.ifBlank { null }, Modifier.width(72.dp), badges = false, titleSize = 12.sp)
+                            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                                val day = TodayFor.highlightDay(h.day, now)
+                                if (day.isNotEmpty()) Text(day.uppercase(), style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                Text(h.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(listOfNotNull(h.year.ifBlank { null }, h.rating?.let { "★ $it" }).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall, color = Tone.muted)
+                                if (h.overview.isNotBlank()) Text(h.overview, style = MaterialTheme.typography.bodySmall, maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                            }
                         }
                     }
                 }

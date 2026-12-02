@@ -161,4 +161,19 @@ class TodayForTest {
         assertEquals("Following X: new episodes come on Today", TodayFor.followText(true, "X"))
         assertEquals("Not following X any more", TodayFor.followText(false, "X"))
     }
+
+    @Test fun `best film of the day for today and the next 2 days`() {
+        val t = json.decodeFromString(Today.serializer(), """{"highlight":{"id":"p1","title":"A"},
+            "highlights":[{"id":"p1","title":"A","day":"2026-12-03"},{"id":"p2","title":"B","day":"2026-12-04"},
+            {"id":"p3","title":"C","day":"2026-12-05"}]}""")
+        assertEquals(listOf("A", "B", "C"), TodayFor.highlights(t).map { it.title })
+        val old = json.decodeFromString(Today.serializer(), """{"highlight":{"id":"p1","title":"A"}}""")
+        assertEquals(listOf("A"), TodayFor.highlights(old).map { it.title })      // an older server
+        val zone = ZoneId.of("Europe/Amsterdam")
+        val now = java.time.ZonedDateTime.of(2026, 12, 3, 20, 0, 0, 0, zone).toEpochSecond().toDouble()
+        assertEquals("Today", TodayFor.highlightDay("2026-12-03", now, zone))
+        assertEquals("Tomorrow", TodayFor.highlightDay("2026-12-04", now, zone))
+        assertTrue(TodayFor.highlightDay("2026-12-05", now, zone).startsWith("Sat"))
+        assertEquals("", TodayFor.highlightDay("", now, zone))
+    }
 }

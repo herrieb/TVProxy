@@ -418,6 +418,7 @@ internal object I18nRows {
         arrayOf("Last watched is cleared", "Laatst bekeken is gewist", "Son izlenenler temizlendi"),
         arrayOf("Recorded today and yesterday", "Vandaag en gisteren opgenomen", "Bugün ve dün kaydedilenler"),
         arrayOf("Matches: now and the next 24 hours", "Wedstrijden: nu en komende 24 uur", "Maçlar: şimdi ve önümüzdeki 24 saat"),
+        arrayOf("Best film of the day: today and the next 2 days", "Beste film van de dag: vandaag en de komende 2 dagen", "Günün en iyi filmi: bugün ve önümüzdeki 2 gün"),
         arrayOf("%s h %s min", "%s u %s min", "%s sa %s dk"),
         arrayOf("%s min", "%s min", "%s dk"),
         arrayOf("Ask TV", "Vraag tv", "TV’ye sor"),
@@ -462,10 +463,10 @@ internal object I18nRows {
         arrayOf("Try again from More → Downloads.", "Probeer het opnieuw via Meer → Downloads.", "Daha fazla → İndirilenler’den tekrar dene."),
         arrayOf("Not enough space on this device: %s needed, %s free", "Niet genoeg ruimte op dit apparaat: %s nodig, %s vrij", "Bu cihazda yeterli yer yok: %s gerekli, %s boş"),
         arrayOf("Download waits for Wi-Fi (setting: download only on Wi-Fi)", "Download wacht op wifi (instelling: alleen downloaden via wifi)", "İndirme Wi-Fi bekliyor (ayar: sadece Wi-Fi’de indir)"),
-        arrayOf("Downloading from srv01 (home); you can start watching right away", "Downloaden van srv01 (thuis); je kunt meteen beginnen met kijken", "srv01’den (ev) indiriliyor; hemen izlemeye başlayabilirsin"),
     )
 
     private fun part3(): List<Array<String>> = listOf(
+        arrayOf("Downloading from srv01 (home); you can start watching right away", "Downloaden van srv01 (thuis); je kunt meteen beginnen met kijken", "srv01’den (ev) indiriliyor; hemen izlemeye başlayabilirsin"),
         arrayOf("Downloading from the server; you can start watching right away", "Downloaden van de server; je kunt meteen beginnen met kijken", "Sunucudan indiriliyor; hemen izlemeye başlayabilirsin"),
         arrayOf("Downloading while it records; watch it from the start with a growing buffer", "Downloaden terwijl hij opneemt; kijk vanaf het begin met een groeiende buffer", "Kaydederken indiriliyor; büyüyen bir arabellekle baştan izle"),
         arrayOf("Downloading “%s”; see More → Downloads", "“%s” wordt gedownload; zie Meer → Downloads", "“%s” indiriliyor; bak: Daha fazla → İndirilenler"),
@@ -615,10 +616,10 @@ internal object I18nRows {
         arrayOf("Memory free %s of %s", "Geheugen vrij %s van %s", "Boş bellek %s / %s"),
         arrayOf("Disk free %s of %s", "Schijf vrij %s van %s", "Boş disk %s / %s"),
         arrayOf("home %s", "thuis %s", "ev %s"),
-        arrayOf("Provider %s: %s", "Provider %s: %s", "Sağlayıcı %s: %s"),
     )
 
     private fun part4(): List<Array<String>> = listOf(
+        arrayOf("Provider %s: %s", "Provider %s: %s", "Sağlayıcı %s: %s"),
         arrayOf(", expires %s", ", verloopt %s", ", bitiş %s"),
         arrayOf(", connections %s/%s", ", verbindingen %s/%s", ", bağlantılar %s/%s"),
         arrayOf("Devices signed in", "Ingelogde apparaten", "Oturum açık cihazlar"),
@@ -768,10 +769,10 @@ internal object I18nRows {
         arrayOf("Also delete it from the Pi", "Ook van de Pi verwijderen", "Pi’den de sil"),
         arrayOf("Deleted from the Pi: %s", "Van de Pi verwijderd: %s", "Pi’den silindi: %s"),
         arrayOf("Not deleted from the Pi: %s", "Niet van de Pi verwijderd: %s", "Pi’den silinmedi: %s"),
-        arrayOf("Keep", "Bewaren", "Sakla"),
     )
 
     private fun part5(): List<Array<String>> = listOf(
+        arrayOf("Keep", "Bewaren", "Sakla"),
         arrayOf("Keeps playing with the screen off · stop it in the notification", "Speelt door met het scherm uit · stop het in de melding", "Ekran kapalıyken çalmaya devam eder · bildirimden durdur"),
         arrayOf("Channel, programme, film, series, radio…", "Zender, programma, film, serie, radio…", "Kanal, program, film, dizi, radyo…"),
         arrayOf("Type at least 2 letters", "Typ minstens 2 letters", "En az 2 harf yaz"),

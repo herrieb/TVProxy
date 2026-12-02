@@ -439,6 +439,19 @@ object TodayFor {
         return if (end != null && end <= now) null else tip
     }
 
+    /** The best film of today and the next 2 days; an older server only sends today's. */
+    fun highlights(t: Today): List<Highlight> = t.highlights.ifEmpty { listOfNotNull(t.highlight) }
+
+    /** "Today", "Tomorrow", else "Fri 5 Dec" for a highlight's ISO day ("" when unknown). */
+    fun highlightDay(iso: String, now: Double, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+        val d = runCatching { java.time.LocalDate.parse(iso) }.getOrNull() ?: return ""
+        val today = java.time.Instant.ofEpochSecond(now.toLong()).atZone(zone).toLocalDate()
+        return when (java.time.temporal.ChronoUnit.DAYS.between(today, d)) {
+            0L -> T("Today"); 1L -> T("Tomorrow"); -1L -> T("Yesterday")
+            else -> java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", I18n.locale()).format(d)
+        }
+    }
+
     /** "Today 20:25–22:17 · NL: SBS 9 HD"; from an older server (no start): "Recorded today until 22:17". */
     fun recordingLine(n: NewRecording, now: Double, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
         val hm = java.time.format.DateTimeFormatter.ofPattern("HH:mm")

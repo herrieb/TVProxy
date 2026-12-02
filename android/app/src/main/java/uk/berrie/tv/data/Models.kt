@@ -486,6 +486,7 @@ data class Highlight(
     val rating: Double? = null,
     val overview: String = "",
     val reason: String = "",
+    val day: String = "",                         // "2026-12-03": the day it is the best film of (highlights)
 )
 
 @Serializable
@@ -542,6 +543,7 @@ data class Today(
     val matches: List<Match> = emptyList(),
     val films: List<TonightFilm> = emptyList(),
     val highlight: Highlight? = null,
+    val highlights: List<Highlight> = emptyList(),      // today and the next 2 days (to download ahead)
     @SerialName("new_recordings") val newRecordings: List<NewRecording> = emptyList(),
     @SerialName("new_episodes") val newEpisodes: List<NewEpisodes> = emptyList(),
     val suggestions: List<SuggestionRow> = emptyList(),
