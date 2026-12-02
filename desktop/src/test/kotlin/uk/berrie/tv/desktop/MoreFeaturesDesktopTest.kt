@@ -34,4 +34,14 @@ class MoreFeaturesDesktopTest {
         assertEquals("https://tv.berrie.uk|3", AccountKey.of("https://tv.berrie.uk/", 3))
         assertEquals("https://tv.berrie.uk|0", AccountKey.of("https://tv.berrie.uk", null))
     }
+
+    @Test
+    fun `subtitle settings are kept with the other settings`() {
+        val old = uk.berrie.tv.data.json.decodeFromString(DesktopSettings.serializer(), """{"server": "https://tv.berrie.uk"}""")
+        assertEquals(uk.berrie.tv.data.SubtitlePrefs(), old.subtitleStyle)
+        val s = old.copy(subtitleStyle = uk.berrie.tv.data.SubtitlePrefs(order = listOf("en", "nl", "tr"), offByDefault = false, size = "large"))
+        val back = uk.berrie.tv.data.json.decodeFromString(DesktopSettings.serializer(), uk.berrie.tv.data.json.encodeToString(DesktopSettings.serializer(), s))
+        assertEquals(s.subtitleStyle, back.subtitleStyle)
+        assertEquals(72, uk.berrie.tv.data.SubtitleStyle.mpv(back.subtitleStyle).toMap()["sub-font-size"])
+    }
 }

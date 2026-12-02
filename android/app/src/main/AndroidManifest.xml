@@ -18,6 +18,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
 
+    <!-- §11: the speech recognizer is found through RecognizerIntent (no microphone permission needed) -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
+
     <!-- one APK for phones and Android TV -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -46,6 +53,16 @@
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- §11 "Ask TV": voice via the phone (launcher shortcut, Quick Settings tile, Search) -->
+        <activity
+            android:name=".ui.phone.VoiceActivity"
+            android:exported="true"
+            android:label="@string/shortcut_ask"
+            android:excludeFromRecents="true"
+            android:taskAffinity="uk.berrie.tv.voice"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.TVProxy.Voice" />
 
         <!-- Android TV / Google TV launcher -->
         <activity
@@ -121,6 +138,29 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
             <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="false" />
+        </service>
+
+        <!-- §12 Google Cast (phone): Default Media Receiver; the SDK's full-screen remote -->
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="uk.berrie.tv.cast.CastOptionsProvider" />
+        <activity
+            android:name="com.google.android.gms.cast.framework.media.widget.ExpandedControllerActivity"
+            android:exported="false"
+            android:label="Cast"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.TVProxy.Cast" />
+
+        <!-- Quick Settings tile: Ask TV (voice) -->
+        <service
+            android:name=".notify.AskTile"
+            android:exported="true"
+            android:icon="@drawable/ic_mic"
+            android:label="@string/shortcut_ask"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
         </service>
 
         <provider

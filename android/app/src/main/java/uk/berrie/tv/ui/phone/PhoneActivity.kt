@@ -120,6 +120,8 @@ class PhoneActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         val state = appState
+        // §12: Google Cast (no Google Play services: nothing, the Cast buttons stay hidden)
+        uk.berrie.tv.cast.GoogleCast.context(this)
         setContent { AppTheme { Root(state) } }
     }
 
@@ -285,6 +287,8 @@ class PhoneActivity : ComponentActivity() {
                         else -> MoreScreen(state, openRadio = { tab = RADIO }, openAdult = { tab = ADULT }, openSearch = { tab = SEARCH })
                     }
                 }
+                // §12: what a Cast device plays (tap: the full remote)
+                uk.berrie.tv.cast.GoogleCastBar()
                 // the radio's play bar, on every screen while it plays
                 RadioBar()
             }

@@ -74,6 +74,10 @@ fun RadioScreen(state: AppState, back: () -> Unit) {
             navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             actions = {
                 if (history.isNotEmpty()) IconButton(onClick = { showHistory = true }) { Icon(Icons.Filled.History, "Played before") }
+                // §12 Google Cast: the station on a Nest Hub / speaker; the phone stops playing it
+                playing?.let { st ->
+                    uk.berrie.tv.cast.GoogleCastButton(state, { uk.berrie.tv.data.CastLogic.radio(st.id) }, { 0.0 }) { RadioPlayer.stop(ctx) }
+                }
             })
         if (showHistory) SongHistorySheet(playing?.name ?: "", history) { showHistory = false }
         if (list == null) { EmptyState(Icons.Filled.Radio, "Loading…"); return@Column }

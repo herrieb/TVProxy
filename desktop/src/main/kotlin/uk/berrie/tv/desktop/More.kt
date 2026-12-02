@@ -38,6 +38,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -226,6 +228,7 @@ fun SubtitleButton(state: DesktopState) {
     val subs = state.subtitles
     if (subs.isEmpty()) return
     var open by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Filled.ClosedCaption, "Subtitles", tint = if (state.subtitleOn.isNotBlank()) MaterialTheme.colorScheme.primary else LocalContentColorOrDefault())
@@ -236,7 +239,45 @@ fun SubtitleButton(state: DesktopState) {
                 DropdownMenuItem({ Text((if (state.subtitleOn.equals(s.lang, true)) "● " else "") + Subtitles.label(s.lang) + (s.name.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")) },
                     { open = false; state.chooseSubtitle(s) })
             }
+            DropdownMenuItem({ Text("Subtitle settings…") }, { open = false; settings = true })
         }
+    }
+    if (settings) AlertDialog(
+        onDismissRequest = { settings = false },
+        title = { Text("Subtitle settings") },
+        text = { Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { SubtitleSettingsPanel(state) } },
+        confirmButton = { TextButton(onClick = { settings = false }) { Text("Close") } },
+    )
+}
+
+/** Settings → Subtitles (§10): language order, off by default, size, style, position (kept on this computer). */
+@Composable
+fun SubtitleSettingsPanel(state: DesktopState) {
+    val p = state.settings.subtitleStyle
+    @Composable
+    fun Label(t: String) = Text(t, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+    @Composable
+    fun Chips(options: List<Pair<String, String>>, value: String, onPick: (String) -> Unit) =
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (k, l) -> FilterChip(selected = k == value, onClick = { onPick(k) }, label = { Text(l) }) }
+        }
+    Column {
+        Label("Languages · the first one a film has is used (click to move up)")
+        val order = uk.berrie.tv.data.SubtitleStyle.order(p.order)
+        Chips(order.mapIndexed { i, l -> l to "${i + 1}. ${Subtitles.label(l)}" + if (i > 0) "  ↑" else "" }, order.first()) { l ->
+            state.setSubtitlePrefs { it.copy(order = uk.berrie.tv.data.SubtitleStyle.moveUp(it.order, l)) }
+        }
+        Label("By default")
+        Chips(listOf("off" to "Off (unless I choose)", "on" to "On, first language"), if (p.offByDefault) "off" else "on") { v ->
+            state.setSubtitlePrefs { it.copy(offByDefault = v == "off") }
+        }
+        Label("Size")
+        Chips(uk.berrie.tv.data.SubtitleStyle.SIZES, p.size) { v -> state.setSubtitlePrefs { it.copy(size = v) } }
+        Label("Style")
+        Chips(uk.berrie.tv.data.SubtitleStyle.STYLES, p.style) { v -> state.setSubtitlePrefs { it.copy(style = v) } }
+        Label("Position")
+        Chips(uk.berrie.tv.data.SubtitleStyle.POSITIONS, p.position) { v -> state.setSubtitlePrefs { it.copy(position = v) } }
     }
 }
 

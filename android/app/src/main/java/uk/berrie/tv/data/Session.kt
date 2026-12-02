@@ -47,6 +47,9 @@ data class Settings(
     val filmGenre: String = "",                // the chosen genre of the Provider tab ("" / "*" = All)
     val lastStationId: Long = -1,              // the radio station played last (Today's radio row starts with it)
     val seriesSeasons: Map<String, Int> = emptyMap(),   // show id -> the season chosen on its page
+    val subtitles: SubtitlePrefs = SubtitlePrefs(),     // §10: language order, off by default, size, style, position
+    val equalVolume: String = EqualVolume.OFF,          // §9 (Android TV): off | even | night
+    val lastCastDevice: String = "",                    // §11: the device_id cast to last (voice plays there)
 )
 
 /** Choices for [Settings.bufferSeconds]. */
@@ -96,6 +99,9 @@ class SessionStore(private val context: Context) {
     private val kDeviceId = stringPreferencesKey("cast_device_id")
     private val kSubLang = stringPreferencesKey("subtitle_lang")
     private val kPending = stringPreferencesKey("pending_progress")
+    private val kSubPrefs = stringPreferencesKey("subtitle_prefs")
+    private val kEqualVolume = stringPreferencesKey("equal_volume")
+    private val kLastCast = stringPreferencesKey("last_cast_device")
 
     // Tink AEAD; its keyset is wrapped by a key in the Android Keystore.
     private val aead: Aead by lazy {
@@ -162,6 +168,10 @@ class SessionStore(private val context: Context) {
         lastStationId = this[kLastStation] ?: -1,
         seriesSeasons = (this[kSeriesSeasons] ?: "").split('\n').mapNotNull { l ->
             l.split('\t').takeIf { it.size == 2 }?.let { p -> p[1].toIntOrNull()?.let { p[0] to it } } }.toMap(),
+        subtitles = this[kSubPrefs]?.let { runCatching { json.decodeFromString(SubtitlePrefs.serializer(), it) }.getOrNull() }
+            ?.let { it.copy(order = SubtitleStyle.order(it.order)) } ?: SubtitlePrefs(),
+        equalVolume = EqualVolume.of(this[kEqualVolume]),
+        lastCastDevice = this[kLastCast] ?: "",
     )
 
     suspend fun update(f: (Settings) -> Settings) {
@@ -190,6 +200,9 @@ class SessionStore(private val context: Context) {
             p[kFilmGenre] = s.filmGenre
             p[kLastStation] = s.lastStationId
             p[kSeriesSeasons] = s.seriesSeasons.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+            p[kSubPrefs] = json.encodeToString(SubtitlePrefs.serializer(), s.subtitles)
+            p[kEqualVolume] = s.equalVolume
+            p[kLastCast] = s.lastCastDevice
         }
     }
 
@@ -224,6 +237,8 @@ class SessionStore(private val context: Context) {
     suspend fun subtitleLang(account: String): String? = runCatching {
         json.decodeFromString<Map<String, String>>(context.store.data.first()[kSubLang] ?: "{}")[account]
     }.getOrNull()
+    /** The subtitle settings changed: the languages chosen in the player are forgotten (the settings decide again). */
+    suspend fun clearSubtitleLangs() = context.store.edit { it.remove(kSubLang) }
     suspend fun setSubtitleLang(account: String, lang: String) = context.store.edit { p ->
         val m = runCatching { json.decodeFromString<Map<String, String>>(p[kSubLang] ?: "{}") }.getOrDefault(emptyMap())
         p[kSubLang] = json.encodeToString(m + (account to lang))

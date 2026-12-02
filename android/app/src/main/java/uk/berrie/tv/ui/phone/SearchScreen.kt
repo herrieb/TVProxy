@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -82,7 +83,13 @@ fun SearchScreen(state: AppState, back: (() -> Unit)? = null, withBar: Boolean =
         if (withBar) AppBar("Search", navigationIcon = {
             back?.let { b -> IconButton(onClick = b) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }
         })
-        SearchField(query, { query = it }, "Channel, programme, film, series, radio…", Modifier.padding(16.dp))
+        androidx.compose.foundation.layout.Row(Modifier.padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            SearchField(query, { query = it }, "Channel, programme, film, series, radio…", Modifier.weight(1f))
+            // §11 Ask TV: say it, it plays on the TV
+            IconButton(onClick = { ctx.startActivity(android.content.Intent(ctx, VoiceActivity::class.java)) }) {
+                Icon(Icons.Filled.Mic, "Ask TV (voice)", tint = MaterialTheme.colorScheme.primary)
+            }
+        }
         val r = result
         when {
             !SearchLogic.valid(query) -> EmptyState(Icons.Filled.Search, "Search channels, the coming 7 days of the guide, films, series and radio")

@@ -23,8 +23,8 @@ android {
         applicationId = "uk.berrie.tv"
         minSdk = 28                 // Mi Box 4 (Android TV 9); the Galaxy S9 ends at Android 10
         targetSdk = 35
-        versionCode = 18
-        versionName = "2026.12.18"
+        versionCode = 19
+        versionName = "2026.12.19"
     }
 
     signingConfigs {
@@ -89,6 +89,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.google.crypto.tink:tink-android:1.15.0")
+
+    // §12 Google Cast from the phone (Nest Hub, Chromecast, Nest speakers): Default Media Receiver
+    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")             // the theme of the Cast SDK's expanded controller
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
 
     testImplementation("junit:junit:4.13.2")
 }

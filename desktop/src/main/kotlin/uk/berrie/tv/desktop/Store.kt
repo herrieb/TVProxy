@@ -35,6 +35,7 @@ data class DesktopSettings(
     val seriesSeasons: Map<String, Int> = emptyMap(),   // the season chosen per show (Films → Series)
     val deviceId: String = "",               // this computer for "Play on…" (random, kept here)
     val subtitleLang: Map<String, String> = emptyMap(), // per account (AccountKey): the subtitle language used last, "off"
+    val subtitleStyle: uk.berrie.tv.data.SubtitlePrefs = uk.berrie.tv.data.SubtitlePrefs(),   // §10: order, off by default, size, style, position
 )
 
 @Serializable

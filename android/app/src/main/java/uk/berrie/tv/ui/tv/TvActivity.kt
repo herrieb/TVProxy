@@ -727,6 +727,22 @@ private fun SettingsTab(state: AppState) {
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Equal volume", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                uk.berrie.tv.data.EqualVolume.MODES.forEach { (k, label) ->
+                    val click = { state.launch { state.sessions.update { it.copy(equalVolume = k) } }; Unit }
+                    TvChoice(settings.equalVolume == k, label, click)
+                }
+            }
+        }
+        item { Text("Even: quiet and loud parts closer together. Night: also softer peaks (explosions, adverts).", color = Palette.muted) }
+        item {
+            Column {
+                Text("Subtitles")
+                uk.berrie.tv.ui.common.SubtitleSettings(state, labelColor = Palette.muted) { sel, label, click -> TvChoice(sel, label, click) }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("When the app starts", modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
                 listOf(false to "Home screen", true to "Last channel").forEach { (v, label) ->
                     val click = { state.launch { state.sessions.update { it.copy(tvStartOnLive = v) } }; Unit }

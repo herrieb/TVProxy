@@ -520,6 +520,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             try {
                 m.start(wid, File(cacheDir, "player").apply { mkdirs() }, writeInputConf(store.dir))
                 mpvError = null
+                applySubtitleStyle()
                 pending?.let { p -> pending = null; p() }
             } catch (e: Exception) {
                 mpvError = if (Mpv.isWindows) "The player could not start (${e.message})" else "mpv is not installed: sudo apt install mpv"
@@ -988,8 +989,9 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         subtitlesFor = f.id
         val list = guard(quiet = true) { a -> if (f.vod != null) a.subtitles(vod = f.vod) else a.subtitles(film = f.id) }
         if (subtitlesFor != f.id || list == null || !list.available) return
-        subtitles = uk.berrie.tv.data.Subtitles.perLanguage(list.items)
-        val auto = uk.berrie.tv.data.Subtitles.auto(list.items, settings.subtitleLang[accountKey]) ?: return
+        val prefs = settings.subtitleStyle
+        subtitles = uk.berrie.tv.data.Subtitles.perLanguage(list.items, prefs.order)
+        val auto = uk.berrie.tv.data.Subtitles.choose(list.items, settings.subtitleLang[accountKey], prefs) ?: return
         // a subtitle can only be added to a loaded file
         for (i in 0 until 120) { if (fileLoaded || subtitlesFor != f.id) break; delay(250) }
         if (subtitlesFor == f.id && fileLoaded) showSubtitle(auto, remember = false)
@@ -1023,6 +1025,18 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         } catch (e: Exception) {
             say("Subtitles not available now")
         }
+    }
+
+    /** Settings → Subtitles (§10): kept on this computer; the languages chosen in the player before are forgotten. */
+    fun setSubtitlePrefs(f: (uk.berrie.tv.data.SubtitlePrefs) -> uk.berrie.tv.data.SubtitlePrefs) {
+        updateSettings { it.copy(subtitleStyle = f(it.subtitleStyle).let { p -> p.copy(order = uk.berrie.tv.data.SubtitleStyle.order(p.order)) }, subtitleLang = emptyMap()) }
+        scope.launch { applySubtitleStyle() }
+    }
+
+    /** Size, colours and position of the subtitles in mpv (a property this mpv does not know is skipped). */
+    private suspend fun applySubtitleStyle() {
+        val m = mpv?.takeIf { it.running } ?: return
+        for ((k, v) in uk.berrie.tv.data.SubtitleStyle.mpv(settings.subtitleStyle)) runCatching { m.set(k, v) }
     }
 
     /** The default language for films not playing yet (Details → Subtitles): remembered for this account. */

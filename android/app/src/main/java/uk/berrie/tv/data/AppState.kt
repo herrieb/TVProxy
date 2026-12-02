@@ -658,13 +658,25 @@ class AppState(private val context: Context) {
     suspend fun castTo(device: CastDevice, item: CastItem, positionS: Double = 0.0): String {
         if (deviceId == null) deviceId = runCatching { sessions.deviceId() }.getOrNull()
         return attempt { it.cast(CastRequest(device.deviceId, item, positionS, fromDeviceId = deviceId)) }
-            .fold({ "Playing on ${device.name}" }, { "Could not send it to ${device.name}: ${it.message}" })
+            .fold({
+                // voice (§11) plays on the device cast to last
+                runCatching { sessions.update { s -> s.copy(lastCastDevice = device.deviceId) } }
+                "Playing on ${device.name}"
+            }, { "Could not send it to ${device.name}: ${it.message}" })
     }
 
     /** The key of the subtitle language memory: per account on this device. */
     fun subtitleAccount(): String = "${api?.baseUrl ?: ""}|${me?.account?.id ?: 0}"
     suspend fun subtitleLang(): String? = sessions.subtitleLang(subtitleAccount())
     fun setSubtitleLang(lang: String) = scope.launch { runCatching { sessions.setSubtitleLang(subtitleAccount(), lang) } }
+
+    /** Settings → Subtitles (§10): saved on this device; the languages chosen in the player before are forgotten. */
+    fun setSubtitlePrefs(f: (SubtitlePrefs) -> SubtitlePrefs) = scope.launch {
+        runCatching {
+            sessions.update { it.copy(subtitles = f(it.subtitles)) }
+            sessions.clearSubtitleLangs()
+        }
+    }
 
     /** Progress of a downloaded film/recording watched offline: kept here, sent when online again. */
     fun keepOfflineProgress(key: String, positionS: Double, durationS: Double, watched: Boolean) = scope.launch {

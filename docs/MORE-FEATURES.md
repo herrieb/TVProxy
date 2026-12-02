@@ -199,3 +199,39 @@ in the `MediaMetadata` (shown on the Nest Hub screen). Errors from 422 → a cle
   a language picked in the player goes first in the order and turns "Off by default" off; Off in the player
   turns it on. The 1.15 per-account language is carried over once.
 
+- **Android + desktop 2026.12.19** (versionCode 19):
+  - **8 Android phone**: headphones button in the player bar (and "Ears only" in the options) for live, films,
+    episodes and recordings (not Adult). Live plays `/audio/live/<channel_id>` (token header; format sniffed, so
+    MPEG-TS or ADTS both work); on any error of that stream (404 on an older server, 503 BUSY, …) it falls back
+    once to the normal stream with the video track disabled and says so once. Films/recordings: video track
+    disabled. The background part reuses `RadioService` (the MediaSessionService of the radio): its session
+    switches to the video player (ForwardingPlayer with the channel/film title), so the media notification and
+    lock screen show play/pause/stop; Stop closes the player; starting the radio ends ears-only. PiP and
+    keep-screen-on are off while ears-only is on.
+  - **9 Android TV** (user request, not the phone): Equal volume Off / Even / Night in the TV player options and
+    TV Settings, kept on the device (default Off). `android.media.audiofx.DynamicsProcessing` on the player's
+    audio session: one compressor band (Even −24 dB 4:1 +6 dB makeup; Night −36 dB 12:1 +10 dB makeup and a
+    limiter at −8 dB; `EqualVolume.params` in TvLogic). If the effect cannot be built: Off for this video with
+    the toast. Released with the player. Sound passed through to an amplifier (AC-3 passthrough) is not changed.
+  - **10**: `SubtitlePrefs` (order, offByDefault = true, size, style, position) in TvLogic, kept per device
+    (Android DataStore, desktop settings.json). Choice: the language picked in the player (per account, as in
+    2026.12.18) wins while the film has it; else nothing when "Off by default", else the first language of the
+    order. Changing the settings forgets the per-account player choice. Android: SubtitleView `CaptionStyleCompat`
+    + fraction + bottom padding (embedded styles off); desktop: mpv `sub-font-size`, `sub-color`,
+    `sub-border-style` (0.37+), `sub-back-color`, `sub-shadow-*`, `sub-pos` (each set on its own).
+  - **11 Android phone**: "Ask TV" = `VoiceActivity` (RecognizerIntent, no RECORD_AUDIO), opened from the
+    launcher shortcut, the Quick Settings tile `AskTile` and a mic button on Search. `Voice.parse` strips command
+    words only at the start/end (so "Op1" stays), the target phrases anywhere; `Voice.choose` / `Voice.where` /
+    `Voice.item` as specified; channel names compared without "NL:" prefix and quality. A series plays its first
+    unwatched episode (resume position). "Playing X on Y" with Undo / Now for 5 s, then `POST /cast` (or plays
+    here). The device cast to last is remembered on the phone (every successful Play on…).
+  - **12 Android phone**: Google Cast sender with play-services-cast-framework (Default Media Receiver). The
+    device list is a Compose dialog on the Cast SDK's media route selector (not `MediaRouteButton`, which needs
+    a FragmentActivity + AppCompat theme), so the existing activities stay as they are; selecting a route starts
+    the Cast session, then `POST /cast/google` and `RemoteMediaClient.load` (HLS: TS segments; LIVE/BUFFERED;
+    title, subtitle, image). Start position: HLS/live 0 (the server cuts with -ss), a file played as is
+    (video/mp4, mp3) seeks to position_s. The phone's player (or radio) stops once the receiver accepted it, and
+    the SDK's expanded controller opens; a Compose mini controller sits above the radio bar on every phone screen;
+    the SDK's media notification is on. 422 → toast with the server's reason. Without Google Play services (or
+    on Android TV) the Cast buttons are hidden. "Play on…" in the phone player bar now has a devices icon so the
+    two buttons differ.

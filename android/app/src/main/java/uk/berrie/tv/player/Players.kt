@@ -84,6 +84,17 @@ object Players {
     }
 
     /**
+     * Ears only (§8): a channel's sound only (`/audio/live/<id>`): MPEG-TS with only audio, or ADTS. The
+     * format is detected from the data (no fixed MIME type).
+     */
+    fun audio(api: Api?, url: String, transfer: TransferListener? = null): MediaSource {
+        val extractors = DefaultExtractorsFactory()
+            .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS)
+        val ds = OkHttpDataSource.Factory(httpFor(api, live = true)).setUserAgent("TVProxy-Android").setTransferListener(transfer)
+        return ProgressiveMediaSource.Factory(ds, extractors).createMediaSource(MediaItem.fromUri(url))
+    }
+
+    /**
      * A film file (MP4, MKV, WebM): the container is detected from the file and
      * ExoPlayer seeks in it with the file's own index.
      */

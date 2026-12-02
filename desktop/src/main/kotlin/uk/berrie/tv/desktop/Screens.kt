@@ -854,6 +854,8 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
                     Seg(listOf("auto" to "Automatic", "home" to "srv01", "server" to "Server"), s.homeMode) { v -> state.updateSettings { it.copy(homeMode = v) } }
                 }
             }
+            SectionTitle("Subtitles")
+            Card { Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SubtitleSettingsPanel(state) } }
             SectionTitle("Notifications")
             Card { Row2("5 minutes before a recording", "Cancel it, or watch it while it records") { Switch(s.notifySoon, { v -> state.updateSettings { it.copy(notifySoon = v) } }) } }
             SectionTitle("Keys")

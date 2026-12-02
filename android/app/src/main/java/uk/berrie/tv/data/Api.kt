@@ -343,6 +343,12 @@ class Api(
 
     fun liveUrl(recordingId: Long, fromStart: Boolean = false) =
         "$apiRoot/recordings/$recordingId/live" + if (fromStart) "?from=start" else ""
+
+    /** §12 Google Cast: a signed https url for [GoogleCastRequest.item] (422 NOT_CASTABLE with the reason). */
+    suspend fun castGoogle(req: GoogleCastRequest): GoogleCastAnswer = send("POST", "/cast/google", req)
+
+    /** Ears only: the channel's sound only (MPEG-TS audio or ADTS; the token header like the other media). */
+    fun audioLiveUrl(channelId: Long) = "$apiRoot/audio/live/$channelId"
 }
 
 val JSON_TYPE_PUBLIC = JSON_TYPE

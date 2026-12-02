@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -214,6 +215,16 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     Divider()
                     SettingRow(Icons.Filled.PlayCircle, "Remembered audio tracks", "${settings.audioByChannel.size} channels · tap to forget",
                         onClick = { set { it.copy(audioByChannel = emptyMap()) }; state.say("Audio choices forgotten") })
+                }
+            }
+
+            SectionTitle("Subtitles")
+            GroupCard {
+                SettingRow(icon = Icons.Filled.Subtitles, title = "Subtitles", sub = "Films and series; kept on this phone")
+                Column(Modifier.padding(start = 56.dp, end = 16.dp, bottom = 12.dp)) {
+                    uk.berrie.tv.ui.common.SubtitleSettings(state) { sel, label, click ->
+                        FilterChip(selected = sel, onClick = click, label = { Text(label) })
+                    }
                 }
             }
 

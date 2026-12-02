@@ -39,6 +39,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
@@ -87,6 +89,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import uk.berrie.tv.appState
 import uk.berrie.tv.data.AppState
+import uk.berrie.tv.data.EarsOnly
+import uk.berrie.tv.data.EqualVolume
 import uk.berrie.tv.data.Channel
 import uk.berrie.tv.data.ChannelGroup
 import uk.berrie.tv.data.Favourites
@@ -240,6 +244,19 @@ class PlayerActivity : ComponentActivity() {
     private var showCast by mutableStateOf(false)
     /** Playing a download of this film from the device. */
     private var filmDownload: uk.berrie.tv.download.Downloads.Info? = null
+    private var showSubSettings by mutableStateOf(false)
+
+    /** §8 Ears only (phone): sound only, also with the screen off (media notification). */
+    private var ears by mutableStateOf(false)
+    /** The server has no sound-only stream (or it failed): live plays the normal stream without its picture. */
+    private var earsFallback by mutableStateOf(false)
+    private var earsSaid = false
+    /** Live plays `/audio/live/<id>` now. */
+    private var earsAudio by mutableStateOf(false)
+
+    /** §9 Equal volume (Android TV): off for this video after it failed. */
+    private val equalFx = EqualVolumeFx()
+    private var equalFailed = false
 
     private var triedDirect = false
     private var sources: List<Source> = emptyList()
@@ -293,7 +310,7 @@ class PlayerActivity : ComponentActivity() {
             android.app.PendingIntent.getBroadcast(this, 7, Intent(PIP_TOGGLE).setPackage(packageName), android.app.PendingIntent.FLAG_IMMUTABLE),
         )
         return PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).setActions(listOf(action)).apply {
-            if (android.os.Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(!isTv && playing && mode != "adult")
+            if (android.os.Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(!isTv && playing && mode != "adult" && !ears)
         }.build()
     }
 
@@ -303,6 +320,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.getStringExtra(MODE) == null) return      // the ears-only notification: just back to the player
         saveProgress()
         handle(intent)
     }
@@ -311,6 +329,7 @@ class PlayerActivity : ComponentActivity() {
         error = null
         subJob?.cancel(); subs = uk.berrie.tv.data.SubtitleList(); subtitle = null; subtitleFile = null; filmDownload = null
         cancelNext(); showId = null
+        equalFailed = false
         when (i.getStringExtra(MODE)) {
             "recording" -> {
                 val r = app.library.value?.firstOrNull { it.id == i.getLongExtra(REC, -1) } ?: return finish()
@@ -343,15 +362,79 @@ class PlayerActivity : ComponentActivity() {
         val tag = (if (live) "live" else "vod") + buffer
         player?.let { p ->
             if (p.getTag() == tag) return p
-            p.release(); session?.release()
+            equalFx.release()
+            p.release(); session?.release(); session = null
         }
         return Players.create(this, live, buffer).also { p ->
             p.setTag(tag)
             p.addListener(listener)
             player = p
-            session = MediaSession.Builder(this, p).setId("tvproxy-${System.nanoTime()}").build()
+            // ears only: the background service has the session (and the notification)
+            if (ears) startEarsService(p) else session = MediaSession.Builder(this, p).setId("tvproxy-${System.nanoTime()}").build()
             playerView?.player = p
+            videoTrack(p)
+            applyEqualVolume()
         }
+    }
+
+    // --- §8 ears only (phone) ----------------------------------------------------------
+
+    /** Films, recordings and live: a button on the player (not the Adult section). */
+    private fun earsAllowed() = !isTv && mode != "adult"
+
+    private fun startEarsService(p: ExoPlayer) {
+        val open = android.app.PendingIntent.getActivity(this, 3, Intent(this, PlayerActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        RadioService.startEars(this, p, { title }, open) { runOnUiThread { saveProgress(); finish() } }
+    }
+
+    /** The picture off while ears only is on (live from the normal stream, films, recordings). */
+    private fun videoTrack(p: ExoPlayer) {
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, ears).build()
+    }
+
+    /** Ears only on/off: live switches to the sound-only stream (and back); films and recordings turn the picture off. */
+    private fun switchEars(on: Boolean) {
+        if (on == ears || (on && !earsAllowed())) return
+        ears = on
+        val p = player
+        if (on) {
+            session?.release(); session = null
+            if (p != null) startEarsService(p)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            RadioService.stopEars(this)
+            if (p != null && session == null) session = MediaSession.Builder(this, p).setId("tvproxy-${System.nanoTime()}").build()
+            if (p?.isPlaying == true) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        p?.let { videoTrack(it) }
+        updatePip()
+        if (mode == "live" && busyRec == null) group?.let { playLive(it, variant) }      // the sound-only stream, or back to the picture
+        else if (on) Toast.makeText(this, EarsOnly.note(live = false, fallback = false), Toast.LENGTH_SHORT).show()
+    }
+
+    // --- §9 equal volume (Android TV) ------------------------------------------------------
+
+    private fun applyEqualVolume() {
+        if (!isTv) return
+        val p = player ?: return
+        val mode = if (equalFailed) EqualVolume.OFF else app.settings.value.equalVolume
+        val ok = equalFx.apply(p.audioSessionId, mode, p.audioFormat?.channelCount ?: 2)
+        if (!ok) {
+            equalFailed = true
+            equalFx.release()
+            Toast.makeText(this, EqualVolume.FAILED, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun setEqualVolume(mode: String) {
+        equalFailed = false
+        app.launch { app.sessions.update { it.copy(equalVolume = mode) } }
+        // the setting is saved in the background: apply this mode now
+        val p = player ?: return
+        val ok = equalFx.apply(p.audioSessionId, mode, p.audioFormat?.channelCount ?: 2)
+        if (!ok) { equalFailed = true; equalFx.release(); Toast.makeText(this, EqualVolume.FAILED, Toast.LENGTH_LONG).show() }
     }
 
     private val tags = HashMap<ExoPlayer, String>()
@@ -382,6 +465,14 @@ class PlayerActivity : ComponentActivity() {
             .setPreferredAudioLanguage(app.settings.value.audioByChannel[g.key])
             .build()
         startWatch = StartWatch(g, chosen, tried + chosen.id)
+        val api = app.api
+        earsAudio = ears && !earsFallback && api != null
+        if (earsAudio && api != null) {
+            // ears only: the channel's sound only (≈ 0.1 GB/hour)
+            p.setMediaSource(Players.audio(api, api.audioLiveUrl(chosen.id), transfer))
+            p.prepare(); p.play()
+            return
+        }
         p.setMediaSource(Players.source(app.api, url, live = true, transfer = transfer))
         p.prepare(); p.play()
     }
@@ -505,7 +596,7 @@ class PlayerActivity : ComponentActivity() {
             val l = app.guard(quiet = true) { if (f.vod != null) it.subtitles(vod = f.vod) else it.subtitles(film = f.id) } ?: return@launch
             if (film?.id != f.id) return@launch
             subs = l
-            uk.berrie.tv.data.Subtitles.auto(l.items, app.subtitleLang())?.let { setSubtitle(it, remember = false) }
+            uk.berrie.tv.data.Subtitles.choose(l.items, app.subtitleLang(), app.settings.value.subtitles)?.let { setSubtitle(it, remember = false) }
         }
     }
 
@@ -696,6 +787,10 @@ class PlayerActivity : ComponentActivity() {
     private val listener = object : Player.Listener {
         override fun onRenderedFirstFrame() { startWatch?.started = true }
 
+        override fun onAudioSessionIdChanged(audioSessionId: Int) { applyEqualVolume() }
+
+        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { applyEqualVolume() }
+
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             paused = !playWhenReady
             // paused: the bar stays (with "Paused") until playing again
@@ -710,7 +805,7 @@ class PlayerActivity : ComponentActivity() {
             // a channel without video (radio in the channel list): playing counts as "the picture runs"
             if (isPlaying && player?.currentTracks?.isTypeSelected(C.TRACK_TYPE_VIDEO) != true) startWatch?.started = true
             // keep the screen on while playing; normal screensaver when paused
-            if (isPlaying) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (isPlaying && !ears) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); saveProgress() }
         }
 
@@ -733,6 +828,13 @@ class PlayerActivity : ComponentActivity() {
             val code = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             when (mode) {
                 "live" -> {
+                    // ears only: no sound-only stream on this server (404) or it failed: the normal stream without picture
+                    if (earsAudio) {
+                        earsAudio = false; earsFallback = true
+                        if (!earsSaid) { earsSaid = true; Toast.makeText(this@PlayerActivity, EarsOnly.FALLBACK, Toast.LENGTH_LONG).show() }
+                        group?.let { playLive(it, variant) }
+                        return
+                    }
                     // before the first picture: the next quality (a busy stream or a closed channel stays an error)
                     val w = startWatch
                     if (w != null && !w.started && code != 503 && code != 403 && nextQuality(w, "error ${code ?: e.errorCodeName}")) return
@@ -782,7 +884,7 @@ class PlayerActivity : ComponentActivity() {
     // --- keys (D-pad, remote, number keys) ------------------------------------------
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-        if (e.action == KeyEvent.ACTION_DOWN && !showList && !showOptions && !showCast && app.reminderDue.value == null) {
+        if (e.action == KeyEvent.ACTION_DOWN && !showList && !showOptions && !showCast && !showSubSettings && app.reminderDue.value == null) {
             val live = mode == "live"
             when (e.keyCode) {
                 KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> if (live) { zap(1); return true }
@@ -811,7 +913,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (!isTv && player?.isPlaying == true && mode != "adult") enterPip()
+        if (!isTv && player?.isPlaying == true && mode != "adult" && !ears) enterPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -822,6 +924,8 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        // ears only: keeps playing with the screen off / in the background (the notification can stop it)
+        if (ears && !isFinishing) { saveProgress(); return }
         if (!inPip) app.playingNow = ""
         saveProgress()
         if (!inPip) player?.pause()
@@ -834,6 +938,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.playingNow = title
+        if (ears) return
         val p = player ?: return
         if (p.playbackState == Player.STATE_IDLE && busyRec == null) {
             when (mode) {
@@ -846,6 +951,8 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (!isTv) runCatching { unregisterReceiver(pipReceiver) }
+        RadioService.stopEars(this)
+        equalFx.release()
         session?.release(); session = null
         player?.release(); player = null
         super.onDestroy()
@@ -857,6 +964,7 @@ class PlayerActivity : ComponentActivity() {
     private fun Screen() {
         val status by app.status.collectAsState()
         val nowNext by app.nowNext.collectAsState()
+        val settings by app.settings.collectAsState()
         // what plays here, for the other devices' Play on… list
         LaunchedEffect(title) { app.playingNow = title }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -876,6 +984,7 @@ class PlayerActivity : ComponentActivity() {
                 },
                 update = { v ->
                     v.setShowRewindButton(vod); v.setShowFastForwardButton(vod)
+                    styleSubtitles(v, settings.subtitles)
                 },
                 modifier = Modifier.fillMaxSize().pointerInput(mode) {
                     if (mode != "live") return@pointerInput
@@ -903,10 +1012,12 @@ class PlayerActivity : ComponentActivity() {
             }
             if (digits.isNotEmpty()) Text(digits, color = Palette.cyan, fontSize = 48.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopEnd).padding(32.dp))
+            if (ears && busyRec == null && error == null) EarsCard(Modifier.align(Alignment.Center))
             busyRec?.let { BusyScreen(it) }
             error?.let { ErrorScreen(it) }
             if (showList) ChannelListOverlay(nowNext.keys)
             if (showOptions) OptionsDialog()
+            if (showSubSettings) SubtitleSettingsDialog()
             nextUp?.let { (show, ep) -> NextEpisode(show, ep, Modifier.align(Alignment.BottomEnd)) }
             androidx.activity.compose.BackHandler(enabled = nextUp != null) { cancelNext() }
             androidx.activity.compose.BackHandler(enabled = mode != "live" && !showList && !showOptions && askDelete == null && nextUp == null) {
@@ -966,8 +1077,17 @@ class PlayerActivity : ComponentActivity() {
                 if (vod) IconButton(onClick = { togglePlay() }) {
                     Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (paused) "Play" else "Pause", tint = Color.White)
                 }
-                if (castItem() != null) IconButton(onClick = { showCast = true }) { Icon(Icons.Filled.Cast, "Play on…", tint = Color.White) }
-                IconButton(onClick = { enterPip() }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture-in-picture", tint = Color.White) }
+                if (castItem() != null) {
+                    IconButton(onClick = { showCast = true }) { Icon(Icons.Filled.Devices, "Play on…", tint = Color.White) }
+                    // §12 Google Cast (Nest Hub, Chromecast, speakers); the phone stops playing once it is there
+                    uk.berrie.tv.cast.GoogleCastButton(app, { castItem() }, { if (vod) positionS() else 0.0 }, tint = Color.White) {
+                        saveProgress(); finish()
+                    }
+                }
+                if (earsAllowed()) IconButton(onClick = { switchEars(!ears) }) {
+                    Icon(Icons.Filled.Headphones, if (ears) "Back to the picture" else "Ears only", tint = if (ears) Palette.cyan else Color.White)
+                }
+                if (!ears) IconButton(onClick = { enterPip() }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture-in-picture", tint = Color.White) }
                 IconButton(onClick = { showOptions = true }) { Icon(Icons.Filled.Settings, "Options", tint = Color.White) }
             }
         }
@@ -1165,13 +1285,25 @@ class PlayerActivity : ComponentActivity() {
                     if (mode == "film") {
                         Section("Jump to")
                         Opt("▶ From the start") { showOptions = false; player?.seekTo(0) }
+                        Section("Subtitles")
                         if (subs.items.isNotEmpty()) {
-                            Section("Subtitles")
                             Opt((if (subtitle == null) "● " else "   ") + "Off") { showOptions = false; setSubtitle(null) }
-                            uk.berrie.tv.data.Subtitles.perLanguage(subs.items).forEach { st ->
+                            uk.berrie.tv.data.Subtitles.perLanguage(subs.items, app.settings.value.subtitles.order).forEach { st ->
                                 Opt((if (subtitle?.lang == st.lang) "● " else "   ") + uk.berrie.tv.data.Subtitles.label(st.lang) +
                                     (st.name.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")) { showOptions = false; setSubtitle(st) }
                             }
+                        }
+                        Opt("   Subtitle settings…") { showOptions = false; showSubSettings = true }
+                    }
+                    if (earsAllowed()) {
+                        Section("Sound")
+                        Opt((if (ears) "● " else "   ") + "🎧 Ears only") { showOptions = false; switchEars(!ears) }
+                    }
+                    if (isTv) {
+                        Section("Equal volume")
+                        val ev = app.settings.value.equalVolume
+                        EqualVolume.MODES.forEach { (k, label) ->
+                            Opt((if (ev == k && !(equalFailed && k != EqualVolume.OFF)) "● " else "   ") + label) { showOptions = false; setEqualVolume(k) }
                         }
                     }
                     if (castItem() != null) {
@@ -1273,6 +1405,57 @@ class PlayerActivity : ComponentActivity() {
             dismissButton = { OutlinedButton(onClick = { askDelete = null; finish() }) { Text("Keep") } },
         )
         LaunchedEffect(dl.id) { if (isTv) runCatching { focus.requestFocus() } }
+    }
+
+    /** Ears only: what plays, what it saves, and back to the picture. */
+    @Composable
+    private fun EarsCard(modifier: Modifier) {
+        Column(modifier.padding(24.dp).background(Palette.surface.copy(alpha = 0.96f), RoundedCornerShape(20.dp)).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Filled.Headphones, null, tint = Palette.cyan, modifier = Modifier.size(56.dp))
+            Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 8.dp))
+            Text(EarsOnly.note(live = mode == "live", fallback = !earsAudio), color = Palette.muted, fontSize = 14.sp,
+                modifier = Modifier.padding(top = 4.dp))
+            Text("Keeps playing with the screen off · stop it in the notification", color = Palette.muted, fontSize = 12.sp,
+                modifier = Modifier.padding(top = 2.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 14.dp)) {
+                Button(onClick = { switchEars(false) }) { Text("Back to the picture") }
+                OutlinedButton(onClick = { togglePlay() }) { Text(if (paused) "Play" else "Pause", color = Color.White) }
+            }
+        }
+    }
+
+    @Composable
+    private fun SubtitleSettingsDialog() {
+        Dialog(onDismissRequest = { showSubSettings = false }) {
+            Surface(shape = RoundedCornerShape(16.dp), color = Palette.surface) {
+                Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()).width(if (isTv) 620.dp else 340.dp)) {
+                    Text("Subtitle settings", color = Palette.cyan, fontWeight = FontWeight.SemiBold)
+                    uk.berrie.tv.ui.common.SubtitleSettings(app, labelColor = Palette.muted) { sel, label, click ->
+                        FilterChip(selected = sel, onClick = click, label = { Text(label, color = if (sel) Palette.cyan else Color.White) })
+                    }
+                    TextButton(onClick = { showSubSettings = false }, modifier = Modifier.padding(top = 8.dp)) { Text("Close") }
+                }
+            }
+        }
+    }
+
+    /** §10: size, colours and position of the subtitles (stored on this device). */
+    private fun styleSubtitles(v: PlayerView, p: uk.berrie.tv.data.SubtitlePrefs) {
+        val sv = v.subtitleView ?: return
+        val shadow = uk.berrie.tv.data.SubtitleStyle.shadow(p)
+        sv.setApplyEmbeddedStyles(false)
+        sv.setApplyEmbeddedFontSizes(false)
+        sv.setStyle(androidx.media3.ui.CaptionStyleCompat(
+            uk.berrie.tv.data.SubtitleStyle.foreground(p).toInt(),
+            uk.berrie.tv.data.SubtitleStyle.background(p).toInt(),
+            android.graphics.Color.TRANSPARENT,
+            if (shadow) androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW else androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE,
+            android.graphics.Color.BLACK, null,
+        ))
+        sv.setFractionalTextSize(uk.berrie.tv.data.SubtitleStyle.fraction(p))
+        sv.setBottomPaddingFraction(uk.berrie.tv.data.SubtitleStyle.bottomPadding(p))
     }
 
     @Composable

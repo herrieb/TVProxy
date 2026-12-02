@@ -7,3 +7,5 @@
 # Tink
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
+# Google Cast: the options provider is named in the manifest only
+-keep class uk.berrie.tv.cast.CastOptionsProvider { *; }

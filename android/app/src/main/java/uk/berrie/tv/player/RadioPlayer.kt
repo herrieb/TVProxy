@@ -134,7 +134,7 @@ object RadioPlayer {
         else ProgressiveMediaSource.Factory(ds).createMediaSource(item)
         p.setMediaSource(source)
         p.prepare(); p.play()
-        if (background) runCatching { ctx.startService(Intent(ctx, RadioService::class.java)) }
+        if (background) runCatching { ctx.startService(Intent(ctx, RadioService::class.java).setAction(RadioService.ACTION_RADIO)) }
         val app = ctx.appState
         poll?.cancel()
         poll = scope.launch {

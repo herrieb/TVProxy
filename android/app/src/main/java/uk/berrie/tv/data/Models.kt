@@ -715,3 +715,21 @@ data class RadioSong(val title: String = "", val artist: String = "", val raw: S
 
 @Serializable
 data class RadioHistory(val items: List<RadioSong> = emptyList())
+
+/** §12 POST /cast/google: what a Google Cast device (Nest Hub, Chromecast, speaker) should play. */
+@Serializable
+data class GoogleCastRequest(
+    val item: CastItem,
+    @SerialName("position_s") val positionS: Double = 0.0,
+)
+
+/** The answer: a signed https url the Cast device fetches itself, and what to show on its screen. */
+@Serializable
+data class GoogleCastAnswer(
+    val url: String,
+    @SerialName("content_type") val contentType: String = "",
+    @SerialName("stream_type") val streamType: String = "BUFFERED",     // LIVE | BUFFERED
+    val title: String = "",
+    val subtitle: String = "",
+    val image: String = "",
+)

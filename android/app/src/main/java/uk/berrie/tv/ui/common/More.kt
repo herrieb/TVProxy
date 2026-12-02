@@ -71,7 +71,8 @@ object CastPlay {
         Toast.makeText(context.applicationContext, if (ok) "From $from" else "From $from: cannot play this here", Toast.LENGTH_SHORT).show()
     }
 
-    private fun start(ctx: Context, state: AppState, item: CastItem, pos: Double): Boolean {
+    /** Plays [item] on this device (at [pos]); false when it cannot be played here. */
+    fun start(ctx: Context, state: AppState, item: CastItem, pos: Double): Boolean {
         val films = state.films.value?.items ?: emptyList()
         when (item.kind) {
             "live" -> {

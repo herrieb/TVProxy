@@ -521,10 +521,23 @@ object Subtitles {
     /** "NL", "EN", … for the menu. */
     fun label(lang: String): String = NAMES[lang.lowercase()] ?: lang.uppercase()
 
-    /** The best subtitle per language (the server sorts by downloads), in the order nl, en, tr, then others. */
-    fun perLanguage(items: List<SubtitleItem>): List<SubtitleItem> =
+    /** The best subtitle per language (the server sorts by downloads), in [order] (nl, en, tr), then others. */
+    fun perLanguage(items: List<SubtitleItem>, order: List<String> = ORDER): List<SubtitleItem> =
         items.groupBy { it.lang.lowercase() }.map { (_, l) -> l.maxByOrNull { it.downloads } ?: l.first() }
-            .sortedBy { ORDER.indexOf(it.lang.lowercase()).let { i -> if (i < 0) ORDER.size else i } }
+            .sortedBy { order.indexOf(it.lang.lowercase()).let { i -> if (i < 0) order.size else i } }
+
+    /**
+     * The subtitle to turn on by itself (§10): the choice made in the player ([remembered]: "off" or a
+     * language) while this film has it; else nothing when [SubtitlePrefs.offByDefault], else the first
+     * language of [SubtitlePrefs.order] that this film has.
+     */
+    fun choose(items: List<SubtitleItem>, remembered: String?, prefs: SubtitlePrefs): SubtitleItem? {
+        if (remembered == OFF) return null
+        val list = perLanguage(items, prefs.order)
+        if (!remembered.isNullOrBlank()) list.firstOrNull { it.lang.equals(remembered, ignoreCase = true) }?.let { return it }
+        if (prefs.offByDefault) return null
+        return prefs.order.firstNotNullOfOrNull { l -> list.firstOrNull { it.lang.equals(l, ignoreCase = true) } }
+    }
 
     /** The subtitle to turn on by itself: the language used last ([remembered]) when this film has it. */
     fun auto(items: List<SubtitleItem>, remembered: String?): SubtitleItem? {
@@ -636,4 +649,299 @@ object Clock {
         java.time.Instant.ofEpochMilli(nowMs).atZone(zone).let { "%02d:%02d".format(it.hour, it.minute) }
 
     fun msToNextMinute(nowMs: Long = System.currentTimeMillis()): Long = 60_000L - (nowMs % 60_000L)
+}
+
+// --- round 3 (docs/MORE-FEATURES.md §8–11): ears only, equal volume, subtitle settings, voice ----
+
+/** §8 Ears only: sound only with the screen off. */
+object EarsOnly {
+    const val SAVING = "≈ 0.1 GB/hour instead of ≈ 2–3 GB"
+    /** Said once when the server has no sound-only stream (404 or any error): the normal stream without its picture. */
+    const val FALLBACK = "Sound only from the normal stream: the picture is off, but it still downloads (no data saved)"
+
+    /** The line under "Ears only": what it saves (live from the sound-only stream), or that it saves nothing. */
+    fun note(live: Boolean, fallback: Boolean): String = when {
+        live && !fallback -> "Sound only · $SAVING"
+        else -> "Sound only · the picture is off (same data)"
+    }
+}
+
+/** §9 Equal volume (TVs): a compressor on the sound, with a limiter at night. */
+object EqualVolume {
+    const val OFF = "off"
+    const val EVEN = "even"
+    const val NIGHT = "night"
+    val MODES = listOf(OFF to "Off", EVEN to "Even", NIGHT to "Night")
+    const val FAILED = "Equal volume does not work on this channel"
+
+    /** A compressor ([thresholdDb], [ratio], times in ms, [makeupDb]) and an optional limiter. */
+    data class Params(
+        val thresholdDb: Float, val ratio: Float, val kneeDb: Float, val attackMs: Float, val releaseMs: Float,
+        val makeupDb: Float, val limiter: Boolean, val limiterThresholdDb: Float,
+    )
+
+    /** A stored value as one of the modes (unknown: off). */
+    fun of(mode: String?): String = mode?.lowercase()?.takeIf { m -> MODES.any { it.first == m } } ?: OFF
+
+    fun label(mode: String?): String = MODES.first { it.first == of(mode) }.second
+
+    /** Even: −24 dB, 4:1, makeup gain. Night: −36 dB, 12:1, more makeup, and a limiter that keeps the peaks low. Off: null. */
+    fun params(mode: String?): Params? = when (of(mode)) {
+        EVEN -> Params(thresholdDb = -24f, ratio = 4f, kneeDb = 6f, attackMs = 10f, releaseMs = 250f, makeupDb = 6f, limiter = false, limiterThresholdDb = 0f)
+        NIGHT -> Params(thresholdDb = -36f, ratio = 12f, kneeDb = 6f, attackMs = 5f, releaseMs = 200f, makeupDb = 10f, limiter = true, limiterThresholdDb = -8f)
+        else -> null
+    }
+}
+
+/** §10 Subtitle settings, kept per device. */
+@Serializable
+data class SubtitlePrefs(
+    /** The languages in the order they are tried (nl, en, tr). */
+    val order: List<String> = Subtitles.ORDER,
+    /** No subtitles unless chosen in the player. */
+    val offByDefault: Boolean = true,
+    val size: String = "normal",        // small | normal | large | xlarge
+    val style: String = "box",          // box | shadow | yellow
+    val position: String = "bottom",    // bottom | higher
+)
+
+/** How subtitles look on Android (SubtitleView) and in mpv. */
+object SubtitleStyle {
+    val SIZES = listOf("small" to "Small", "normal" to "Normal", "large" to "Large", "xlarge" to "Extra large")
+    val STYLES = listOf("box" to "White on dark box", "shadow" to "White with shadow", "yellow" to "Yellow with shadow")
+    val POSITIONS = listOf("bottom" to "Bottom", "higher" to "Slightly higher")
+
+    /** The order with every known language once (an old or broken value is repaired). */
+    fun order(o: List<String>): List<String> {
+        val known = o.map { it.lowercase() }.filter { it in Subtitles.ORDER }.distinct()
+        return known + Subtitles.ORDER.filter { it !in known }
+    }
+
+    /** [lang] one place earlier in the order. */
+    fun moveUp(o: List<String>, lang: String): List<String> {
+        val l = order(o).toMutableList()
+        val i = l.indexOf(lang.lowercase())
+        if (i > 0) { l[i] = l[i - 1]; l[i - 1] = lang.lowercase() }
+        return l
+    }
+
+    fun scale(p: SubtitlePrefs): Float = when (p.size) { "small" -> 0.8f; "large" -> 1.3f; "xlarge" -> 1.6f; else -> 1f }
+
+    /** Android SubtitleView: text size as a fraction of the picture height (media3's default is 0.0533). */
+    fun fraction(p: SubtitlePrefs): Float = 0.0533f * scale(p)
+
+    /** Android SubtitleView: the space under the text (media3's default is 0.08). */
+    fun bottomPadding(p: SubtitlePrefs): Float = if (p.position == "higher") 0.18f else 0.08f
+
+    /** Text colour, ARGB. */
+    fun foreground(p: SubtitlePrefs): Long = if (p.style == "yellow") 0xFFFFE14DL else 0xFFFFFFFFL
+
+    /** Box behind the text, ARGB (transparent with a shadow). */
+    fun background(p: SubtitlePrefs): Long = if (p.style == "box") 0xB3000000L else 0x00000000L
+
+    fun shadow(p: SubtitlePrefs): Boolean = p.style != "box"
+
+    /** "#AARRGGBB" for mpv. */
+    fun mpvColor(argb: Long): String = "#" + "%08X".format(argb and 0xFFFFFFFFL)
+
+    /**
+     * mpv properties, in this order (each set on its own: a property this mpv does not know is skipped).
+     * `sub-border-style` exists from mpv 0.37; older versions draw the box from `sub-back-color` + the shadow offset.
+     */
+    fun mpv(p: SubtitlePrefs): List<Pair<String, Any>> {
+        val box = p.style == "box"
+        return listOf(
+            "sub-font-size" to Math.round(55 * scale(p)),
+            "sub-color" to mpvColor(foreground(p)),
+            "sub-border-style" to if (box) "background-box" else "outline-and-shadow",
+            "sub-back-color" to mpvColor(if (box) background(p) else 0xA0000000L),
+            "sub-shadow-color" to mpvColor(0xA0000000L),
+            "sub-border-size" to if (box) 0 else 2,
+            "sub-shadow-offset" to if (box) 0 else 2,
+            "sub-pos" to if (p.position == "higher") 88 else 100,
+        )
+    }
+}
+
+/** §11 Voice via the phone: what was said → what to search, where to play it, and the best hit. */
+object Voice {
+    const val UNDO_S = 5
+    enum class Target { TV, HERE, ANY }
+    data class Ask(val query: String, val target: Target)
+
+    private val TO_TV = listOf("on the tv", "on tv", "on the television", "op de tv", "op tv", "op de televisie", "op televisie",
+        "televizyonda", "tv'de", "tvde")
+    private val TO_HERE = listOf("here", "on this phone", "on my phone", "hier", "op mijn telefoon", "op deze telefoon", "burada", "telefonda")
+    private val COMMANDS = listOf(
+        // nl
+        "ik wil", "zet", "aan", "op", "de tv", "speel", "kijken", "kijk", "naar", "graag", "alsjeblieft",
+        // en
+        "i want to", "i want", "put on", "play", "watch", "switch to", "please",
+        // tr
+        "aç", "izle", "koy", "lütfen", "açar mısın",
+    )
+    private val edges = Regex("^[\\p{P}\\p{S}]+|[\\p{P}\\p{S}&&[^']]+$")
+
+    private fun words(s: String): List<String> = s.trim().split(Regex("\\s+")).map { it.replace(edges, "") }.filter { it.isNotEmpty() }
+    private fun phrases(list: List<String>) = list.map { words(Text.fold(it)) }.sortedByDescending { it.size }
+
+    private val tvPhrases = phrases(TO_TV)
+    private val herePhrases = phrases(TO_HERE)
+    private val commandPhrases = phrases(COMMANDS)
+
+    private fun indexOf(folded: List<String>, p: List<String>): Int {
+        if (p.isEmpty() || p.size > folded.size) return -1
+        for (i in 0..folded.size - p.size) if (folded.subList(i, i + p.size) == p) return i
+        return -1
+    }
+
+    /** "Zet NPO 1 aan op de tv" → ("NPO 1", TV); "play Slow Türk here" → ("Slow Türk", HERE). */
+    fun parse(text: String): Ask {
+        var orig = words(text)
+        var folded = orig.map { Text.fold(it) }
+        var target = Target.ANY
+        // where: anywhere in the sentence
+        for ((list, t) in listOf(tvPhrases to Target.TV, herePhrases to Target.HERE)) {
+            for (p in list) {
+                while (true) {
+                    val i = indexOf(folded, p)
+                    if (i < 0) break
+                    target = t
+                    orig = orig.subList(0, i) + orig.subList(i + p.size, orig.size)
+                    folded = folded.subList(0, i) + folded.subList(i + p.size, folded.size)
+                }
+            }
+        }
+        // command words: only at the start and the end ("Op1" or a title with "op" in the middle stays)
+        var changed = true
+        while (changed && folded.isNotEmpty()) {
+            changed = false
+            for (p in commandPhrases) {
+                if (folded.size >= p.size && folded.subList(0, p.size) == p && folded.size > p.size) {
+                    orig = orig.drop(p.size); folded = folded.drop(p.size); changed = true; break
+                }
+                if (folded.size > p.size && folded.subList(folded.size - p.size, folded.size) == p) {
+                    orig = orig.dropLast(p.size); folded = folded.dropLast(p.size); changed = true; break
+                }
+            }
+        }
+        return Ask(orig.joinToString(" "), target)
+    }
+
+    /** One thing the search found. */
+    sealed class Hit {
+        abstract val label: String
+        data class Programme(val p: SearchProgramme) : Hit() { override val label get() = p.title + (p.channel.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") }
+        data class Channel(val c: SearchChannel) : Hit() { override val label get() = c.name }
+        data class Film(val f: SearchFilm) : Hit() { override val label get() = f.title + (f.year.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") }
+        data class Show(val s: SearchShow) : Hit() { override val label get() = s.title + (s.year.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") }
+        data class Station(val s: SearchStation) : Hit() { override val label get() = s.name }
+    }
+
+    sealed class Choice {
+        data class One(val hit: Hit) : Choice()
+        /** Several equally good hits: a short list to pick from. */
+        data class Pick(val hits: List<Hit>) : Choice()
+        data object None : Choice()
+    }
+
+    const val PICK_MAX = 6
+    private val prefix = Regex("^[a-z]{2,3}\\s*[:|]\\s*")
+    private val quality = Regex("\\b(fhd|uhd|hd|sd|4k|hevc|raw|backup)\\b")
+
+    /** A channel name without its country prefix and quality ("NL: ESPN 1 FHD" → "espn 1"). */
+    fun core(name: String): String = Text.fold(name).replace(prefix, "").replace(quality, " ").replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    /**
+     * The best hit for [query] in [r]: a programme on now (its channel) → a channel → a film → a series → a radio
+     * station. The first kind with hits decides: one hit, or the one whose name is exactly what was said, plays;
+     * otherwise up to [PICK_MAX] to pick from.
+     */
+    fun choose(r: SearchResult, query: String, now: Double): Choice {
+        val q = core(query)
+        val kinds: List<List<Pair<String, Hit>>> = listOf(
+            r.programmes.filter { it.start <= now && now < it.end }.distinctBy { it.channelId }.map { core(it.title) to Hit.Programme(it) },
+            r.channels.map { core(it.name) to Hit.Channel(it) }.distinctBy { it.first },
+            r.films.map { core(it.title) to Hit.Film(it) },
+            r.series.map { core(it.title) to Hit.Show(it) },
+            r.radio.map { core(it.name) to Hit.Station(it) },
+        )
+        val hits = kinds.firstOrNull { it.isNotEmpty() } ?: return Choice.None
+        if (hits.size == 1) return Choice.One(hits[0].second)
+        val exact = hits.filter { it.first == q }
+        return when {
+            exact.size == 1 -> Choice.One(exact[0].second)
+            exact.size > 1 -> Choice.Pick(exact.take(PICK_MAX).map { it.second })
+            else -> Choice.Pick(hits.take(PICK_MAX).map { it.second })
+        }
+    }
+
+    /** Where to play: this phone, a device, or ask (the devices to offer). */
+    sealed class Where {
+        data object Here : Where()
+        data class Device(val device: CastDevice) : Where()
+        data class Ask(val devices: List<CastDevice>) : Where()
+    }
+
+    fun isTv(d: CastDevice) = d.kind == "webos" || d.kind == "androidtv"
+
+    /**
+     * "here" → this phone; "on the TV" → the TV cast to last, else the only TV seen, else ask (the TVs);
+     * nothing said → the device cast to last, else the only TV seen, else ask (no devices at all: here).
+     */
+    fun where(target: Target, devices: List<CastDevice>, lastCastId: String?): Where {
+        val tvs = devices.filter { isTv(it) }
+        val last = devices.firstOrNull { it.deviceId == lastCastId }
+        return when (target) {
+            Target.HERE -> Where.Here
+            Target.TV -> last?.takeIf { isTv(it) }?.let { Where.Device(it) } ?: tvs.singleOrNull()?.let { Where.Device(it) } ?: Where.Ask(tvs)
+            Target.ANY -> last?.let { Where.Device(it) } ?: tvs.singleOrNull()?.let { Where.Device(it) }
+                ?: if (devices.isEmpty()) Where.Here else Where.Ask(devices)
+        }
+    }
+
+    /** What to cast for [hit] ([upNext]: the episode of a show to play; null for a show without one). */
+    fun item(hit: Hit, upNext: SeriesEpisode? = null): CastItem? = when (hit) {
+        is Hit.Programme -> CastLogic.live(hit.p.channelId)
+        is Hit.Channel -> CastLogic.live(hit.c.channelId)
+        is Hit.Film -> if (hit.f.vod != null) CastItem("provider", vod = hit.f.vod) else CastItem("film", filmId = hit.f.id)
+        is Hit.Show -> upNext?.vod?.let { CastItem("episode", vod = it, showId = hit.s.id) }
+        is Hit.Station -> CastLogic.radio(hit.s.id)
+    }
+
+    /** The episode of a show to play next: the first not watched (else the first). */
+    fun upNext(show: SeriesShow): SeriesEpisode? = Series.episodes(show).let { all -> all.firstOrNull { !it.watched } ?: all.firstOrNull() }
+
+    /** "Playing NPO 1 on Living room TV" */
+    fun playing(hit: Hit, where: String): String = "Playing ${hit.label} on $where"
+}
+
+/** §12 Google Cast from the phone (Default Media Receiver): the request, and how to load the answer. */
+object GoogleCastLogic {
+    /** The Default Media Receiver: no receiver app of our own. */
+    const val RECEIVER = "CC1AD845"
+
+    /** Films and recordings start at [positionS] (the server cuts there); live and radio at the edge. */
+    fun request(item: CastItem, positionS: Double): GoogleCastRequest =
+        GoogleCastRequest(item, if (item.kind == "live" || item.kind == "radio") 0.0 else positionS.coerceAtLeast(0.0))
+
+    fun live(a: GoogleCastAnswer): Boolean = a.streamType.equals("LIVE", ignoreCase = true)
+
+    fun audio(a: GoogleCastAnswer): Boolean = a.contentType.lowercase().startsWith("audio/")
+
+    fun hls(a: GoogleCastAnswer): Boolean = a.contentType.lowercase().let { "mpegurl" in it } || a.url.substringBefore('?').endsWith(".m3u8")
+
+    /**
+     * Where the receiver starts, in seconds: an HLS / remuxed stream already starts at the position the
+     * server was given (ffmpeg -ss), so 0; a file played as is (video/mp4, mp3) is seeked by the receiver.
+     */
+    fun startAt(a: GoogleCastAnswer, positionS: Double): Double = if (live(a) || hls(a)) 0.0 else positionS.coerceAtLeast(0.0)
+
+    /** The toast for a failed request: the server's reason for NOT_CASTABLE, else a general line. */
+    fun error(code: String?, message: String?): String = when {
+        code == "NOT_CASTABLE" && !message.isNullOrBlank() -> message
+        code == "NOT_CASTABLE" -> "This cannot be played on a Cast device"
+        code == "NOT_FOUND" -> "The server cannot cast this (no Google Cast support yet)"
+        else -> "Could not cast: " + (message ?: "unknown error")
+    }
 }
