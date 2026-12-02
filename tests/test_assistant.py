@@ -129,3 +129,39 @@ def test_secrets_are_not_shown_by_the_settings_api():
     from app.api import _shown_settings
     shown = _shown_settings({"public_url": "https://x", "tmdb_key": "abc", "opensubtitles_password": "pw", "empty_key": ""})
     assert shown == {"public_url": "https://x", "tmdb_key": "set", "opensubtitles_password": "set", "empty_key": ""}
+
+
+async def test_the_guide_of_a_channel_for_a_day_then_record_and_open_it(app, monkeypatch):  # noqa: F811
+    """'what is on SBS 9 tonight': the channel's guide (all its qualities, once), a Record and a Play button."""
+    from app.today import at_local, local_now
+    import datetime as dt
+    client, stores, data, token = app
+    d = db(stores)
+    hd, sd = add_channel(d, "NL: SBS 9 HD", "Netherland - Algemeen"), add_channel(d, "NL: SBS 9", "Netherland - Algemeen")
+    add_channel(d, "NL: SBS 6 HD", "Netherland - Algemeen")
+    tomorrow = local_now(time.time()).date() + dt.timedelta(days=1)
+    film = add_prog(d, hd, at_local(tomorrow, 20, 30), at_local(tomorrow, 22, 30), "Bullet Proof")
+    add_prog(d, sd, at_local(tomorrow, 20, 30), at_local(tomorrow, 22, 30), "Bullet Proof")    # the same, other quality
+    add_prog(d, hd, at_local(tomorrow, 9), at_local(tomorrow, 10), "Ochtendshow")                # before from_hour
+    d.commit()
+    assert assistant.channel_key("NL: SBS 9 HD") == assistant.channel_key("sbs9") == "sbs9"
+    assistant.set_config(stores["recordings"].path, data["viewer"]["id"], "k-test", None)
+    server, seen = await _fake_ollama([
+        call("guide", channel="SBS 9", day="tomorrow", from_hour=18),
+        call("propose_record", program_id=film),
+        call("propose_play", kind="channel", id=str(hd)),
+        {"content": "Morgen om 20:30 is Bullet Proof op SBS 9."}])
+    monkeypatch.setattr(assistant, "OLLAMA", str(server.make_url("")).rstrip("/"))
+    try:
+        r = await client.post(f"{API}/assistant", headers=H(token), json={"message": "wat is er morgenavond op sbs 9", "lang": "nl"})
+        assert r.status == 200, await r.text()
+        out = await r.json()
+    finally:
+        await server.close()
+    found = json.loads(seen[1]["messages"][-1]["content"])
+    assert found["channel_id"] in (hd, sd)
+    assert [p["title"] for p in found["programmes"]] == ["Bullet Proof"]          # once, and not the morning show
+    assert [a["kind"] for a in out["actions"]] == ["record", "play"]
+    assert out["actions"][0]["program_id"] == film
+    assert out["actions"][1] == {"kind": "play", "what": "channel", "id": str(hd), "title": "NL: SBS 9 HD"}
+    assert "guide" in {t["function"]["name"] for t in seen[0]["tools"]}

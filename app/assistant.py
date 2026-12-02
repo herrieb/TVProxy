@@ -16,8 +16,10 @@ Requests go to https://ollama.com/api/chat (docs.ollama.com/cloud).
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
 import logging
+import re
 import sqlite3
 import time
 
@@ -79,6 +81,15 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {
             "channel": {"type": "string", "description": "a channel name, e.g. 'NPO 1' (optional)"}}}}},
     {"type": "function", "function": {
+        "name": "guide",
+        "description": "The TV guide of one channel for a day: every programme with its time and program_id. Use it for "
+                       "'what is on <channel> tonight/tomorrow/at 21:00', and to find a programme to record or remind. "
+                       "Also returns the channel_id, to open the channel with propose_play.",
+        "parameters": {"type": "object", "required": ["channel"], "properties": {
+            "channel": {"type": "string", "description": "a channel name, e.g. 'NPO 1', 'SBS 9', 'TRT 1'"},
+            "day": {"type": "string", "description": "'today' (default), 'tomorrow', or a date YYYY-MM-DD (at most 7 days ahead)"},
+            "from_hour": {"type": "integer", "description": "only programmes from this hour (0-23), e.g. 20 for tonight"}}}}},
+    {"type": "function", "function": {
         "name": "tonight",
         "description": "Today's overview: matches today, films on TV tonight, the best film of the day, new episodes "
                        "of followed series and suggestions for this profile.",
@@ -109,6 +120,17 @@ TOOLS = [
 ]
 
 
+_PREFIX = re.compile(r"^[a-z]{2,3}\s*[:|-]\s*")
+_QUALITY = re.compile(r"\b(uhd|fhd|hd|sd|4k|hevc|h265|backup|raw|\+1)\b")
+
+
+def channel_key(name: str) -> str:
+    """'NL: NPO 1 FHD' -> 'npo1': the channel without its country prefix, quality and spaces (people say 'sbs9')."""
+    k = _PREFIX.sub("", name.casefold().strip())
+    k = _QUALITY.sub(" ", k)
+    return "".join(k.replace("-", " ").split())
+
+
 def _when(ts: float, lang: str) -> str:
     from .today import local_now
     d = local_now(ts)
@@ -129,7 +151,9 @@ def system_prompt(lang: str, profile: dict | None, now: float) -> str:
         "series and radio). Answer in " + LANG_NAMES.get(lang, "English") + ", in at most 3 short sentences: the "
         "answer is read on a TV screen." + who +
         f" Now it is {DAYS['en'][d.weekday()]} {d:%Y-%m-%d %H:%M} (local time)."
-        " Use the tools to look things up; never invent programmes, times, channels or titles. Only items returned by "
+        " Use the tools to look things up; never invent programmes, times, channels or titles. For a channel's programme"
+        " at a time or day use guide; to put a channel on, find its channel_id (guide, on_now or search) and call"
+        " propose_play with kind channel. Only items returned by "
         "the tools exist for this viewer. To record, remind or play something, call the propose_ tools: that shows "
         "the viewer a button; say it is ready to confirm, not that it is done. If nothing matches, say so briefly.")
 
@@ -144,6 +168,7 @@ class Session:
         self.lang = lang
         self.known: dict[tuple[str, str], dict] = {}        # (kind, id) -> what the tools saw (for the buttons)
         self.actions: list[dict] = []
+        self.used: list[str] = []                             # the tools called, for the log
         self.http: aiohttp.ClientSession | None = None
 
     async def get(self, path: str, **params) -> dict:
@@ -199,6 +224,8 @@ class Session:
                     out.append({"channel_id": slot["channel_id"], "channel": ch, "now": self._prog(slot["now"], ch),
                                 "next": self._prog(slot["next"], ch) if slot.get("next") else None})
             return {"items": out[:15]} if out else {"items": [], "note": "no such channel, or no guide for it"}
+        if name == "guide":
+            return await self._guide(args)
         if name == "tonight":
             t = await self.get("/today")
             if "error" in t:
@@ -256,6 +283,47 @@ class Session:
             return {"ok": "a button to confirm is shown to the viewer"}
         return {"error": f"no tool {name}"}
 
+    async def _guide(self, args: dict) -> dict:
+        from .today import at_local, local_now
+        want = channel_key(str(args.get("channel") or ""))
+        if not want:
+            return {"error": "a channel name is needed"}
+        channels = (await self.get("/channels", limit=5000)).get("items", [])
+        names = {c["id"]: c.get("display_name") or c.get("name") or "" for c in channels}
+        ids = [cid for cid, n in names.items() if channel_key(n) == want] or \
+              [cid for cid, n in names.items() if want in channel_key(n)][:6]
+        if not ids:
+            return {"error": "no such channel for this viewer"}
+        now = time.time()
+        today = local_now(now).date()
+        day_arg = str(args.get("day") or "today").strip().lower()
+        try:
+            day = today + dt.timedelta(days=1) if day_arg in ("tomorrow", "morgen", "yarın") else \
+                today if day_arg in ("", "today", "vandaag", "bugün") else dt.date.fromisoformat(day_arg)
+        except ValueError:
+            return {"error": "day must be today, tomorrow or YYYY-MM-DD"}
+        if not 0 <= (day - today).days <= 7:
+            return {"error": "the guide covers today and the next 7 days"}
+        hour = args.get("from_hour")
+        start = at_local(day, int(hour)) if isinstance(hour, int) and 0 <= hour <= 23 else at_local(day, 0)
+        if day == today and start < now - 1800:
+            start = now - 1800                       # today: from what is on now
+        end = at_local(day + dt.timedelta(days=1), 3)
+        rows = (await self.get("/guide", **{"from": start, "to": end, "channel_ids": ",".join(map(str, ids))})).get("items", [])
+        seen, out = set(), []
+        for p in sorted(rows, key=lambda r: r["start"]):
+            key = (int(p["start"]) // 60, p["title"].casefold())
+            if key in seen:                          # the same programme on another quality of the channel
+                continue
+            seen.add(key)
+            ch = names.get(p["channel_id"], "")
+            self.known[("channel", str(p["channel_id"]))] = {"channel_id": p["channel_id"], "name": ch}
+            out.append(self._prog(p, ch))
+        first = ids[0]
+        self.known[("channel", str(first))] = {"channel_id": first, "name": names[first]}
+        return {"channel_id": first, "channel": names[first], "programmes": out[:40]} if out else \
+            {"channel_id": first, "channel": names[first], "programmes": [], "note": "no guide for this channel on that day"}
+
     def _add(self, act: dict) -> None:
         key = (act["kind"], act.get("program_id") or act.get("id"))
         if not any((a["kind"], a.get("program_id") or a.get("id")) == key for a in self.actions):
@@ -297,14 +365,18 @@ async def ask(request: web.Request, message: str, history: list, lang: str, key:
                         args = json.loads(args)
                     except ValueError:
                         args = {}
+                s.used.append(fn.get("name", ""))
                 try:
                     result = await s.run(fn.get("name", ""), args if isinstance(args, dict) else {})
                 except (aiohttp.ClientError, KeyError, TypeError, ValueError) as exc:
                     result = {"error": str(exc)[:200]}
+                if isinstance(result, dict) and "error" in result:
+                    s.used[-1] += "!"                          # in the log: this lookup failed
                 messages.append({"role": "tool", "tool_name": fn.get("name", ""),
                                  "content": json.dumps(result, ensure_ascii=False)})
         else:
             reply = reply or ""
+    logger.info("assistant tools=%s", ",".join(s.used) or "-")
     return {"reply": reply, "actions": s.actions[:6], "model": model}
 
 
