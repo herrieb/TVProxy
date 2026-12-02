@@ -637,5 +637,11 @@ async def run_daily(db_path: str) -> None:
                                ", ".join(result["errors"][:8]))
         except Exception:
             logger.exception("epg-refresh-failed")
+        try:                                # then the channels still without a guide (EPGShare, app/epg_auto.py)
+            from . import epg_auto
+            await epg_auto.run(db_path)
+            await asyncio.to_thread(_write_universal, db_path)
+        except Exception:
+            logger.exception("epg-auto-failed")
         # Refresh regularly enough to recover from a temporary provider outage.
         await asyncio.sleep(6 * 3600)
