@@ -485,6 +485,12 @@ def test_highlight_changes_every_day(tmp_path):
     b = today.pick_highlight(best, day + dt.timedelta(days=1))
     assert a != b and a == best[day.toordinal() % 2]
     assert today.pick_highlight([], day) is None
+    # today and the next 2 days, each with its date, to download ahead
+    coming = today.coming_highlights(best, day)
+    assert [c["day"] for c in coming] == [day.isoformat(), (day + dt.timedelta(days=1)).isoformat(),
+                                          (day + dt.timedelta(days=2)).isoformat()][:len(coming)]
+    assert coming[0]["id"] == a["id"] and len({c["id"] for c in coming}) == len(coming)
+    assert today.coming_highlights([], day) == []
 
 
 def test_tip_of_the_day():
@@ -621,7 +627,7 @@ async def test_today_shape(app, monkeypatch):
     today._WEATHER["51.25,5.7"] = (time.time(), today.parse_weather(OPEN_METEO, "Weert"))
     await stores["settings"].set_many({"weather_name": "Weert", "weather_lat": "51.25", "weather_lon": "5.7"})
     out = await (await client.get(f"{API}/today", headers=H(token))).json()
-    assert set(out) == {"date", "generated_at", "weather", "tip", "matches", "films", "highlight", "new_recordings",
+    assert set(out) == {"date", "generated_at", "weather", "tip", "matches", "films", "highlight", "highlights", "new_recordings",
                         "new_episodes", "suggestions"}
     assert out["date"] == "2026-12-01" and out["generated_at"] == int(now)
     assert out["weather"]["place"] == "Weert" and out["weather"]["code"] == 61

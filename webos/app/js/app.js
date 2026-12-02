@@ -1354,10 +1354,16 @@
       progress: null, markers: [], sources: [], poster: x.poster || '', overview: x.overview || '', rating: x.rating || null };
   }
   function playHighlight(hl) { var f = providerFilm(hl); if (!f.vod) f.vod = hl.vod; playRecording(f, 0, 0, resumeAt(f) || 0); }
+  /** "Today", "Tomorrow", "Thursday" for the ISO date of a best film (YYYY-MM-DD, local). */
+  function hlDay(iso) {
+    var p = iso.split('-');
+    return fmtDay(new Date(+p[0], +p[1] - 1, +p[2], 12).getTime() / 1000);
+  }
   function highlightCard(hl) {
     return h('div', { class: 'tcard wide f', 'data-id': 'hl-' + hl.id, onclick: function () { var f = providerFilm(hl); if (!f.vod) f.vod = hl.vod; openDetails({ film: f }); } },
       h('div', { class: 'poster small' }, h('div', { class: 'poster-none', text: hl.title }), hl.poster ? posterImg(hl.poster) : null),
-      h('div', { class: 'grow' }, h('div', { class: 'hl-title ellipsis', text: hl.title }),
+      h('div', { class: 'grow' }, hl.day ? h('div', { class: 'hl-day', text: hlDay(hl.day) }) : null,
+        h('div', { class: 'hl-title ellipsis', text: hl.title }),
         h('div', { class: 'sub', text: [hl.year, hl.rating ? '★ ' + hl.rating : '', hl.reason].filter(Boolean).join(' · ') }),
         hl.overview ? h('div', { class: 'hl-overview', text: hl.overview }) : null));
   }
@@ -1499,7 +1505,8 @@
       return S.groups.filter(function (g) { return g.key === k; })[0]; }).filter(Boolean);
     if (usual.length >= 2) todayRow(list, 'usual', T('Usually on now'), usual, function (g) { var c = liveCard(g); c.setAttribute('data-id', 'tu-' + g.key); return c; });
     todayRow(list, 'films', T('Films tonight'), notOver(TD.films), filmTonightCard);
-    todayRow(list, 'highlight', T('Best film of the day'), TD.highlight ? [TD.highlight] : null, highlightCard);
+    todayRow(list, 'highlight', T('Best film of the day: today and the next 2 days'),
+      TD.highlights && TD.highlights.length ? TD.highlights : TD.highlight ? [TD.highlight] : null, highlightCard);
     todayRow(list, 'recs', T('Recorded today and yesterday'), TD.new_recordings, newRecCard);
     todayRow(list, 'neweps', T('New episodes'), TD.new_episodes, newEpCard);
     (TD.suggestions || []).forEach(function (row, i) { todayRow(list, 'sug' + i, T('Because you watched ') + row.because, row.items, suggestCard); });

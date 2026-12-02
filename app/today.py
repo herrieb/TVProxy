@@ -752,6 +752,18 @@ def pick_highlight(films: list[dict], day: dt.date) -> dict | None:
     return films[day.toordinal() % len(films)] if films else None
 
 
+def coming_highlights(films: list[dict], day: dt.date, days: int = 3) -> list[dict]:
+    """The best film of today and the next days (to download ahead): each with its "day" (ISO date), no film twice."""
+    out, seen = [], set()
+    for i in range(days):
+        d = day + dt.timedelta(days=i)
+        f = pick_highlight(films, d)
+        if f and f["id"] not in seen:
+            seen.add(f["id"])
+            out.append(dict(f, day=d.isoformat()))
+    return out
+
+
 def is_big(m: dict) -> bool:
     if m["competition"] == "F1":
         f = fold(m["title"])
@@ -911,7 +923,7 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
     highlight = pick_highlight(best, day)
     return {"date": day.isoformat(), "generated_at": int(now), "weather": None,
             "tip": choose_tip(matches, films, highlight, now), "matches": matches, "films": films,
-            "highlight": highlight, "new_recordings": new_recordings(db, viewer_id, now, allowed),
+            "highlight": highlight, "highlights": coming_highlights(best, day), "new_recordings": new_recordings(db, viewer_id, now, allowed),
             "new_episodes": _new_episodes(db, who, allowed, img),
             "suggestions": _suggestions(db, who, allowed, img, now)}
 

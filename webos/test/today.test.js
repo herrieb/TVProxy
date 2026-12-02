@@ -72,7 +72,7 @@ test('the app opens on Today, with all its rows from /today and /continue', asyn
   assert.ok(d.querySelector('[data-id="menu-today"].active'), 'Today is the first menu item, chosen');
   assert.strictEqual(d.querySelector('#app .menu .item').getAttribute('data-id'), 'menu-today');
   assert.ok(calls.some((c) => c.url.endsWith('/today')) && calls.some((c) => c.url.endsWith('/continue')));
-  assert.deepStrictEqual(sections(d), ['Continue watching', 'Matches: now and the next 24 hours', 'Live now', 'Films tonight', 'Best film of the day', 'Recorded today and yesterday', 'Radio']);
+  assert.deepStrictEqual(sections(d), ['Continue watching', 'Matches: now and the next 24 hours', 'Live now', 'Films tonight', 'Best film of the day: today and the next 2 days', 'Recorded today and yesterday', 'Radio']);
   const text = d.getElementById('app').textContent;
   assert.match(text, /Weert · Light rain/);
   assert.match(text, /6°/);
@@ -354,4 +354,17 @@ test('Today: a match or tip that ended since the page loaded is not shown', asyn
   assert.doesNotMatch(text, /Over/);
   assert.match(text, /Soon/);
   assert.doesNotMatch(text, /Tip of the day/);
+});
+
+test('Best film of the day: today and the next 2 days, each with its day', async () => {
+  const T = today();
+  const iso = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const base = T.highlight || { vod: 1, year: '1972', poster: '', rating: 8.7, overview: '', reason: 'Best films: one every day' };
+  T.highlights = [Object.assign({}, base, { id: 'p1', title: 'Film A', day: iso(0) }),
+    Object.assign({}, base, { id: 'p2', title: 'Film B', day: iso(1) }), Object.assign({}, base, { id: 'p3', title: 'Film C', day: iso(2) })];
+  const { d } = bootToday({ routes: { '/today': () => T, '/continue': CONTINUE, '/series': SERIES, '/radio': RADIO, '/channels': channels } });
+  await settle(); await settle(); await settle();
+  assert.strictEqual(d.querySelector('[data-id="hl-p1"] .hl-day').textContent, 'Today');
+  assert.strictEqual(d.querySelector('[data-id="hl-p2"] .hl-day').textContent, 'Tomorrow');
+  assert.ok(d.querySelector('[data-id="hl-p3"]'));
 });
