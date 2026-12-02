@@ -33,6 +33,7 @@ import aiohttp
 from aiohttp import web
 
 from . import audio as audio_mod
+from . import media_libs
 
 logger = logging.getLogger("tvproxy.gcast")
 
@@ -122,7 +123,8 @@ async def probe(key, source: str = "pipe:0", data: bytes = b"", headers: dict | 
             args += ["-headers", rest]
     args += ["-show_entries", "stream=codec_type,codec_name", "-of", "json", "-i", source]
     proc = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.PIPE if data else asyncio.subprocess.DEVNULL,
-                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                                                env=media_libs.env())
 
     async def feed():
         # ffprobe stops reading (and closes its input) as soon as it knows the codecs: that is fine,
@@ -261,7 +263,7 @@ async def _start_ffmpeg(s: CastSession, args: list[str], first: bytes = b"") -> 
     s.errlog = open(s.folder / "ffmpeg.err", "wb")
     s.proc = await asyncio.create_subprocess_exec(
         *args, stdin=asyncio.subprocess.PIPE if s.sub else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.DEVNULL, stderr=s.errlog)
+        stdout=asyncio.subprocess.DEVNULL, stderr=s.errlog, env=media_libs.env())
     if s.sub is not None:
         async def feed():
             try:
@@ -610,7 +612,7 @@ async def _radio_hls(request: web.Request, url: str) -> web.StreamResponse:
     proc = await asyncio.create_subprocess_exec(
         audio_mod.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-i", url, "-vn", "-c:a", "copy",
         "-f", "adts", "pipe:1", stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL)
+        stderr=asyncio.subprocess.DEVNULL, env=media_libs.env())
     out = web.StreamResponse(headers={"Content-Type": "audio/aac", "Cache-Control": "no-store"})
     try:
         await out.prepare(request)

@@ -22,6 +22,8 @@ import os
 import shutil
 import time
 
+from . import media_libs
+
 from aiohttp import web
 
 logger = logging.getLogger("tvproxy.audio")
@@ -158,7 +160,7 @@ async def app_audio_live(request: web.Request) -> web.StreamResponse:
         try:
             proc = await asyncio.create_subprocess_exec(
                 *args, stdin=asyncio.subprocess.PIPE if sub else asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env=media_libs.env())
         except OSError as exc:
             logger.error("audio: cannot start ffmpeg: %s", exc)
             return api._error("UNAVAILABLE", "Sound only is not available on this server", 503)
