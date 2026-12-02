@@ -37,7 +37,7 @@
     me: null, view: 'today', recTab: 'library', groups: [], channels: [], nowNext: {}, status: {}, library: null,
     upcoming: null, homeOk: {}, playing: null, guideKey: null, guideDay: 0, guideItems: null, lastKey: null,
     quality: store.get('quality', 'auto'), followId: null, warned: store.get('warned', []),
-    hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: [], remShown: [],
+    askLog: [], hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: [], remShown: [],
     watch: store.get('watch', {}), filmQ: '', liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), filmGenre: store.get('filmGenre', '*'), clTab: null,
     guideTab: 'channel', searchQ: '', searchItems: null, gridFilter: 'fav', gridItems: {}, gridLoaded: null,
     adult: { available: false, shown: false, unlocked: false, categories: [], items: null, category: '', q: '', key: null },
@@ -335,6 +335,7 @@
     var page;
     if (S.view === 'today') page = todayView();
     else if (S.view === 'search') page = searchView();
+    else if (S.view === 'ask') page = askView();
     else if (S.view === 'details' && S.details) page = detailsView();
     else if (S.view === 'guide') page = guideView();
     else if (S.view === 'recordings') page = recordingsView();
@@ -377,7 +378,7 @@
         } }, label);
     }
     var kid = isKid();
-    var links = [item('today', T('Today')), item('live', T('Live TV')), item('guide', T('Guide')), item('search', T('Search')), kid ? null : item('recordings', T('Recordings')),
+    var links = [item('today', T('Today')), item('live', T('Live TV')), item('guide', T('Guide')), item('search', T('Search')), item('ask', T('Ask Berrie')), kid ? null : item('recordings', T('Recordings')),
       item('films', T('Films')), item('radio', T('Radio'))];
     // only after Settings → Adult section → Show; never remembered: hidden again when Berrie TV starts
     if (!kid && S.adult.available && S.adult.shown) links.push(item('adult', T('🔒 Adult')));
@@ -2738,6 +2739,52 @@
     });
   }
 
+  // --- Ask Berrie (POST /assistant, app/assistant.py): a question in words; the answer, and buttons for what it
+  // offers (record, remind, play). The server only looks things up; a button does the thing, like anywhere else.
+  function askView() {
+    var input = h('input', { class: 'f', type: 'text', value: '', placeholder: T('“What is on tonight for the kids?” · “Record PSV”'), 'data-id': 'ask-in', 'data-autofocus': !S.askLog.length || null });
+    var go = function () { var q = input.value.trim(); if (!q) return; input.value = ''; input.blur(); askBerrie(q); };
+    input.addEventListener('keydown', function (e) { if (e.keyCode === 13) go(); });
+    var list = h('div', { class: 'scroll', style: { top: '300px' } });
+    if (!S.askLog.length) list.appendChild(h('div', { class: 'sub', text: T('Berrie looks things up in the guide, films, series, radio and recordings. Nothing is recorded or played until you press its button.') }));
+    S.askLog.slice().reverse().forEach(function (x, i) {
+      list.appendChild(h('div', { class: 'ask-q', text: x.q }));
+      list.appendChild(h('div', { class: 'ask-a' + (x.error ? ' err' : ''), text: x.busy ? T('Berrie is thinking…') : x.error || x.reply || '…' }));
+      if (x.actions && x.actions.length) list.appendChild(h('div', { class: 'tabs ask-actions' }, x.actions.map(function (a, j) { return askButton(a, i + '-' + j); })));
+    });
+    return [h('div', { class: 'title', text: T('Ask Berrie') }),
+      h('div', { class: 'row', style: { width: '1300px' } }, h('div', { class: 'grow' }, input), btn(T('Ask'), go, 'primary', 'ask-go')), list];
+  }
+  function askButton(a, id) {
+    var when = a.start ? ' · ' + fmtDay(a.start) + ' ' + fmtTime(a.start) : '';
+    if (a.kind === 'record') return btn(T('● Record') + ': ' + a.title + when, function () { recordItem({ program_id: a.program_id, title: a.title }); }, null, 'ask-' + id);
+    if (a.kind === 'remind') return btn(T('🔔 Remind me') + ': ' + a.title + when, function () {
+      api('POST', '/reminders', { program_id: a.program_id }).then(function () { loadReminders(); toast(T('Berrie TV reminds you 2 minutes before ') + a.title + T(' starts')); }, function (e) { toast(e.message); });
+    }, null, 'ask-' + id);
+    if (a.kind === 'play') return btn('▶ ' + a.title, function () { askPlay(a); }, 'primary', 'ask-' + id);
+    return null;
+  }
+  function askPlay(a) {
+    var id = a.id;
+    if (a.what === 'channel') playItem({ kind: 'live', channel_id: +id }, 0);
+    else if (a.what === 'film') playItem(a.vod ? { kind: 'provider', vod: a.vod, title: a.title } : { kind: 'film', film_id: id }, 0);
+    else if (a.what === 'recording') playItem({ kind: 'recording', recording_id: +id }, 0);
+    else if (a.what === 'radio') playItem({ kind: 'radio', station_id: +id }, 0);
+    else if (a.what === 'series') { var sh = seriesById(id) || seriesById(+id); if (sh) openShow(sh); else toast(T('This series is not in the list')); }
+  }
+  function askBerrie(q) {
+    var entry = { q: q, busy: true };
+    var history = [];
+    S.askLog.slice(-4).forEach(function (x) { if (x.reply) history.push({ role: 'user', content: x.q }, { role: 'assistant', content: x.reply }); });
+    S.askLog.push(entry); S.askLog = S.askLog.slice(-10);
+    render(); Nav.refresh('ask-go');
+    api('POST', '/assistant', { message: q, history: history, lang: T.lang() }).then(function (r) {
+      entry.busy = false; entry.reply = (r && r.reply) || ''; entry.actions = (r && r.actions) || [];
+      if (!entry.reply && !entry.actions.length) entry.error = T('Berrie has no answer to that');
+    }, function (e) { entry.busy = false; entry.error = T(e.message || 'The assistant could not answer right now'); })
+      .then(function () { if (S.view === 'ask' && !S.playing) { render(); Nav.refresh(entry.actions && entry.actions.length ? 'ask-0-0' : 'ask-go'); } });
+  }
+
   // --- details & trailer (GET /details): films (home and provider) and series -------------------------------------
   function openDetails(src) {
     S.detailsBack = S.view === 'details' && S.detailsBack ? S.detailsBack : { view: S.view, focus: Nav.currentId() };
@@ -2968,6 +3015,10 @@
   function playCast(item, pos, from) {
     while (document.querySelector('#overlay .scrim')) closeDialog();
     toast(T('From ') + (from || T('another device')));
+    playItem(item, pos);
+  }
+  /** Start an item (a cast from another device, or an Ask Berrie button). */
+  function playItem(item, pos) {
     var k = item.kind;
     if (k === 'live') {
       var g = groupOf(item.channel_id);

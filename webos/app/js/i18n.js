@@ -384,6 +384,15 @@
     ['TV', 'Tv', 'TV'],
     ['Wrong PIN', 'Verkeerde pincode', 'Yanlış PIN'],
     ['Too many wrong PINs: try again in 10 minutes', 'Te vaak een verkeerde pincode: probeer het over 10 minuten opnieuw', 'Çok fazla yanlış PIN: 10 dakika sonra tekrar dene'],
+    ['Ask Berrie', 'Vraag het Berrie', 'Berrie\'ye sor'],
+    ['Ask', 'Vraag', 'Sor'],
+    ['“What is on tonight for the kids?” · “Record PSV”', '“Wat is er vanavond voor de kinderen?” · “Neem PSV op”', '“Bu akşam çocuklar için ne var?” · “PSV\'yi kaydet”'],
+    ['Berrie looks things up in the guide, films, series, radio and recordings. Nothing is recorded or played until you press its button.', 'Berrie zoekt in de gids, films, series, radio en opnames. Er wordt pas iets opgenomen of afgespeeld als je op de knop drukt.', 'Berrie rehberde, filmlerde, dizilerde, radyoda ve kayıtlarda arar. Düğmesine basana kadar hiçbir şey kaydedilmez veya oynatılmaz.'],
+    ['Berrie is thinking…', 'Berrie denkt na…', 'Berrie düşünüyor…'],
+    ['Berrie has no answer to that', 'Daar heeft Berrie geen antwoord op', 'Berrie\'nin buna cevabı yok'],
+    ['This series is not in the list', 'Deze serie staat niet in de lijst', 'Bu dizi listede yok'],
+    ['The assistant could not answer right now', 'De assistent kan nu geen antwoord geven', 'Asistan şu anda cevap veremiyor'],
+    ['The assistant is not set up (website: Admin → Viewers, Ollama Cloud key)', 'De assistent is niet ingesteld (website: Admin → Kijkers, Ollama Cloud-sleutel)', 'Asistan ayarlanmadı (web sitesi: Admin → İzleyiciler, Ollama Cloud anahtarı)'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });
