@@ -46,8 +46,8 @@ class TodaySeriesTest {
 
     @Test
     fun `Today first, Adult only when available, Settings last`() {
-        assertEquals(listOf("today", "search", "live", "guide", "recordings", "films", "radio", "ask", "settings"), Nav.sections(false))
-        assertEquals(listOf("today", "search", "live", "guide", "recordings", "films", "radio", "ask", "adult", "settings"), Nav.sections(true))
+        assertEquals(listOf("today", "search", "live", "guide", "recordings", "films", "radio", "ask", "picks", "settings"), Nav.sections(false))
+        assertEquals(listOf("today", "search", "live", "guide", "recordings", "films", "radio", "ask", "picks", "adult", "settings"), Nav.sections(true))
         assertEquals(Nav.ADULT, Nav.shown(Nav.ADULT, true))
         assertEquals(Nav.TODAY, Nav.shown(Nav.ADULT, false))
         assertEquals(Nav.FILMS, Nav.shown(Nav.FILMS, false))

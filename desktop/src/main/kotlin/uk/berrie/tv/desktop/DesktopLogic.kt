@@ -45,6 +45,7 @@ object Nav {
     const val FILMS = "films"
     const val RADIO = "radio"
     const val ASK = "ask"
+    const val PICKS = "picks"
     const val ADULT = "adult"
     const val SETTINGS = "settings"
 
@@ -53,12 +54,24 @@ object Nav {
      * Adult or Settings (as on webOS); the profile is switched with the Profile item at the bottom.
      */
     fun sections(adultAvailable: Boolean, kid: Boolean = false): List<String> =
-        listOfNotNull(TODAY, SEARCH, LIVE, GUIDE, RECORDINGS.takeIf { !kid }, FILMS, RADIO, ASK,
+        listOfNotNull(TODAY, SEARCH, LIVE, GUIDE, RECORDINGS.takeIf { !kid }, FILMS, RADIO, ASK, PICKS,
             ADULT.takeIf { adultAvailable && !kid }, SETTINGS.takeIf { !kid })
 
     /** The section shown: [wanted] while it is there, else Today (the Adult section went away, a kids profile). */
     fun shown(wanted: String, adultAvailable: Boolean, kid: Boolean = false): String =
         if (wanted in sections(adultAvailable, kid)) wanted else TODAY
+}
+
+/** Berrie picks on the keyboard: → like, ← don't like, ↑ or ↓ don't know, Backspace takes the last vote back. */
+object PicksKeys {
+    fun vote(key: androidx.compose.ui.input.key.Key): uk.berrie.tv.data.PickVote? = when (key) {
+        androidx.compose.ui.input.key.Key.DirectionRight -> uk.berrie.tv.data.PickVote.LIKE
+        androidx.compose.ui.input.key.Key.DirectionLeft -> uk.berrie.tv.data.PickVote.DISLIKE
+        androidx.compose.ui.input.key.Key.DirectionUp, androidx.compose.ui.input.key.Key.DirectionDown -> uk.berrie.tv.data.PickVote.UNKNOWN
+        else -> null
+    }
+
+    fun undo(key: androidx.compose.ui.input.key.Key): Boolean = key == androidx.compose.ui.input.key.Key.Backspace
 }
 
 /** The PIN pad of the Adult section: buttons and the keyboard (digits, Backspace, Enter). */

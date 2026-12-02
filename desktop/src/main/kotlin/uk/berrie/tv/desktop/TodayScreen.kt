@@ -121,7 +121,7 @@ private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
  * /today when it opens (when due) and every 5 minutes while it is open; /continue each time it opens.
  */
 @Composable
-fun TodayScreen(state: DesktopState, openRecordings: () -> Unit) {
+fun TodayScreen(state: DesktopState, openPicks: () -> Unit = {}, openRecordings: () -> Unit) {
     val scope = rememberCoroutineScope()
     var pick by remember { mutableStateOf<TodayPick?>(null) }
     var show by remember { mutableStateOf<SeriesShow?>(null) }
@@ -258,7 +258,7 @@ fun TodayScreen(state: DesktopState, openRecordings: () -> Unit) {
                 }
             }
             t.suggestions.forEachIndexed { i, sr ->
-                row(this, "sug$i", T("Because you watched ") + sr.because, sr.items) {
+                row(this, "sug$i", uk.berrie.tv.data.Picks.rowTitle(sr), sr.items) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         items(sr.items, key = { "sg:" + it.id }) { x ->
                             PosterCard(x.id, x.title, x.poster, TodayFor.suggestionLine(x)) {
@@ -274,6 +274,15 @@ fun TodayScreen(state: DesktopState, openRecordings: () -> Unit) {
                             }
                         }
                     }
+                }
+            }
+            // Berrie picks: help Berrie learn the taste (10 films at a time)
+            row(this, "picks", T("Berrie picks"), listOf(Unit)) {
+                Column(Modifier.widthIn(max = 640.dp).glass(RoundedCornerShape(16.dp)).tappable(RoundedCornerShape(16.dp), openPicks).padding(16.dp)) {
+                    Text("👍 🤷 👎", fontSize = 22.sp)
+                    Text(T("Help Berrie learn your taste"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+                    Text(T("10 films at a time: like it, don't like it or don't know it. Better suggestions for you."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             row(this, "radio", T("Radio"), radioRow) {

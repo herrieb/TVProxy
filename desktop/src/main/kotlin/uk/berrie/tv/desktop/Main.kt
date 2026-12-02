@@ -106,6 +106,8 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Notification
 import androidx.compose.ui.window.Tray
+import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
@@ -244,6 +246,7 @@ private val DESTS = mapOf(
     Nav.FILMS to Dest("Films", Icons.Filled.Movie, Icons.Outlined.Movie),
     Nav.RADIO to Dest("Radio", Icons.Filled.Radio, Icons.Outlined.Radio),
     Nav.ASK to Dest("Ask Berrie", Icons.Filled.QuestionAnswer, Icons.Outlined.QuestionAnswer),
+    Nav.PICKS to Dest("Berrie picks", Icons.Filled.ThumbUp, Icons.Outlined.ThumbUp),
     Nav.ADULT to Dest("Adult", Icons.Filled.Lock, Icons.Outlined.Lock),
     Nav.SETTINGS to Dest("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 )
@@ -323,9 +326,11 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                 Spacer(Modifier.height(12.dp))
             } }
             Column(Modifier.weight(1f).fillMaxHeight()) {
+                // a newer version on the server: "Update" opens the update dialog
+                if (!videoOnly) state.updateBanner?.let { rel -> key(lang) { UpdateBanner(state, rel) } }
                 Box(Modifier.weight(1f).fillMaxWidth().then(if (videoShown) Modifier.background(Color.Black) else Modifier)) {
                     if (!videoShown) key(lang) { when (tab) {
-                        Nav.TODAY -> TodayScreen(state) { wanted = Nav.RECORDINGS }
+                        Nav.TODAY -> TodayScreen(state, openPicks = { wanted = Nav.PICKS }) { wanted = Nav.RECORDINGS }
                         Nav.SEARCH -> SearchScreen(state)
                         Nav.LIVE -> LiveScreen(state) { g -> guideFor = g; wanted = Nav.GUIDE }
                         Nav.GUIDE -> GuideScreen(state, guideFor)
@@ -333,6 +338,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                         Nav.FILMS -> FilmsScreen(state)
                         Nav.RADIO -> RadioScreen(state)
                         Nav.ASK -> AskScreen(state)
+                        Nav.PICKS -> PicksScreen(state) { wanted = Nav.TODAY }
                         Nav.ADULT -> AdultScreen(state)
                         else -> SettingsScreen(state, fullscreen, setFullscreen)
                     } }
@@ -571,6 +577,17 @@ private fun SoonDialog(state: DesktopState, u: uk.berrie.tv.data.Upcoming, onDis
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(T("Let it record")) } },
     )
+}
+
+@Composable
+private fun UpdateBanner(state: DesktopState, rel: DesktopRelease) {
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(T("Berrie TV %s is ready to install.", rel.version), color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.weight(1f))
+        Button(onClick = { state.update = rel }) { Text(T("Update")) }
+        TextButton(onClick = { state.updateBanner = null }) { Text(T("Later")) }
+    }
 }
 
 @Composable

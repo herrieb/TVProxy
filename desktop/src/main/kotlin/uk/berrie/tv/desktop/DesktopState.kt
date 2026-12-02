@@ -154,6 +154,10 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     var fullscreenExit by mutableStateOf(0)     // Escape in the video: leave full screen
     var channelList by mutableStateOf(false)    // the channel list beside the playing picture
     var update by mutableStateOf<DesktopRelease?>(null)
+    /** A newer version is on the server: the banner with "Update" (until it is closed). */
+    var updateBanner by mutableStateOf<DesktopRelease?>(null)
+    /** Berrie picks of the profile watching (GET /taste), kept while the app runs. */
+    val picks = uk.berrie.tv.data.PicksModel(scope, { api }, { lang }, { say(it) })
     /** True while the app still has to ask whether to share error reports. */
     var askErrorReports by mutableStateOf(false)
         private set
@@ -294,6 +298,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         reminders = emptyList(); remindersAvailable = false; castAvailable = false
         usageJob?.cancel(); usageJob = null
         profiles = null; timeLeft = null; timeUp = false; familyAsk = null
+        picks.clear()
     }
 
     /**
@@ -409,7 +414,12 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             }
         }
         scope.launch { while (isActive) { delay(60_000); checkSoon() } }
-        scope.launch { delay(8_000); checkUpdate(false) }
+        // a newer version: at the start (the dialog) and every 6 hours (the banner and, once per version, a notification)
+        scope.launch {
+            delay(8_000)
+            var first = true
+            while (isActive) { checkUpdate(false, atStart = first); first = false; delay(UPDATE_EVERY_MS) }
+        }
         scope.launch { while (isActive) { delay(1_000); checkStart() } }
         scope.launch { while (isActive) { delay(Favourites.TICK * 1000L); countWatch() } }
         moreLoops()
@@ -477,6 +487,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         useProfile(a, p)
         if (familyAsk == FamilyAsk.Who) familyAsk = null
         askProfile = null; askLog = emptyList(); askChosen = false
+        picks.clear()
         timeLeft = null; timeUp = false; timeWarned = false
         showAdult(false)
         library = null; upcoming = null; films = null; stations = null; series = null; today = null; continueItems = null; todayAt = 0
@@ -1911,17 +1922,29 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     // --- updates -------------------------------------------------------------------------------------------
 
-    suspend fun checkUpdate(manual: Boolean) {
+    suspend fun checkUpdate(manual: Boolean, atStart: Boolean = true) {
         val a = api ?: return
         val platform = if (Mpv.isWindows) "windows" else "linux"
         val rel = runCatching { a.call(a.request("/desktop/latest?platform=$platform").get().build(), DesktopRelease.serializer()) }.getOrNull()
-        if (rel != null && newer(rel.version, version)) update = rel else if (manual) say(T("Berrie TV is up to date (%s)", version))
+        if (rel == null || !newer(rel.version, version)) {
+            if (manual) say(T("Berrie TV is up to date (%s)", version))
+            return
+        }
+        if (manual || atStart) update = rel
+        updateBanner = rel
+        // the system notification (notify-send / the tray): once per new version
+        if (uk.berrie.tv.data.UpdateNotice.due(rel.version, version, store.settings.updateNotified)) {
+            notify(T("New version available"), T("Berrie TV %s is ready to install.", rel.version))
+            store.update { it.copy(updateNotified = rel.version) }
+        }
     }
 
     companion object {
         private const val CastLogic_POLL = uk.berrie.tv.data.CastLogic.POLL_EVERY_MS
         /** Today is asked again this often while it is open. */
         const val TODAY_EVERY_MS = 5 * 60_000L
+        /** How often to look for a newer version. */
+        const val UPDATE_EVERY_MS = 6 * 3600_000L
         /** Seconds before the next episode starts. */
         const val NEXT_COUNTDOWN = 10
 

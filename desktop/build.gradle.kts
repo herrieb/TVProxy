@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "uk.berrie.tv"
-version = "2026.12.23"
+version = "2026.12.24"
 val appVersion = version.toString()
 
 kotlin { jvmToolchain(17) }
@@ -18,7 +18,7 @@ val sharedSources = layout.buildDirectory.dir("shared")
 val syncShared by tasks.registering(Sync::class) {
     from("../android/app/src/main/java") {
         include("uk/berrie/tv/data/Models.kt", "uk/berrie/tv/data/Channels.kt", "uk/berrie/tv/data/Api.kt", "uk/berrie/tv/data/TvLogic.kt",
-                "uk/berrie/tv/data/I18n.kt", "uk/berrie/tv/data/I18nRows.kt", "uk/berrie/tv/data/Family.kt", "uk/berrie/tv/data/Assistant.kt",
+                "uk/berrie/tv/data/I18n.kt", "uk/berrie/tv/data/I18nRows.kt", "uk/berrie/tv/data/Family.kt", "uk/berrie/tv/data/Assistant.kt", "uk/berrie/tv/data/Picks.kt",
                 "uk/berrie/tv/ui/common/Format.kt")
     }
     into(sharedSources)

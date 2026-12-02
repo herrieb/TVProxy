@@ -65,7 +65,7 @@ class ProfilesDesktopTest {
 
     @Test
     fun `a kids profile has no recordings, adult or settings`() {
-        assertEquals(listOf("today", "search", "live", "guide", "films", "radio", "ask"), Nav.sections(true, kid = true))
+        assertEquals(listOf("today", "search", "live", "guide", "films", "radio", "ask", "picks"), Nav.sections(true, kid = true))
         assertEquals(Nav.TODAY, Nav.shown(Nav.SETTINGS, true, kid = true))
         assertEquals(Nav.SETTINGS, Nav.shown(Nav.SETTINGS, true, kid = false))
     }
