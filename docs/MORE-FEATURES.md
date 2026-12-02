@@ -108,3 +108,45 @@ TV: list only.
 - `/subtitles`: with a key but no TMDB match → `{"available": true, "reason": "NOT_FOUND", "items": []}`;
   OpenSubtitles down → `reason: "UPSTREAM"`. Only ids from a `/subtitles` list can be fetched as `.vtt`.
 - `/radio/<id>/history`: `title`/`artist` split at the first " - " (no " - " → artist `""`).
+
+# Round 3 (2 Dec 2026): ears-only, equal volume (TV), subtitle settings, voice via the phone
+
+## 8. Ears-only (Android phone)
+A player button "Ears only" (headphones icon) for live TV (and films/recordings): the phone switches to sound only,
+keeps playing with the screen off / app in the background (media notification with play/pause/stop and the
+channel name, lock-screen controls), and back to the picture with one tap.
+Server: `GET /audio/live/<channel_id>` → the channel's sound only (ffmpeg on the Pi: `-vn -c:a copy`, no
+transcoding, output MPEG-TS audio-only or ADTS; `Content-Type` accordingly), Bearer token or a signed link via
+`/media-link?path=/audio/live/<id>` (add to `_MEDIA_LINK_PATH`). It uses the same upstream connection rules as
+normal live playback (the provider's connection limit: one upstream per channel, shared with the relay when
+someone already watches it if that is how live works now; otherwise reuse the normal live upstream logic).
+At most 2 audio-only sessions at a time (Pi 2); the ffmpeg process stops when the client disconnects.
+For films/recordings the phone just disables the video track (Media3 `setTrackTypeDisabled(C.TRACK_TYPE_VIDEO)`).
+Data shown: "≈ 0.1 GB/hour instead of ≈ 2–3 GB".
+
+## 9. Equal volume (LG TV only, player option + setting)
+webOS: Web Audio on the `<video>`: `createMediaElementSource` → `DynamicsCompressorNode` (+ gain) → destination.
+Modes: Off / Even (threshold −24 dB, ratio 4, makeup gain) / Night (threshold −36 dB, ratio 12, stronger
+makeup, quieter peaks). Player options (RED/GREEN) and Settings; remembered on the device. Cross-origin media
+needs `video.crossOrigin = "anonymous"` and the server must answer media requests (live, vod, recordings, adult
+stream) with `Access-Control-Allow-Origin` (also on 206 and redirects) — otherwise Web Audio outputs silence.
+Safety: if the audio graph cannot be built, or no sound energy reaches an AnalyserNode within 6 s while the
+video plays, switch the mode Off for this video with a toast "Equal volume does not work on this channel" (do
+NOT leave the user without sound). Create the AudioContext once (resume on play).
+
+## 10. Subtitle settings (all apps)
+Settings → Subtitles: language order (NL, EN, TR; first available is used automatically) + "Off by default";
+size (Small / Normal / Large / Extra large); style (White on dark box / White with shadow / Yellow with shadow);
+position (Bottom / Slightly higher). Also reachable from the subtitles player option ("Subtitle settings…").
+webOS via `::cue` CSS + `line` on cues; Android via `SubtitleView` style/fraction; desktop via mpv `sub-font-size`,
+`sub-color`, `sub-back-color`, `sub-pos`. Stored per device.
+
+## 11. Voice via the phone (Android phone)
+A microphone button on the phone's Search and on a home-screen shortcut / quick settings tile ("Ask TV"):
+Android `SpeechRecognizer`/`RecognizerIntent` (device language; nl, en, tr understood). The phone cleans the
+text of command words (nl: "zet", "aan", "op", "de tv", "speel", "kijken", "ik wil"; en: "put on", "play",
+"on the tv", "watch"; tr: "aç", "izle", "televizyonda", "koy") and the target ("on the TV" / "op de tv" /
+"televizyonda" → the TV; "here"/"hier"/"burada" → this phone; otherwise the last device cast to, else the only
+TV seen, else ask). Then `/search?q=`: best hit order = a programme on now (its channel) → channel → film →
+series (next episode) → radio station. Shows "Playing <x> on <device>" with Undo for 5 s, then casts
+(`POST /cast`). Several equal hits → a short pick list. Pure logic (parse + choose) in shared TvLogic with tests.
