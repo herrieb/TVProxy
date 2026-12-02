@@ -280,3 +280,20 @@ def test_cast_folder_falls_back_when_run_is_not_writable(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNTIME_DIRECTORY", "/proc/not-here")
     assert gcast.cast_root() in (__import__("pathlib").Path("/run/tv-proxy/cast"), __import__("pathlib").Path("/dev/shm/tv-proxy-cast"),
                                  __import__("pathlib").Path(__import__("tempfile").gettempdir()) / "tv-proxy-cast")
+
+
+def test_probe_keeps_the_answer_when_ffprobe_stops_reading_early(tmp_path):
+    """Real ffprobe on a piece of a live stream: it closes its input once it knows the codecs;
+    the answer must not be lost (it was: BrokenPipeError -> "" -> "cannot be cast")."""
+    import shutil, subprocess
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("no ffmpeg")
+    ts = tmp_path / "a.ts"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=25", "-f", "lavfi",
+                    "-i", "sine", "-t", "30", "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "2M", "-c:a", "aac", "-f", "mpegts",
+                    str(ts)], check=True)
+    data = ts.read_bytes()
+    assert len(data) > 3 * gcast.PROBE_BYTES        # far more than ffprobe reads
+    gcast._CODECS.clear()
+    v, a = asyncio.run(gcast.probe(("ch", 987654), data=data))
+    assert (v, a) == ("h264", "aac")

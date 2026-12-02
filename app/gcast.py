@@ -123,13 +123,32 @@ async def probe(key, source: str = "pipe:0", data: bytes = b"", headers: dict | 
     args += ["-show_entries", "stream=codec_type,codec_name", "-of", "json", "-i", source]
     proc = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.PIPE if data else asyncio.subprocess.DEVNULL,
                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+
+    async def feed():
+        # ffprobe stops reading (and closes its input) as soon as it knows the codecs: that is fine,
+        # the answer is on stdout (communicate() would raise BrokenPipeError and lose it)
+        try:
+            proc.stdin.write(data)
+            await proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError, ConnectionError):
+            pass
+        finally:
+            with contextlib.suppress(Exception):
+                proc.stdin.close()
+
+    feeder = asyncio.ensure_future(feed()) if data else None
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(data or None), 30)
-    except (asyncio.TimeoutError, BrokenPipeError, ConnectionResetError):
+        out = await asyncio.wait_for(proc.stdout.read(), 30)
+    except asyncio.TimeoutError:
         out = b""
     finally:
+        if feeder is not None:
+            feeder.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await feeder
         await audio_mod.shielded(audio_mod._stop(proc))
     codecs = parse_probe(out.decode("utf-8", "replace"))
+    logger.info("google cast probe %s: video=%s audio=%s", key, codecs[0] or "?", codecs[1] or "?")
     if codecs[0] or codecs[1]:
         _CODECS[key] = (codecs[0], codecs[1], time.time())
     return codecs
@@ -165,6 +184,7 @@ class CastSession:
         self.shared = self.sub = None
         self.last_fetch = time.monotonic()
         self.stopped = False
+        self.errlog = None
 
 
 class CastManager:
@@ -192,6 +212,7 @@ class CastManager:
         await audio_mod._stop(s.proc)
         if s.feeder is not None:
             await asyncio.gather(s.feeder, return_exceptions=True)
+        _close_errlog(s)
         shutil.rmtree(s.folder, ignore_errors=True)
         logger.info("google cast %s stopped (%s)", s.id, why or "stop")
 
@@ -220,15 +241,27 @@ async def _wait_for_playlist(s: CastSession) -> bool:
         if pl.is_file() and "#EXTINF" in pl.read_text(errors="replace"):
             return True
         if s.proc is not None and s.proc.returncode is not None:
+            _log_ffmpeg_error(s)
             return False
         await asyncio.sleep(0.2)
+    _log_ffmpeg_error(s)
     return False
 
 
+def _log_ffmpeg_error(s: "CastSession") -> None:
+    try:
+        tail = (s.folder / "ffmpeg.err").read_bytes()[-600:].decode("utf-8", "replace").strip()
+    except OSError:
+        tail = ""
+    logger.warning("google cast %s: ffmpeg did not start (rc=%s) %s", s.id,
+                   s.proc.returncode if s.proc is not None else None, tail.replace("\n", " | ") or "(no output)")
+
+
 async def _start_ffmpeg(s: CastSession, args: list[str], first: bytes = b"") -> None:
+    s.errlog = open(s.folder / "ffmpeg.err", "wb")
     s.proc = await asyncio.create_subprocess_exec(
         *args, stdin=asyncio.subprocess.PIPE if s.sub else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        stdout=asyncio.subprocess.DEVNULL, stderr=s.errlog)
     if s.sub is not None:
         async def feed():
             try:
@@ -241,6 +274,13 @@ async def _start_ffmpeg(s: CastSession, args: list[str], first: bytes = b"") -> 
         s.feeder = asyncio.create_task(feed())
 
 
+def _close_errlog(s: CastSession) -> None:
+    if s.errlog is not None:
+        with contextlib.suppress(OSError):
+            s.errlog.close()
+        s.errlog = None
+
+
 async def _reset(s: CastSession) -> None:
     """Undo a start that did not work (same session, same folder, empty again)."""
     if s.feeder is not None:
@@ -250,6 +290,7 @@ async def _reset(s: CastSession) -> None:
     await audio_mod._stop(s.proc)
     if s.feeder is not None:
         await asyncio.gather(s.feeder, return_exceptions=True)
+    _close_errlog(s)
     s.proc = s.feeder = s.shared = s.sub = None
     for f in s.folder.glob("*"):
         with contextlib.suppress(OSError):
