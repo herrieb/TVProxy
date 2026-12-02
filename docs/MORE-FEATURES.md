@@ -150,3 +150,31 @@ text of command words (nl: "zet", "aan", "op", "de tv", "speel", "kijken", "ik w
 TV seen, else ask). Then `/search?q=`: best hit order = a programme on now (its channel) → channel → film →
 series (next episode) → radio station. Shows "Playing <x> on <device>" with Undo for 5 s, then casts
 (`POST /cast`). Several equal hits → a short pick list. Pure logic (parse + choose) in shared TvLogic with tests.
+
+## 12. Google Cast from the phone (Nest Hub, Chromecast, Nest speakers) — must work on a Nest Hub
+Sender: Android phone only (play-services-cast-framework, `MediaRouteButton` in the player bar and the radio
+screen, next to "Play on…"; the Cast dialog lists Nest Hub / Chromecast / speakers / groups). Receiver: the
+Default Media Receiver (`CC1AD845`), so no own receiver app. The Cast device fetches media itself from the
+public https URL (`public_url`, e.g. https://tv.berrie.uk): every URL handed to Cast must be https, signed (no
+headers possible), and served with CORS (`Access-Control-Allow-Origin: *`, incl. playlists and segments).
+Nest Hub = H.264 (≤1080p, its screen is 1024×600) + AAC/MP3 only; no HEVC, no AC3/EAC3, no raw MPEG-TS stream.
+
+Server: `POST /cast/google {"item": {as /cast items: live | film | provider | episode | recording | radio}, "position_s": 0}`
+→ `{"url": "https://…/api/app/v1/cg/<sig>/<session>/index.m3u8" | "https://…/….mp3", "content_type":
+"application/x-mpegURL" | "audio/mpeg" | "audio/aac" | "video/mp4", "stream_type": "LIVE" | "BUFFERED",
+"title", "subtitle", "image"}` or 422 `NOT_CASTABLE` with a reason (e.g. HEVC film).
+- Live: pick an H.264 variant (prefer HD/FHD, not 4K/HEVC: probe with ffprobe once, cache codec per channel);
+  ffmpeg `-c:v copy`, audio copy if AAC/MP3 else `-c:a aac -b:a 128k -ac 2`, `-f hls -hls_time 4
+  -hls_list_size 6 -hls_flags delete_segments` into tmpfs (`/run/tv-proxy/cast/<session>`), served under the
+  signed path `/cg/<sig>/<session>/…` (signature in the PATH so relative segment URLs keep it). Reuse the
+  provider-connection rules of live playback.
+- Films/episodes/recordings: H.264 → HLS VOD-style remux the same way (or `video/mp4` direct when the file is
+  already MP4 H.264+AAC), seek via `position_s` (`-ss`). HEVC → 422 NOT_CASTABLE "This film is HEVC; a Nest Hub
+  cannot play it".
+- Radio: the station URL when it is https and MP3/AAC; else through the Pi (`/cg/<sig>/radio/<id>` relaying the
+  stream, or HLS→ffmpeg copy to ADTS for HLS stations).
+- One Google-cast session at a time on the Pi 2 (a new one stops the old), stopped when no segment was fetched
+  for 60 s; at most ~30 s of segments on tmpfs. Ears-only sessions count separately.
+Phone: after casting, the phone shows a remote (play/pause, stop, volume, seek for films) via the Cast SDK's
+`RemoteMediaClient`; the expanded controller; and the phone's own player stops. Title, subtitle and poster/logo
+in the `MediaMetadata` (shown on the Nest Hub screen). Errors from 422 → a clear toast.
