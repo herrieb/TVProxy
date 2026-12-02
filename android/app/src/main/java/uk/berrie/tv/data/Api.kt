@@ -376,6 +376,15 @@ class Api(
     /** §12 Google Cast: a signed https url for [GoogleCastRequest.item] (422 NOT_CASTABLE with the reason). */
     suspend fun castGoogle(req: GoogleCastRequest): GoogleCastAnswer = send("POST", "/cast/google", req)
 
+    /** Pause & rewind live TV (app/timeshift.py): this device watches [channelId], keep buffering it (a lease, renew every minute). */
+    suspend fun timeshiftKeep(channelId: Long): TimeshiftState =
+        call(request("/timeshift/$channelId").post(ByteArray(0).toRequestBody()).build(), serializer())
+    /** This device left the channel: the Pi ends the buffer (and frees the provider connection) at once. */
+    suspend fun timeshiftDrop(channelId: Long) = callNoBody(request("/timeshift/$channelId").delete().build())
+    /** The channel from moment [at] (server unix time) out of the Pi's buffer, on into live (MPEG-TS, the token header). */
+    fun timeshiftUrl(channelId: Long, at: Double) =
+        "$apiRoot/timeshift/$channelId/stream?at=" + String.format(java.util.Locale.US, "%.1f", at)
+
     /** Ears only: the channel's sound only (MPEG-TS audio or ADTS; the token header like the other media). */
     fun audioLiveUrl(channelId: Long) = "$apiRoot/audio/live/$channelId"
 }

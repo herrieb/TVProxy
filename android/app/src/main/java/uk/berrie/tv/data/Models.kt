@@ -155,6 +155,26 @@ data class Source(
 @Serializable
 data class Marker(val label: String, val at: Double, val byte: Long)
 
+/** An ad break the Pi found in a recording (app/adskip.py): seconds from the start, and the bytes of its key frames. */
+@Serializable
+data class AdBreak(
+    @SerialName("start_s") val startS: Double = 0.0,
+    @SerialName("end_s") val endS: Double = 0.0,
+    @SerialName("start_byte") val startByte: Long = 0,
+    @SerialName("end_byte") val endByte: Long = 0,
+)
+
+/** POST /timeshift/<channel> (app/timeshift.py _state): the Pi keeps the channel since [since] (server unix time). */
+@Serializable
+data class TimeshiftState(
+    val buffering: Boolean = false,
+    val since: Double = 0.0,
+    val now: Double = 0.0,
+    val seconds: Double = 0.0,
+    @SerialName("keep_seconds") val keepSeconds: Double = 0.0,
+    val why: String = "",
+)
+
 @Serializable
 data class Progress(
     @SerialName("position_s") val positionS: Double = 0.0,
@@ -177,6 +197,7 @@ data class Recording(
     val note: String = "",
     val sources: List<Source> = emptyList(),
     val markers: List<Marker> = emptyList(),
+    val ads: List<AdBreak> = emptyList(),
     val progress: Progress? = null,
 ) {
     val watched get() = (progress?.watched ?: 0) != 0

@@ -96,6 +96,7 @@ import uk.berrie.tv.data.ChannelGroup
 import uk.berrie.tv.data.Favourites
 import uk.berrie.tv.data.StartWatch
 import uk.berrie.tv.data.Tabs
+import uk.berrie.tv.data.Timeshift
 import android.widget.Toast
 import androidx.lifecycle.Lifecycle
 import androidx.media3.datasource.DataSource
@@ -284,6 +285,7 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch { while (true) { nowS = Fmt.now(); delay(10_000) } }
         lifecycleScope.launch { startLoop() }
         lifecycleScope.launch { watchTimeLoop() }
+        lifecycleScope.launch { tickLoop() }
         // a kids profile's time is up: stop and leave (the app's screen shows "Time's up", more time with the parent PIN)
         lifecycleScope.launch { app.timeUp.collect { up -> if (up) { saveProgress(); player?.stop(); finish() } } }
         RadioPlayer.stop(this)          // TV and the radio do not play at once
@@ -334,6 +336,7 @@ class PlayerActivity : ComponentActivity() {
         subJob?.cancel(); subs = uk.berrie.tv.data.SubtitleList(); subtitle = null; subtitleFile = null; filmDownload = null
         cancelNext(); showId = null
         equalFailed = false
+        if (i.getStringExtra(MODE) != "live") tsDrop()          // not live TV any more: the Pi need not keep the channel
         when (i.getStringExtra(MODE)) {
             "recording" -> {
                 val r = app.library.value?.firstOrNull { it.id == i.getLongExtra(REC, -1) } ?: return finish()
@@ -452,6 +455,7 @@ class PlayerActivity : ComponentActivity() {
         if (group?.key != g.key) previousKey = group?.key
         mode = "live"; group = g; recording = null; film = null; liveRec = null; error = null; triedDirect = false
         startWatch = null
+        tsPausedAt = null; tsShiftAt = null; tsSeekAt = null; tsSeekJob?.cancel()
         val chosen = v ?: g.pick(app.settings.value.preferQuality, app.isMetered())
         variant = chosen
         title = g.name
@@ -461,6 +465,7 @@ class PlayerActivity : ComponentActivity() {
         if (busy != null && busy.id == followId) { playRecordingLive(busy, false); return }
         if (busy != null) { showBusy(busy); return }
         busyRec = null
+        if (tsCid != chosen.id || tsJob?.isActive != true) tsKeep(chosen.id)     // pause & rewind: the Pi keeps this channel
         val url = chosen.streams.ts.ifBlank { chosen.streams.direct }
         val p = ensurePlayer(live = true)
         // L12: the audio language chosen earlier on this channel, else the device default
@@ -518,6 +523,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun showBusy(r: RecordingRef) {
         startWatch = null
+        tsDrop()                   // the recording has the connection
         busyRec = r
         player?.stop()
     }
@@ -556,6 +562,145 @@ class PlayerActivity : ComponentActivity() {
         if (rec != null && rec.id == followId) playRecordingLive(rec, false)     // watch & record: switch over
         else if (rec != null && busyRec == null) showBusy(rec)
         else if (rec == null && busyRec != null) group?.let { playLive(it, variant) }   // stream free again
+    }
+
+    // --- pause & rewind live TV (app/timeshift.py; webOS tsKeep … tsProgrammeStart) ---------------------------
+    // While a channel plays the device renews a lease every minute (POST /timeshift/<channel>); the Pi then keeps the
+    // last part (up to 90 min) on disk. Pause = remember the moment on screen; play = the channel from that moment out
+    // of the Pi's buffer (/timeshift/<channel>/stream?at=…); ◀ ▶ = 30 s back / forward; "Live" = back to live.
+
+    /** The channel the lease is for (0: none), the oldest moment kept, the server clock minus the device clock. */
+    private var tsCid = 0L
+    private var tsSince = 0.0
+    private var tsSkew = 0.0
+    /** The Pi keeps this channel: pause and rewind can play from its buffer. */
+    private var tsOk by mutableStateOf(false)
+    private var tsJob: Job? = null
+    /** Paused by the viewer: the moment on screen then (server time). */
+    private var tsPausedAt by mutableStateOf<Double?>(null)
+    /** Playing from the buffer: the moment the stream started at (null: live). */
+    private var tsShiftAt by mutableStateOf<Double?>(null)
+    /** ◀ ▶ pressed: where the picture will go (after a short wait for more presses). */
+    private var tsSeekAt by mutableStateOf<Double?>(null)
+    private var tsSeekJob: Job? = null
+    /** Redraws the "behind live" count (every second while not live). */
+    private var tsTick by mutableStateOf(0)
+
+    private fun tsNow() = Timeshift.serverNow(System.currentTimeMillis() / 1000.0, tsSkew)
+    private fun tsShifted() = mode == "live" && (tsShiftAt != null || tsPausedAt != null || tsSeekAt != null)
+    private fun tsOnScreen() = Timeshift.onScreen(tsNow(), tsPausedAt, tsShiftAt, (player?.currentPosition ?: 0L) / 1000.0)
+
+    /** Ask the Pi to keep channel (quality) [cid], now and every minute while it plays here. */
+    private fun tsKeep(cid: Long) {
+        if (tsCid != cid) { tsSince = 0.0; tsOk = false }
+        tsCid = cid
+        tsJob?.cancel()
+        tsJob = lifecycleScope.launch {
+            while (isActive && mode == "live" && variant?.id == cid) {
+                val api = app.api ?: break
+                runCatching { api.timeshiftKeep(cid) }.onSuccess { r ->
+                    if (tsCid == cid) {
+                        tsOk = r.buffering
+                        if (r.buffering) { tsSince = r.since; tsSkew = Timeshift.skew(r, System.currentTimeMillis() / 1000.0) }
+                    }
+                }.onFailure { if (tsCid == cid) tsOk = false }      // 409: a recording on another channel needs the connection
+                delay(Timeshift.RENEW_MS)
+            }
+        }
+    }
+
+    /** Leaving the channel: the Pi ends the buffer at once (frees the provider connection). */
+    private fun tsDrop() {
+        tsJob?.cancel(); tsJob = null
+        tsSeekJob?.cancel(); tsSeekJob = null
+        val cid = tsCid
+        tsCid = 0; tsSince = 0.0; tsOk = false
+        tsPausedAt = null; tsShiftAt = null; tsSeekAt = null
+        if (cid > 0) app.api?.let { api -> app.launch { runCatching { api.timeshiftDrop(cid) } } }
+    }
+
+    /** Play the channel from moment [at] out of the Pi's buffer (or live, when [at] is about now). */
+    private fun tsPlay(at: Double) {
+        tsPausedAt = null; tsSeekAt = null
+        val v = variant ?: return
+        val api = app.api
+        val start = Timeshift.startAt(tsNow(), tsSince, at, tsOk)
+        if (start == null || api == null) { tsLive(); return }
+        tsShiftAt = start
+        startWatch = null              // no quality fallback for the buffer
+        error = null
+        val p = ensurePlayer(live = true)
+        p.setMediaSource(Players.source(api, api.timeshiftUrl(v.id, start), live = true))
+        p.prepare(); p.play()
+    }
+
+    /** Back to live. */
+    private fun tsLive() {
+        tsPausedAt = null; tsShiftAt = null; tsSeekAt = null; tsSeekJob?.cancel()
+        group?.let { playLive(it, variant) }
+    }
+
+    private fun tsPause() {
+        if (tsPausedAt != null || busyRec != null || error != null) return
+        tsPausedAt = tsOnScreen()
+        player?.pause()
+    }
+
+    private fun tsResume() {
+        val at = tsPausedAt ?: tsOnScreen()
+        tsPausedAt = null
+        if (!tsOk) { tsLive(); return }
+        tsPlay(at)
+    }
+
+    private fun tsToggle() { if (tsPausedAt != null) tsResume() else tsPause() }
+
+    /** ◀ ▶: [delta] seconds; the picture follows after 0.8 s without another press. */
+    private fun tsSeek(delta: Double) {
+        if (!tsOk) { Toast.makeText(this, "Rewinding starts a moment after the channel starts", Toast.LENGTH_SHORT).show(); return }
+        val from = tsSeekAt ?: tsOnScreen()
+        tsSeekAt = Timeshift.seek(tsNow(), tsSince, from, delta)
+        tsSeekJob?.cancel()
+        tsSeekJob = lifecycleScope.launch {
+            delay(800)
+            val at = tsSeekAt ?: return@launch
+            if (mode == "live") tsPlay(at)
+        }
+    }
+
+    /** The programme on now, when the buffer holds its start. */
+    private fun tsProgramme(): uk.berrie.tv.data.Programme? {
+        val prog = group?.let { app.nowFor(it) }?.now ?: return null
+        return prog.takeIf { Timeshift.canStartProgramme(tsSince, it.start, tsOk) }
+    }
+
+    /** The every-second work: the "behind live" count and the "Skip ads" button. */
+    private suspend fun tickLoop() {
+        while (true) {
+            delay(1000)
+            if (tsShifted()) tsTick++
+            adNow = adCheck()
+        }
+    }
+
+    // --- skipping ads (app/adskip.py; webOS adNow, checkAds, skipAds) ------------------------------------------
+
+    /** The ad break playing now (a recording the Pi found breaks in), shown as "⏭ Skip ads". */
+    private var adNow by mutableStateOf<uk.berrie.tv.data.AdBreak?>(null)
+
+    private fun adCheck(): uk.berrie.tv.data.AdBreak? {
+        val r = recording ?: return null
+        if (mode != "recording" || r.ads.isEmpty() || error != null) return null
+        return uk.berrie.tv.data.AdSkip.at(r.ads, positionS())
+    }
+
+    /** Jump to the end of the break playing (false: none). */
+    private fun skipAds(): Boolean {
+        val a = adCheck() ?: return false
+        Toast.makeText(this, uk.berrie.tv.data.AdSkip.skippedText(a, positionS()), Toast.LENGTH_SHORT).show()
+        adNow = null
+        jump(a.endByte, a.endS)
+        return true
     }
 
     // --- recordings ---------------------------------------------------------------
@@ -723,6 +868,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun playRecordingLive(r: RecordingRef, fromStart: Boolean) {
+        tsDrop()
         mode = "reclive"; liveRec = r; recording = null; film = null; group = null; busyRec = null; error = null
         title = r.title.ifBlank { "Recording" } + " · live"
         val api = app.api ?: return
@@ -796,11 +942,20 @@ class PlayerActivity : ComponentActivity() {
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { applyEqualVolume() }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // live TV paused or played some other way (the bar's button, picture-in-picture, a media key via the
+            // session): remember the moment / play from it out of the Pi's buffer
+            if (mode == "live" && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && busyRec == null &&
+                lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                if (!playWhenReady && tsPausedAt == null) tsPausedAt = tsOnScreen()
+                else if (playWhenReady && tsPausedAt != null) playerView?.post { if (tsPausedAt != null) tsResume() }
+            }
             paused = !playWhenReady
-            // paused: the bar stays (with "Paused") until playing again
+            // paused: the bar stays (with "Paused") until playing again; live TV shows its own line ("⏸ Paused ·
+            // −01:00 behind live") and leaves the keys free for ◀ ▶
+            val keepBar = !playWhenReady && mode != "live"
             playerView?.let { v ->
-                v.controllerShowTimeoutMs = if (!playWhenReady) 0 else 5000
-                if (!playWhenReady && !inPip) v.showController()
+                v.controllerShowTimeoutMs = if (keepBar) 0 else 5000
+                if (keepBar && !inPip) v.showController()
             }
             updatePip()
         }
@@ -833,6 +988,12 @@ class PlayerActivity : ComponentActivity() {
             val code = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             when (mode) {
                 "live" -> {
+                    // the buffer is gone (the Pi stopped keeping it): live again
+                    if (tsShiftAt != null) {
+                        Toast.makeText(this@PlayerActivity, "The paused part is not available", Toast.LENGTH_SHORT).show()
+                        tsLive()
+                        return
+                    }
                     // ears only: no sound-only stream on this server (404) or it failed: the normal stream without picture
                     if (earsAudio) {
                         earsAudio = false; earsFallback = true
@@ -894,17 +1055,31 @@ class PlayerActivity : ComponentActivity() {
             when (e.keyCode) {
                 KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> if (live) { zap(1); return true }
                 KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> if (live) { zap(-1); return true }
-                KeyEvent.KEYCODE_DPAD_UP -> if (live && !controllerVisible) { zap(1); return true }
-                KeyEvent.KEYCODE_DPAD_DOWN -> if (live && !controllerVisible) { zap(-1); return true }
+                // live TV like films: ▲ the bar, ▼ the channel list (CH+ / CH− zap)
+                KeyEvent.KEYCODE_DPAD_UP -> if (live && !controllerVisible) { playerView?.showController(); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (live && !controllerVisible && liveOk()) { showList = true; return true }
+                // ◀ ▶: 30 s back / forward in the Pi's buffer (▶ only while behind live)
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (live && !controllerVisible) { showList = true; return true }
+                    if (live && !controllerVisible && liveOk()) { tsSeek(-Timeshift.STEP); return true }
                     if (vod && !controllerVisible) { player?.seekBack(); return true }
                 }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> if (vod && !controllerVisible) { player?.seekForward(); return true }
-                // OK pauses / plays (films, episodes, recordings); the bar shows "Paused"
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
-                    if (vod && !controllerVisible && nextUp == null && error == null) { togglePlay(); return true }
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (vod) { togglePlay(); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (live && !controllerVisible && liveOk() && tsShifted()) { tsSeek(Timeshift.STEP); return true }
+                    if (vod && !controllerVisible) { player?.seekForward(); return true }
+                }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> if (live && liveOk()) { tsSeek(-Timeshift.STEP); return true }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> if (live && liveOk() && tsShifted()) { tsSeek(Timeshift.STEP); return true }
+                // OK pauses / plays (live TV, films, episodes, recordings); in an ad break it skips the ads
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (live && !controllerVisible && liveOk()) { tsToggle(); return true }
+                    if (vod && !controllerVisible && nextUp == null && error == null) { if (!skipAds()) togglePlay(); return true }
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    if (live && liveOk()) { tsToggle(); return true }
+                    if (vod) { togglePlay(); return true }
+                }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> if (live && liveOk()) { tsPause(); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> if (live && liveOk()) { if (tsPausedAt != null) tsResume(); return true }
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_INFO -> { showOptions = true; return true }
                 KeyEvent.KEYCODE_LAST_CHANNEL -> if (live) { lastChannel(); return true }
                 KeyEvent.KEYCODE_GUIDE -> if (live) { showList = true; return true }
@@ -913,6 +1088,12 @@ class PlayerActivity : ComponentActivity() {
         }
         return super.dispatchKeyEvent(e)
     }
+
+    /** Live TV keys apply: the picture plays (no busy screen, no error, no stream question). */
+    private fun liveOk() = busyRec == null && error == null && !choiceShown
+
+    /** The "Who gets the stream?" card is up (on Android TV it has the focus: OK presses its button). */
+    private var choiceShown = false
 
     // --- picture-in-picture (phone) ------------------------------------------------
 
@@ -935,8 +1116,8 @@ class PlayerActivity : ComponentActivity() {
         saveProgress()
         if (!inPip) player?.pause()
         if (isFinishing || !inPip) {
-            // live streams hold the provider connection: let it go when not visible
-            if (!vod && !inPip) player?.stop()
+            // live streams hold the provider connection: let it go when not visible (the Pi's buffer too)
+            if (!vod && !inPip) { player?.stop(); if (mode == "live") tsDrop() }
         }
     }
 
@@ -955,6 +1136,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        tsDrop()
         app.videoPlaying = false
         if (!isTv) runCatching { unregisterReceiver(pipReceiver) }
         RadioService.stopEars(this)
@@ -1005,10 +1187,15 @@ class PlayerActivity : ComponentActivity() {
 
             val g = group
             val nn = g?.let { app.nowFor(it) }
-            if (controllerVisible || error != null || busyRec != null) {
+            if (controllerVisible || error != null || busyRec != null || tsShifted()) {
                 TopBar(g, nn?.now?.title, nn?.next)
             }
             if (mode == "recording" && controllerVisible && !isTv) recording?.let { r -> JumpRow(r, Modifier.align(Alignment.BottomCenter)) }
+            if (mode == "live" && controllerVisible && !isTv && busyRec == null && error == null) LiveRow(Modifier.align(Alignment.BottomCenter))
+            adNow?.let { a -> if (error == null && askDelete == null) SkipAds(a, Modifier.align(Alignment.BottomEnd)) }
+            val choice = mode == "live" && busyRec == null && status.nextRecording?.let { n ->
+                n.start - nowS in -30.0..STREAM_WARNING_S && n.channel != variant?.name && n.id !in letRecord } == true
+            androidx.compose.runtime.SideEffect { choiceShown = choice }
             if (mode == "live" && busyRec == null) status.nextRecording?.let { n ->
                 if (n.start - nowS in -30.0..STREAM_WARNING_S) {
                     if (n.channel == variant?.name) SubtitleLine(warningText(n) + " · same channel, you keep watching", Modifier.align(Alignment.BottomCenter))
@@ -1068,18 +1255,24 @@ class PlayerActivity : ComponentActivity() {
                     color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 val sub = when (mode) {
-                    "live" -> listOfNotNull(now, next?.let { "Next ${Fmt.time(it.start)} ${it.title}" }).joinToString("   ·   ")
+                    "live" -> if (tsShifted()) tsBarText() else listOfNotNull(now, next?.let { "Next ${Fmt.time(it.start)} ${it.title}" }).joinToString("   ·   ")
                     "recording" -> recording?.let { "${it.channel} · ${Fmt.dayTime(it.start)} · ${Fmt.duration(it.durationS)}" } ?: ""
                     "film" -> film?.let { f -> listOf(f.group, f.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) } ?: "").filter { it.isNotBlank() }.joinToString(" · ") } ?: ""
                     else -> "A few seconds behind live · no extra provider stream"
                 }
                 if (sub.isNotBlank()) Text(sub, color = Palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            if (!isTv && mode == "live" && tsShifted() && busyRec == null)
+                TextButton(onClick = { tsLive() }) { Text("● Live", color = Palette.red, fontWeight = FontWeight.SemiBold) }
             if (paused && vod) Text("Paused", color = Palette.cyan, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp))
             // Android TV: the time, top right (only while the bar shows)
             if (isTv) Text(uk.berrie.tv.ui.common.rememberClock(), color = Color.White, fontSize = 20.sp, modifier = Modifier.padding(horizontal = 12.dp))
             if (!isTv) {
                 if (mode == "live") IconButton(onClick = { showList = true }) { Icon(Icons.Filled.List, "Channels", tint = Color.White) }
+                if (mode == "live" && busyRec == null && error == null) IconButton(onClick = { tsToggle() }) {
+                    val p = tsPausedAt != null
+                    Icon(if (p) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (p) "Play" else "Pause", tint = Color.White)
+                }
                 if (vod) IconButton(onClick = { togglePlay() }) {
                     Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (paused) "Play" else "Pause", tint = Color.White)
                 }
@@ -1096,6 +1289,38 @@ class PlayerActivity : ComponentActivity() {
                 if (!ears) IconButton(onClick = { enterPip() }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture-in-picture", tint = Color.White) }
                 IconButton(onClick = { showOptions = true }) { Icon(Icons.Filled.Settings, "Options", tint = Color.White) }
             }
+        }
+    }
+
+    /** "⏸ Paused · −02:00 behind live" (redrawn every second by [tsTick]). */
+    private fun tsBarText(): String {
+        @Suppress("UNUSED_VARIABLE") val t = tsTick
+        val now = tsNow()
+        val on = tsOnScreen()
+        return Timeshift.barText(now, on, tsPausedAt != null, tsSeekAt, on) +
+            if (isTv) "   ◀ ▶ 30 s · OK play/pause" else ""
+    }
+
+    /** Phone, live TV: 30 s back / forward, the programme's start, back to live (out of the Pi's buffer). */
+    @Composable
+    private fun LiveRow(modifier: Modifier) {
+        Row(modifier.padding(bottom = 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (tsOk) {
+                tsProgramme()?.let { prog -> OutlinedButton(onClick = { tsPlay(prog.start) }) { Text("⏮ Start", color = Color.White) } }
+                OutlinedButton(onClick = { tsSeek(-Timeshift.STEP) }) { Text("⏪ 30 s", color = Color.White) }
+                if (tsShifted()) OutlinedButton(onClick = { tsSeek(Timeshift.STEP) }) { Text("30 s ⏩", color = Color.White) }
+            }
+            if (tsShifted()) Button(onClick = { tsLive() }) { Text("● Live") }
+        }
+    }
+
+    /** "⏭ Skip ads" while an ad break plays (Android TV: OK presses it; phone: tap). */
+    @Composable
+    private fun SkipAds(@Suppress("UNUSED_PARAMETER") a: uk.berrie.tv.data.AdBreak, modifier: Modifier) {
+        Button(onClick = { skipAds() }, modifier = modifier.safeDrawingPadding().padding(end = 32.dp, bottom = if (isTv) 64.dp else 120.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Palette.surface.copy(alpha = 0.92f))) {
+            Text(if (isTv) "⏭ Skip ads (OK)" else "⏭ Skip ads", color = Color.White, fontWeight = FontWeight.SemiBold,
+                fontSize = if (isTv) 20.sp else 16.sp)
         }
     }
 
@@ -1324,6 +1549,11 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
                         if (previousKey != null) Opt("↩ Last channel") { showOptions = false; lastChannel() }
+                        if (tsShifted() || tsProgramme() != null) {
+                            Section("Pause & rewind")
+                            if (tsShifted()) Opt("● Back to live") { showOptions = false; tsLive() }
+                            tsProgramme()?.let { prog -> Opt("⏮ From the start of “${prog.title}” (${Fmt.time(prog.start)})") { showOptions = false; tsPlay(prog.start) } }
+                        }
                     }
                     if (p != null) {
                         val audio = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }

@@ -962,3 +962,79 @@ object GoogleCastLogic {
         else -> "Could not cast: " + (message ?: "unknown error")
     }
 }
+
+// --- pause & rewind live TV (app/timeshift.py; webOS liveAt, behind, tsPlay, tsSeek, tsProgrammeStart) --------
+
+/**
+ * While a channel plays, the Pi keeps its last part on disk (up to `keep_seconds`, 90 min; less after a restart
+ * of the buffer: from [TimeshiftState.since] on). All moments here are **server** unix seconds: [serverNow] adds
+ * the difference with the device clock seen in the last lease answer.
+ */
+object Timeshift {
+    /** ◀ ▶ (and ⏪ ⏩): this many seconds back / forward. */
+    const val STEP = 30.0
+    /** Less than this behind live counts as live (a start from the buffer would only lose a few seconds). */
+    const val LIVE_SLACK = 8.0
+    /** The lease is renewed this often (the Pi keeps it for 180 s). */
+    const val RENEW_MS = 60_000L
+
+    /** Server time minus device time, from a lease answer (0 when unknown). */
+    fun skew(state: TimeshiftState, deviceNow: Double): Double = if (state.now > 0) state.now - deviceNow else 0.0
+
+    fun serverNow(deviceNow: Double, skew: Double) = deviceNow + skew
+
+    /**
+     * The moment of the broadcast on screen: [pausedAt] while paused, else the start of the stream from the
+     * buffer ([shiftAt]) plus the seconds played of it, else live ([now]).
+     */
+    fun onScreen(now: Double, pausedAt: Double?, shiftAt: Double?, playedS: Double): Double = when {
+        pausedAt != null -> pausedAt
+        shiftAt != null -> minOf(now, shiftAt + playedS.coerceAtLeast(0.0))
+        else -> now
+    }
+
+    /** Seconds behind live. */
+    fun behind(now: Double, at: Double): Double = (now - at).coerceAtLeast(0.0)
+
+    /** Where a start from the buffer really starts: null = live (nearly now, or no buffer), else not before [since]. */
+    fun startAt(now: Double, since: Double, at: Double, ok: Boolean): Double? =
+        if (!ok || at >= now - LIVE_SLACK) null else maxOf(if (since > 0) since else at, at)
+
+    /** ◀ ▶: [from] moved by [delta] seconds, kept between the oldest moment kept ([since]) and now. */
+    fun seek(now: Double, since: Double, from: Double, delta: Double): Double =
+        minOf(now, if (since > 0) maxOf(minOf(since, from), from + delta) else from + delta)
+
+    /** The programme on now can be watched from its start when the buffer goes back that far. */
+    fun canStartProgramme(since: Double, programmeStart: Double?, ok: Boolean): Boolean =
+        ok && since > 0 && programmeStart != null && programmeStart >= since
+
+    /** "−01:23" / "−1:02:03" */
+    fun minus(seconds: Double): String {
+        val s = seconds.toLong().coerceAtLeast(0)
+        val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+        return "−" + if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
+    }
+
+    /** The player bar: "Live", "−01:23 behind live". */
+    fun behindText(seconds: Double): String = if (seconds < LIVE_SLACK) "Live" else minus(seconds) + " behind live"
+
+    /** The whole line: "⏸ Paused · −02:00 behind live", "⏪ −03:30 behind live" (seeking), "⏵ −01:00 behind live". */
+    fun barText(now: Double, at: Double, paused: Boolean, seekAt: Double?, onScreen: Double): String {
+        val icon = when {
+            paused -> "⏸ Paused · "
+            seekAt != null -> if (seekAt >= onScreen) "⏩ " else "⏪ "
+            else -> "⏵ "
+        }
+        return icon + behindText(behind(now, seekAt ?: at))
+    }
+}
+
+// --- skipping ads in recordings (app/adskip.py; webOS Logic.adAt) ------------------------------------------------
+
+object AdSkip {
+    /** The ad break playing at second [t] of a recording, if any; not in its last 3 seconds. */
+    fun at(ads: List<AdBreak>, t: Double): AdBreak? = ads.firstOrNull { t >= it.startS && t < it.endS - 3 }
+
+    /** "Ads skipped (1:45)": what a press skips from [t]. */
+    fun skippedText(a: AdBreak, t: Double): String = "Ads skipped (" + Continue.clock(a.endS - maxOf(a.startS, t)) + ")"
+}
