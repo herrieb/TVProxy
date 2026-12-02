@@ -44,6 +44,26 @@ class ProfilesDesktopTest {
     }
 
     @Test
+    fun `the settings file keeps every profile's own lists`() {
+        val dir = java.nio.file.Files.createTempDirectory("tvproxy-store").toFile()
+        try {
+            val store = Store(dir)
+            store.update { Personal.merge(it, 0, it.copy(recent = listOf(RecentItem("radio", "5", 2.0)), toldEpisodes = listOf("p1"))) }
+            store.update { s -> Personal.merge(s, 3, Personal.view(s, 3).copy(
+                watchHours = uk.berrie.tv.data.TodayFor.addHourWatch(emptyMap(), "kika", 600.0, 1_000_000.0),
+                askLog = listOf(uk.berrie.tv.data.AskEntry("What is on?", reply = "Nijntje", busy = false)), lang = "nl")) }
+            val again = Store(dir).settings
+            assertEquals("5", again.recent.single().id)
+            assertEquals(listOf("p1"), again.toldEpisodes)
+            val kid = Personal.view(again, 3)
+            assertTrue(kid.recent.isEmpty())
+            assertEquals("Nijntje", kid.askLog.single().reply)
+            assertEquals("nl", kid.lang)
+            assertEquals(600.0, kid.watchHours["kika"]?.h?.sum())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test
     fun `a kids profile has no recordings, adult or settings`() {
         assertEquals(listOf("today", "search", "live", "guide", "films", "radio"), Nav.sections(true, kid = true))
         assertEquals(Nav.TODAY, Nav.shown(Nav.SETTINGS, true, kid = true))

@@ -1,5 +1,7 @@
 package uk.berrie.tv.desktop
 
+import kotlinx.coroutines.launch
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -80,7 +82,12 @@ fun SeriesGrid(state: DesktopState, shows: List<SeriesShow>, query: String, open
 
 /** A show: poster, title, year, rating, overview, the season buttons (remembered per show) and the episodes of that season. */
 @Composable
-fun ShowPage(state: DesktopState, show: SeriesShow, back: () -> Unit) {
+fun ShowPage(state: DesktopState, shown: SeriesShow, back: () -> Unit) {
+    // the show as the list has it now (Follow changes it)
+    val show = state.series?.items?.firstOrNull { it.id == shown.id } ?: shown
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // opened: the new episodes of a followed show are seen
+    LaunchedEffect(shown.id) { state.seriesOpened(show) }
     val details = rememberDetails(state, show = show)
     val season = Series.seasonFor(show, state.settings.seriesSeasons[show.id])
     val eps = remember(show, season) { Series.episodesOf(show, season) }
@@ -95,6 +102,11 @@ fun ShowPage(state: DesktopState, show: SeriesShow, back: () -> Unit) {
     Column(Modifier.fillMaxSize().focusRequester(focus).focusable()
         .onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.Escape) { back(); true } else false }) {
         TopBar(show.title) {
+            // Follow: new episodes of this show come on Today
+            if (show.following) androidx.compose.material3.FilledTonalButton(onClick = { scope.launch { state.say(state.toggleFollow(show)) } },
+                modifier = Modifier.padding(end = 8.dp)) { Text("★ " + uk.berrie.tv.data.T("Following")) }
+            else androidx.compose.material3.OutlinedButton(onClick = { scope.launch { state.say(state.toggleFollow(show)) } },
+                modifier = Modifier.padding(end = 8.dp)) { Text("☆ " + uk.berrie.tv.data.T("Follow")) }
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to the series (Esc)") }
         }
         if (show.seasons.size > 1) {
@@ -126,13 +138,13 @@ fun ShowPage(state: DesktopState, show: SeriesShow, back: () -> Unit) {
                 }
             }
             if (eps.isEmpty()) item(key = "none") { Empty(Icons.Filled.Tv, "No episodes in this season") }
-            items(eps, key = { "ep:${it.id}" }) { ep -> EpisodeRow(ep) { state.playEpisode(show, ep) } }
+            items(eps, key = { "ep:${it.id}" }) { ep -> EpisodeRow(ep, isNew = ep.id in show.newEpisodes) { state.playEpisode(show, ep) } }
         }
     }
 }
 
 @Composable
-private fun EpisodeRow(ep: SeriesEpisode, onClick: () -> Unit) {
+private fun EpisodeRow(ep: SeriesEpisode, isNew: Boolean, onClick: () -> Unit) {
     val pos = Series.resumeAt(ep)
     val shape = RoundedCornerShape(16.dp)
     Column(Modifier.fillMaxWidth().tappable(shape, onClick).glass(shape).padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -143,6 +155,8 @@ private fun EpisodeRow(ep: SeriesEpisode, onClick: () -> Unit) {
             Text(ep.title.ifBlank { "Episode ${ep.episode}" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             when {
+                isNew && !ep.watched && pos == null -> Text(uk.berrie.tv.data.T("new"), style = MaterialTheme.typography.labelMedium, color = Tone.live,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
                 ep.watched -> Icon(Icons.Filled.CheckCircle, "Watched", tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
                 pos != null -> Text("Resume at ${Fmt.duration(pos)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 8.dp))

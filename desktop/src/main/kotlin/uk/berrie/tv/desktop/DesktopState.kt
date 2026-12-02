@@ -60,6 +60,7 @@ import uk.berrie.tv.data.I18n
 import uk.berrie.tv.data.Profile
 import uk.berrie.tv.data.T
 import uk.berrie.tv.data.Timeshift
+import uk.berrie.tv.data.TodayFor
 import uk.berrie.tv.data.RadioShift
 import uk.berrie.tv.ui.common.Fmt
 import java.io.File
@@ -349,7 +350,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     suspend fun refreshToday(withContinue: Boolean = true) {
         todayAt = System.currentTimeMillis()
         listOfNotNull(
-            scope.async { val t = guard(quiet = today != null) { it.today() }; if (t != null) { if (t != today) today = t } else if (today == null) today = Today() },
+            scope.async { val t = guard(quiet = today != null) { it.today() }; if (t != null) { if (t != today) today = t; noticeNewEpisodes(t) } else if (today == null) today = Today() },
             if (withContinue) scope.async { refreshContinue() } else null,
         ).awaitAll()
     }
@@ -571,6 +572,49 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         }, { it.message?.let { m -> T(m) } ?: T("Could not give more time") })
     }
 
+    // --- Today for the one watching: last watched, usually on now, new episodes told; following series ---------
+
+    /** Last watched: empty. */
+    fun clearRecent() {
+        updateSettings { it.copy(recent = emptyList()) }
+        say(T("Last watched is cleared"))
+    }
+
+    /** A message once per new episode of a followed show (when Today learns of it), remembered per profile. */
+    private fun noticeNewEpisodes(t: Today) {
+        if (t.newEpisodes.isEmpty()) return
+        val (fresh, all) = TodayFor.untold(settings.toldEpisodes, t.newEpisodes)
+        if (fresh.isEmpty()) return
+        updateSettings { it.copy(toldEpisodes = all) }
+        TodayFor.newEpisodesText(fresh)?.let { msg -> say(msg); notify(T("Berrie TV"), msg) }
+    }
+
+    /** Follow / stop following [show] (PUT/DELETE /series/{id}/follow): new episodes of a followed show come on Today. */
+    suspend fun toggleFollow(show: SeriesShow): String {
+        val on = !show.following
+        return attempt { if (on) it.followSeries(show.id) else it.unfollowSeries(show.id) }.fold(
+            onSuccess = {
+                series?.let { l -> series = l.copy(items = l.items.map { s -> if (s.id == show.id) s.copy(following = on, newEpisodes = emptyList()) else s }) }
+                scope.launch { refreshToday(withContinue = false) }
+                TodayFor.followText(on, show.title)
+            },
+            onFailure = { (if (on) T("Could not follow: ") else T("Could not unfollow: ")) + (it.message ?: "") },
+        )
+    }
+
+    /** A followed show's page opened: its new episodes are seen (POST /series/{id}/seen); Today again. */
+    fun seriesOpened(show: SeriesShow) {
+        if (!show.following || show.newEpisodes.isEmpty()) return
+        scope.launch { if (guard(quiet = true) { it.seriesSeen(show.id) } != null) refreshToday(withContinue = false) }
+    }
+
+    /** New episodes (Today): the first new one of the show. */
+    fun playNewEpisode(n: uk.berrie.tv.data.NewEpisodes) {
+        val (show, ep) = TodayFor.newEpisode(n, series?.items ?: emptyList())
+        if (ep.vod == null) { say(T("“%s” cannot be played", n.title)); return }
+        playEpisode(show, ep)
+    }
+
     // --- group tabs and watch time ----------------------------------------------------------------
 
     /** Watch time per channel (for "Most watched" in the favourites). */
@@ -586,7 +630,9 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val p = playing ?: return
         val g = p.group ?: return
         if (p.mode != "live" || p.paused || p.buffering || !liveStarted) return
-        updateSettings { it.copy(watch = Favourites.addWatch(it.watch, g.key, Favourites.TICK.toDouble(), Fmt.now())) }
+        val now = Fmt.now()
+        updateSettings { it.copy(watch = Favourites.addWatch(it.watch, g.key, Favourites.TICK.toDouble(), now),
+            watchHours = TodayFor.addHourWatch(it.watchHours, g.key, Favourites.TICK.toDouble(), now)) }
     }
 
     fun nowFor(g: ChannelGroup): NowNext? = g.variants.firstNotNullOfOrNull { nowNext[it.id] }
@@ -809,7 +855,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         playing = Playing("live", "${g.number}  ${g.name}", v.quality.ifBlank { "" }, group = g, variantId = v.id)
         startWatch = StartWatch(g, v, tried + v.id)
         startArmed = false; liveStarted = false; cacheBytes = -1
-        updateSettings { it.copy(lastChannel = g.key) }
+        updateSettings { it.copy(lastChannel = g.key, recent = TodayFor.addRecent(it.recent, "live", g.key, Fmt.now())) }
         tsPausedAt = null; tsShiftAt = null; tsSeekAt = null; tsSeekJob?.cancel()
         if (tsCid != v.id || tsJob?.isActive != true) tsKeep(v.id)        // pause & rewind: the Pi keeps this channel
         withMpv { it.load(url, headersFor(url), 0.0, live = true, bufferS = settings.bufferS) }
@@ -1261,7 +1307,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         if (playing != null) stop()
         radioDrop()
         radio = RadioPlaying(st)
-        if (settings.lastRadio != st.id) updateSettings { it.copy(lastRadio = st.id) }
+        updateSettings { it.copy(lastRadio = st.id, recent = TodayFor.addRecent(it.recent, "radio", st.id.toString(), Fmt.now())) }
         radioLevels = null
         val m = radioMpv?.takeIf { it.running } ?: try {
             Mpv(Mpv.findBinary(), ::onRadioEvent, "radio").also { radioMpv = it; meterOn = false; it.startAudio() }
