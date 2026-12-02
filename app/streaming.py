@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 from urllib.parse import urljoin, urlparse, urlencode, quote
+from .groups import display_group
 
 
 EXTINF_RE = re.compile(r"#EXTINF:([0-9.\-]+),")
@@ -231,7 +232,7 @@ def generate_user_m3u(
         if logo and urlparse(logo).scheme in ("http", "https") and urlparse(logo).netloc:
             attrs.append(f'tvg-logo="{_escape_attr(logo)}"')
         attrs.append(f'tvg-id="{_escape_attr(ch.get("slug", ""))}"')
-        group = ch.get("group") or ch.get("description") or "TVProxy"
+        group = display_group(ch.get("group") or ch.get("description"), "TVProxy")
         attrs.append(f'group-title="{_escape_attr(group)}"')
         attr_str = " ".join(attrs)
         name = (ch.get("display_name") or ch.get("slug") or "Channel").replace("\r", " ").replace("\n", " ")

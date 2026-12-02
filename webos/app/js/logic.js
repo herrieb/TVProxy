@@ -76,7 +76,7 @@
   function orderKey(name) { return plain(cleanName(name)).replace(/^(nl|tr|be|uk)\s*[:|]\s*/, '').replace(/[^a-z0-9]/g, ''); }
   function countryOf(g) {
     var n = String(g.name || ''), grp = String(g.group || '');
-    if (/^NL\s*[:|]/i.test(n) || /^netherland/i.test(grp)) return 'nl';
+    if (/^NL\s*[:|]/i.test(n) || /^(netherland|nederland)/i.test(grp)) return 'nl';
     if (/^TR\s*[:|]/i.test(n) || /^t(ü|u)rk/i.test(grp)) return 'tr';
     return '';
   }

@@ -116,7 +116,7 @@ object Favourites {
         Text.fold(cleanName(name)).replace(Regex("^(nl|tr|be|uk)\\s*[:|]\\s*"), "").replace(Regex("[^a-z0-9]"), "")
 
     fun countryOf(g: ChannelGroup): String = when {
-        Regex("^NL\\s*[:|]", RegexOption.IGNORE_CASE).containsMatchIn(g.name) || g.group.startsWith("netherland", true) -> "nl"
+        Regex("^NL\\s*[:|]", RegexOption.IGNORE_CASE).containsMatchIn(g.name) || (g.group.startsWith("netherland", true) || g.group.startsWith("nederland", true)) -> "nl"
         Regex("^TR\\s*[:|]", RegexOption.IGNORE_CASE).containsMatchIn(g.name) ||
             Regex("^t(ü|u)rk", RegexOption.IGNORE_CASE).containsMatchIn(g.group) -> "tr"
         else -> ""
@@ -155,8 +155,8 @@ data class ChannelTab(val key: String, val label: String, val sections: List<Sec
 object Tabs {
     const val FAVOURITES = "★"
     private val FIRST = listOf(
-        Regex("^netherland\\s*-\\s*algemeen$", RegexOption.IGNORE_CASE),
-        Regex("^netherland\\s*-\\s*sport$", RegexOption.IGNORE_CASE),
+        Regex("^(netherland|nederland)\\s*-\\s*algemeen$", RegexOption.IGNORE_CASE),
+        Regex("^(netherland|nederland)\\s*-\\s*sport$", RegexOption.IGNORE_CASE),
         Regex("^t(ü|u)rkiye\\s*-\\s*sport$", RegexOption.IGNORE_CASE),
     )
 

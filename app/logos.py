@@ -60,7 +60,7 @@ CATEGORY_ICONS = [
     (r"Documentaires|Lifestyle|Docu", "docu"),
     (r"Regionaal", "regional"),
     (r"Sport|ESPN|DAZN|Viaplay|ClipMyHorse|Spor", "sport"),
-    (r"Buitenland|Algemeen|Türkiye|Netherland", "tv"),
+    (r"Buitenland|Algemeen|Türkiye|Netherland|Nederland", "tv"),
 ]
 SEPARATOR_ICON = "section"
 

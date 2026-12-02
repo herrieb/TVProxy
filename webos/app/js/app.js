@@ -417,7 +417,7 @@
       by[g.group].push(g);
     });
     // first NL Algemeen, NL Sport and TR Sport, then the other groups in their usual order
-    var FIRST = [/^netherland\s*-\s*algemeen$/i, /^netherland\s*-\s*sport$/i, /^t(ü|u)rkiye\s*-\s*sport$/i];
+    var FIRST = [/^(netherland|nederland)\s*-\s*algemeen$/i, /^(netherland|nederland)\s*-\s*sport$/i, /^t(ü|u)rkiye\s*-\s*sport$/i];
     function prio(t) { for (var i = 0; i < FIRST.length; i++) if (FIRST[i].test(t.key)) return i; return FIRST.length; }
     groupTabs_ = groupTabs_.map(function (t, i) { return { t: t, i: i }; })
       .sort(function (a, b) { return (prio(a.t) - prio(b.t)) || (a.i - b.i); }).map(function (x) { return x.t; });

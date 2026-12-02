@@ -62,6 +62,7 @@ from .security import (
     token_is_valid,
     validate_upstream_url_runtime,
 )
+from .groups import display_group
 from .streaming import (
     add_media_cors,
     looks_like_playlist,
@@ -577,7 +578,7 @@ async def handle_record_channels(request: web.Request) -> web.Response:
     channels = await request.app["channels"].list_all()
     if allowed:
         channels = [c for c in channels if c["id"] in allowed]
-    return web.json_response([{"id": c["id"], "slug": c["slug"], "name": c.get("display_name") or c.get("slug"), "group": c.get("description") or "Other"} for c in channels])
+    return web.json_response([{"id": c["id"], "slug": c["slug"], "name": c.get("display_name") or c.get("slug"), "group": display_group(c.get("description"), "Other")} for c in channels])
 
 
 async def handle_favorites(request: web.Request) -> web.Response:

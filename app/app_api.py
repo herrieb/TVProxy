@@ -34,6 +34,7 @@ from urllib.parse import quote, urlsplit, parse_qs, parse_qsl
 from aiohttp import web
 import aiohttp
 
+from .groups import display_group
 from . import autorecord as ar
 from . import adult as adult_mod
 from . import errors as errors_mod
@@ -705,7 +706,7 @@ async def app_channels(request: web.Request) -> web.Response:
         slug = quote(c["slug"], safe="")
         items.append({
             "id": c["id"], "number": n, "slug": c["slug"], "name": c["display_name"],
-            "group": c.get("description") or "Other", "logo": _img_url(public, db_path, c.get("logo_url") or ""),
+            "group": display_group(c.get("description"), "Other"), "logo": _img_url(public, db_path, c.get("logo_url") or ""),
             "base_name": _base_name(c["display_name"]), "quality": _quality(c["display_name"]),
             "quality_rank": _quality_rank(c["display_name"]), "favorite": c["id"] in favourites,
             "streams": {
