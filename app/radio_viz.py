@@ -23,7 +23,7 @@ logger = logging.getLogger("tvproxy.radio_viz")
 BANDS = 8
 FPS = 20
 RATE = 22050
-KEEP_FRAMES = 60 * FPS                  # a minute back is plenty (the TV buffers a few seconds)
+KEEP_FRAMES = 60 * 60 * FPS             # the hour the radio buffer keeps (rewound on the TV): 8 bytes a frame
 MAX_METERS = 2
 MAX_PENDING = 1 << 20                   # bytes waiting for ffmpeg before the meter gives up (it fell behind)
 VIZ_ID = re.compile(r"^[a-z0-9]{6,32}$")
@@ -115,7 +115,7 @@ class Meter:
         self.id = vid
         self.proc: asyncio.subprocess.Process | None = None
         self.reader: asyncio.Task | None = None
-        self.frames: collections.OrderedDict[int, list[int]] = collections.OrderedDict()
+        self.frames: collections.OrderedDict[int, bytes] = collections.OrderedDict()
         self.ended = False
         self.total = 0                   # bytes of the stream sent so far
         self.seg_start = 0               # stream byte where the running segment began
@@ -170,7 +170,7 @@ class Meter:
             self.seg_pts = max(self.seg_pts, t)
         if offset < 0:                   # (no rate known: cannot place this segment in stream time)
             return
-        self.frames[int(round((t + offset) * FPS))] = levels
+        self.frames[int(round((t + offset) * FPS))] = bytes(levels)
         while len(self.frames) > KEEP_FRAMES:
             self.frames.popitem(last=False)
 
@@ -229,7 +229,7 @@ class Meter:
     def window(self, start_s: float, seconds: float = 4.0) -> dict:
         """The levels from `start_s` on: {"fps", "start" (frame index), "levels": [[..], null, ..], "ended"}."""
         first = max(0, int(start_s * FPS))
-        levels = [self.frames.get(i) for i in range(first, first + int(seconds * FPS))]
+        levels = [list(f) if f is not None else None for f in (self.frames.get(i) for i in range(first, first + int(seconds * FPS)))]
         while levels and levels[-1] is None:
             levels.pop()
         return {"fps": FPS, "bands": BANDS, "start": first, "levels": levels, "ended": self.ended,

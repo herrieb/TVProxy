@@ -665,8 +665,12 @@ async def app_cg_radio(request: web.Request) -> web.StreamResponse:
     if not st:
         return api._error("NOT_FOUND", "Unknown radio station", 404)
     from . import radio_viz
-    meter = await radio_viz.open_meter(request.config_dict, request.query.get("viz", ""),     # the TV's visualizer
-                                       dim=request.query.get("dim") == "1")
+    vid = request.query.get("viz", "")
+    if vid and radio_viz.VIZ_ID.match(vid):              # the TV: through a buffer (pause & rewind, radio_shift)
+        from . import radio_shift
+        b = await radio_shift.get_or_start(request, vid, st, dim=request.query.get("dim") == "1")
+        return await radio_shift.serve(request, b)
+    meter = None
     try:
         if st.get("hls"):
             return await _radio_hls(request, st["stream_url"], meter)
@@ -726,12 +730,24 @@ async def app_cg_radio_viz(request: web.Request) -> web.Response:
     sig, station_id = request.match_info["sig"], api._int(request.match_info["id"])
     if not station_id or not check(api._db_path(request), sig, f"radio/{station_id}"):
         return api._error("FORBIDDEN", "This link is not valid (any more)", 403)
-    m = request.config_dict["radio_viz"].get(request.query.get("s", ""))
+    from . import radio_shift
+    vid = request.query.get("s", "")
+    if request.query.get("pos") == "1":           # where live is now in this TV's buffer (pause & rewind)
+        got = radio_shift.position(request.config_dict, vid)
+        return web.json_response(got or {"live_s": 0, "since_s": 0, "ended": True},
+                                 status=200 if got else 404, headers={"Cache-Control": "no-store"})
+    if request.query.get("stop") == "1" or request.query.get("end") == "1":
+        # stop=1: the meter goes (the sound may play on); end=1, or nobody listening any more: the buffer too
+        b = request.config_dict["radio_shift"].get(vid)
+        if b is not None and (request.query.get("end") == "1" or b.readers == 0):
+            await radio_shift.close(request.config_dict, b)
+        m = request.config_dict["radio_viz"].get(vid)
+        if m is not None:
+            await radio_viz.close_meter(request.config_dict, m)
+        return web.json_response({"stopped": True})
+    m = request.config_dict["radio_viz"].get(vid)
     if m is None:
         return api._error("NOT_FOUND", "No measured sound for this stream", 404)
-    if request.query.get("stop") == "1":          # the TV stops this radio
-        await radio_viz.close_meter(request.config_dict, m)
-        return web.json_response({"stopped": True})
     if request.query.get("pause") == "1":         # Dimmed: no picture, nothing to measure; the sound plays on
         await m.pause()
         return web.json_response({"measuring": False})
@@ -745,7 +761,8 @@ async def app_cg_radio_viz(request: web.Request) -> web.Response:
 
 
 async def on_cleanup(app: web.Application) -> None:
-    from . import radio_viz
+    from . import radio_viz, radio_shift
+    await radio_shift.close_all(app)
     await radio_viz.close_all(app)
     manager: CastManager = app["gcast"]
     await manager.stop(why="server stops")

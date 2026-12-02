@@ -2005,6 +2005,7 @@ def make_app_api(stores: dict) -> web.Application:
     from . import gcast as gcast_mod
     app["gcast"] = gcast_mod.CastManager()
     app["radio_viz"] = {}                       # the TV radio visualizer's meters (radio_viz)
+    app["radio_shift"] = {}                     # the TV radio's buffers (pause & rewind, radio_shift)
     from . import timeshift as timeshift_mod
     app["timeshift"] = timeshift_mod.Timeshift()   # pause & rewind live TV (timeshift)
 

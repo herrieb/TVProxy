@@ -54,3 +54,9 @@ async def full_app(tmp_path):
     finally:
         await client.close()
         await session.close()
+
+
+@pytest.fixture(autouse=True)
+def _timeshift_in_tmp(tmp_path, monkeypatch):
+    """Timeshift / radio buffers on disk go to the test's own folder, never /var/lib."""
+    monkeypatch.setenv("TVPROXY_TIMESHIFT_DIR", str(tmp_path / "timeshift"))

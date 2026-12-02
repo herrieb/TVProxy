@@ -292,6 +292,47 @@ test('radio: no measured sound (an old server, or too many TVs): plays on with t
   assert.strictEqual(w.TVProxyApp.vizReal(), false);
 });
 
+test('radio: pause and rewind read the relay\'s buffer; the levels follow the stream clock; stop ends the buffer', async () => {
+  const asked = [];
+  let live = 120;
+  const { d, w, clock, calls } = bootRadio({ [RELAY + '/viz']: (b, p) => {
+    asked.push(p);
+    if (p.includes('&pos=1')) return { live_s: live, since_s: 0, ended: false };
+    if (p.includes('&stop=1')) return { stopped: true };
+    return { fps: 20, bands: 8, start: 0, levels: [], ended: false };
+  } });
+  clock.t = 100;
+  await startRadio(d);
+  const audio = d.getElementById('radio-audio');
+  const base = audio.src;
+  // ⏪ twice: 60 s back from 100 s -> from=40, one new source after the presses
+  key(w, 412); key(w, 412);
+  await settle(); clock.t = 0;                           // (the new source's clock starts at 0)
+  assert.ok(await waitFor(() => audio.src !== base, 3000), 'no jump');
+  assert.strictEqual(audio.src, base + '&from=40.00');
+  assert.match(d.getElementById('radio-info').textContent, /1:\d\d behind live/);
+  // the levels are asked by stream time: 40 + the new source's own clock
+  clock.t = 5; asked.length = 0;
+  assert.ok(await waitFor(() => asked.some((p) => /&from=44\.50$/.test(p)), 3000), asked.join(' '));
+  // ⏩ far past live: live again
+  key(w, 417); key(w, 417); key(w, 417); key(w, 417);
+  assert.ok(await waitFor(() => /&from=12\d\./.test(audio.src), 3000), audio.src);
+  assert.doesNotMatch(d.getElementById('radio-info').textContent, /behind live/);
+  // pause: the sound stops where it is; a long pause later reads the buffer from that point
+  clock.t = 2;                                           // stream time 120 + 2
+  const offset = +audio.src.split('&from=')[1];
+  key(w, 19);
+  assert.match(d.getElementById('radio-info').textContent, /paused/);
+  const t0 = Date.now(); const realNow = Date.now; w.Date.now = Date.now = () => t0 + 60000; live += 60;
+  try {
+    key(w, 415);
+    assert.ok(await waitFor(() => audio.src.endsWith('&from=' + (offset + 2).toFixed(2)), 3000), audio.src);
+  } finally { w.Date.now = Date.now = realNow; }
+  d.querySelector('#radio-audio');
+  key(w, 413);                                           // stop: meter and buffer go
+  assert.ok(await waitFor(() => calls.some((c) => c.url.endsWith('&stop=1&end=1'))), 'the buffer is not ended');
+});
+
 test('radio: the relay fails: straight from the station', async () => {
   const { d } = bootRadio({ '/radio/1/relay': () => ({ __status: 404, body: { error: { code: 'NOT_FOUND', message: 'x' } } }) });
   await startRadio(d);

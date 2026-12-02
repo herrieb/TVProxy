@@ -1371,6 +1371,9 @@
   // relay measures what it sends (?viz=<id>, app/radio_viz.py); the levels come by stream time, which is
   // audio.currentTime here, so each one is shown at the moment that sound plays.
   var vizFeed = null;
+  /** Stream seconds of what plays now: the relay's buffer (app/radio_shift.py) may be read from a later point
+   * (&from=<s>, after a pause or a jump), then the <audio> clock starts at 0 there. */
+  function radioTime() { var r = S.radio; return (r && r.offset || 0) + (radioAudio.currentTime || 0); }
   function stopVizFeed() {
     if (vizFeed) clearInterval(vizFeed.timer);
     vizFeed = null;
@@ -1382,7 +1385,7 @@
     function pull() {
       if (vizFeed !== f || f.busy) return;
       f.busy = true;
-      var from = Math.max(0, (radioAudio.currentTime || 0) - 0.5);
+      var from = Math.max(0, radioTime() - 0.5);
       fetch(f.url + '&from=' + from.toFixed(2), { cache: 'no-store' }).then(function (r) {
         if (!r.ok) throw new Error(r.status);
         return r.json();
@@ -1390,7 +1393,7 @@
         if (vizFeed !== f) return;
         f.fps = d.fps || 20; f.misses = 0;
         (d.levels || []).forEach(function (lv, k) { if (lv) f.frames[d.start + k] = lv; });
-        var keep = Math.floor((radioAudio.currentTime || 0) * f.fps) - 2 * f.fps;
+        var keep = Math.floor(radioTime() * f.fps) - 2 * f.fps;
         Object.keys(f.frames).forEach(function (k) { if (+k < keep) delete f.frames[k]; });
         if (d.ended) { clearInterval(f.timer); }
       }).catch(function () { if (++f.misses > 5) clearInterval(f.timer); })     // no meter: made-up movement
@@ -1400,7 +1403,7 @@
     f.timer = setInterval(pull, 1000);
     if (viz) viz.feed(function () {
       if (vizFeed !== f || radioAudio.paused) return null;
-      var at = (radioAudio.currentTime || 0) * f.fps, i = Math.floor(at), a = f.frames[i], b = f.frames[i + 1];
+      var at = radioTime() * f.fps, i = Math.floor(at), a = f.frames[i], b = f.frames[i + 1];
       if (!a) return null;
       var k = b ? at - i : 0, out = [];
       for (var j = 0; j < a.length; j++) out.push(((b ? a[j] * (1 - k) + b[j] * k : a[j])) / 100);
@@ -1448,6 +1451,7 @@
       if (S.radio !== r) return;
       var id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
       r.vizUrl = S.server + x.path + '/viz?s=' + id;
+      r.src = S.server + x.path + '?viz=' + id; r.offset = 0;
       // in Dimmed the server only measures the first seconds (to keep the stream time for later), then pauses
       go(S.server + x.path + '?viz=' + id + (vizMode() === 'dim' ? '&dim=1' : ''));
       if (vizMode() !== 'dim') startVizFeed(r.vizUrl);
@@ -1463,6 +1467,7 @@
     api('GET', '/radio/' + r.station.id + '/now').then(function (n) {
       if (S.radio !== r) return;
       if (n.title !== r.title) { r.title = n.title || ''; renderRadio(); loadHistory(); }
+      else if (r.shifted || r.pausedAt !== undefined) renderRadio();        // the "behind live" count
     }, function () {});
   }
   function onRadioError() {
@@ -1477,8 +1482,8 @@
     if (!S.radio) return;
     var id = S.radio.station.id, vizUrl = S.radio.vizUrl;
     S.radio = null;
-    clearInterval(nowTimer); clearInterval(dimTimer);
-    if (vizUrl) fetch(vizUrl + '&stop=1', { cache: 'no-store' }).catch(function () {});   // (the relay ends too)
+    clearInterval(nowTimer); clearInterval(dimTimer); clearTimeout(rsTimer);
+    if (vizUrl) fetch(vizUrl + '&stop=1&end=1', { cache: 'no-store' }).catch(function () {});   // meter and buffer go
     stopVizFeed();
     radioAudio.pause(); radioAudio.removeAttribute('src'); radioAudio.load();
     if (viz) viz.stop();
@@ -1520,10 +1525,11 @@
       })));
     box.appendChild(h('div', { class: 'radio-card' }, stationLogo(r.station, 'rc-logo'),
       h('div', { class: 'grow' },
-        h('div', { class: 'rc-station', text: r.station.name + (loading ? '  ·  tuning in…' : '') }),
+        h('div', { class: 'rc-station', text: r.station.name + (loading ? '  ·  tuning in…' : '') +
+          (r.pausedAt !== undefined ? '  ·  ⏸ paused' : '') + (rsBehind(r) >= 3 ? '  ·  ' + fmtBehind(rsBehind(r)) + ' behind live' : '') }),
         h('div', { class: 'rc-title ellipsis', text: song[1] || (r.title ? r.title : 'Live') }),
         h('div', { class: 'rc-artist ellipsis', text: song[0] || r.station.country || '' }),
-        h('div', { class: 'rc-hint', text: 'CH ▲▼ station   ◀ ▶ ' + (viz ? viz.name() : '') + '   Back stop' }))));
+        h('div', { class: 'rc-hint', text: 'CH ▲▼ station   ◀ ▶ ' + (viz ? viz.name() : '') + (r.src ? '   ⏯ pause   ⏪⏩ 30 s' : '') + '   Back stop' }))));
   }
   /** Dimmed: the logo and the song wander slowly over the screen (no burn-in). */
   function moveDim() {
@@ -1531,12 +1537,71 @@
     c.style.left = (120 + Math.floor(Math.random() * 900)) + 'px';
     c.style.top = (120 + Math.floor(Math.random() * 460)) + 'px';
   }
+  // ---- pause & rewind (the relay keeps the last hour: app/radio_shift.py) ----------------------------------------
+  var RS_STEP = 30, rsTimer = null;
+  /** Where live is in this TV's buffer: {live_s, since_s} (null: no buffer, e.g. straight from the station). */
+  function rsPos(r) {
+    if (!r.vizUrl) return Promise.resolve(null);
+    return fetch(r.vizUrl + '&pos=1', { cache: 'no-store' }).then(function (x) { return x.ok ? x.json() : null; })
+      .then(function (p) { if (p && S.radio === r) { r.pos = p; r.posAt = Date.now(); } return p; }, function () { return null; });
+  }
+  function rsLiveNow(r) { return r.pos ? r.pos.live_s + (Date.now() - r.posAt) / 1000 : radioTime(); }
+  function rsBehind(r) { return r.pausedAt !== undefined ? rsLiveNow(r) - r.pausedAt : (r.shifted ? rsLiveNow(r) - radioTime() : 0); }
+  /** Play the buffer from stream second `at` (a new source; the levels follow by stream time). */
+  function rsPlay(r, at) {
+    if (S.radio !== r || !r.src) return;
+    r.offset = Math.max(0, at); r.shifted = true; delete r.pausedAt;
+    radioAudio.pause();
+    radioAudio.src = r.src + '&from=' + r.offset.toFixed(2);
+    radioAudio.load();
+    var pr = radioAudio.play(); if (pr && pr.catch) pr.catch(function () {});
+    if (vizMode() !== 'dim') startVizFeed(r.vizUrl);
+    renderRadio();
+  }
+  function rsPause() {
+    var r = S.radio; if (!r) return;
+    r.pausedAt = radioTime(); r.pausedWall = Date.now();
+    radioAudio.pause();
+    rsPos(r).then(function () { renderRadio(); });
+    renderRadio();
+  }
+  /** Go on where it was paused: a short pause just plays on, a longer one reads the buffer from that point (the
+   * TV's own connection may have given up, and its decoder buffer is only a few seconds). */
+  function rsResume() {
+    var r = S.radio; if (!r) return;
+    if (r.pausedAt === undefined || !r.src || Date.now() - r.pausedWall < 10000) {
+      delete r.pausedAt; var pr = radioAudio.play(); if (pr && pr.catch) pr.catch(function () {}); renderRadio(); return;
+    }
+    var at = r.pausedAt;
+    rsPos(r).then(function (p) { if (S.radio === r) rsPlay(r, p ? Math.max(p.since_s, at) : at); });   // (over an hour: the oldest kept)
+  }
+  /** ⏪ / ⏩ RS_STEP seconds; presses add up, the jump comes 0.8 s after the last. Forward past live: live. */
+  function rsSeek(delta) {
+    var r = S.radio; if (!r || !r.src) { toast('Pause and rewind need the relay'); return; }
+    r.seekTo = (r.seekTo !== undefined ? r.seekTo : (r.pausedAt !== undefined ? r.pausedAt : radioTime())) + delta;
+    clearTimeout(rsTimer);
+    rsPos(r).then(function (p) {
+      if (S.radio !== r || !p) return;
+      r.seekTo = Math.max(p.since_s, Math.min(r.seekTo, rsLiveNow(r)));
+      toast(rsLiveNow(r) - r.seekTo < 3 ? 'Live' : fmtBehind(rsLiveNow(r) - r.seekTo) + ' behind live');
+      clearTimeout(rsTimer);
+      rsTimer = setTimeout(function () {
+        var to = r.seekTo; delete r.seekTo;
+        if (S.radio !== r || to === undefined) return;
+        if (rsLiveNow(r) - to < 3) { rsPlay(r, rsLiveNow(r)); r.shifted = false; renderRadio(); }
+        else rsPlay(r, to);
+      }, 800);
+    });
+  }
+  function fmtBehind(s) { s = Math.round(s); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
+
   function radioKey(k) {
     if (k === K.CH_UP || k === K.UP) { zapRadio(1); return true; }
     if (k === K.CH_DOWN || k === K.DOWN) { zapRadio(-1); return true; }
     if ((k === K.LEFT || k === K.RIGHT) && viz) { store.set('vizMode', viz.next(k === K.RIGHT ? 1 : -1)); vizModeChanged(); renderRadio(); toast(viz.name()); return true; }
     if (k === K.OK || k === K.INFO) { renderRadio(); return true; }
-    if (k === K.PAUSE || k === K.PLAY) { if (radioAudio.paused) radioAudio.play(); else radioAudio.pause(); return true; }
+    if (k === K.PAUSE || k === K.PLAY) { if (radioAudio.paused || S.radio.pausedAt !== undefined) rsResume(); else rsPause(); return true; }
+    if (k === K.REW || k === K.FF) { rsSeek(k === K.REW ? -RS_STEP : RS_STEP); return true; }
     if (k === K.STOP) { stopRadio(); return true; }
     return false;
   }

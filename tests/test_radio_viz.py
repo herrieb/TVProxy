@@ -218,3 +218,38 @@ def test_sniff_tells_the_container_for_a_segment_that_starts_mid_stream():
     assert sniff(tag + b"\xff\xf1\x50\x80") == "adts"
     assert sniff(b"ID3\x04\x00\x00\x00\x10\x00\x00") == "mp3"               # big tag: an mp3 station
     assert sniff(b"<html>") == ""
+
+
+@pytest.mark.skipif(not HAVE_FFMPEG, reason="needs ffmpeg")
+async def test_radio_pause_and_rewind_read_the_buffer(app, tmp_path, monkeypatch):  # noqa: F811
+    """The station goes into a buffer once: a second request with &from=<s> starts s seconds into the stream
+    (bytes = s x icy-br or measured rate), ?pos=1 tells where live is, &end=1 closes the buffer."""
+    from app import radio_shift
+    client, stores, data, token = app
+    monkeypatch.setattr(radio_shift, "BURST_SECONDS", 0.5)
+    srv = await _tone_station(tmp_path, "sine=frequency=1000", 10)
+    try:
+        sid = await _station_row(stores, str(srv.make_url("/s.mp3")))
+        rel = await (await client.get(f"{API}/radio/{sid}/relay", headers=H(token))).json()
+        audio = await client.get(rel["path"] + "?viz=tvshift1")
+        assert audio.status == 200
+        got = bytearray()
+        while len(got) < 4 * 16000:
+            got.extend(await audio.content.read(4096))
+        reg = next(a for a in client.app._subapps if "radio_shift" in a)["radio_shift"]
+        b = reg["tvshift1"]
+        pos = await (await client.get(rel["path"] + "/viz?s=tvshift1&pos=1")).json()
+        assert 3 < pos["live_s"] < 6 and pos["since_s"] == 0 and not pos["ended"], pos
+        assert 15000 < b.rate() < 17000, b.rate()
+        back = await client.get(rel["path"] + "?viz=tvshift1&from=2")     # rewound: the same buffer, from 2 s on
+        first = await back.content.read(2000)
+        assert reg["tvshift1"] is b and b.readers == 2
+        at = bytes(got).find(first[:500])
+        assert 30000 < at < 34000, at                                    # 2 s x 16000 B/s into the stream
+        back.close()
+        assert (await (await client.get(rel["path"] + "/viz?s=tvshift1&stop=1&end=1")).json()) == {"stopped": True}
+        assert "tvshift1" not in reg and b.ended and not b.folder.exists()
+        assert (await client.get(rel["path"] + "/viz?s=tvshift1&pos=1")).status == 404
+        audio.close()
+    finally:
+        await srv.close()

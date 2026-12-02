@@ -42,17 +42,22 @@ def folder_root() -> Path:
 
 
 class Segment:
-    __slots__ = ("n", "start", "path", "size", "done")
+    __slots__ = ("n", "start", "path", "size", "done", "offset")
 
-    def __init__(self, n: int, start: float, path: Path) -> None:
+    def __init__(self, n: int, start: float, path: Path, offset: int = 0) -> None:
         self.n, self.start, self.path, self.size, self.done = n, start, path, 0, False
+        self.offset = offset            # stream bytes before this segment
 
 
 class Buffer:
-    def __init__(self, channel: dict, folder: Path) -> None:
+    def __init__(self, channel: dict, folder: Path, keep_seconds: float | None = None) -> None:
         self.channel = channel
         self.cid = channel["id"]
         self.folder = folder
+        self.keep_seconds = keep_seconds
+        self.written = 0                 # stream bytes written so far
+        self.write_bytes = 0             # flush size (0: WRITE_BYTES)
+        self.first_chunk = asyncio.Event()
         self.segs: collections.deque[Segment] = collections.deque()
         self.lease_until = time.time() + LEASE
         self.ended = False
@@ -90,7 +95,8 @@ class Buffer:
             low = shutil.disk_usage(self.folder).free < MIN_FREE
         except OSError:
             low = False
-        while len(self.segs) > 2 and (now - self.segs[1].start > KEEP_SECONDS or self.total > MAX_BYTES or low):
+        keep = self.keep_seconds or KEEP_SECONDS
+        while len(self.segs) > 2 and (now - self.segs[1].start > keep or self.total > MAX_BYTES or low):
             low = False                      # (one segment per new segment while the disk is nearly full)
             old = self.segs.popleft()
             self.total -= old.size
@@ -101,7 +107,25 @@ class Buffer:
 
     # ---- writing ---------------------------------------------------------------------------------------------
     async def run(self, app, session) -> None:
+        """Live TV: the channel's shared provider stream (one connection with the TV, the recorder and casting)."""
+        await self.write(self._hub_source(app, session))
+
+    async def _hub_source(self, app, session):
         from . import main as main_mod
+        kind, found = await main_mod.join_live(app, session, self.channel, "TVProxy-timeshift")
+        if kind != "shared":
+            self.why = "this channel cannot be buffered" if kind == "url" else f"no stream ({found})"
+            return
+        self.shared, self.sub = found
+        while True:
+            chunk = await self.sub.queue.get()
+            if chunk is None:
+                self.why = "the provider stream ended"
+                return
+            yield chunk
+
+    async def write(self, source) -> None:
+        """Write `source` (async iterator of bytes) into SEGMENT_SECONDS-long files until it ends or is stopped."""
         n, pending, cur, fh = 0, [], None, None
 
         def flush():
@@ -112,17 +136,8 @@ class Buffer:
             return len(data)
 
         try:
-            kind, found = await main_mod.join_live(app, session, self.channel, "TVProxy-timeshift")
-            if kind != "shared":
-                self.why = "this channel cannot be buffered" if kind == "url" else f"no stream ({found})"
-                return
-            self.shared, self.sub = found
             self.folder.mkdir(parents=True, exist_ok=True)
-            while True:
-                chunk = await self.sub.queue.get()
-                if chunk is None:
-                    self.why = "the provider stream ended"
-                    break
+            async for chunk in source:
                 now = time.time()
                 if cur is None or now - cur.start >= SEGMENT_SECONDS:
                     if cur is not None:
@@ -133,22 +148,29 @@ class Buffer:
                         await asyncio.to_thread(fh.close)
                         cur.done = True
                     n += 1
-                    cur = Segment(n, now, self.folder / f"{n:07d}.ts")
+                    cur = Segment(n, now, self.folder / f"{n:07d}.ts", self.written)
                     fh = await asyncio.to_thread(open, cur.path, "wb")
                     self.segs.append(cur)
                     self._trim()
+                    async with self.changed:          # readers waiting for the next segment
+                        self.changed.notify_all()
                 pending.append(chunk)
-                if sum(len(c) for c in pending) >= WRITE_BYTES:
+                self.written += len(chunk)
+                self.first_chunk.set()
+                if sum(len(c) for c in pending) >= (self.write_bytes or WRITE_BYTES):
                     got = await asyncio.to_thread(flush)
                     cur.size += got
                     self.total += got
                     async with self.changed:
                         self.changed.notify_all()
+            self.why = self.why or "the source ended"
         except asyncio.CancelledError:
             pass
         except OSError as exc:
             self.why = f"disk: {exc}"
             logger.warning("timeshift %s: %s", self.channel.get("slug"), exc)
+        except Exception as exc:          # the source failed (a station that hangs up): readers end
+            self.why = self.why or f"source: {type(exc).__name__}"
         finally:
             if fh is not None:
                 try:
@@ -164,6 +186,7 @@ class Buffer:
             if self.shared is not None and self.sub is not None:
                 self.shared.unsubscribe(self.sub)
             self.ended = True
+            self.first_chunk.set()
             async with self.changed:
                 self.changed.notify_all()
 
@@ -177,9 +200,20 @@ class Buffer:
         logger.info("timeshift %s stopped: %s", self.channel.get("slug"), self.why)
 
     # ---- reading ---------------------------------------------------------------------------------------------
-    async def read_from(self, at: float):
-        """The bytes from moment `at` on, following the writing (an async generator of chunks)."""
-        seg = self.find(at)
+    def find_offset(self, off: int) -> Segment | None:
+        """The segment holding stream byte `off` (the oldest kept when it is gone already)."""
+        best = self.segs[0] if self.segs else None
+        for s in self.segs:
+            if s.offset <= off:
+                best = s
+            else:
+                break
+        return best
+
+    async def read_from(self, at: float = 0.0, offset: int | None = None):
+        """The bytes from moment `at` (or stream byte `offset`) on, following the writing (async generator)."""
+        seg = self.find(at) if offset is None else self.find_offset(offset)
+        skip = max(0, offset - seg.offset) if (offset is not None and seg is not None) else 0
         while seg is not None:
             try:
                 fh = open(seg.path, "rb")
@@ -187,6 +221,9 @@ class Buffer:
                 seg = self.segs[0] if self.segs else None
                 continue
             with fh:
+                if skip:
+                    await asyncio.to_thread(fh.seek, min(skip, seg.size))
+                    skip = 0
                 while True:
                     data = await asyncio.to_thread(fh.read, 256 * 1024)
                     if data:
