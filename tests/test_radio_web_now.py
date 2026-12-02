@@ -67,3 +67,22 @@ def test_the_website_answers():
     assert radio.parse_web("kral", "113", None, now) == "" and radio.parse_web("pal", "3", "oops", now) == ""
     assert radio.last_extinf("#EXTM3U\n#EXTINF:10,Murat Boz - Özledim,https://x/c.jpg\nseg1.aac\n") == "Murat Boz - Özledim"
     assert radio.last_extinf("#EXTINF:10,- ZEKIRDEK - PROMO,https://x/c.jpg\n") == "ZEKIRDEK - PROMO"
+
+
+def test_ad_markers_and_the_station_name_are_not_songs(monkeypatch):
+    radio._NOW.clear()
+    icy = {}
+
+    async def fake_icy(u, timeout=8.0):
+        return icy[u]
+
+    async def no_song(u, timeout=8.0):
+        return ""
+    monkeypatch.setattr(radio, "read_now", fake_icy)
+    monkeypatch.setattr(radio, "read_web", no_song)
+    icy["https://icecast-qmusicbe-cdp.triple-it.nl/willy.mp3"] = "adbreak"
+    icy["https://icecast-qmusicbe-cdp.triple-it.nl/joe.mp3"] = "ad_start_29885"
+    icy["https://icecast.vrtcdn.be/mnm-high.mp3"] = "VRT MNM"
+    for u in icy:
+        assert asyncio.run(radio.now_playing(u)) == "", u
+    radio._NOW.clear()

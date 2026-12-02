@@ -325,6 +325,7 @@ WEB_SLACK = 45.0                   # seconds after the song's end that it still 
 
 _TRITON = re.compile(r"streamtheworld\.com/(?:api/livestream-redirect/)?([A-Za-z0-9_]+?)\.(?:mp3|aac)\b", re.I)
 _STATION_ONLY = re.compile(r"^VRT\b", re.I)          # an ICY "title" that is just the station's name
+_AD_MARKER = re.compile(r"^(ad_?break|ad_start|ad_end|dynamic_break)\w*$", re.I)
 
 _VRT_GQL = "https://www.vrt.be/vrtnu-api/graphql/public/v1"
 _VRT_QUERY = "query($id:ID!){page(id:$id){...on PlaybackPage{title player{title subtitle secondaryMeta{value}}}}}"
@@ -547,11 +548,13 @@ async def now_playing(url: str) -> str:
             title = "" if ".m3u8" in url else await read_now(url)
         except (aiohttp.ClientError, asyncio.TimeoutError, asyncio.IncompleteReadError, OSError, ValueError):
             title = ""
+        if _AD_MARKER.search(title):                 # "adbreak", "ad_start_29885", "dynamic_break_3": not a song
+            title = ""
         if (not title or _STATION_ONLY.search(title)) and web_source(url):
             try:
-                title = await read_web(url) or title
+                title = await read_web(url)          # "" there: between songs (not the station's name instead)
             except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
-                pass
+                title = "" if _STATION_ONLY.search(title) else title
         # an empty block means "unchanged" on some servers: keep the last title then (not for a website source:
         # there "" means the song is over)
         if not title and hit and not web_source(url):
