@@ -1359,7 +1359,6 @@
   }
 
   var radioAudio = document.getElementById('radio-audio');
-  var radioTapped = false;           // Web Audio has this element (the visualizer): a stream without CORS would be silent in it
   var viz = null, nowTimer = null, dimTimer = null;
   function vizMode() { return store.get('vizMode', 'bars'); }
   function wireRadio(el) {
@@ -1367,20 +1366,51 @@
     el.addEventListener('playing', function () { renderRadio(); });
     el.addEventListener('waiting', function () { renderRadio(); });
   }
-  /** A fresh <audio> for a station played straight from its own server (no CORS): see radioTapped. */
-  function plainRadioAudio() {
-    if (!radioTapped) return radioAudio;
-    var el = document.createElement('audio');
-    el.id = 'radio-audio'; el.preload = 'none';
-    radioAudio.pause(); radioAudio.removeAttribute('src'); radioAudio.load();
-    radioAudio.parentNode.replaceChild(el, radioAudio);
-    radioAudio = el; radioTapped = false; wireRadio(el);
-    return el;
+
+  // The visualizer's sound: this TV decodes audio in hardware, so Web Audio only hears silence. The server's
+  // relay measures what it sends (?viz=<id>, app/radio_viz.py); the levels come by stream time, which is
+  // audio.currentTime here, so each one is shown at the moment that sound plays.
+  var vizFeed = null;
+  function stopVizFeed() {
+    if (vizFeed) clearInterval(vizFeed.timer);
+    vizFeed = null;
+    if (viz) viz.feed(null);
   }
+  function startVizFeed(url) {
+    stopVizFeed();
+    var f = vizFeed = { url: url, frames: {}, fps: 20, busy: false, misses: 0 };
+    function pull() {
+      if (vizFeed !== f || f.busy) return;
+      f.busy = true;
+      var from = Math.max(0, (radioAudio.currentTime || 0) - 0.5);
+      fetch(f.url + '&from=' + from.toFixed(2), { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        return r.json();
+      }).then(function (d) {
+        if (vizFeed !== f) return;
+        f.fps = d.fps || 20; f.misses = 0;
+        (d.levels || []).forEach(function (lv, k) { if (lv) f.frames[d.start + k] = lv; });
+        var keep = Math.floor((radioAudio.currentTime || 0) * f.fps) - 2 * f.fps;
+        Object.keys(f.frames).forEach(function (k) { if (+k < keep) delete f.frames[k]; });
+        if (d.ended) { clearInterval(f.timer); }
+      }).catch(function () { if (++f.misses > 5) clearInterval(f.timer); })     // no meter: made-up movement
+        .then(function () { f.busy = false; });
+    }
+    pull();
+    f.timer = setInterval(pull, 1000);
+    if (viz) viz.feed(function () {
+      if (vizFeed !== f || radioAudio.paused) return null;
+      var at = (radioAudio.currentTime || 0) * f.fps, i = Math.floor(at), a = f.frames[i], b = f.frames[i + 1];
+      if (!a) return null;
+      var k = b ? at - i : 0, out = [];
+      for (var j = 0; j < a.length; j++) out.push(((b ? a[j] * (1 - k) + b[j] * k : a[j])) / 100);
+      return out;
+    });
+  }
+
   /**
-   * The radio. First through this server's relay (GET /radio/<id>/relay): it allows the page to read the sound
-   * (CORS), so the visualizer moves with the music. When that does not work: straight from the station, with the
-   * made-up visualizer (stage 'direct').
+   * The radio. First through this server's relay (GET /radio/<id>/relay), which also measures the sound for the
+   * visualizer; when that does not work: straight from the station, with the made-up visualizer (stage 'direct').
    */
   function playRadio(st, stage) {
     if (S.playing) stopVideoQuiet();
@@ -1389,20 +1419,23 @@
     store.set('lastStation', st.id);
     document.body.classList.add('radio');
     radioAudio.pause();
+    stopVizFeed();
     if (!viz && window.Visualizer) viz = window.Visualizer(document.getElementById('viz'));
     if (viz) { viz.mode(vizMode()); viz.start(); viz.resume(); }
-    function go(src, cors) {
+    function go(src) {
       if (S.radio !== r) return;
-      var el = cors ? radioAudio : plainRadioAudio();
-      if (cors) el.setAttribute('crossorigin', 'anonymous'); else el.removeAttribute('crossorigin');
-      el.src = src;
-      el.load();
-      var pr = el.play(); if (pr && pr.catch) pr.catch(function () {});
-      if (cors && viz && viz.attach(el)) { radioTapped = true; viz.resume(); }     // resumed once it has the sound
+      radioAudio.removeAttribute('crossorigin');
+      radioAudio.src = src;
+      radioAudio.load();
+      var pr = radioAudio.play(); if (pr && pr.catch) pr.catch(function () {});
     }
-    if (direct) go(st.stream_url, false);
-    else api('GET', '/radio/' + st.id + '/relay').then(function (x) { go(S.server + x.path, true); },
-      function () { if (S.radio === r) { r.stage = 'direct'; go(st.stream_url, false); } });
+    if (direct) go(st.stream_url);
+    else api('GET', '/radio/' + st.id + '/relay').then(function (x) {
+      if (S.radio !== r) return;
+      var id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+      go(S.server + x.path + '?viz=' + id);
+      startVizFeed(S.server + x.path + '/viz?s=' + id);
+    }, function () { if (S.radio === r) { r.stage = 'direct'; go(st.stream_url); } });
     S.radio.history = null;
     renderRadio();
     clearInterval(nowTimer);
@@ -1429,6 +1462,7 @@
     var id = S.radio.station.id;
     S.radio = null;
     clearInterval(nowTimer); clearInterval(dimTimer);
+    stopVizFeed();
     radioAudio.pause(); radioAudio.removeAttribute('src'); radioAudio.load();
     if (viz) viz.stop();
     document.body.classList.remove('radio');
@@ -2478,7 +2512,7 @@
 
   // for the tests (node + jsdom): run the timer work now instead of waiting for it
   window.TVProxyApp = { state: S, deviceId: DEVICE_ID, tick: function () { checkReminders(); checkSoon(); return loadStatus(); },
-    pollCast: function () { return pollCast(); }, hello: function () { return hello(); }, tickClock: function () { tickClock(); } };
+    pollCast: function () { return pollCast(); }, vizReal: function () { return !!(viz && viz.isReal()); }, hello: function () { return hello(); }, tickClock: function () { tickClock(); } };
 
   start();
 })();

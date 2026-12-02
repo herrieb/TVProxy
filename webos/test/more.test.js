@@ -242,58 +242,66 @@ test('radio: "Played before" with the time, artist – song', async () => {
   assert.ok(box.querySelector('.clock'), 'the clock on the radio screen too');
 });
 
-test('radio: played through the server relay (CORS, so the visualizer gets the real sound); else from the station', async () => {
-  const stations = { items: [{ id: 1, name: 'NPO 3FM', country: 'Nederland', stream_url: 'https://station.example/a', logo: '', hls: false },
-    { id: 2, name: 'Other FM', country: 'Nederland', stream_url: 'https://station.example/b', logo: '', hls: false }] };
-  const { d } = boot({ routes: {
-    '/radio/1/relay': () => ({ id: 1, path: '/api/app/v1/cg/123-' + 'a'.repeat(32) + '/radio/1' }),
-    '/radio/2/relay': () => ({ __status: 404, body: { error: { code: 'NOT_FOUND', message: 'x' } } }),
-    '/radio/1/now': () => ({ id: 1, title: '', at: now() }), '/radio/2/now': () => ({ id: 2, title: '', at: now() }),
-    '/radio/1/history': () => ({ items: [] }), '/radio/2/history': () => ({ items: [] }),
+const RELAY = '/cg/123-' + 'a'.repeat(32) + '/radio/1';
+
+/** The radio with the visualizer (a pretend canvas: jsdom draws nothing) and a clock for audio.currentTime. */
+function bootRadio(routes) {
+  const stations = { items: [{ id: 1, name: 'NPO 3FM', country: 'Nederland', stream_url: 'https://station.example/a', logo: '', hls: false }] };
+  const booted = boot({ scripts: ['logic.js', 'cache.js', 'nav.js', 'visualizer.js', 'app.js'], routes: Object.assign({
+    '/radio/1/relay': () => ({ id: 1, path: '/api/app/v1' + RELAY }),
+    '/radio/1/now': () => ({ id: 1, title: '', at: now() }), '/radio/1/history': () => ({ items: [] }),
     '/radio': () => stations,
-  } });
+  }, routes) });
+  const { w } = booted;
+  w.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, { get: (o, k) => (k in o ? o[k] : () => ({ addColorStop() {} })), set: (o, k, v) => { o[k] = v; return true; } });
+  const clock = { t: 0 };
+  Object.defineProperty(w.HTMLMediaElement.prototype, 'currentTime', { configurable: true, get: () => clock.t, set: () => {} });
+  Object.defineProperty(w.HTMLMediaElement.prototype, 'paused', { configurable: true, get: () => false });
+  return Object.assign(booted, { clock });
+}
+async function startRadio(d) {
   await settle(); await settle();
   d.querySelector('[data-id="menu-radio"]').click(); await settle();
   d.querySelector('[data-id="st-1"]').click(); await settle(); await settle();
-  let audio = d.getElementById('radio-audio');
-  assert.match(audio.src, /\/api\/app\/v1\/cg\/123-a{32}\/radio\/1$/, 'not through the relay: ' + audio.src);
-  assert.strictEqual(audio.getAttribute('crossorigin'), 'anonymous');
-  // the relay fails (here: the server has no relay for it): straight from the station, without CORS
-  d.querySelector('[data-id="st-2"]').click(); await settle(); await settle();
-  audio = d.getElementById('radio-audio');
-  assert.strictEqual(audio.src, 'https://station.example/b');
-  assert.strictEqual(audio.getAttribute('crossorigin'), null);
-  // and a relay stream that breaks: the same station again, straight from the station
-  d.querySelector('[data-id="st-1"]').click(); await settle(); await settle();
-  d.getElementById('radio-audio').dispatchEvent(new d.defaultView.Event('error'));
-  await settle(); await settle();
+}
+const waitFor = async (cond, ms = 2000) => { for (let i = 0; i < ms / 20 && !cond(); i++) await new Promise((r) => setTimeout(r, 20)); return cond(); };
+
+test('radio: through the server relay with a visualizer id; the levels the server measured drive the visualizer', async () => {
+  const asked = [];
+  const { d, w, clock } = bootRadio({ [RELAY + '/viz']: (b, p) => {
+    asked.push(p);
+    return { fps: 20, bands: 8, start: 0, levels: Array.from({ length: 80 }, () => [90, 80, 70, 60, 50, 40, 30, 20]), ended: false };
+  } });
+  clock.t = 1.0;
+  await startRadio(d);
+  const audio = d.getElementById('radio-audio');
+  const id = (audio.src.match(/\?viz=([a-z0-9]+)$/) || [])[1];
+  assert.ok(audio.src.indexOf('/api/app/v1' + RELAY + '?viz=') > 0 && id, 'not through the relay with an id: ' + audio.src);
+  assert.ok(await waitFor(() => asked.length > 0), 'the levels were not fetched');
+  assert.match(asked[0], new RegExp('/viz\\?s=' + id + '&from=0\\.50$'), 'from where the TV plays (minus a little)');
+  assert.ok(await waitFor(() => w.TVProxyApp.vizReal()), 'the visualizer does not use the measured levels');
+  clock.t = 10;                                       // past what was fetched: made-up again after a moment
+  assert.ok(await waitFor(() => !w.TVProxyApp.vizReal(), 3000), 'stale levels kept for ever');
+});
+
+test('radio: no measured sound (an old server, or too many TVs): plays on with the made-up visualizer', async () => {
+  const { d, w } = bootRadio({ [RELAY + '/viz']: () => ({ __status: 404, body: { error: { code: 'NOT_FOUND', message: 'x' } } }) });
+  await startRadio(d);
+  assert.match(d.getElementById('radio-audio').src, /\?viz=/);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.strictEqual(w.TVProxyApp.vizReal(), false);
+});
+
+test('radio: the relay fails: straight from the station', async () => {
+  const { d } = bootRadio({ '/radio/1/relay': () => ({ __status: 404, body: { error: { code: 'NOT_FOUND', message: 'x' } } }) });
+  await startRadio(d);
   assert.strictEqual(d.getElementById('radio-audio').src, 'https://station.example/a');
 });
 
-test('radio: once the visualizer has the sound, a station straight from its server gets a fresh <audio> (else it would be silent)', async () => {
-  const stations = { items: [{ id: 1, name: 'NPO 3FM', country: 'Nederland', stream_url: 'https://station.example/a', logo: '', hls: false }] };
-  const { w, d } = boot({ scripts: ['logic.js', 'cache.js', 'nav.js', 'visualizer.js', 'app.js'], routes: {
-    '/radio/1/relay': () => ({ id: 1, path: '/api/app/v1/cg/123-' + 'a'.repeat(32) + '/radio/1' }),
-    '/radio/1/now': () => ({ id: 1, title: '', at: now() }), '/radio/1/history': () => ({ items: [] }),
-    '/radio': () => stations,
-  } });
-  // a pretend Web Audio and a canvas that draws nothing (jsdom has neither)
-  const tapped = [];
-  const node = () => ({ connect() {}, disconnect() {}, fftSize: 2048, frequencyBinCount: 1024,
-    getByteFrequencyData(a) { a.fill(0); }, getByteTimeDomainData(a) { a.fill(128); } });
-  w.AudioContext = function () { this.state = 'running'; this.destination = node(); };
-  Object.assign(w.AudioContext.prototype, { createAnalyser: node, createMediaElementSource(el) { tapped.push(el); return node(); }, resume() {} });
-  w.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, { get: (o, k) => (k in o ? o[k] : () => ({ addColorStop() {} })), set: (o, k, v) => { o[k] = v; return true; } });
+test('radio: a relay stream that breaks: the same station again, straight from the station', async () => {
+  const { d, w } = bootRadio({ [RELAY + '/viz']: () => ({ fps: 20, start: 0, levels: [], ended: false }) });
+  await startRadio(d);
+  d.getElementById('radio-audio').dispatchEvent(new w.Event('error'));
   await settle(); await settle();
-  d.querySelector('[data-id="menu-radio"]').click(); await settle();
-  d.querySelector('[data-id="st-1"]').click(); await settle(); await settle();
-  const first = d.getElementById('radio-audio');
-  assert.deepStrictEqual(tapped, [first], 'the visualizer reads the relayed <audio>');
-  first.dispatchEvent(new w.Event('error'));            // the relay breaks: straight from the station
-  await settle(); await settle();
-  const second = d.getElementById('radio-audio');
-  assert.notStrictEqual(second, first, 'the same (tapped) element would play a stream without CORS silently');
-  assert.strictEqual(second.src, 'https://station.example/a');
-  assert.strictEqual(tapped.length, 1, 'the visualizer leaves the plain element alone');
-  assert.strictEqual(d.querySelectorAll('#radio-audio').length, 1);
+  assert.strictEqual(d.getElementById('radio-audio').src, 'https://station.example/a');
 });

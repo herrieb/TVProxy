@@ -1982,9 +1982,11 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/audio/live/{id}", audio_mod.app_audio_live)
     from . import gcast as gcast_mod
     app["gcast"] = gcast_mod.CastManager()
+    app["radio_viz"] = {}                       # the TV radio visualizer's meters (radio_viz)
     app.on_cleanup.append(gcast_mod.on_cleanup)
     r.add_post("/cast/google", gcast_mod.app_cast_google)
     r.add_get(r"/cg/{sig:\d+-[0-9a-f]{32}}/radio/{id:\d+}", gcast_mod.app_cg_radio)
+    r.add_get(r"/cg/{sig:\d+-[0-9a-f]{32}}/radio/{id:\d+}/viz", gcast_mod.app_cg_radio_viz)
     r.add_get(r"/cg/{sig:\d+-[0-9a-f]{32}}/{session:[0-9a-f]{16}}/{name}", gcast_mod.app_cg_file)
     r.add_get("", app_info)
     r.add_get("/", app_info)

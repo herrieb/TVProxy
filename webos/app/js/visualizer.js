@@ -3,10 +3,10 @@
  *
  *   var v = Visualizer(canvas);  v.attach(audioElement);  v.start();  v.mode('bars'|'scope'|'milk');  v.stop();
  *
- * The sound comes from the Web Audio API (an AnalyserNode on the <audio>). That
- * only works when the station allows it (CORS) and the TV hands the samples to
- * the page; when the analyser stays silent the visualizer makes up its own
- * movement, so the screen is never dead. webOS 6 = Chrome 79: no ?. / ?? here.
+ * The sound: band levels measured on the server (v.feed(fn): fn() gives BANDS levels 0..1 for the moment
+ * the TV plays now, or null), because an LG TV decodes audio in hardware and Web Audio's analyser only
+ * sees silence there. Else the Web Audio API (an AnalyserNode on the <audio>, attach()) where that works;
+ * else made-up movement, so the screen is never dead. webOS 6 = Chrome 79: no ?. / ?? here.
  */
 (function (root) {
   'use strict';
@@ -20,6 +20,7 @@
     var actx = null, analyser = null, freq = null, wave = null, source = null, attached = null;
     var mode = 'bars', raf = 0, running = false, t0 = Date.now();
     var peaks = [], silentSince = 0, real = false;
+    var ext = null, extAt = 0;          // feed(): the server's band levels
     var BARS = 48;
 
     function attach(audio) {
@@ -45,8 +46,29 @@
     }
 
     /** The sound now: real when the analyser has it, else made up (smooth noise that still "dances"). */
+    /** freq/wave from the server's band levels (bass first, 0..1): the bins on the same log scale as bands(). */
+    function fromLevels(lv, t) {
+      var n = freq.length, L = lv.length, top = Math.log(n * 0.7), i;
+      for (i = 0; i < n; i++) {
+        var x = Math.min(1, Math.log(Math.max(i, 1)) / top) * (L - 1), k = Math.min(L - 2, Math.floor(x)), f = x - k;
+        var v = lv[k] * (1 - f) + lv[k + 1] * f;
+        freq[i] = Math.max(0, Math.min(255, 255 * v * (0.88 + 0.12 * Math.sin(t * 9 + i * 0.7))));
+      }
+      var bass = (lv[0] + lv[1]) / 2, mid = (lv[3] + lv[4]) / 2, high = (lv[6] + lv[7]) / 2;
+      for (i = 0; i < wave.length; i++) {
+        var s = bass * Math.sin(i * 0.013 + t * 5) + 0.6 * mid * Math.sin(i * 0.09 + t * 11) + 0.35 * high * Math.sin(i * 0.41 + t * 17);
+        wave[i] = Math.max(0, Math.min(255, 128 + 90 * s));
+      }
+    }
+
     function sample() {
       var t = (Date.now() - t0) / 1000, i, sum = 0;
+      if (!freq) { freq = new Uint8Array(1024); wave = new Uint8Array(2048); }
+      if (ext) {
+        var lv = ext();
+        if (lv && lv.length > 1) { fromLevels(lv, t); real = true; extAt = Date.now(); return; }
+        if (real && Date.now() - extAt < 1500) return;          // a moment without levels: keep the last picture
+      }
       if (analyser) {
         if (actx && actx.state === 'suspended' && actx.resume) actx.resume();
         analyser.getByteFrequencyData(freq);
@@ -57,7 +79,6 @@
         if (real && Date.now() - silentSince < 2000) return;   // a quiet moment, not "no data"
       }
       real = false;
-      if (!freq) { freq = new Uint8Array(1024); wave = new Uint8Array(2048); }
       var beat = Math.pow(Math.max(0, Math.sin(t * 7.5)), 6);  // ~ 120 bpm
       for (i = 0; i < freq.length; i++) {
         var x = i / freq.length;
@@ -198,6 +219,8 @@
       },
       next: function (step) { var i = (MODES.indexOf(mode) + (step || 1) + MODES.length) % MODES.length; this.mode(MODES[i]); return mode; },
       isReal: function () { return real; },
+      /** fn() -> the band levels (0..1, bass first) for now, or null; null removes it. */
+      feed: function (fn) { ext = fn || null; extAt = 0; },
       resume: function () { if (actx && actx.resume) actx.resume(); },
       name: function () { return NAMES[mode]; },
       _sample: function () { sample(); return { freq: freq, wave: wave, bands: bands() }; },

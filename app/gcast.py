@@ -664,8 +664,18 @@ async def app_cg_radio(request: web.Request) -> web.StreamResponse:
     st = await api._run(api._db_path(request), lambda db: radio_mod.get(db, station_id))
     if not st:
         return api._error("NOT_FOUND", "Unknown radio station", 404)
-    if st.get("hls"):
-        return await _radio_hls(request, st["stream_url"])
+    from . import radio_viz
+    meter = await radio_viz.open_meter(request.config_dict, request.query.get("viz", ""))   # the TV's visualizer
+    try:
+        if st.get("hls"):
+            return await _radio_hls(request, st["stream_url"], meter)
+        return await _radio_relay(request, st, meter)
+    finally:
+        await radio_viz.close_meter(request.config_dict, meter)
+
+
+async def _radio_relay(request: web.Request, st: dict, meter=None) -> web.StreamResponse:
+    from . import app_api as api
     try:
         session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(sock_connect=10, sock_read=60))
         up = await session.get(st["stream_url"], headers={"User-Agent": "Mozilla/5.0", "Icy-MetaData": "0"})
@@ -681,13 +691,15 @@ async def app_cg_radio(request: web.Request) -> web.StreamResponse:
         with contextlib.suppress(ConnectionError, aiohttp.ClientError, asyncio.TimeoutError):
             async for chunk in up.content.iter_chunked(16 * 1024):
                 await out.write(chunk)
+                if meter is not None:
+                    meter.feed(chunk)
         return out
     finally:
         up.release()
         await session.close()
 
 
-async def _radio_hls(request: web.Request, url: str) -> web.StreamResponse:
+async def _radio_hls(request: web.Request, url: str, meter=None) -> web.StreamResponse:
     proc = await asyncio.create_subprocess_exec(
         audio_mod.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-i", url, "-vn", "-c:a", "copy",
         "-f", "adts", "pipe:1", stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
@@ -697,6 +709,8 @@ async def _radio_hls(request: web.Request, url: str) -> web.StreamResponse:
         await out.prepare(request)
         while chunk := await proc.stdout.read(16 * 1024):
             await out.write(chunk)
+            if meter is not None:
+                meter.feed(chunk)
     except ConnectionError:
         pass
     finally:
@@ -704,7 +718,26 @@ async def _radio_hls(request: web.Request, url: str) -> web.StreamResponse:
     return out
 
 
+async def app_cg_radio_viz(request: web.Request) -> web.Response:
+    """GET /cg/<sig>/radio/<id>/viz?s=<viz id>&from=<seconds>: the measured levels of that TV's relay (radio_viz)."""
+    from . import app_api as api
+    from . import radio_viz
+    sig, station_id = request.match_info["sig"], api._int(request.match_info["id"])
+    if not station_id or not check(api._db_path(request), sig, f"radio/{station_id}"):
+        return api._error("FORBIDDEN", "This link is not valid (any more)", 403)
+    m = request.config_dict["radio_viz"].get(request.query.get("s", ""))
+    if m is None:
+        return api._error("NOT_FOUND", "No measured sound for this stream", 404)
+    try:
+        start = max(0.0, float(request.query.get("from", "0")))
+    except ValueError:
+        start = 0.0
+    return web.json_response(m.window(start), headers={"Cache-Control": "no-store"})
+
+
 async def on_cleanup(app: web.Application) -> None:
+    from . import radio_viz
+    await radio_viz.close_all(app)
     manager: CastManager = app["gcast"]
     await manager.stop(why="server stops")
     if manager.watcher is not None:
