@@ -1408,14 +1408,18 @@
     });
   }
 
-  /** Dimmed: the server stops measuring. From Dimmed to a picture: the stream again, measured from its start
-   * (the levels are matched by stream time, so they cannot start half-way); a short pause in the sound. */
+  /** Dimmed: the server pauses measuring (no picture, nothing to draw). Back to a picture: it measures again from
+   * where the stream is (it keeps the stream time); the sound plays on, nothing is reloaded. */
   function vizModeChanged() {
-    var r = S.radio; if (!r || r.stage !== 'relay') return;
+    var r = S.radio; if (!r || r.stage !== 'relay' || !r.vizUrl) return;
     if (vizMode() === 'dim') {
-      if (vizFeed) { fetch(vizFeed.url + '&stop=1', { cache: 'no-store' }).catch(function () {}); stopVizFeed(); }
-      r.measured = false;
-    } else if (!r.measured) playRadio(r.station);
+      if (vizFeed) { fetch(r.vizUrl + '&pause=1', { cache: 'no-store' }).catch(function () {}); stopVizFeed(); }
+    } else if (!vizFeed) {
+      var url = r.vizUrl;
+      fetch(url + '&resume=1', { cache: 'no-store' }).catch(function () {}).then(function () {
+        if (S.radio === r && r.vizUrl === url && !vizFeed && vizMode() !== 'dim') startVizFeed(url);
+      });
+    }
   }
 
   /**
@@ -1442,11 +1446,11 @@
     if (direct) go(st.stream_url);
     else api('GET', '/radio/' + st.id + '/relay').then(function (x) {
       if (S.radio !== r) return;
-      if (vizMode() === 'dim') { r.measured = false; go(S.server + x.path); return; }   // no picture: nothing to measure
       var id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
-      r.measured = true;
-      go(S.server + x.path + '?viz=' + id);
-      startVizFeed(S.server + x.path + '/viz?s=' + id);
+      r.vizUrl = S.server + x.path + '/viz?s=' + id;
+      // in Dimmed the server only measures the first seconds (to keep the stream time for later), then pauses
+      go(S.server + x.path + '?viz=' + id + (vizMode() === 'dim' ? '&dim=1' : ''));
+      if (vizMode() !== 'dim') startVizFeed(r.vizUrl);
     }, function () { if (S.radio === r) { r.stage = 'direct'; go(st.stream_url); } });
     S.radio.history = null;
     renderRadio();
@@ -1471,10 +1475,10 @@
   wireRadio(radioAudio);
   function stopRadio() {
     if (!S.radio) return;
-    var id = S.radio.station.id;
+    var id = S.radio.station.id, vizUrl = S.radio.vizUrl;
     S.radio = null;
     clearInterval(nowTimer); clearInterval(dimTimer);
-    if (vizFeed) fetch(vizFeed.url + '&stop=1', { cache: 'no-store' }).catch(function () {});   // (the relay ends too)
+    if (vizUrl) fetch(vizUrl + '&stop=1', { cache: 'no-store' }).catch(function () {});   // (the relay ends too)
     stopVizFeed();
     radioAudio.pause(); radioAudio.removeAttribute('src'); radioAudio.load();
     if (viz) viz.stop();

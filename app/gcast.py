@@ -665,7 +665,8 @@ async def app_cg_radio(request: web.Request) -> web.StreamResponse:
     if not st:
         return api._error("NOT_FOUND", "Unknown radio station", 404)
     from . import radio_viz
-    meter = await radio_viz.open_meter(request.config_dict, request.query.get("viz", ""))   # the TV's visualizer
+    meter = await radio_viz.open_meter(request.config_dict, request.query.get("viz", ""),     # the TV's visualizer
+                                       dim=request.query.get("dim") == "1")
     try:
         if st.get("hls"):
             return await _radio_hls(request, st["stream_url"], meter)
@@ -728,9 +729,14 @@ async def app_cg_radio_viz(request: web.Request) -> web.Response:
     m = request.config_dict["radio_viz"].get(request.query.get("s", ""))
     if m is None:
         return api._error("NOT_FOUND", "No measured sound for this stream", 404)
-    if request.query.get("stop") == "1":          # the TV shows no visualizer now (Dimmed): stop measuring
+    if request.query.get("stop") == "1":          # the TV stops this radio
         await radio_viz.close_meter(request.config_dict, m)
         return web.json_response({"stopped": True})
+    if request.query.get("pause") == "1":         # Dimmed: no picture, nothing to measure; the sound plays on
+        await m.pause()
+        return web.json_response({"measuring": False})
+    if request.query.get("resume") == "1":        # a picture again: measuring from here, in stream time
+        return web.json_response({"measuring": await m.resume()})
     try:
         start = max(0.0, float(request.query.get("from", "0")))
     except ValueError:
