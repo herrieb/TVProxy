@@ -78,7 +78,7 @@ object Radio {
 }
 
 /** The visualizer modes of the full-screen radio player, in the order left/right steps through them. */
-enum class VisMode(val label: String) { SPECTRUM("Spectrum"), WAVE("Wave"), PLASMA("Plasma"), DIMMED("Dimmed") }
+enum class VisMode(val label: String) { SPECTRUM("Spectrum"), WAVE("Wave"), PLASMA("Plasma"), LYRICS("Lyrics"), DIMMED("Dimmed") }
 
 // --- lists synced by changes ------------------------------------------------------------------
 
@@ -1037,4 +1037,171 @@ object AdSkip {
 
     /** "Ads skipped (1:45)": what a press skips from [t]. */
     fun skippedText(a: AdBreak, t: Double): String = "Ads skipped (" + Continue.clock(a.endS - maxOf(a.startS, t)) + ")"
+}
+
+// --- radio: pause & rewind (app/radio_shift.py) and synced lyrics (app/lyrics.py) ----------------------------------
+
+/** A title change in the relay's buffer, in stream seconds ([exact]: the song really began there). */
+@Serializable
+data class RadioSongAt(
+    @SerialName("at_s") val atS: Double = 0.0,
+    val title: String = "",
+    val exact: Boolean = false,
+)
+
+/** GET <relay>/viz?s=<id>&pos=1: where live is in this device's buffer, the oldest second kept, the title changes. */
+@Serializable
+data class RadioPos(
+    @SerialName("live_s") val liveS: Double = 0.0,
+    @SerialName("since_s") val sinceS: Double = 0.0,
+    val ended: Boolean = false,
+    val songs: List<RadioSongAt> = emptyList(),
+)
+
+/** GET /lyrics?title=Artist - Title: [lines] are [seconds, text] pairs (timed); [plain] the words without times. */
+@Serializable
+data class Lyrics(
+    val found: Boolean = false,
+    val artist: String = "",
+    val title: String = "",
+    val lines: List<JsonArray> = emptyList(),
+    val plain: String = "",
+    @SerialName("duration_s") val durationS: Double = 0.0,
+    val instrumental: Boolean = false,
+) {
+    /** The timed lines as (seconds, text). */
+    fun timed(): List<Pair<Double, String>> =
+        lines.mapNotNull { a ->
+            val t = (a.getOrNull(0) as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() ?: return@mapNotNull null
+            t to ((a.getOrNull(1) as? JsonPrimitive)?.contentOrNull ?: "")
+        }
+}
+
+/**
+ * Pause and rewind the radio (webOS rsPos, rsBehind, rsPause, rsResume, rsSeek): the relay keeps the last hour of the
+ * station in a buffer on the Pi; the device plays it from any stream second (`&from=<s>`). Stream time = the second
+ * the current source started at + the seconds played of it.
+ */
+object RadioShift {
+    /** ◀ ▶ (⏪ ⏩): as live TV. */
+    const val STEP = Timeshift.STEP
+    /** Less than this behind live counts as live (webOS: 3 s). */
+    const val LIVE_SLACK = 3.0
+    /** A pause shorter than this just plays on (the connection still holds the sound); longer: from the buffer. */
+    const val SHORT_PAUSE_MS = 10_000L
+    /** Presses of ◀ ▶ add up; the jump comes this long after the last one. */
+    const val SEEK_DELAY_MS = 800L
+
+    /** A new id for this device's buffer on the Pi (radio_viz.VIZ_ID: [a-z0-9]{6,32}). */
+    fun newId(rnd: kotlin.random.Random = kotlin.random.Random.Default): String {
+        val abc = "abcdefghijklmnopqrstuvwxyz0123456789"
+        return (1..16).map { abc[rnd.nextInt(abc.length)] }.joinToString("")
+    }
+
+    /** The station through the buffer: [relay] is the absolute relay URL (GET /radio/<id>/relay), from stream second [from]. */
+    fun streamUrl(relay: String, id: String, from: Double? = null): String =
+        "$relay?viz=$id&dim=1" + (from?.let { "&from=" + secs(it) } ?: "")
+
+    /** The buffer's position, levels and stop URL base (add &pos=1 / &stop=1&end=1). */
+    fun vizUrl(relay: String, id: String): String = "$relay/viz?s=$id"
+
+    private fun secs(s: Double): String = String.format(java.util.Locale.ROOT, "%.2f", maxOf(0.0, s))
+
+    /** Stream time now: the start of the current source plus what was played of it. */
+    fun time(offset: Double, playedS: Double): Double = offset + playedS.coerceAtLeast(0.0)
+
+    /** Live in stream seconds now: the last answer plus the seconds since it ([fallback]: no answer yet). */
+    fun liveNow(pos: RadioPos?, secondsSince: Double, fallback: Double): Double =
+        if (pos == null) fallback else pos.liveS + secondsSince.coerceAtLeast(0.0)
+
+    /** Seconds behind live: paused, or playing from the buffer (live itself starts a little behind: shown as live). */
+    fun behind(liveNow: Double, time: Double, pausedAt: Double?, shifted: Boolean): Double = when {
+        pausedAt != null -> (liveNow - pausedAt).coerceAtLeast(0.0)
+        shifted -> (liveNow - time).coerceAtLeast(0.0)
+        else -> 0.0
+    }
+
+    /** Where to go on after a pause: not before the oldest second kept (over an hour: the oldest). */
+    fun resumeAt(pausedAt: Double, pos: RadioPos?): Double = maxOf(pos?.sinceS ?: 0.0, pausedAt)
+
+    /** A short pause plays on from the open connection. */
+    fun shortPause(pausedWallMs: Long, nowMs: Long): Boolean = nowMs - pausedWallMs < SHORT_PAUSE_MS
+
+    /** ◀ ▶: [from] moved by [delta], kept between the oldest second kept and live. */
+    fun seek(from: Double, delta: Double, since: Double, liveNow: Double): Double =
+        maxOf(since, minOf(from + delta, liveNow))
+
+    fun isLive(liveNow: Double, at: Double): Boolean = liveNow - at < LIVE_SLACK
+
+    /** "Live" / "−01:23 behind live" (as the live TV bar). */
+    fun behindText(seconds: Double): String = if (seconds < LIVE_SLACK) "Live" else Timeshift.minus(seconds) + " behind live"
+
+    /** The station line: "⏸ Paused · −01:23 behind live", "−00:30 behind live", "" (live, playing). */
+    fun stateText(paused: Boolean, behind: Double): String {
+        val parts = mutableListOf<String>()
+        if (paused) parts += "⏸ Paused"
+        if (behind >= LIVE_SLACK) parts += behindText(behind)
+        return parts.joinToString(" · ")
+    }
+
+    /** The song playing at stream second [t] (null: none known, or news/ads: no title). webOS Logic.songAt. */
+    fun songAt(songs: List<RadioSongAt>, t: Double): RadioSongAt? {
+        var cur: RadioSongAt? = null
+        for (s in songs) if (s.atS <= t + 0.01) cur = s else break
+        return cur?.takeIf { it.title.isNotEmpty() }
+    }
+
+    /** The timed line sung [s] seconds into the song (-1: before the first). webOS Logic.lyricLine. */
+    fun lyricLine(lines: List<Pair<Double, String>>, s: Double): Int {
+        var k = -1
+        for ((i, l) in lines.withIndex()) if (l.first <= s) k = i else break
+        return k
+    }
+
+    /**
+     * The title to show: live, what the station says now ([live]); behind live, the song at the moment playing
+     * when the buffer knows its title changes ("" between songs: news, ads).
+     */
+    fun titleAt(songs: List<RadioSongAt>, t: Double, behind: Double, live: String): String =
+        if (behind < LIVE_SLACK || songs.isEmpty()) live else songAt(songs, t)?.title ?: ""
+}
+
+/** What the lyrics view shows (webOS tickLyrics): a note, or timed lines around the current one, or plain words. */
+data class LyricsShown(
+    val key: String,
+    val note: String? = null,
+    /** Timed: the window of lines ("" = an empty row) and which of them is sung now (-1: none). */
+    val lines: List<String> = emptyList(),
+    val current: Int = -1,
+    /** Untimed: the words, and how far into the song (0..1) to scroll them. */
+    val plain: String? = null,
+    val frac: Double = 0.0,
+)
+
+object LyricsLogic {
+    enum class Load { LOADING, DONE, ERROR }
+
+    /**
+     * [song]: the song at stream second [t] (null: none known; [songsKnown]: the buffer answered); [load]/[data]: its
+     * lyrics. Timed lines need an exact start; else the plain words scroll along the song ([noStart]: not at all).
+     * [before]/[after]: lines shown around the current one.
+     */
+    fun shown(song: RadioSongAt?, songsKnown: Boolean, noStart: Boolean, load: Load, data: Lyrics?, t: Double,
+              before: Int = 2, after: Int = 3): LyricsShown {
+        if (song == null) return LyricsShown("none", note = if (songsKnown) "Lyrics come with the next song" else "Looking for the song…")
+        val title = song.title
+        if (load == Load.LOADING) return LyricsShown("load$title", note = "Looking up the lyrics of $title…")
+        if (data == null || !data.found) return LyricsShown("nf$title", note = "No lyrics found for $title")
+        if (data.instrumental) return LyricsShown("ins$title", note = "♪ $title — instrumental")
+        val since = t - song.atS
+        val timed = data.timed()
+        if (song.exact && timed.isNotEmpty()) {
+            val k = RadioShift.lyricLine(timed, since)
+            val rows = (k - before..k + after).map { i -> if (i < 0 || i >= timed.size) "" else timed[i].second.ifBlank { "♪" } }
+            return LyricsShown("l$title$k", lines = rows, current = if (k >= 0) before else -1)
+        }
+        val text = data.plain.ifBlank { timed.joinToString("\n") { it.second } }
+        val frac = if (noStart || data.durationS <= 0) 0.0 else (since / data.durationS).coerceIn(0.0, 1.0)
+        return LyricsShown("p$title" + Math.round(frac * 200), plain = text, frac = frac)
+    }
 }

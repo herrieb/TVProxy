@@ -21,6 +21,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,8 +46,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import uk.berrie.tv.data.AppState
 import uk.berrie.tv.data.Radio
+import uk.berrie.tv.data.RadioShift
+import uk.berrie.tv.data.RadioStation
 import uk.berrie.tv.player.RadioPlayer
 import uk.berrie.tv.ui.common.StationLogo
 import uk.berrie.tv.ui.common.glass
@@ -146,7 +151,10 @@ private fun SongHistorySheet(station: String, items: List<uk.berrie.tv.data.Radi
     }
 }
 
-/** The play bar while the radio plays: station, what it plays (title and artist), pause and stop. */
+/**
+ * The play bar while the radio plays: station (and "⏸ Paused · −01:23 behind live"), what it plays (title and artist),
+ * 30 s back, pause/play and stop. A tap on the song opens the player sheet: ±30 s, Live, and the synced lyrics.
+ */
 @Composable
 fun RadioBar() {
     val st by RadioPlayer.station.collectAsState()
@@ -154,15 +162,18 @@ fun RadioBar() {
     val isPlaying by RadioPlayer.playing.collectAsState()
     val loading by RadioPlayer.loading.collectAsState()
     val error by RadioPlayer.error.collectAsState()
+    val shift by RadioPlayer.shift.collectAsState()
     val ctx = LocalContext.current
+    var sheet by remember { mutableStateOf(false) }
     val station = st ?: return
     val (title, artist) = Radio.split(now)
+    val playingNow = isPlaying || (loading && !shift.paused)
     Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).glass(RoundedCornerShape(20.dp)),
         color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, shape = RoundedCornerShape(20.dp)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             StationLogo(station, 44.dp)
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(station.name + if (loading) "  ·  tuning in…" else "", style = MaterialTheme.typography.labelMedium,
+            Column(Modifier.weight(1f).clickable { sheet = true }.padding(horizontal = 12.dp)) {
+                Text(station.name + stateLine(loading, shift), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(error ?: title.ifBlank { "Live" }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
@@ -170,10 +181,58 @@ fun RadioBar() {
                 if (sub.isNotBlank() && error == null) Text(sub, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            if (shift.can) IconButton(onClick = { RadioPlayer.seek(-RadioShift.STEP) }) { Icon(Icons.Filled.Replay30, "30 seconds back") }
             IconButton(onClick = { RadioPlayer.toggle() }) {
-                Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (isPlaying) "Pause" else "Play")
+                Icon(if (playingNow) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playingNow) "Pause" else "Play")
             }
             IconButton(onClick = { RadioPlayer.stop(ctx) }) { Icon(Icons.Filled.Stop, "Stop") }
+        }
+    }
+    if (sheet) RadioSheet(station, title, artist, playingNow, shift) { sheet = false }
+}
+
+private fun stateLine(loading: Boolean, shift: RadioPlayer.Shift): String {
+    val state = shift.text
+    return (if (loading && !shift.paused) "  ·  tuning in…" else "") + (if (state.isNotEmpty()) "  ·  $state" else "")
+}
+
+/** The radio player sheet: the song, pause & rewind (±30 s, Live) and the synced lyrics of the moment playing. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RadioSheet(station: RadioStation, title: String, artist: String, playingNow: Boolean, shift: RadioPlayer.Shift,
+                       onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StationLogo(station, 64.dp)
+                Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                    Text(station.name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(title.ifBlank { "Live" }, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (artist.isNotBlank()) Text(artist, style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Text(shift.text.ifEmpty { if (shift.can) "Live" else "" }, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(top = 12.dp))
+            Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (shift.can) IconButton(onClick = { RadioPlayer.seek(-RadioShift.STEP) }) { Icon(Icons.Filled.Replay30, "30 seconds back") }
+                androidx.compose.material3.FilledIconButton(onClick = { RadioPlayer.toggle() }, modifier = Modifier.padding(horizontal = 12.dp)) {
+                    Icon(if (playingNow) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playingNow) "Pause" else "Play")
+                }
+                if (shift.can) IconButton(onClick = { RadioPlayer.seek(RadioShift.STEP) }, enabled = shift.behind >= RadioShift.LIVE_SLACK || shift.seekBehind != null) {
+                    Icon(Icons.Filled.Forward30, "30 seconds forward")
+                }
+                if (shift.can) androidx.compose.material3.TextButton(onClick = { RadioPlayer.live() },
+                    enabled = shift.paused || shift.behind >= RadioShift.LIVE_SLACK) { Text("Live") }
+                IconButton(onClick = { RadioPlayer.stop(ctx); onDismiss() }) { Icon(Icons.Filled.Stop, "Stop") }
+            }
+            Text("Lyrics", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp))
+            uk.berrie.tv.ui.common.LyricsView(Modifier.fillMaxWidth().height(340.dp), size = 18.sp,
+                now = MaterialTheme.colorScheme.onSurface, other = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .6f),
+                before = 3, after = 4)
         }
     }
 }

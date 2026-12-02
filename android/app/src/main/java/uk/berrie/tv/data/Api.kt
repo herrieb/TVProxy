@@ -261,6 +261,17 @@ class Api(
     /** A path of this server ("/api/app/v1/...") as a full URL. */
     fun absolute(path: String) = baseUrl.trimEnd('/') + path
 
+    /** Radio pause & rewind (app/radio_shift.py): where live is in this device's buffer ([vizUrl]: RadioShift.vizUrl). */
+    suspend fun radioPos(vizUrl: String): RadioPos =
+        call(Request.Builder().url("$vizUrl&pos=1").header("Cache-Control", "no-store").get().build(), serializer())
+
+    /** The buffer (and its meter) on the Pi can go: the radio stopped or changed station. */
+    suspend fun radioEnd(vizUrl: String) =
+        callNoBody(Request.Builder().url("$vizUrl&stop=1&end=1").header("Cache-Control", "no-store").get().build())
+
+    /** GET /lyrics?title=Artist - Title (app/lyrics.py: LRCLIB, kept on the Pi). */
+    suspend fun lyrics(title: String): Lyrics = get("/lyrics?title=" + enc(title))
+
     suspend fun rules(): RuleList = get("/autorecord/rules")
     suspend fun patchRule(id: Long, body: RulePatch) {
         callNoBody(request("/autorecord/rules/$id").patch(bodyOf(body)).build())

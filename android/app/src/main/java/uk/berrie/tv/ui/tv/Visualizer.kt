@@ -59,7 +59,7 @@ private class VisState {
 }
 
 /**
- * The visualizer for [mode] (Dimmed draws only black: the player puts the logo and the song on
+ * The visualizer for [mode] (Lyrics: a darker plasma under the words; Dimmed draws only black: the player puts the logo and the song on
  * it). [tap] has the samples played: real sound when it has some, else made-up movement.
  */
 @Composable
@@ -83,6 +83,7 @@ fun Visualizer(mode: VisMode, tap: SampleTap, modifier: Modifier = Modifier) {
             VisMode.SPECTRUM -> drawBars(vs)
             VisMode.WAVE -> drawWave(vs)
             VisMode.PLASMA -> drawPlasma(vs)
+            VisMode.LYRICS -> { drawPlasma(vs); drawRect(Color.Black.copy(alpha = .45f)) }   // the words go over it (RadioActivity)
             VisMode.DIMMED -> drawRect(Color.Black)
         }
     }

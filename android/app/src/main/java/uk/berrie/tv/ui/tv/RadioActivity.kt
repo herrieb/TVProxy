@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -40,17 +42,19 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import uk.berrie.tv.appState
 import uk.berrie.tv.data.Radio
+import uk.berrie.tv.data.RadioShift
 import uk.berrie.tv.data.RadioStation
 import uk.berrie.tv.data.VisMode
 import uk.berrie.tv.player.RadioPlayer
 import uk.berrie.tv.ui.common.AppTheme
+import uk.berrie.tv.ui.common.LyricsView
 import uk.berrie.tv.ui.common.Palette
 import uk.berrie.tv.ui.common.StationLogo
 
 /**
- * The radio on Android TV: full screen with a visualizer (Spectrum, Wave, Plasma, Dimmed).
- * ◀ ▶ switch the visualizer (remembered), ▲ ▼ and CH+/CH− the station, Back stops.
- * Plays only while it is on screen.
+ * The radio on Android TV: full screen with a visualizer (Spectrum, Wave, Plasma, Lyrics, Dimmed). Keys as the LG TV
+ * app: OK pause / play (the relay keeps the last hour: [RadioPlayer]), ◀ ▶ (⏪ ⏩) 30 s back / forward, ▲ ▼ the
+ * visualizer (remembered per profile), CH+/CH− the station, Back stops. Plays only while it is on screen.
  */
 class RadioActivity : ComponentActivity() {
     companion object {
@@ -101,19 +105,28 @@ class RadioActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (e.action == KeyEvent.ACTION_DOWN) when (e.keyCode) {
-            KeyEvent.KEYCODE_DPAD_LEFT -> { setMode(-1); return true }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> { setMode(1); return true }
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
+            KeyEvent.KEYCODE_DPAD_UP -> { setMode(1); return true }
+            KeyEvent.KEYCODE_DPAD_DOWN -> { setMode(-1); return true }
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
                 RadioPlayer.step(this, stations(), 1, background = false); return true
             }
-            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
                 RadioPlayer.step(this, stations(), -1, background = false); return true
             }
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> { RadioPlayer.toggle(); return true }
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO -> { say(mode.label); return true }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> { seek(-RadioShift.STEP); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seek(RadioShift.STEP); return true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { RadioPlayer.toggle(); return true }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> { RadioPlayer.resume(); return true }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> { RadioPlayer.pause(); return true }
+            KeyEvent.KEYCODE_INFO -> { say(mode.label); return true }
             KeyEvent.KEYCODE_MEDIA_STOP -> { finish(); return true }
         }
         return super.dispatchKeyEvent(e)
+    }
+
+    private fun seek(delta: Double) {
+        if (!RadioPlayer.seek(delta)) say("Pause and rewind need the relay")
     }
 
     override fun onStop() {
@@ -128,16 +141,27 @@ class RadioActivity : ComponentActivity() {
         val now by RadioPlayer.now.collectAsState()
         val loading by RadioPlayer.loading.collectAsState()
         val error by RadioPlayer.error.collectAsState()
+        val shift by RadioPlayer.shift.collectAsState()
         val station = st
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             Visualizer(mode, RadioPlayer.tap, Modifier.fillMaxSize())
             if (station != null) {
                 val (title, artist) = Radio.split(now)
                 if (mode == VisMode.DIMMED) DimCard(station, title.ifBlank { station.name }, artist.ifBlank { if (title.isNotBlank()) station.name else "" })
-                else InfoCard(station, title, artist, loading, error, Modifier.align(Alignment.BottomStart))
-                // "Played before" (list only on the TV), not in the dimmed mode (burn-in)
+                else InfoCard(station, title, artist, loading, error, shift, Modifier.align(Alignment.BottomStart))
+                if (mode == VisMode.LYRICS) LyricsView(
+                    Modifier.align(Alignment.TopCenter).padding(top = 32.dp, start = 120.dp, end = 120.dp).fillMaxWidth().height(300.dp),
+                    size = 26.sp, now = Color.White, other = Color.White.copy(alpha = .45f))
+                // "Played before" (list only on the TV), not in the dimmed and lyrics modes (burn-in, room)
                 val history = uk.berrie.tv.ui.common.rememberSongHistory(app, station.id, now)
-                if (mode != VisMode.DIMMED && history.size > 1) PlayedBefore(history.drop(1).take(8), Modifier.align(Alignment.CenterEnd))
+                if (mode != VisMode.DIMMED && mode != VisMode.LYRICS && history.size > 1)
+                    PlayedBefore(history.drop(1).take(8), Modifier.align(Alignment.CenterEnd))
+            }
+            // ◀ ▶ pressed: where it is going to
+            if (shift.seekBehind != null) {
+                Text(shift.text, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.TopStart).padding(40.dp)
+                        .background(Color.Black.copy(alpha = .6f), RoundedCornerShape(12.dp)).padding(horizontal = 18.dp, vertical = 10.dp))
             }
             notice?.let { t ->
                 Text(t, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
@@ -164,7 +188,8 @@ class RadioActivity : ComponentActivity() {
 
     /** The station and the song, bottom left over the visualizer. */
     @Composable
-    private fun InfoCard(st: RadioStation, title: String, artist: String, loading: Boolean, error: String?, modifier: Modifier) {
+    private fun InfoCard(st: RadioStation, title: String, artist: String, loading: Boolean, error: String?,
+                         shift: RadioPlayer.Shift, modifier: Modifier) {
         Row(
             modifier.padding(start = 56.dp, bottom = 40.dp, end = 56.dp).widthIn(max = 1100.dp)
                 .background(Color(0xCC0D1220), RoundedCornerShape(24.dp)).padding(20.dp),
@@ -172,12 +197,15 @@ class RadioActivity : ComponentActivity() {
         ) {
             StationLogo(st, 112.dp)
             Column(Modifier.padding(start = 22.dp)) {
-                Text(st.name + if (loading) "  ·  tuning in…" else "", color = Palette.cyan, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val state = if (shift.seekBehind == null) shift.text else ""
+                Text(st.name + (if (loading && !shift.paused) "  ·  tuning in…" else "") + (if (state.isNotEmpty()) "  ·  $state" else ""),
+                    color = Palette.cyan, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(error ?: title.ifBlank { "Live" }, color = if (error != null) Palette.red else Color.White, fontSize = 32.sp,
                     fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = artist.ifBlank { st.country }
                 if (sub.isNotBlank()) Text(sub, color = Palette.text, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("CH ▲▼ station    ◀ ▶ ${mode.label}    Back stop", color = Palette.muted.copy(alpha = .7f), fontSize = 14.sp,
+                Text("CH +/− station    ▲▼ ${mode.label}" + (if (shift.can) "    ◀▶ 30 s    OK " + (if (shift.paused) "play" else "pause") else "") +
+                    "    Back stop", color = Palette.muted.copy(alpha = .7f), fontSize = 14.sp,
                     modifier = Modifier.padding(top = 6.dp))
             }
         }

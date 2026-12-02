@@ -20,7 +20,7 @@ import uk.berrie.tv.ui.phone.PhoneActivity
 
 /**
  * Keeps the radio playing with the screen off or the app in the background (phone): a media
- * session on [RadioPlayer]'s player, so media3 shows the media notification (play/pause and
+ * session on [RadioPlayer]'s player (play/pause pause into the relay's buffer: [RadioPlayer.sessionPlayer]), so media3 shows the media notification (play/pause and
  * a stop button) and keeps the service in the foreground while it plays.
  *
  * Ears only (§8, phone): the same service carries the video player's sound while the screen is
@@ -38,7 +38,7 @@ class RadioService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = CommandButton.Builder(CommandButton.ICON_STOP).setDisplayName("Stop").setSessionCommand(STOP).build()
         instance = this
-        session = MediaSession.Builder(this, ears?.let { titled(it) } ?: RadioPlayer.player(this))
+        session = MediaSession.Builder(this, ears?.let { titled(it) } ?: RadioPlayer.sessionPlayer(this))
             .setId("berrie-radio")
             .setSessionActivity(open)
             .setCustomLayout(listOf(stop))
@@ -87,7 +87,7 @@ class RadioService : MediaSessionService() {
     private fun useRadio() {
         val s = session ?: return
         if (ears != null) earsStop?.invoke()
-        if (s.player !== RadioPlayer.player(this)) runCatching { s.player = RadioPlayer.player(this) }
+        if (s.player !== RadioPlayer.sessionPlayer(this)) runCatching { s.player = RadioPlayer.sessionPlayer(this) }
         runCatching { s.setSessionActivity(radioOpen()) }
     }
 
