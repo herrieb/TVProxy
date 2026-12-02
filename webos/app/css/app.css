@@ -322,3 +322,5 @@ body.radio-lyrics .radio-history { display: none; }
 .big-in.focused { border-color: var(--primary); }
 .ask-row { width: 1780px; }
 .ask-row .btn { margin-left: 20px; }
+.clear-card { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 200px; text-align: center; }
+.clear-x { font-size: 64px; line-height: 1; margin-bottom: 10px; opacity: .8; }

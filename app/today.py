@@ -782,11 +782,19 @@ def choose_tip(matches: list[dict], films: list[dict], highlight: dict | None, n
     return None
 
 
-def new_recordings(db, viewer_id: int, now: float) -> list[dict]:
+def new_recordings(db, viewer_id: int, now: float, allowed: list[int] | None = None) -> list[dict]:
+    """Finished recordings of today and yesterday (local days), newest first; a narrowed playlist (a kids profile)
+    only its own channels."""
+    since = at_local(local_now(now).date() - dt.timedelta(days=1), 0)
+    sql = ("SELECT r.id, r.title, r.start_at, r.end_at, COALESCE(c.display_name, '') AS channel FROM recordings r "
+           "LEFT JOIN channels c ON c.id = r.channel_id WHERE r.viewer_id=? AND r.status='completed' AND r.end_at > ?")
+    args: tuple = (viewer_id, since)
+    if allowed:
+        sql += " AND r.channel_id IN (SELECT value FROM json_each(?))"
+        args += (json.dumps(allowed),)
     try:
-        return [{"id": r["id"], "title": r["title"], "end": r["end_at"]} for r in db.execute(
-            "SELECT id, title, end_at FROM recordings WHERE viewer_id=? AND status='completed' AND end_at > ? "
-            "ORDER BY end_at DESC", (viewer_id, now - 86400))]
+        return [{"id": r["id"], "title": r["title"], "start": r["start_at"], "end": r["end_at"], "channel": r["channel"]}
+                for r in db.execute(sql + " ORDER BY r.end_at DESC LIMIT 20", args)]
     except sqlite3.OperationalError:
         return []
 
@@ -903,7 +911,7 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
     highlight = pick_highlight(best, day)
     return {"date": day.isoformat(), "generated_at": int(now), "weather": None,
             "tip": choose_tip(matches, films, highlight, now), "matches": matches, "films": films,
-            "highlight": highlight, "new_recordings": new_recordings(db, viewer_id, now),
+            "highlight": highlight, "new_recordings": new_recordings(db, viewer_id, now, allowed),
             "new_episodes": _new_episodes(db, who, allowed, img),
             "suggestions": _suggestions(db, who, allowed, img, now)}
 

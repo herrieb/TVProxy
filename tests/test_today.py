@@ -609,6 +609,9 @@ async def test_today_shape(app, monkeypatch):
     cache(d, "movie", "meg 2 the trench", "", movie_answer(615656, "Meg 2: The Trench", "2023", 6.6))
     rec = await stores["recordings"].create(data["viewer"]["id"], espn, "F1: GP Qatar", now - 20000, now - 3600, "UTC")
     await stores["recordings"].update(rec["id"], status="completed")
+    yday = await stores["recordings"].create(data["viewer"]["id"], espn, "Yesterday's film", local(day, 0) - 7200,
+                                             local(day, 0) - 600, "UTC")
+    await stores["recordings"].update(yday["id"], status="completed")
     old = await stores["recordings"].create(data["viewer"]["id"], espn, "Old", now - 200000, now - 190000, "UTC")
     await stores["recordings"].update(old["id"], status="completed")
     today._WEATHER["51.25,5.7"] = (time.time(), today.parse_weather(OPEN_METEO, "Weert"))
@@ -623,7 +626,12 @@ async def test_today_shape(app, monkeypatch):
     assert out["tip"]["kind"] == "match" and out["tip"]["ref"] == {"match": 0}
     assert [f["title"] for f in out["films"]] == ["Meg 2: The Trench"]
     assert out["highlight"] is None
-    assert out["new_recordings"] == [{"id": rec["id"], "title": "F1: GP Qatar", "end": now - 3600}]
+    # today's and yesterday's recordings (not older), with the channel
+    assert out["new_recordings"] == [
+        {"id": rec["id"], "title": "F1: GP Qatar", "start": now - 20000, "end": now - 3600, "channel": "NL: ESPN 1 FHD"},
+        {"id": yday["id"], "title": "Yesterday's film", "start": local(day, 0) - 7200, "end": local(day, 0) - 600,
+         "channel": "NL: ESPN 1 FHD"}]
+    assert today.new_recordings(d, data["viewer"]["id"], now, [ver]) == []      # a kids profile: its channels only
     # no weather place -> null
     await stores["settings"].set_many({"weather_name": "", "weather_lat": "", "weather_lon": ""})
     out = await (await client.get(f"{API}/today", headers=H(token))).json()

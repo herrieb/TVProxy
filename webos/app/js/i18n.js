@@ -402,6 +402,9 @@
     ['Good afternoon', 'Goedemiddag', 'İyi günler'],
     ['Good evening', 'Goedenavond', 'İyi akşamlar'],
     ['Good night', 'Goedenacht', 'İyi geceler'],
+    ['Clear', 'Wissen', 'Temizle'],
+    ['Last watched is cleared', 'Laatst bekeken is gewist', 'Son izlenenler temizlendi'],
+    ['Recorded today and yesterday', 'Vandaag en gisteren opgenomen', 'Bugün ve dün kaydedilenler'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });

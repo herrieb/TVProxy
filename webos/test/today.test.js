@@ -72,7 +72,7 @@ test('the app opens on Today, with all its rows from /today and /continue', asyn
   assert.ok(d.querySelector('[data-id="menu-today"].active'), 'Today is the first menu item, chosen');
   assert.strictEqual(d.querySelector('#app .menu .item').getAttribute('data-id'), 'menu-today');
   assert.ok(calls.some((c) => c.url.endsWith('/today')) && calls.some((c) => c.url.endsWith('/continue')));
-  assert.deepStrictEqual(sections(d), ['Continue watching', 'Matches today', 'Live now', 'Films tonight', 'Best film of the day', 'New recordings', 'Radio']);
+  assert.deepStrictEqual(sections(d), ['Continue watching', 'Matches today', 'Live now', 'Films tonight', 'Best film of the day', 'Recorded today and yesterday', 'Radio']);
   const text = d.getElementById('app').textContent;
   assert.match(text, /Weert · Light rain/);
   assert.match(text, /6°/);
@@ -324,5 +324,20 @@ test('Today for the one watching: greeting by name, Last watched (channels and r
   key(w, 461); await settle();
   d.querySelector('[data-id="menu-today"]').click(); await settle(); await settle();
   assert.ok(d.querySelector('[data-id="tr-live-' + g.key + '"]'), 'the channel under Last watched');
+  closeAll();
+});
+
+test('Last watched: the Clear card empties it', async () => {
+  const { boot, settle, closeAll, key } = require('./helpers');
+  const { d, w, app } = boot();
+  await settle(); await settle();
+  const g = app.state.groups[1];
+  d.querySelector('[data-id="menu-live"]').click(); await settle();
+  d.querySelector('[data-id="ch-' + g.key + '"]').click(); await settle();
+  key(w, 461); await settle();
+  d.querySelector('[data-id="menu-today"]').click(); await settle(); await settle();
+  d.querySelector('[data-id="tr-clear"]').click(); await settle();
+  assert.strictEqual(d.querySelector('[data-id="tr-live-' + g.key + '"]'), null);
+  assert.strictEqual(d.querySelector('[data-id="tr-clear"]'), null);
   closeAll();
 });

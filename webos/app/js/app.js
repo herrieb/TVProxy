@@ -1393,7 +1393,9 @@
 
   function newRecCard(n) {
     return h('div', { class: 'tcard small f', 'data-id': 'nr-' + n.id, onclick: function () { openRecording(n.id); } },
-      h('div', { class: 't', text: n.title }), h('div', { class: 'sub', text: T('Recorded ') + fmtDay(n.end).toLowerCase() + T(' until ') + fmtTime(n.end) }));
+      h('div', { class: 't', text: n.title }), h('div', { class: 'sub', text: n.start
+        ? [fmtDay(n.start) + ' ' + fmtTime(n.start) + '–' + fmtTime(n.end), n.channel].filter(Boolean).join(' · ')
+        : T('Recorded ') + fmtDay(n.end).toLowerCase() + T(' until ') + fmtTime(n.end) }));
   }
   /** A suggestion: a film (its details: Play / trailer / subtitles) or a series (its page). */
   function suggestCard(x) {
@@ -1476,7 +1478,11 @@
     list.appendChild(h('div', { class: 'today-head' }, h('div', { class: 'grow' }, h('div', { class: 'title', text: todayHello() }),
       h('div', { class: 'today-date', text: todayDate(TD || {}) })), TD ? weatherCard(TD.weather) : null));
     if (!TD) { list.appendChild(h('div', { class: 'sub', text: T('Loading…') })); return [list]; }
-    todayRow(list, 'recent', T('Last watched'), lastWatched(), function (x) {
+    var recent = lastWatched();
+    todayRow(list, 'recent', T('Last watched'), recent.length ? recent.concat([{ kind: 'clear' }]) : recent, function (x) {
+      if (x.kind === 'clear') return h('div', { class: 'card f clear-card', 'data-id': 'tr-clear', onclick: function () {
+        store.set('recent', []); toast(T('Last watched is cleared')); render(); Nav.refresh('menu-today');
+      } }, h('div', { class: 'clear-x', text: '✕' }), h('div', { class: 'sub', text: T('Clear') }));
       var c = x.kind === 'live' ? liveCard(x.item) : radioCard(x.item);
       c.setAttribute('data-id', 'tr-' + x.kind + '-' + (x.kind === 'live' ? x.item.key : x.item.id)); return c;
     });
@@ -1491,7 +1497,7 @@
     if (usual.length >= 2) todayRow(list, 'usual', T('Usually on now'), usual, function (g) { var c = liveCard(g); c.setAttribute('data-id', 'tu-' + g.key); return c; });
     todayRow(list, 'films', T('Films tonight'), TD.films, filmTonightCard);
     todayRow(list, 'highlight', T('Best film of the day'), TD.highlight ? [TD.highlight] : null, highlightCard);
-    todayRow(list, 'recs', T('New recordings'), TD.new_recordings, newRecCard);
+    todayRow(list, 'recs', T('Recorded today and yesterday'), TD.new_recordings, newRecCard);
     todayRow(list, 'neweps', T('New episodes'), TD.new_episodes, newEpCard);
     (TD.suggestions || []).forEach(function (row, i) { todayRow(list, 'sug' + i, T('Because you watched ') + row.because, row.items, suggestCard); });
     var stations = S.stations || [], last = store.get('lastStation', null);
