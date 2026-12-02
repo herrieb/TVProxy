@@ -10,8 +10,11 @@ TRITON = """<?xml version="1.0" encoding="UTF-8"?><nowplaying-info-list><nowplay
 </nowplaying-info></nowplaying-info-list>"""
 
 def test_which_streams_have_a_website_source():
-    assert radio.web_source("https://playerservices.streamtheworld.com/api/livestream-redirect/TLPSTR18.mp3") == (
-        "triton", "https://np.tritondigital.com/public/nowplaying?mountName=TLPSTR18&numberToFetch=1&eventType=track")
+    assert radio.web_source("https://playerservices.streamtheworld.com/api/livestream-redirect/TLPSTR18.mp3") == ("triton", "TLPSTR18")
+    assert radio.web_source("https://listen.powerapp.com.tr/powerfmadver/mpeg/icecast.audio") == ("power", "powerfm")
+    assert radio.web_source("https://icecast.vrtcdn.be/ra2ant-high.mp3") == ("vrt", "radio2-antwerpen")
+    assert radio.web_source("https://ssl4.radyotvonline.com/radyohome/palfmhome.stream/playlist.m3u") == ("pal", "3")
+    assert radio.web_source("https://dygedge2.radyotvonline.net/kralfm/playlist.m3u8") is None          # its source stands still
     assert radio.web_source("https://28033.live.streamtheworld.com/RADIODECIBEL.mp3")[0] == "triton"
     assert radio.web_source("https://stream.qmusic.nl/qmusic/mp3") is None       # DPG blocks unknown clients
     assert radio.web_source("https://icecast-qmusicnl-cdp.triple-it.nl/Qmusic_nl_nonstop_96.mp3") is None   # has ICY titles
@@ -41,3 +44,26 @@ def test_now_playing_uses_the_website_when_the_stream_has_no_title(monkeypatch):
     radio._NOW[url] = (0.0, radio._NOW[url][1])                     # the cache ran out; now between songs
     assert asyncio.run(radio.now_playing(url)) == "", "a website source's empty answer is not kept as the old title"
     radio._NOW.clear()
+
+
+def test_the_website_answers():
+    now = 1796216300.0
+    assert radio.parse_web("kral", "113", {"CurrentSong": {"SongName": "\ufeffCAN KOÇ", "ArtistName": "GÖKYÜZÜNÜ TUTAMAM"}}, now) == "CAN KOÇ - GÖKYÜZÜNÜ TUTAMAM"
+    assert radio.parse_web("kral", "113", {"CurrentSong": {"SongName": "REKLAM", "ArtistName": ""}}, now) == ""
+    assert radio.parse_web("eksen", "", {"NowPlayingArtist": "SONIC YOUTH - DIRTY BOOTS", "NowPlayingTrack": ""}, now) == "SONIC YOUTH - DIRTY BOOTS"
+    assert radio.parse_web("pal", "2", {"data": [{"station_id": "3", "artist_name": "A", "song_title": "B"},
+                                                 {"station_id": "2", "artist_name": "KENAN DOĞULU", "song_title": "BEN"}]}, now) == "KENAN DOĞULU - BEN"
+    assert radio.parse_web("power", "powerfm", {"data": {"timeline": [{"artistTitle": "", "songTitle": "Chat Zone"}]}}, now) == "", "a jingle"
+    assert radio.parse_web("fenomen", "40", {"response": [{"channel_id": "40", "timeline": [{"artistTitle": "Derya Uluğ", "songTitle": "Şımarık"}]}]}, now) == "Derya Uluğ - Şımarık"
+    rp = {"results": {"1": [{"type": "PE_E", "song": True, "artistName": "Slimane", "name": "Première fois",
+                             "startTime": "1796216276", "stopTime": "1796216456"}]}}
+    assert radio.parse_web("radioplayer", "056/1", rp, now) == "Slimane - Première fois"
+    assert radio.parse_web("radioplayer", "056/1", rp, 1796216456 + 600) == "", "that song is long over"
+    assert radio.parse_web("ntv", "", {"data": [{"program_name": "A", "is_on_air": False}, {"program_name": "HAVA DURUMU ", "is_on_air": True}]}, now) == "HAVA DURUMU"
+    vrt = lambda title, sub, page: {"data": {"page": {"title": page, "player": {"title": title, "subtitle": sub}}}}
+    assert radio.parse_web("vrt", "klara", vrt("Strijkkwartet In F", "Maurice Ravel", "Klara"), now) == "Maurice Ravel - Strijkkwartet In F"
+    assert radio.parse_web("vrt", "radio1", vrt("Ilse Liebens", "Radio 1", "Radio 1"), now) == "", "the presenter, not a song"
+    assert radio.parse_web("vrt", "mnm", vrt("MNM", None, "MNM"), now) == ""
+    assert radio.parse_web("kral", "113", None, now) == "" and radio.parse_web("pal", "3", "oops", now) == ""
+    assert radio.last_extinf("#EXTM3U\n#EXTINF:10,Murat Boz - Özledim,https://x/c.jpg\nseg1.aac\n") == "Murat Boz - Özledim"
+    assert radio.last_extinf("#EXTINF:10,- ZEKIRDEK - PROMO,https://x/c.jpg\n") == "ZEKIRDEK - PROMO"

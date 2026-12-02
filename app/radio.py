@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 from pathlib import Path
 import sqlite3
@@ -325,13 +326,46 @@ WEB_SLACK = 45.0                   # seconds after the song's end that it still 
 _TRITON = re.compile(r"streamtheworld\.com/(?:api/livestream-redirect/)?([A-Za-z0-9_]+?)\.(?:mp3|aac)\b", re.I)
 _STATION_ONLY = re.compile(r"^VRT\b", re.I)          # an ICY "title" that is just the station's name
 
+_VRT_GQL = "https://www.vrt.be/vrtnu-api/graphql/public/v1"
+_VRT_QUERY = "query($id:ID!){page(id:$id){...on PlaybackPage{title player{title subtitle secondaryMeta{value}}}}}"
+
+# stream address (regex) -> (kind, argument). Found on the stations' own websites/players (2026-12); each answers
+# tv-proxy under its own name.
+_WEB = [
+    # Kral FM (radio_id=112) is left out: its rds/mobile answer stood still for 20+ minutes on 2026-12-02
+    (r"radyotvonline\.com/smil/smil:kralpop", "kral", "113"),
+    (r"radyotvonline\.net/radyod/", "radyod", ""),
+    (r"trt\.radyotvonline\.net/trtfm", "trt", "/channel/trt-fm-turkce-pop"),
+    (r"eksenwmp\.radyotvonline\.com", "eksen", ""),
+    (r"radyoviva\.radyotvonline\.net", "hls", "https://listen.radyotvonline.net/hls/play/adsonline_radyoviva.m3u8"),
+    (r"ntvrdwmp\.radyotvonline\.com", "ntv", ""),
+    (r"radyotvonline\.net/hls/play/slowturk", "slowturk", ""),
+    (r"radyotvonline\.net/kafaradyo/", "hls", "https://listen.radyotvonline.net/hls/play/kafaradyo.m3u8"),
+    (r"palfmhome\.stream", "pal", "3"),
+    (r"radyotvonline\.net/palnostalji/", "pal", "2"),
+    (r"listen\.powerapp\.com\.tr/powerfm", "power", "powerfm"),
+    (r"listen\.powerapp\.com\.tr/powerpop/", "power", "powerpop"),
+    (r"listen\.powerapp\.com\.tr/powerturk/", "power", "powerturk"),
+    (r"radyofenomen\.com/fenomen/", "fenomen", "20"),
+    (r"radyofenomen\.com/fenomenturk/", "fenomen", "40"),
+    (r"icecast\.vrtcdn\.be/mnm-", "vrt", "mnm"),
+    (r"icecast\.vrtcdn\.be/stubru-", "vrt", "studio-brussel"),
+    (r"icecast\.vrtcdn\.be/radio1-", "vrt", "radio1"),
+    (r"icecast\.vrtcdn\.be/ra2ant-", "vrt", "radio2-antwerpen"),
+    (r"icecast\.vrtcdn\.be/klara-", "vrt", "klara"),
+    (r"radiocontact\.ice\.infomaniak\.ch", "radioplayer", "056/1"),          # Radioplayer Belgium
+    (r"stream\.bnr\.nl/", "radioplayer", "528/501"),                         # Radioplayer NL (programme)
+]
+
 
 def web_source(url: str) -> tuple[str, str] | None:
-    """(kind, address) of the website's now-playing for this stream, or None."""
+    """(kind, argument) of the website's now-playing for this stream, or None."""
     m = _TRITON.search(url)
     if m:
-        return "triton", ("https://np.tritondigital.com/public/nowplaying?mountName=%s&numberToFetch=1&eventType=track"
-                          % m.group(1))
+        return "triton", m.group(1)
+    for pattern, kind, arg in _WEB:
+        if re.search(pattern, url, re.I):
+            return kind, arg
     return None
 
 
@@ -339,8 +373,8 @@ def _fresh(start: float, duration: float, now: float) -> bool:
     return start > 0 and (duration <= 0 or start + duration + WEB_SLACK >= now)
 
 
-def _join(artist: str, title: str) -> str:
-    artist, title = (artist or "").strip(), (title or "").strip()
+def _join(artist, title) -> str:
+    artist, title = str(artist or "").strip().lstrip("﻿"), str(title or "").strip().lstrip("﻿")
     text = f"{artist} - {title}" if artist and title else (title or artist)
     return re.sub(r"\s+", " ", text)[:200]
 
@@ -367,19 +401,136 @@ def parse_triton(xml_text: str, now: float) -> str:
     return _join(props.get("track_artist_name", ""), props.get("cue_title", ""))
 
 
+def _first(items, **match):
+    for it in items or []:
+        if isinstance(it, dict) and all(str(it.get(k)) == str(v) for k, v in match.items()):
+            return it
+    return {}
+
+
+def last_extinf(m3u8: str) -> str:
+    """The title of the newest segment: "#EXTINF:<dur>,Artist - Title,<cover>" -> "Artist - Title"."""
+    for line in reversed(m3u8.replace("\r", "").splitlines()):
+        if line.startswith("#EXTINF:"):
+            rest = line.split(",", 1)[1] if "," in line else ""
+            title = re.sub(r",\s*https?://\S*$", "", rest).strip().strip("-").strip()     # "- PROMO" (no artist)
+            return "" if not title or title.upper() in ("SLOWTURK",) else re.sub(r"\s+", " ", title)[:200]
+    return ""
+
+
+def parse_web(kind: str, arg: str, data, now: float) -> str:
+    """One website answer (already decoded: dict/list/str) -> "Artist - Title" or the programme, "" when none."""
+    try:
+        if kind == "kral":                       # their fields are swapped: SongName holds the artist
+            cur = data.get("CurrentSong") or {}
+            text = _join(cur.get("SongName"), cur.get("ArtistName"))
+            return "" if text.upper() in ("REKLAM", "") else text
+        if kind == "radyod":
+            return _join(data.get("ArtistName"), data.get("SongName"))
+        if kind == "trt":
+            cur = data.get("current") or {}
+            return _join("", cur.get("name"))                      # the programme (no song is published)
+        if kind == "eksen":
+            return _join("", data.get("NowPlayingArtist")) if not data.get("NowPlayingTrack") else \
+                _join(data.get("NowPlayingArtist"), data.get("NowPlayingTrack"))
+        if kind == "ntv":
+            return _join("", _first(data.get("data"), is_on_air=True).get("program_name"))
+        if kind == "slowturk":
+            return _join(data.get("artist"), data.get("title")) if data.get("status", "happening") == "happening" else ""
+        if kind == "pal":
+            it = _first(data.get("data"), station_id=arg)
+            return _join(it.get("artist_name"), it.get("song_title"))
+        if kind == "power":
+            tl = ((data.get("data") or {}).get("timeline") or [{}])[0]
+            if not tl.get("artistTitle"):                           # a jingle or an advert
+                return ""
+            return _join(tl.get("artistTitle"), tl.get("songTitle"))
+        if kind == "fenomen":
+            tl = (_first(data.get("response"), channel_id=arg).get("timeline") or [{}])[0]
+            artist = " ".join(x for x in (tl.get("artistTitle"), tl.get("artistVisibleExtra")) if x)
+            return _join(artist, tl.get("songTitle"))
+        if kind == "vrt":
+            page = (data.get("data") or {}).get("page") or {}
+            pl = page.get("player") or {}
+            norm = lambda s: re.sub(r"\W+", "", str(s or "").lower())
+            station = norm(page.get("title"))[:6]
+            # between songs VRT gives the station (in subtitle or title) and the presenter: no song now
+            if not pl.get("subtitle") or not station or norm(pl.get("subtitle")).startswith(station) \
+                    or norm(pl.get("title")) == norm(page.get("title")):
+                return ""
+            return _join(pl.get("subtitle"), pl.get("title"))
+        if kind == "radioplayer":
+            rp = arg.split("/")[1]
+            it = _first((data.get("results") or {}).get(rp), type="PE_E")
+            try:
+                start, stop = float(it.get("startTime") or 0), float(it.get("stopTime") or 0)
+            except ValueError:
+                start = stop = 0
+            if stop and stop + WEB_SLACK < now:
+                return ""
+            if rp == "501":                                         # BNR: talk radio, the programme
+                return _join("", it.get("name"))
+            return _join(it.get("artistName"), it.get("name")) if it.get("song") else ""
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return ""
+    return ""
+
+
 async def read_web(url: str, timeout: float = 8.0) -> str:
-    """The song from the station's website for this stream ("" when unknown or between songs)."""
+    """The song (or programme) from the station's website for this stream ("" when unknown or between songs)."""
     src = web_source(url)
     if src is None:
         return ""
-    kind, api = src
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as s:
-        async with s.get(api, headers={"User-Agent": "TVProxy radio", "Accept": "application/json, text/xml"}) as r:
-            if r.status != 200:
-                return ""
-            if kind == "triton":
-                return parse_triton(await r.text(), time.time())
+    kind, arg = src
+    headers = {"User-Agent": "TVProxy radio", "Accept": "application/json, text/xml, */*"}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), headers=headers) as s:
+        async def get_text(u, **kw):
+            async with s.request(kw.pop("method", "GET"), u, **kw) as r:
+                return (await r.text(encoding="utf-8")).lstrip("﻿") if r.status == 200 else None
+
+        async def get_json(u, **kw):
+            text = await get_text(u, **kw)
+            return json.loads(text) if text else None
+
+        if kind == "triton":
+            text = await get_text("https://np.tritondigital.com/public/nowplaying?mountName=%s&numberToFetch=1&eventType=track" % arg)
+            return parse_triton(text, time.time()) if text else ""
+        if kind == "hls":                       # the station's web-player HLS: master -> variant -> last #EXTINF
+            master = await get_text(arg) or ""
+            variant = next((x.strip() for x in master.replace("\r", "").splitlines() if x.strip() and not x.startswith("#")), "")
+            if variant:
+                from urllib.parse import urljoin
+                return last_extinf(await get_text(urljoin(arg, variant)) or "")
+            return last_extinf(master)
+        if kind == "kral":
+            data = await get_json(f"https://www.kralmuzik.com.tr/rds/mobile?radio_id={arg}")
+        elif kind == "radyod":
+            data = await get_json("https://api.radyod.com/broadcast")
+        elif kind == "trt":
+            data = await get_json("https://www.trtdinle.com/api/detail?path=" + arg)
+        elif kind == "eksen":
+            data = await get_json("https://www.radioeksen.com/umbraco/surface/Player/EksenPlayerSong")
+        elif kind == "ntv":
+            data = await get_json("https://api.ntvradyo.com.tr/api/broadcastSchedule/GetTodayScheduleLite")
+        elif kind == "slowturk":
+            data = await get_json("https://www.slowturk.com.tr/api/contents/player")
+        elif kind == "pal":
+            data = await get_json("https://api.paldigital.com.tr/app/get_current_track/all")
+        elif kind == "power":
+            data = await get_json(f"https://api.powergroup.com.tr/v3/Route/get?url=/radios/{arg}", method="POST",
+                                  data={"client": "web"})
+        elif kind == "fenomen":
+            data = await get_json("https://api.radyofenomen.com/Channels/?appRef=FenomenWebV2")
+        elif kind == "vrt":
+            data = await get_json(_VRT_GQL, method="POST", json={"query": _VRT_QUERY,
+                                  "variables": {"id": f"/vrtmax/livestream/audio/{arg}/"}},
+                                  headers={"X-VRT-CLIENT-NAME": "tvproxy", "X-VRT-CLIENT-VERSION": "1.0"})
+        elif kind == "radioplayer":
+            country, rp = arg.split("/")
+            data = await get_json(f"https://core-search.radioplayer.cloud/{country}/qp/v4/onair?rpIds={rp}")
+        else:
             return ""
+        return parse_web(kind, arg, data, time.time()) if data is not None else ""
 
 
 async def now_playing(url: str) -> str:
