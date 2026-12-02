@@ -251,7 +251,7 @@ async def test_tmdb_warm_up_fills_the_cache_rate_limited(app, monkeypatch):
         add_prog(d, veronica, max(start, now) + 60, max(start, now) + 60 + 7200, "Meg 2: The Trench Actie")
         add_prog(d, veronica, max(start, now) + 120, max(start, now) + 120 + 6000, "Lange Talkshow")
         n = await tmdb.run_once(path)
-        assert n == 2 + 25 + 2 + 1                       # 2 films, 25 top-rated pages, 2 shows, 1 season
+        assert n == 2 + 25 + 2 + 1 + 1                   # 2 films, 25 top-rated pages, 2 shows, 1 season, 1 age rating
         assert ("tv", "The Simpsons", None, "abc123") in calls              # v3 key as ?api_key=
         assert tmdb.known(d, "tv", "the simpsons", "1989")["origin_country"] == ["US"]
         assert tmdb.cached(d, "tv", "nobody knows", "") is None             # asked, not known: kept as "not found"

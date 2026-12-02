@@ -8,9 +8,15 @@
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
 
+  // Family profiles (app/family.py): these settings are kept per profile on this TV; the rest is the TV's own.
+  var PERSONAL = ['watch', 'watchHours', 'subSettings', 'subLang', 'seriesSeason', 'lastChannel', 'lastStation', 'vizMode',
+    'toldEpisodes', 'filmGenre', 'hiddenGroups', 'startLast', 'eqMode', 'liveTab', 'radioTab'];
+  var PROFILE = null;
+  try { PROFILE = JSON.parse(localStorage.getItem('tvproxy.profile') || 'null'); } catch (e) { PROFILE = null; }
+  function skey(k) { return 'tvproxy.' + (PROFILE && PROFILE.id && PERSONAL.indexOf(k) >= 0 ? 'p' + PROFILE.id + '.' : '') + k; }
   var store = {
-    get: function (k, d) { try { var v = localStorage.getItem('tvproxy.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
-    set: function (k, v) { try { localStorage.setItem('tvproxy.' + k, JSON.stringify(v)); } catch (e) { /* full */ } },
+    get: function (k, d) { try { var v = localStorage.getItem(skey(k)); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(skey(k), JSON.stringify(v)); } catch (e) { /* full */ } },
   };
 
   var S = {
@@ -25,6 +31,7 @@
     pinOpen: null,
     today: null, cont: null, todayAt: 0, series: null, seriesShow: null, radioBack: null,
     details: null, detailsBack: null, history: null,
+    profile: PROFILE, profiles: null, timeLeft: null,
   };
   /** This TV's own id for casting (random, kept on the TV). */
   var DEVICE_ID = store.get('deviceId', null);
@@ -89,6 +96,7 @@
     var headers = { 'Accept': 'application/json' };
     for (var hk in (opts.headers || {})) headers[hk] = opts.headers[hk];
     if (S.token) headers.Authorization = 'Bearer ' + S.token;
+    if (S.profile && S.profile.id) headers['X-Profile'] = String(S.profile.id);
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, 20000);
@@ -202,7 +210,7 @@
     } },
   };
   var copies = {}, syncing = {};
-  function cacheOwner() { return S.server + '|' + String(S.token || '').slice(-16); }
+  function cacheOwner() { return S.server + '|' + String(S.token || '').slice(-16) + (S.profile && S.profile.id ? '|p' + S.profile.id : ''); }
   /** The copies on the TV, shown at once (the guide's "now" only when it is recent). */
   function loadCopies() {
     return Promise.all(Object.keys(LISTS).map(function (name) {
@@ -292,6 +300,7 @@
     loadCopies().then(function () { changed(null); });
     api('GET', '/me').then(function (me) {
       S.me = me; changed(null);
+      loadProfiles(true);
       loadAll().then(function () {
         if (S.startLast && !S.playing) { var g = S.groups.filter(function (x) { return x.key === store.get('lastChannel', ''); })[0]; if (g) playLive(g); }
       });
@@ -354,12 +363,15 @@
           if (view === 'recordings') loadUpcoming(); // the page that changes most: always checked
         } }, label);
     }
-    var links = [item('today', 'Today'), item('live', 'Live TV'), item('guide', 'Guide'), item('search', 'Search'), item('recordings', 'Recordings'),
+    var kid = isKid();
+    var links = [item('today', 'Today'), item('live', 'Live TV'), item('guide', 'Guide'), item('search', 'Search'), kid ? null : item('recordings', 'Recordings'),
       item('films', 'Films'), item('radio', 'Radio')];
     // only after Settings → Adult section → Show; never remembered: hidden again when Berrie TV starts
-    if (S.adult.available && S.adult.shown) links.push(item('adult', '🔒 Adult'));
+    if (!kid && S.adult.available && S.adult.shown) links.push(item('adult', '🔒 Adult'));
     links.push(h('div', { class: 'spacer' }));
-    links.push(item('settings', 'Settings'));
+    if ((S.profiles || []).length > 1) links.push(h('div', { class: 'item f profile-item', 'data-id': 'menu-profile', onclick: function () { profilePicker(); } },
+      (kid ? '🧸 ' : '👤 ') + (S.profile ? S.profile.name : profileName(0))));
+    if (!kid) links.push(item('settings', 'Settings'));
     return h('div', { class: 'menu', 'data-zone': 'menu' }, h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'Berrie TV' })), links);
   }
 
@@ -836,6 +848,171 @@
   }
 
   /** A four-digit PIN pad in a dialog: [got](pin, reset) is called with the four digits. */
+  // --- family profiles (app/family.py) ---------------------------------------------------------------------
+  // Each person their own progress, favourites, follows and settings; a kids profile sees kids content only (the
+  // server filters), leaves only with the parent PIN and can have a daily time limit (reported every minute).
+  function isKid() { return !!(S.profile && S.profile.kind === 'kid'); }
+  function profileName(id) {
+    var p = (S.profiles || []).filter(function (x) { return x.id === id; })[0];
+    return p ? p.name : (S.me && S.me.account && (S.me.account.name || S.me.account.email)) || 'Me';
+  }
+  function loadProfiles(atStart) {
+    return api('GET', '/profiles').then(function (r) {
+      S.profiles = r.items || []; S.pinSet = !!r.pin_set;
+      if (S.profile) {
+        var mine = S.profiles.filter(function (x) { return x.id === S.profile.id; })[0];
+        if (!mine) { applyProfile(null); return; }                 // deleted elsewhere: the main profile
+        S.profile = PROFILE = mine; store.set('profile', mine);
+      }
+      startUsage();
+      changed(null);
+      if (atStart && S.profiles.length > 1 && !isKid()) profilePicker();
+    }, function () { S.profiles = S.profiles || []; });
+  }
+  /** "Who's watching?": leaving a kids profile needs the parent PIN. */
+  function profilePicker() {
+    var cur = S.profile ? S.profile.id : 0;
+    function pick(p) {
+      if (p.id === cur) { closeDialog(); return; }
+      if (isKid() && S.pinSet) {
+        closeDialog();
+        withPin('Leave ' + S.profile.name + '’s profile', 'The parent PIN.', function () { applyProfile(p); });
+        return;
+      }
+      closeDialog(); applyProfile(p);
+    }
+    dialog('Who’s watching?', h('div', { class: 'profiles' }, (S.profiles || []).map(function (p) {
+      return h('div', { class: 'profile f' + (p.id === cur ? ' on' : ''), 'data-id': 'prof-' + p.id, 'data-autofocus': p.id === cur || null,
+        onclick: function () { pick(p); } },
+        h('div', { class: 'profile-face' + (p.kind === 'kid' ? ' kid' : ''), text: p.kind === 'kid' ? '🧸' : (p.name || '?').charAt(0).toUpperCase() }),
+        h('div', { class: 'profile-name ellipsis', text: p.name }));
+    })), []);
+  }
+  /** Another profile on this TV: its own settings and lists (the server answers for it from now on). */
+  function applyProfile(p) {
+    if (S.playing) stopVideo();
+    if (S.radio) stopRadio();
+    PROFILE = p && p.id ? p : null; S.profile = PROFILE;
+    try { localStorage.setItem('tvproxy.profile', JSON.stringify(PROFILE)); } catch (e) { /* full */ }
+    S.watch = store.get('watch', {}); S.watchHours = null; S.hidden = store.get('hiddenGroups', []); S.startLast = store.get('startLast', false);
+    S.filmGenre = store.get('filmGenre', '*'); S.liveTab = store.get('liveTab', ''); S.radioTab = store.get('radioTab', '');
+    copies = {}; S.channels = []; S.groups = []; S.nowNext = {}; S.films = null; S.series = null; S.library = null;
+    S.today = null; S.cont = null; S.seriesShow = null; S.details = null; S.timeLeft = null; S.timeWarned = false;
+    hideAdult();
+    loadCopies().then(function () { changed(null); });
+    loadAll(); startUsage(); openToday();
+    toast(PROFILE ? 'Watching as ' + PROFILE.name : 'Watching as ' + profileName(0));
+  }
+  /** Ask the parent PIN (when one is set) and check it on the server before going on. */
+  function withPin(title, text, then) {
+    if (!S.pinSet) { then(''); return; }
+    pinDialog(title, text, function (pin, reset) {
+      api('POST', '/profiles/pin-check', { pin: pin }).then(function () { closeDialog(); then(pin); },
+        function (e) { toast(e.message); reset(); });
+    });
+  }
+  function profilesRow(row) {
+    if (isKid()) return null;
+    var list = (S.profiles || []).filter(function (p) { return p.id; });
+    var sub = (list.length ? list.map(function (p) { return p.name + (p.kind === 'kid' ? ' (kids, ' + p.max_age + '+' + (p.minutes_per_day ? ', ' + p.minutes_per_day + ' min a day' : '') + ')' : ''); }).join(' · ') : 'Only you') +
+      (S.pinSet ? ' · parent PIN set' : ' · no parent PIN yet');
+    return row('Profiles', 'Each person their own favourites, continue watching and subtitles. A kids profile shows only kids channels and films for its age. ' + sub,
+      list.map(function (p) { return btn('✎ ' + p.name, function () { profileDialog(p); }, null, 'pf-edit-' + p.id); }).concat([
+        btn('+ Kids profile', function () { profileDialog(null, 'kid'); }, null, 'pf-add-kid'),
+        btn('+ Person', function () { profileDialog(null, 'adult'); }, null, 'pf-add'),
+        btn(S.pinSet ? 'Change parent PIN' : 'Set parent PIN', parentPin, null, 'pf-pin')]));
+  }
+  function chips(prefix, values, label, cur, set) {
+    var box = h('div', { class: 'tabs' });
+    values.forEach(function (v) {
+      box.appendChild(btn(label(v), function () {
+        set(v);
+        var all = box.querySelectorAll('.btn');
+        for (var i = 0; i < all.length; i++) all[i].classList.toggle('on', all[i].getAttribute('data-id') === prefix + v);
+      }, v === cur ? 'on' : null, prefix + v));
+    });
+    return box;
+  }
+  function profileDialog(p, kind) {
+    kind = p ? p.kind : kind;
+    var age = p && p.max_age ? p.max_age : 6, minutes = p ? p.minutes_per_day : 0;
+    var name = h('input', { class: 'f', type: 'text', value: p ? p.name : '', 'data-id': 'pf-name', 'data-autofocus': true, placeholder: 'Name' });
+    var body = [h('p', { class: 'sub', text: kind === 'kid' ? 'Kids channels, and films and series rated for this age or younger (ratings from TMDB).' : 'A person with their own lists.' }), name];
+    if (kind === 'kid') {
+      body.push(h('div', { class: 'sub', text: 'Age' }), chips('pf-age-', [3, 6, 9, 12, 14, 16], function (v) { return v + '+'; }, age, function (v) { age = v; }));
+      body.push(h('div', { class: 'sub', text: 'TV a day' }), chips('pf-min-', [0, 30, 60, 90, 120, 180], function (v) { return v ? v + ' min' : 'No limit'; }, minutes, function (v) { minutes = v; }));
+    }
+    function save() {
+      var data = { name: name.value.trim(), kind: kind, max_age: age, minutes_per_day: minutes };
+      if (!data.name) { toast('A name is needed'); return; }
+      closeDialog();
+      withPin('Parent PIN', 'Changes to the profiles need the parent PIN.', function (pin) {
+        data.pin = pin;
+        api(p ? 'PUT' : 'POST', '/profiles' + (p ? '/' + p.id : ''), data).then(function () {
+          toast((p ? 'Saved ' : 'Added ') + data.name + (kind === 'kid' && !S.pinSet ? ': set a parent PIN, so the kids profile can only be left with it' : ''));
+          loadProfiles(false);
+        }, function (e) { toast(e.message); });
+      });
+    }
+    function remove() {
+      closeDialog();
+      withPin('Delete ' + p.name, 'The parent PIN.', function (pin) {
+        api('DELETE', '/profiles/' + p.id + '?pin=' + encodeURIComponent(pin)).then(function () { toast('Deleted ' + p.name); loadProfiles(false); },
+          function (e) { toast(e.message); });
+      });
+    }
+    dialog(p ? p.name : kind === 'kid' ? 'New kids profile' : 'New person', h('div', { class: 'pf-form' }, body),
+      [btn('Save', save, 'primary', 'pf-save'), p ? btn('Delete', remove, 'danger', 'pf-delete') : null, btn('Cancel', closeDialog, null, 'pf-cancel')]);
+  }
+  function parentPin() {
+    function ask(old) {
+      pinDialog('Parent PIN', 'The new PIN (4 digits).', function (pin1) {
+        closeDialog();
+        pinDialog('Parent PIN', 'The new PIN once more.', function (pin2, reset) {
+          if (pin1 !== pin2) { toast('Not the same PIN'); reset(); return; }
+          api('PUT', '/profiles/pin', { pin: pin1, old: old }).then(function () { closeDialog(); S.pinSet = true; toast('Parent PIN set'); render(); },
+            function (e) { closeDialog(); toast(e.message); });
+        });
+      });
+    }
+    if (!S.pinSet) { ask(''); return; }
+    pinDialog('Parent PIN', 'The current PIN.', function (old) { closeDialog(); ask(old); });
+  }
+  // the kids profile's daily time: a report each minute something plays; at 0 playing stops (more time: parent PIN)
+  var usageTimer = null;
+  function startUsage() {
+    clearInterval(usageTimer); usageTimer = null;
+    if (!isKid() || !S.profile.minutes_per_day) { S.timeLeft = null; return; }
+    usageTimer = setInterval(function () { reportUsage(); }, 60000);
+    reportUsage(0);
+  }
+  function watchingNow() { return !!((S.playing && !document.getElementById('video').paused) || (S.radio && !radioAudio.paused)); }
+  function reportUsage(secs) {
+    var p = S.profile; if (!p) return;
+    var sec = secs === undefined ? (watchingNow() ? 60 : 0) : secs;
+    api('POST', '/profiles/usage', { seconds: sec }).then(function (r) {
+      if (S.profile !== p || !r) return;
+      S.timeLeft = r.left_s;
+      if (r.left_s !== null && r.left_s <= 0) { if (watchingNow()) timeUp(); }
+      else if (r.left_s !== null && r.left_s <= 300 && !S.timeWarned && watchingNow()) { S.timeWarned = true; toast('5 more minutes of TV today'); }
+    }, function () {});
+  }
+  function timeUp() {
+    if (S.playing) stopVideo();
+    if (S.radio) stopRadio();
+    dialog('Time’s up for today', h('p', { text: S.profile.name + ' has had ' + S.profile.minutes_per_day + ' minutes of TV today. Tomorrow there is more.' }),
+      [btn('OK', closeDialog, 'primary', 'tu-ok', true), btn('More time (parent)', moreTime, null, 'tu-more')]);
+  }
+  function moreTime() {
+    closeDialog();
+    pinDialog('More time', 'The parent PIN gives 30 more minutes today.', function (pin, reset) {
+      api('POST', '/profiles/' + S.profile.id + '/extra', { pin: pin, minutes: 30 }).then(function (r) {
+        closeDialog(); S.timeLeft = r.left_s; S.timeWarned = false; toast('30 more minutes today');
+      }, function (e) { toast(e.message); reset(); });
+    });
+  }
+  function blockedByTime() { if (isKid() && S.timeLeft !== null && S.timeLeft <= 0) { timeUp(); return true; } return false; }
+
   function pinDialog(title, text, got) {
     var pin = '';
     var dots = h('div', { class: 'pin-dots' });
@@ -1485,6 +1662,7 @@
    * visualizer; when that does not work: straight from the station, with the made-up visualizer (stage 'direct').
    */
   function playRadio(st, stage) {
+    if (blockedByTime()) return;
     if (S.playing) stopVideoQuiet();
     var direct = stage === 'direct';
     var r = S.radio = { station: st, title: '', stage: direct ? 'direct' : 'relay' };
@@ -1795,6 +1973,7 @@
         row('Equal volume', 'Evens out loud adverts and quiet speech (Web Audio on this TV). Even: a little; Night: strongly, quieter peaks. Off: the sound as broadcast. Also in the player options (RED)',
           Logic.EQ_MODES.map(function (m) { return btn(Logic.eqLabel(m), function () { store.set('eqMode', m); render(); }, eqMode() === m ? 'on primary' : '', 'eqs-' + m); })),
         row('Subtitles', subSummary(), [btn('Subtitle settings…', function () { subSettingsDialog(); }, null, 'subs-settings')]),
+        profilesRow(row),
         S.adult.available ? row('Adult section', 'Show the locked Adult section in the menu. Until Berrie TV is closed: it is hidden again at the next start. Hide also locks it again',
           [btn('Show', function () { S.adult.shown = true; render(); }, S.adult.shown ? 'on primary' : '', 'adult-on'),
            btn('Hide', function () { hideAdult(); render(); }, !S.adult.shown ? 'on primary' : '', 'adult-off')]) : null,
@@ -1903,6 +2082,7 @@
     renderOsd(true, true);    // without the jump buttons: ◀ ▶ seek straight away (OK shows them)
   }
   function playLive(g, variant, tried) {
+    if (blockedByTime()) return;
     if (S.playing && S.playing.group && S.playing.group.key !== g.key) S.lastKey = S.playing.group.key;
     var v = variant || pick(g);
     var url = (v.streams && (v.streams.ts || v.streams.direct)) || '';
@@ -2051,6 +2231,7 @@
     if (byte > 0) playRecording(r, byte, t, 0); else playRecording(r, 0, 0, t);
   }
   function playRecording(r, byte, offset, startS) {
+    if (blockedByTime()) return;
     if (r.vod) {                          // a provider film: through the server, the TV seeks itself
       var was = S.playing && S.playing.rec === r ? S.playing.sub : null;   // (a jump keeps the chosen subtitles)
       saveProgress(false);

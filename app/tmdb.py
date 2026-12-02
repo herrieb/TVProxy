@@ -272,6 +272,14 @@ async def lookup_recs(client: Client, kind: str, tmdb_id: int) -> dict:
                         for r in (data or {}).get("results") or []]}
 
 
+async def lookup_cert(client: Client, kind: str, tmdb_id: int) -> dict:
+    """The age a film ("cert") or series ("tv_cert") is rated for: {"age": n or None} (app/family.py)."""
+    from . import family
+    if kind == "cert":
+        return {"age": family.movie_age(await client.get(f"/movie/{tmdb_id}/release_dates") or {})}
+    return {"age": family.tv_age(await client.get(f"/tv/{tmdb_id}/content_ratings") or {})}
+
+
 async def lookup_top_rated(client: Client, page: int) -> dict:
     data = await client.get("/movie/top_rated", page=page)
     return {"results": [movie_json(r) for r in (data or {}).get("results") or []]}
@@ -303,6 +311,8 @@ def todo(db, now: float | None = None) -> list[tuple]:
                     out.append(("season", str(show["id"]), str(s)))
     from . import recommend                 # what people watched, and what is like it ("Because you watched")
     out.extend(w for w in recommend.todo_items(db, now) if w not in out)
+    from . import family                    # age ratings for the kids profiles (a few hundred a round, last)
+    out.extend(w for w in family.todo_items(db) if w not in out)
     return out
 
 
@@ -329,6 +339,8 @@ async def run_once(db_path: str, session: aiohttp.ClientSession | None = None) -
                 try:
                     if kind == "movie":
                         answer, q = await lookup_movie(client, query, year), norm_title(query)
+                    elif kind in ("cert", "tv_cert"):
+                        answer, q = await lookup_cert(client, kind, int(query)), query
                     elif kind in ("recs", "tv_recs"):
                         answer, q = await lookup_recs(client, kind, int(query)), query
                     elif kind == "tv":

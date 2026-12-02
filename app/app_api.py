@@ -514,6 +514,10 @@ async def app_auth_middleware(request: web.Request, handler):
         return _error("INVALID_TOKEN", "This account is no longer linked to this viewer", 401)
     if viewer.get("disabled"):
         return _error("VIEWER_DISABLED", "This viewer is disabled", 403)
+    if request.headers.get("X-Profile"):          # a family profile (app/family.py): its own playlist and favourites
+        from . import family
+        profile, viewer = await _run(path, family.apply, request.headers, account, viewer)
+        request["profile"] = profile
     request["device"], request["account"], request["viewer"] = device, account, viewer
     return await handler(request)
 
@@ -745,6 +749,10 @@ async def app_favorites(request: web.Request) -> web.Response:
                               "(SELECT value FROM json_each(?))", (json.dumps(sorted(allowed)),)).fetchall()
         return db.execute("SELECT id, display_name FROM channels WHERE enabled=1").fetchall()
     ids = expand_favourites(old, set(ids), [tuple(r) for r in await _run(_db_path(request), visible)])
+    if request.get("profile"):                    # a family profile keeps its own
+        from . import family
+        await _run(_db_path(request), family.save_favorites, request["profile"]["id"], ids)
+        return web.json_response({"channel_ids": ids})
     await request.config_dict["viewers"].set_favorites(viewer["id"], ids)
     return web.json_response({"channel_ids": ids})
 
@@ -2068,6 +2076,8 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/lyrics", app_lyrics)
     from . import follow as follow_mod
     follow_mod.routes(r)
+    from . import family as family_mod
+    family_mod.routes(r)
     r.add_get("/radio/{id}/relay", app_radio_relay)
     r.add_get("/radio/{id}/logo", app_radio_logo)
     r.add_get("/img/{sig}", app_img)

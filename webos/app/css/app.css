@@ -164,6 +164,15 @@ body.radio #app { display: none; }
 .rc-title { font-size: 56px; font-weight: 700; line-height: 1.15; margin-top: 4px; }
 .rc-artist { font-size: 36px; color: var(--primary); margin-top: 2px; }
 .poster-new { position: absolute; left: 10px; top: 10px; padding: 4px 12px; border-radius: 10px; background: var(--red); color: #fff; font-size: 20px; font-weight: 700; }
+.profiles { display: flex; flex-wrap: wrap; margin: 10px 0 6px; }
+.profile { width: 180px; text-align: center; padding: 18px 10px; border-radius: 24px; margin: 0 28px 28px 0; }
+.profile.on { box-shadow: 0 0 0 3px var(--primary); }
+.profile-face { width: 120px; height: 120px; margin: 0 auto 12px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  font-size: 58px; font-weight: 800; color: #fff; background: linear-gradient(135deg, #0670b3, #ef3b2f); }
+.profile-face.kid { background: linear-gradient(135deg, #f7b500, #2bb673); }
+.profile-name { font-size: 26px; }
+.pf-form input { width: 100%; margin: 10px 0 18px; }
+.pf-form .tabs { margin: 8px 0 16px; flex-wrap: wrap; }
 .rc-hint { font-size: 20px; color: var(--muted); margin-top: 14px; }
 body.radio-dim #viz { opacity: 0; }
 body.radio-dim #radio { background: #000; }
