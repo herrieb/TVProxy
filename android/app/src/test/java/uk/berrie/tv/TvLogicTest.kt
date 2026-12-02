@@ -125,4 +125,19 @@ class TvLogicTest {
         assertEquals(1L, Radio.step(s, s[2], 1).id)
         assertEquals(3L, Radio.step(s, s[0], -1).id)
     }
+
+    @Test fun radioThatDoesNotPlayJumpsToLiveThenTriesTheServersRelay() {
+        val r = uk.berrie.tv.data.Radio
+        val LIVE = uk.berrie.tv.data.Radio.Recover.LIVE
+        val RELAY = uk.berrie.tv.data.Radio.Recover.RELAY
+        val FAIL = uk.berrie.tv.data.Radio.Recover.FAIL
+        // a short live window (Slow Türk: 9 s) the player fell out of: back to live, three times
+        assertEquals(LIVE, r.recover(behindLiveWindow = true, liveRetries = 0, viaRelay = false))
+        assertEquals(LIVE, r.recover(behindLiveWindow = true, liveRetries = 2, viaRelay = false))
+        assertEquals(RELAY, r.recover(behindLiveWindow = true, liveRetries = 3, viaRelay = false))
+        // any other problem: through the server's relay, once
+        assertEquals(RELAY, r.recover(behindLiveWindow = false, liveRetries = 0, viaRelay = false))
+        assertEquals(FAIL, r.recover(behindLiveWindow = false, liveRetries = 0, viaRelay = true))
+        assertEquals(LIVE, r.recover(behindLiveWindow = true, liveRetries = 0, viaRelay = true))
+    }
 }

@@ -62,6 +62,9 @@ object RadioPlayer {
 
     private var player: ExoPlayer? = null
     private var poll: Job? = null
+    private var liveRetries = 0
+    private var viaRelay = false
+    private var appCtx: Context? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val http = Api.defaultHttp.newBuilder().readTimeout(20, TimeUnit.SECONDS).build()
@@ -99,8 +102,16 @@ object RadioPlayer {
         }
         override fun onPlayerError(error: PlaybackException) {
             val st = _station.value ?: return
-            _error.value = "Cannot play ${st.name} (${error.errorCodeName})"
-            _loading.value = false
+            val p = player ?: return
+            val behind = error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+            when (Radio.recover(behind, liveRetries, viaRelay)) {
+                Radio.Recover.LIVE -> { liveRetries++; p.seekToDefaultPosition(); p.prepare(); p.play() }
+                Radio.Recover.RELAY -> playRelay(st, error.errorCodeName)
+                Radio.Recover.FAIL -> {
+                    _error.value = "Cannot play ${st.name} (${error.errorCodeName})"
+                    _loading.value = false
+                }
+            }
         }
     }
 
@@ -116,10 +127,12 @@ object RadioPlayer {
             .build()
     }
 
+    private var relayUrl: String? = null
+
     private fun item(st: RadioStation, now: String) = MediaItem.Builder()
-        .setUri(st.streamUrl)
+        .setUri(relayUrl ?: st.streamUrl)
         .setMediaId("radio-${st.id}")
-        .setMimeType(if (isHls(st)) MimeTypes.APPLICATION_M3U8 else null)
+        .setMimeType(if (relayUrl == null && isHls(st)) MimeTypes.APPLICATION_M3U8 else null)
         .setMediaMetadata(metadata(st, now))
         .build()
 
@@ -128,12 +141,9 @@ object RadioPlayer {
         val p = player(ctx)
         _station.value = st; _now.value = ""; _error.value = null; _loading.value = true
         tap.clear()
-        val ds = OkHttpDataSource.Factory(http).setUserAgent("TVProxy-Android")
-        val item = item(st, "")
-        val source = if (isHls(st)) HlsMediaSource.Factory(ds).createMediaSource(item)
-        else ProgressiveMediaSource.Factory(ds).createMediaSource(item)
-        p.setMediaSource(source)
-        p.prepare(); p.play()
+        appCtx = ctx.applicationContext
+        liveRetries = 0; viaRelay = false; relayUrl = null
+        start(p, st)
         if (background) runCatching { ctx.startService(Intent(ctx, RadioService::class.java).setAction(RadioService.ACTION_RADIO)) }
         val app = ctx.appState
         poll?.cancel()
@@ -149,6 +159,34 @@ object RadioPlayer {
                 }
                 delay(15_000)
             }
+        }
+    }
+
+    private fun start(p: ExoPlayer, st: RadioStation) {
+        val ds = OkHttpDataSource.Factory(http).setUserAgent("TVProxy-Android")
+        val item = item(st, _now.value)
+        val source = if (relayUrl == null && isHls(st)) HlsMediaSource.Factory(ds).createMediaSource(item)
+        else ProgressiveMediaSource.Factory(ds).createMediaSource(item)
+        p.setMediaSource(source)
+        p.prepare(); p.play()
+    }
+
+    /** The station does not play directly: through this server's relay (as the LG TV app does). */
+    private fun playRelay(st: RadioStation, why: String) {
+        viaRelay = true
+        val api = appCtx?.appState?.api
+        if (api == null) { _error.value = "Cannot play ${st.name} ($why)"; _loading.value = false; return }
+        _loading.value = true
+        scope.launch {
+            val url = runCatching { api.absolute(api.radioRelay(st.id).path) }.getOrNull()
+            val p = player
+            if (_station.value?.id != st.id || p == null) return@launch
+            if (url.isNullOrBlank() || !url.startsWith("http")) {
+                _error.value = "Cannot play ${st.name} ($why)"; _loading.value = false; return@launch
+            }
+            relayUrl = url
+            tap.clear()
+            start(p, st)
         }
     }
 
@@ -172,6 +210,7 @@ object RadioPlayer {
         if (_station.value == null && player?.isPlaying != true) return
         poll?.cancel(); poll = null
         _station.value = null; _now.value = ""; _error.value = null; _loading.value = false
+        relayUrl = null; viaRelay = false; liveRetries = 0
         player?.run { stop(); clearMediaItems() }
         tap.clear()
         runCatching { ctx.stopService(Intent(ctx, RadioService::class.java)) }

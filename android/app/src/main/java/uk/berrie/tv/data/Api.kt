@@ -246,6 +246,9 @@ class Api(
     /** The radio stations (Admin → Radio on the website) and what one plays now. */
     suspend fun radio(): RadioList = getSynced("/radio", "radio", serializer())
     suspend fun radioNow(id: Long): RadioNow = get("/radio/$id/now")
+    suspend fun radioRelay(id: Long): RadioRelay = get("/radio/$id/relay")
+    /** A path of this server ("/api/app/v1/...") as a full URL. */
+    fun absolute(path: String) = baseUrl.trimEnd('/') + path
 
     suspend fun rules(): RuleList = get("/autorecord/rules")
     suspend fun patchRule(id: Long, body: RulePatch) {

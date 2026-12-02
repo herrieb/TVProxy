@@ -35,7 +35,24 @@ data class RadioList(val items: List<RadioStation> = emptyList())
 @Serializable
 data class RadioNow(val title: String = "")
 
+/** GET /radio/<id>/relay: the station through this server ([path] is signed, no login header needed). */
+@Serializable
+data class RadioRelay(val id: Long = 0, val path: String = "")
+
 object Radio {
+    enum class Recover { LIVE, RELAY, FAIL }
+
+    /**
+     * What to do when a station does not play. Behind the live window (a short HLS window, Slow Türk keeps only 9 s):
+     * jump back to live, a few times. Otherwise, or after that: once through this server's relay (it reads the
+     * station and sends one plain stream). Through the relay too: give up.
+     */
+    fun recover(behindLiveWindow: Boolean, liveRetries: Int, viaRelay: Boolean): Recover = when {
+        behindLiveWindow && liveRetries < 3 -> Recover.LIVE
+        !viaRelay -> Recover.RELAY
+        else -> Recover.FAIL
+    }
+
     /** "Artist - Title" -> (title, artist); without " - " the whole text is the title. */
     fun split(now: String): Pair<String, String> {
         val t = now.trim()
