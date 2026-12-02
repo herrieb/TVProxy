@@ -133,3 +133,7 @@ async def test_each_profile_its_own_language(app):  # noqa: F811
     assert main.status == 200 and (await main.json())["lang"] == "nl"
     items = (await (await client.get(f"{API}/profiles", headers=H(token))).json())["items"]
     assert [(p["name"], p["lang"]) for p in items] == [("Twan", "nl"), ("Tugce", "tr")]
+    await client.put(f"{API}/profiles/0", headers=H(token), json={"name": "Papa", "lang": "nl", "pin": "4321"})
+    await client.put(f"{API}/profiles/0", headers=H(token), json={"lang": "en", "pin": "4321"})
+    items = (await (await client.get(f"{API}/profiles", headers=H(token))).json())["items"]
+    assert (items[0]["name"], items[0]["lang"]) == ("Papa", "en"), "its own name, kept when only the language changes"

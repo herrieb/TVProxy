@@ -951,9 +951,9 @@
   function profileDialog(p, kind) {
     kind = p ? p.kind : kind;
     var age = p && p.max_age ? p.max_age : 6, minutes = p ? p.minutes_per_day : 0, lang = (p && p.lang) || T.lang();
-    var main = !!p && p.id === 0;            // the account itself: its name is the account's; only the language
+    var main = !!p && p.id === 0;            // the account itself: a name and a language, nothing to delete
     var name = h('input', { class: 'f', type: 'text', value: p ? p.name : '', 'data-id': 'pf-name', 'data-autofocus': true, placeholder: T('Name') });
-    var body = [h('p', { class: 'sub', text: kind === 'kid' ? T('Kids channels, and films and series rated for this age or younger (ratings from TMDB).') : T('A person with their own lists.') }), main ? null : name,
+    var body = [h('p', { class: 'sub', text: kind === 'kid' ? T('Kids channels, and films and series rated for this age or younger (ratings from TMDB).') : T('A person with their own lists.') }), name,
       h('div', { class: 'sub', text: T('Language') }),
       chips('pf-lang-', T.LANGS.map(function (l) { return l[0]; }), function (v) { return T.LANGS.filter(function (l) { return l[0] === v; })[0][1]; }, lang, function (v) { lang = v; })];
     if (kind === 'kid') {
@@ -961,13 +961,13 @@
       body.push(h('div', { class: 'sub', text: T('TV a day') }), chips('pf-min-', [0, 30, 60, 90, 120, 180], function (v) { return v ? v + T(' min') : T('No limit'); }, minutes, function (v) { minutes = v; }));
     }
     function save() {
-      var data = main ? { lang: lang } : { name: name.value.trim(), kind: kind, max_age: age, minutes_per_day: minutes, lang: lang };
-      if (!main && !data.name) { toast(T('A name is needed')); return; }
+      var data = main ? { name: name.value.trim(), lang: lang } : { name: name.value.trim(), kind: kind, max_age: age, minutes_per_day: minutes, lang: lang };
+      if (!data.name) { toast(T('A name is needed')); return; }
       closeDialog();
       withPin(T('Parent PIN'), T('Changes to the profiles need the parent PIN.'), function (pin) {
         data.pin = pin;
         api(p ? 'PUT' : 'POST', '/profiles' + (p ? '/' + p.id : ''), data).then(function () {
-          toast((p ? T('Saved ') : T('Added ')) + (data.name || p.name) + (kind === 'kid' && !S.pinSet ? T(': set a parent PIN, so the kids profile can only be left with it') : ''));
+          toast((p ? T('Saved ') : T('Added ')) + data.name + (kind === 'kid' && !S.pinSet ? T(': set a parent PIN, so the kids profile can only be left with it') : ''));
           loadProfiles(false);
         }, function (e) { toast(e.message); });
       });

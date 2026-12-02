@@ -38,10 +38,11 @@ test('the language follows the profile; the main profile sets its own language',
   d.querySelector('[data-id="menu-settings"]').click(); await settle();
   assert.match(d.getElementById('app').textContent, /Profiller/);
   d.querySelector('[data-id="pf-edit-0"]').click(); await settle();
-  assert.ok(!d.querySelector('[data-id="pf-name"]'), 'the main profile: no name to change');
+  assert.strictEqual(d.querySelector('[data-id="pf-name"]').value, 'Twan');
+  assert.ok(!d.querySelector('[data-id="pf-delete"]'), 'the main profile cannot be deleted');
   d.querySelector('[data-id="pf-lang-en"]').click();
   d.querySelector('[data-id="pf-save"]').click(); await settle(); await settle();
-  assert.deepStrictEqual(puts, [{ lang: 'en', pin: '' }]);
+  assert.deepStrictEqual(puts, [{ name: 'Twan', lang: 'en', pin: '' }]);
   assert.strictEqual(app.state.profile.id, 4, 'still Tugce, in Turkish');
   assert.match(d.querySelector('#app .menu').textContent, /Bugün/);
 });

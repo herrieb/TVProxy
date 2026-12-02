@@ -14,7 +14,7 @@ Kids content:
 
 GET    /profiles                  {"items": [...], "pin_set"}  (id 0: the main profile)
 POST   /profiles                  {name, kind: adult|kid, max_age, minutes_per_day, lang, pin}
-PUT    /profiles/<id>             the same fields (+ pin when one is set); id 0, the main profile: only {lang, pin}
+PUT    /profiles/<id>             the same fields (+ pin when one is set); id 0, the main profile: only {name, lang, pin}
 DELETE /profiles/<id>?pin=        (pin when one is set)
 PUT    /profiles/pin              {pin, old}  the parent PIN (4-8 digits)
 POST   /profiles/pin-check        {pin}  -> {"ok": true} | 403 (5 wrong in 10 minutes: 429)
@@ -54,9 +54,10 @@ CREATE TABLE IF NOT EXISTS app_profile_usage (
     extra_s     REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (profile_id, day)
 );
-CREATE TABLE IF NOT EXISTS app_account_lang (
+CREATE TABLE IF NOT EXISTS app_main_profile (            -- the account itself as a profile: name and language
     account_id  INTEGER PRIMARY KEY,
-    lang        TEXT NOT NULL
+    name        TEXT NOT NULL DEFAULT '',
+    lang        TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS app_parent_pin (
     account_id  INTEGER PRIMARY KEY,
@@ -262,16 +263,18 @@ def profile_json(p: dict, used: float = 0.0, extra: float = 0.0) -> dict:
             "minutes_per_day": p["minutes_per_day"] if p["kind"] == "kid" else 0, **time_json(p, used, extra)}
 
 
-def main_lang(db, account_id: int) -> str:
-    r = db.execute("SELECT lang FROM app_account_lang WHERE account_id=?", (account_id,)).fetchone()
-    return r[0] if r else ""
+def main_profile(db, account_id: int) -> tuple[str, str]:
+    """(name, lang) set for the main profile ("" = the account's name / no language)."""
+    r = db.execute("SELECT name, lang FROM app_main_profile WHERE account_id=?", (account_id,)).fetchone()
+    return (r[0], r[1]) if r else ("", "")
 
 
 def listing(db, account: dict) -> dict:
     ensure(db)
     db.row_factory = sqlite3.Row
-    items = [{"id": 0, "name": account.get("display_name") or account.get("email", "").split("@")[0] or "Me",
-              "kind": "adult", "lang": main_lang(db, account["id"]), "max_age": None, "minutes_per_day": 0, "used_s": 0, "limit_s": 0, "left_s": None}]
+    main_name, main_lang = main_profile(db, account["id"])
+    items = [{"id": 0, "name": main_name or account.get("display_name") or account.get("email", "").split("@")[0] or "Me",
+              "kind": "adult", "lang": main_lang, "max_age": None, "minutes_per_day": 0, "used_s": 0, "limit_s": 0, "left_s": None}]
     for r in db.execute("SELECT * FROM app_profiles WHERE account_id=? ORDER BY id", (account["id"],)):
         p = dict(r)
         items.append(profile_json(p, *usage(db, p["id"])))
@@ -385,14 +388,16 @@ async def app_profile_update(request: web.Request) -> web.Response:
     if bad := await _check_pin(request, data.get("pin")):
         return bad
     pid = _int(request.match_info["pid"], 0)
-    if pid == 0:                                   # the main profile: its name is the account's; only the language
+    if pid == 0:                                   # the main profile (the account itself): name and language
         lang = str(data.get("lang") or "")
         if lang and lang not in LANGS:
             return _error("VALIDATION_ERROR", f"lang is one of {', '.join(LANGS)}", 422)
 
         def main(db):
             ensure(db)
-            db.execute("INSERT OR REPLACE INTO app_account_lang (account_id, lang) VALUES (?,?)", (request["account"]["id"], lang))
+            name = str(data["name"]).strip()[:30] if data.get("name") is not None else main_profile(db, request["account"]["id"])[0]
+            db.execute("INSERT OR REPLACE INTO app_main_profile (account_id, name, lang) VALUES (?,?,?)",
+                       (request["account"]["id"], name, lang))
             db.commit()
             return listing(db, request["account"])["items"][0]
         return web.json_response(await _run(_db_path(request), main))
