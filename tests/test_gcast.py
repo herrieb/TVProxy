@@ -260,6 +260,15 @@ async def test_radio_direct_https_or_relayed_with_cors(app, fakes, monkeypatch):
         assert (await got.content.readexactly(402)).startswith(b"\xff\xfb")
         got.close()
         assert (await client.get(_local(body["url"]).replace(f"/radio/{sid}", f"/radio/{sid + 1}"))).status == 403
+        # the TV's visualizer: the same relay, asked for with the token, played without it (an <audio> element)
+        assert (await client.get(f"{API}/radio/{sid}/relay")).status == 401
+        rel = await (await client.get(f"{API}/radio/{sid}/relay", headers=H(token))).json()
+        assert rel["path"].startswith("/api/app/v1/cg/") and rel["path"].endswith(f"/radio/{sid}")
+        got = await client.get(rel["path"])
+        assert got.status == 200 and got.headers["Access-Control-Allow-Origin"] == "*"
+        assert (await got.content.readexactly(402)).startswith(b"\xff\xfb")
+        got.close()
+        assert (await client.get(f"{API}/radio/999999/relay", headers=H(token))).status == 404
     finally:
         await srv.close()
 

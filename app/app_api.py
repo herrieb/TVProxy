@@ -1450,6 +1450,21 @@ async def app_radio_logo(request: web.Request) -> web.Response:
                                            "Access-Control-Allow-Origin": "*"})
 
 
+async def app_radio_relay(request: web.Request) -> web.Response:
+    """GET /radio/<id>/relay -> {"path": "/api/app/v1/cg/<sig>/radio/<id>"}: the station through this server, with CORS.
+
+    For the TV's visualizer: Web Audio may only read the samples of a stream that allows it (CORS), and most
+    stations do not. The relay (gcast.app_cg_radio) does; the signature is in the path because an <audio> element
+    sends no Authorization header. The path is relative: the app puts its own server address in front."""
+    from . import gcast as gcast_mod
+    sid = _int(request.match_info["id"], 0)
+    st = await _run(_db_path(request), radio_mod.get, sid)
+    if not st or not st["enabled"]:
+        return _error("NOT_FOUND", "Unknown station", 404)
+    sig = gcast_mod.sign(_db_path(request), f"radio/{sid}")
+    return web.json_response({"id": sid, "path": f"/api/app/v1/cg/{sig}/radio/{sid}"})
+
+
 async def app_radio_now(request: web.Request) -> web.Response:
     sid = _int(request.match_info["id"], 0)
     st = await _run(_db_path(request), radio_mod.get, sid)
@@ -2001,6 +2016,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/films", app_films)
     r.add_get("/radio", app_radio)
     r.add_get("/radio/{id}/now", app_radio_now)
+    r.add_get("/radio/{id}/relay", app_radio_relay)
     r.add_get("/radio/{id}/logo", app_radio_logo)
     r.add_get("/img/{sig}", app_img)
     r.add_put("/films/{id}/progress", app_film_progress_put)

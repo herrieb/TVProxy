@@ -1359,20 +1359,50 @@
   }
 
   var radioAudio = document.getElementById('radio-audio');
+  var radioTapped = false;           // Web Audio has this element (the visualizer): a stream without CORS would be silent in it
   var viz = null, nowTimer = null, dimTimer = null;
   function vizMode() { return store.get('vizMode', 'bars'); }
-  function playRadio(st, corsOff) {
+  function wireRadio(el) {
+    el.addEventListener('error', onRadioError);
+    el.addEventListener('playing', function () { renderRadio(); });
+    el.addEventListener('waiting', function () { renderRadio(); });
+  }
+  /** A fresh <audio> for a station played straight from its own server (no CORS): see radioTapped. */
+  function plainRadioAudio() {
+    if (!radioTapped) return radioAudio;
+    var el = document.createElement('audio');
+    el.id = 'radio-audio'; el.preload = 'none';
+    radioAudio.pause(); radioAudio.removeAttribute('src'); radioAudio.load();
+    radioAudio.parentNode.replaceChild(el, radioAudio);
+    radioAudio = el; radioTapped = false; wireRadio(el);
+    return el;
+  }
+  /**
+   * The radio. First through this server's relay (GET /radio/<id>/relay): it allows the page to read the sound
+   * (CORS), so the visualizer moves with the music. When that does not work: straight from the station, with the
+   * made-up visualizer (stage 'direct').
+   */
+  function playRadio(st, stage) {
     if (S.playing) stopVideoQuiet();
-    S.radio = { station: st, title: '', cors: !corsOff };
+    var direct = stage === 'direct';
+    var r = S.radio = { station: st, title: '', stage: direct ? 'direct' : 'relay' };
     store.set('lastStation', st.id);
     document.body.classList.add('radio');
     radioAudio.pause();
-    if (corsOff) radioAudio.removeAttribute('crossorigin'); else radioAudio.setAttribute('crossorigin', 'anonymous');
-    radioAudio.src = st.stream_url;
-    radioAudio.load();
-    var pr = radioAudio.play(); if (pr && pr.catch) pr.catch(function () {});
     if (!viz && window.Visualizer) viz = window.Visualizer(document.getElementById('viz'));
-    if (viz) { if (!corsOff) viz.attach(radioAudio); viz.mode(vizMode()); viz.start(); viz.resume(); }
+    if (viz) { viz.mode(vizMode()); viz.start(); viz.resume(); }
+    function go(src, cors) {
+      if (S.radio !== r) return;
+      var el = cors ? radioAudio : plainRadioAudio();
+      if (cors) el.setAttribute('crossorigin', 'anonymous'); else el.removeAttribute('crossorigin');
+      el.src = src;
+      el.load();
+      var pr = el.play(); if (pr && pr.catch) pr.catch(function () {});
+      if (cors && viz && viz.attach(el)) { radioTapped = true; viz.resume(); }     // resumed once it has the sound
+    }
+    if (direct) go(st.stream_url, false);
+    else api('GET', '/radio/' + st.id + '/relay').then(function (x) { go(S.server + x.path, true); },
+      function () { if (S.radio === r) { r.stage = 'direct'; go(st.stream_url, false); } });
     S.radio.history = null;
     renderRadio();
     clearInterval(nowTimer);
@@ -1386,15 +1416,14 @@
       if (n.title !== r.title) { r.title = n.title || ''; renderRadio(); loadHistory(); }
     }, function () {});
   }
-  radioAudio.addEventListener('error', function () {
+  function onRadioError() {
     var r = S.radio; if (!r) return;
-    // a station that does not allow the visualizer to read it: play it anyway (made-up visualizer)
-    if (r.cors) { playRadio(r.station, true); return; }
+    // the relay did not work (the server cannot reach the station?): straight from the station, made-up visualizer
+    if (r.stage === 'relay') { playRadio(r.station, 'direct'); return; }
     report('player', 'Cannot play radio ' + r.station.name, (radioAudio.error && radioAudio.error.message) || '', r.station.stream_url.slice(0, 80));
     toast('Cannot play ' + r.station.name);
-  });
-  radioAudio.addEventListener('playing', function () { renderRadio(); });
-  radioAudio.addEventListener('waiting', function () { renderRadio(); });
+  }
+  wireRadio(radioAudio);
   function stopRadio() {
     if (!S.radio) return;
     var id = S.radio.station.id;
