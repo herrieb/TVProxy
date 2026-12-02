@@ -252,7 +252,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     }
 
     suspend fun login(server: String, email: String, password: String, viewerId: Long?): ApiException? {
-        val base = try { Api.normalise(server) } catch (e: Exception) { return ApiException(0, "BAD_URL", "That is not a valid server address") }
+        val base = try { Api.normalise(server) } catch (e: Exception) { return ApiException(0, "BAD_URL", T("That is not a valid server address")) }
         val a = Api(base, null, cacheDir)
         return try {
             val host = runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("Computer")
@@ -279,7 +279,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         } catch (e: ApiException) {
             e
         } catch (e: Exception) {
-            ApiException(0, "NETWORK", "Cannot reach $base (${e.javaClass.simpleName})")
+            ApiException(0, "NETWORK", T("Cannot reach %s (%s)", base, e.javaClass.simpleName))
         }
     }
 
@@ -305,12 +305,12 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         return try {
             block(a)
         } catch (e: ApiException) {
-            if (e.status == 401) { store.token = null; api = null; me = null; say("Signed out: ${e.message}") } else if (!quiet) say(e.message)
+            if (e.status == 401) { store.token = null; api = null; me = null; say(T("Signed out: ") + e.message) } else if (!quiet) say(T(e.message))
             null
         } catch (e: java.io.IOException) {
             null
         } catch (e: kotlinx.serialization.SerializationException) {
-            if (!quiet) say("Unexpected answer from the server; is the app up to date?")
+            if (!quiet) say(T("Unexpected answer from the server; is the app up to date?"))
             reportError("server", e.message ?: "Unexpected answer from the server", e.toString())
             null
         }
@@ -369,16 +369,16 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     /** Unlocks the Adult section with [pin]; null when it worked, else the message. */
     suspend fun unlockAdult(pin: String): String? {
-        val a = api ?: return "Not signed in"
+        val a = api ?: return T("Not signed in")
         return try { a.adultUnlock(pin); refreshAdult(); null }
-        catch (e: ApiException) { e.message } catch (e: Exception) { "Cannot reach the server" }
+        catch (e: ApiException) { e.message } catch (e: Exception) { T("Cannot reach the server") }
     }
 
     /** Changes the Adult PIN; null when it worked, else the message. */
     suspend fun changeAdultPin(old: String, new: String): String? {
-        val a = api ?: return "Not signed in"
+        val a = api ?: return T("Not signed in")
         return try { a.adultChangePin(old, new); null }
-        catch (e: ApiException) { e.message } catch (e: Exception) { "Cannot reach the server" }
+        catch (e: ApiException) { e.message } catch (e: Exception) { T("Cannot reach the server") }
     }
 
     /** The season chosen on a show's page (remembered per show). */
@@ -588,7 +588,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val (fresh, all) = TodayFor.untold(settings.toldEpisodes, t.newEpisodes)
         if (fresh.isEmpty()) return
         updateSettings { it.copy(toldEpisodes = all) }
-        TodayFor.newEpisodesText(fresh)?.let { msg -> say(msg); notify(T("Berrie TV"), msg) }
+        TodayFor.newEpisodesText(fresh)?.let { msg -> say(msg); notify("Berrie TV", msg) }
     }
 
     /** Follow / stop following [show] (PUT/DELETE /series/{id}/follow): new episodes of a followed show come on Today. */
@@ -600,7 +600,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                 scope.launch { refreshToday(withContinue = false) }
                 TodayFor.followText(on, show.title)
             },
-            onFailure = { (if (on) T("Could not follow: ") else T("Could not unfollow: ")) + (it.message ?: "") },
+            onFailure = { if (on) T("Could not follow: %s", it.message?.let { m -> T(m) } ?: "") else T("Could not unfollow: %s", it.message?.let { m -> T(m) } ?: "") },
         )
     }
 
@@ -770,7 +770,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     fun record(p: uk.berrie.tv.data.Programme) = scope.launch {
         guard { it.record(CreateRecording(programId = p.id, timeZone = ZoneId.systemDefault().id)) }?.let {
-            say(listOf("Scheduled: ${p.title}", it.note).filter { s -> s.isNotBlank() }.joinToString(" · ")); refreshUpcoming()
+            say(listOf(T("Scheduled: ") + p.title, it.note).filter { s -> s.isNotBlank() }.joinToString(" · ")); refreshUpcoming()
         }
     }
 
@@ -778,7 +778,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun recordProgramme(programId: Long, title: String) = scope.launch {
         guard { it.record(CreateRecording(programId = programId, timeZone = ZoneId.systemDefault().id)) }?.let { r ->
             today = today?.let { TodayEdit.mark(it, programId, ItemRecording(r.recording.id, "planned")) }
-            say(listOf("Scheduled: $title", r.note).filter { s -> s.isNotBlank() }.joinToString(" · ")); refreshUpcoming()
+            say(listOf(T("Scheduled: ") + title, r.note).filter { s -> s.isNotBlank() }.joinToString(" · ")); refreshUpcoming()
         }
     }
 
@@ -787,7 +787,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val id = rec.id ?: return@launch
         guard { it.cancel(id); true }?.let {
             today = today?.let { t -> TodayEdit.mark(t, programId, null) }
-            say("“$title” will not be recorded"); refreshUpcoming(); refreshStatus()
+            say(T("“%s” will not be recorded", title)); refreshUpcoming(); refreshStatus()
         }
     }
 
@@ -798,7 +798,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             playLive(g, g.variants.firstOrNull { it.id == id })
             return
         }
-        say("This channel is not in your channel list")
+        say(T("This channel is not in your channel list"))
     }
 
     fun recordNow(g: ChannelGroup) = scope.launch {
@@ -806,21 +806,21 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val prog = nowFor(g)?.now
         val end = (prog?.end ?: (now + 7200)) + 300
         guard { it.record(CreateRecording(channelId = g.pick(settings.quality).id, start = now, end = end, title = prog?.title ?: g.name, timeZone = ZoneId.systemDefault().id)) }
-            ?.let { say("Recording ${g.name} until ${Fmt.time(end)}"); refreshUpcoming() }
+            ?.let { say(T("Recording %s until %s", g.name, Fmt.time(end))); refreshUpcoming() }
     }
 
     fun cancel(u: Upcoming) = scope.launch {
         val ok = guard { a -> if (u.id != null) a.cancel(u.id) else u.rule?.let { a.skip(it.id, it.key) }; true }
-        if (ok == true) { say("“${u.title}” will not be recorded"); refreshUpcoming(); refreshStatus() }
+        if (ok == true) { say(T("“%s” will not be recorded", u.title)); refreshUpcoming(); refreshStatus() }
     }
 
     fun skip(u: Upcoming, undo: Boolean) = scope.launch {
         val rule = u.rule ?: return@launch
-        guard { it.skip(rule.id, rule.key, undo) }?.let { say(if (undo) "Will be planned again: ${u.title}" else "Skipped: ${u.title}"); refreshUpcoming() }
+        guard { it.skip(rule.id, rule.key, undo) }?.let { say(if (undo) T("Will be planned again: %s", u.title) else T("Skipped: %s", u.title)); refreshUpcoming() }
     }
 
     fun delete(r: Recording) = scope.launch {
-        guard { it.deleteRecording(r.id); true }?.let { say("Deleted: ${r.title}"); refreshLibrary() }
+        guard { it.deleteRecording(r.id); true }?.let { say(T("Deleted: %s", r.title)); refreshLibrary() }
     }
 
     fun setWatched(r: Recording, watched: Boolean) = scope.launch {
@@ -847,7 +847,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                 applySubtitleStyle()
                 pending?.let { p -> pending = null; p() }
             } catch (e: Exception) {
-                mpvError = if (Mpv.isWindows) "The player could not start (${e.message})" else "mpv is not installed: sudo apt install mpv"
+                mpvError = if (Mpv.isWindows) T("The player could not start (%s)", e.message) else T("mpv is not installed: sudo apt install mpv")
             }
         }
     }
@@ -915,7 +915,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                     }
                     if (p != null && reason == "error") {
                         val why = mpv?.lastError?.takeIf { it.isNotBlank() }
-                        say("Cannot play ${p.title}" + (why?.let { ": $it" } ?: ""))
+                        say(T("Cannot play %s", p.title) + (why?.let { ": $it" } ?: ""))
                         reportError("player", "Cannot play ${p.title}" + (why?.let { ": $it" } ?: ""), why ?: "", p.title)
                     }
                 }
@@ -935,7 +935,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         saveProgress()
         val v = variant ?: g.pick(settings.quality)
         val url = v.streams.ts.ifBlank { v.streams.direct }
-        if (url.isBlank()) { say("This channel has no stream"); return@launch }
+        if (url.isBlank()) { say(T("This channel has no stream")); return@launch }
         if (playing?.group != null && playing?.group?.key != g.key) lastKey = playing?.group?.key
         clearSubtitles()
         playing = Playing("live", "${g.number}  ${g.name}", v.quality.ifBlank { "" }, group = g, variantId = v.id)
@@ -1011,7 +1011,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         saveProgress()
         tsDrop()                 // not live TV any more: the Pi need not keep the channel
         val src = orderedSources(r).firstOrNull()
-        if (src == null) { say("This recording is not reachable from here (only on srv01 at home)"); return@launch }
+        if (src == null) { say(T("This recording is not reachable from here (only on srv01 at home)")); return@launch }
         val url = skipUrl(src, startByte)
         val startS = atS ?: if (resume && startByte == 0L) (r.resumeAt ?: 0.0) else 0.0
         clearSubtitles()
@@ -1027,10 +1027,10 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun playFilm(f: Film, startS: Double = 0.0, showId: String? = null) = scope.launch {
         if (blockedByTime()) return@launch
         cancelNext()
-        if (!f.ready) { say("${f.title} is still being converted"); return@launch }
+        if (!f.ready) { say(T("%s is still being converted", f.title)); return@launch }
         val url = Films.playUrl(f, api?.let { a -> a::vodUrl }, filmSources(f))
         if (url == null) {
-            say(if (f.provider) "${f.title} cannot be played: not signed in" else "${f.title} is only available at home (srv01 is not reachable from here)")
+            say(if (f.provider) T("%s cannot be played: not signed in", f.title) else T("%s is only available at home (srv01 is not reachable from here)", f.title))
             return@launch
         }
         tsDrop()                 // not live TV any more: the Pi need not keep the channel
@@ -1056,14 +1056,14 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         tsDrop()                 // not live TV any more: the Pi need not keep the channel
         val url = a.adultStreamUrl(item.id)
         clearSubtitles()
-        playing = Playing("adult", item.title, "Adult", duration = item.durationS)
+        playing = Playing("adult", item.title, T("Adult"), duration = item.durationS)
         withMpv { it.load(url, headersFor(url), 0.0, live = false, bufferS = settings.bufferS) }
     }
 
     /** The best film of the day (a provider film), where it was left. */
     fun playHighlight(h: uk.berrie.tv.data.Highlight) {
         val f = uk.berrie.tv.data.TodayLogic.highlightFilm(h, films?.items ?: emptyList())
-        if (f.vod == null) { say("“${h.title}” cannot be played"); return }
+        if (f.vod == null) { say(T("“%s” cannot be played", h.title)); return }
         playFilm(f, Films.resumeAt(f) ?: 0.0)
     }
 
@@ -1071,7 +1071,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun playRecordingId(id: Long, title: String) = scope.launch {
         if (library?.any { it.id == id } != true) refreshLibrary()
         val r = library?.firstOrNull { it.id == id }
-        if (r != null) playRecording(r, resume = true) else say("“$title” is not in the recordings (yet)")
+        if (r != null) playRecording(r, resume = true) else say(T("“%s” is not in the recordings (yet)", title))
     }
 
     /** Continue watching: at the saved position (an episode with the next one after it). */
@@ -1080,7 +1080,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             is uk.berrie.tv.data.ContinuePlay.Episode -> playEpisode(p.show, p.episode, p.positionS)
             is uk.berrie.tv.data.ContinuePlay.Provider -> playFilm(p.film, p.positionS, c.showId)
             is uk.berrie.tv.data.ContinuePlay.HomeFilm ->
-                if (filmSources(p.film).isEmpty()) say("“${c.title}” is only reachable at home") else playFilm(p.film, p.positionS)
+                if (filmSources(p.film).isEmpty()) say(T("“%s” is only reachable at home", c.title)) else playFilm(p.film, p.positionS)
             is uk.berrie.tv.data.ContinuePlay.Recording -> playRecordingId(p.recordingId, c.title)
             is uk.berrie.tv.data.ContinuePlay.Missing -> say(p.message)
         }
@@ -1095,7 +1095,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val f = p.film ?: return
         val show = series?.items?.firstOrNull { it.id == p.showId } ?: return
         val next = Series.nextEpisode(show, f.id)
-        if (next == null) { say("The end of ${show.title}"); return }
+        if (next == null) { say(T("The end of %s", show.title)); return }
         nextUp = NextUp(show, next, NEXT_COUNTDOWN)
         nextJob?.cancel()
         nextJob = scope.launch {
@@ -1129,7 +1129,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         tsDrop()                 // not live TV any more: the Pi need not keep the channel
         val url = a.liveUrl(id, fromStart)
         clearSubtitles()
-        playing = Playing("reclive", "$title · recording", "A few seconds behind live", recordingId = id)
+        playing = Playing("reclive", title + T(" · recording"), T("A few seconds behind live"), recordingId = id)
         withMpv { it.load(url, headersFor(url), 0.0, live = !fromStart, bufferS = settings.bufferS) }
     }
 
@@ -1698,8 +1698,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             val key = "${u.id ?: 0}|${u.title}|${start.toLong()}"
             if (left in 0.0..330.0 && key !in seen) {
                 seen += key
-                notify("Recording in ${(left / 60).toInt().coerceAtLeast(1)} min: ${u.title}",
-                    "${u.channel} · starts ${Fmt.time(start)}. Open Berrie TV to cancel it, or to watch it while it records.")
+                notify(T("Recording in %s min: %s", (left / 60).toInt().coerceAtLeast(1), u.title),
+                    T("%s · starts %s. Open Berrie TV to cancel it, or to watch it while it records.", u.channel, Fmt.time(start)))
                 soon = u
             }
         }
@@ -1769,7 +1769,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             subtitleOn = item.lang
             if (remember) updateSettings { it.copy(subtitleLang = it.subtitleLang + (accountKey to item.lang)) }
         } catch (e: Exception) {
-            say("Subtitles not available now")
+            say(T("Subtitles not available now"))
         }
     }
 
@@ -1816,7 +1816,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         guard { a -> if (on) a.addReminder(programId) else a.deleteReminder(programId); true } ?: return null
         reminders = if (on) reminders + uk.berrie.tv.data.ServerReminder(programId, channelId, channel, title, start, end)
             else reminders.filter { it.programId != programId }
-        say(if (on) "Reminder: 2 minutes before “$title” starts" else "Reminder removed")
+        say(if (on) T("Reminder: 2 minutes before “%s” starts", title) else T("Reminder removed"))
         scope.launch { refreshReminders() }
         return on
     }
@@ -1833,7 +1833,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun recordProgrammeId(programId: Long, title: String, done: (Long) -> Unit = {}) = scope.launch {
         guard { it.record(CreateRecording(programId = programId, timeZone = ZoneId.systemDefault().id)) }?.let { r ->
             done(r.recording.id)
-            say(listOf("Scheduled: $title", r.note).filter { s -> s.isNotBlank() }.joinToString(" · ")); refreshUpcoming()
+            say(listOf(T("Scheduled: ") + title, r.note).filter { s -> s.isNotBlank() }.joinToString(" · ")); refreshUpcoming()
         }
     }
 
@@ -1863,7 +1863,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     suspend fun castDevices(): List<uk.berrie.tv.data.CastDevice> = guard(quiet = true) { it.castDevices(deviceId) } ?: emptyList()
 
     fun castTo(d: uk.berrie.tv.data.CastDevice, item: uk.berrie.tv.data.CastItem, positionS: Double) = scope.launch {
-        guard { it.cast(uk.berrie.tv.data.CastRequest(d.deviceId, item, positionS, fromDeviceId = deviceId)) }?.let { say("Playing on ${d.name}") }
+        guard { it.cast(uk.berrie.tv.data.CastRequest(d.deviceId, item, positionS, fromDeviceId = deviceId)) }?.let { say(T("Playing on %s", d.name)) }
     }
 
     /** What another device sent to this one: started at once, with "From …". */
@@ -1872,7 +1872,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         if (!castAvailable) return CastLogic_POLL
         val n = try { a.castNext(deviceId) } catch (e: ApiException) { return if (e.status == 404) 10 * 60_000L else CastLogic_POLL } catch (_: Exception) { return CastLogic_POLL }
         val item = n.item ?: return CastLogic_POLL
-        say("From " + n.from.ifBlank { "another device" })
+        say(T("From ") + n.from.ifBlank { T("another device") })
         playCast(item, n.positionS)
         return CastLogic_POLL
     }
@@ -1880,8 +1880,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun playCast(item: uk.berrie.tv.data.CastItem, pos: Double) {
         mini = false
         when (item.kind) {
-            "live" -> item.channelId?.let { id -> groupOf(id)?.let { g -> playLive(g, g.variants.firstOrNull { it.id == id }) } } ?: say("This channel is not in your channel list")
-            "film" -> films?.items?.firstOrNull { it.id == item.filmId }?.let { playFilm(it, pos) } ?: say("This film is not reachable from here")
+            "live" -> item.channelId?.let { id -> groupOf(id)?.let { g -> playLive(g, g.variants.firstOrNull { it.id == id }) } } ?: say(T("This channel is not in your channel list"))
+            "film" -> films?.items?.firstOrNull { it.id == item.filmId }?.let { playFilm(it, pos) } ?: say(T("This film is not reachable from here"))
             "provider", "episode" -> {
                 val vod = item.vod ?: return
                 val show = item.showId?.let { sid -> series?.items?.firstOrNull { it.id == sid } }
@@ -1892,7 +1892,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             "recording" -> item.recordingId?.let { id ->
                 scope.launch {
                     if (library?.any { it.id == id } != true) refreshLibrary()
-                    library?.firstOrNull { it.id == id }?.let { playRecording(it, atS = pos) } ?: say("This recording is not here (yet)")
+                    library?.firstOrNull { it.id == id }?.let { playRecording(it, atS = pos) } ?: say(T("This recording is not here (yet)"))
                 }
             }
             "radio" -> stations?.firstOrNull { it.id == item.stationId }?.let { playRadio(it) }
@@ -1915,7 +1915,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val a = api ?: return
         val platform = if (Mpv.isWindows) "windows" else "linux"
         val rel = runCatching { a.call(a.request("/desktop/latest?platform=$platform").get().build(), DesktopRelease.serializer()) }.getOrNull()
-        if (rel != null && newer(rel.version, version)) update = rel else if (manual) say("Berrie TV is up to date ($version)")
+        if (rel != null && newer(rel.version, version)) update = rel else if (manual) say(T("Berrie TV is up to date (%s)", version))
     }
 
     companion object {

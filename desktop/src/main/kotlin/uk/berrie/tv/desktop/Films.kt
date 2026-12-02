@@ -2,6 +2,7 @@
 
 package uk.berrie.tv.desktop
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,7 +90,7 @@ object Films {
     /** The tab a film belongs to: the home server's films, the provider's films or the recordings archive. */
     fun kindOf(f: Film): String = when { f.archive -> ARCHIVE; f.provider -> PROVIDER; else -> FILMS }
 
-    fun label(tab: String): String = when (tab) { PROVIDER -> "Provider"; SERIES -> "Series"; ARCHIVE -> "Recordings archive"; else -> "Films" }
+    fun label(tab: String): String = when (tab) { PROVIDER -> T("Provider"); SERIES -> T("Series"); ARCHIVE -> T("Recordings archive"); else -> T("Films") }
 
     /** [tabs] with Series after Provider (else after Films) when there are series. */
     fun withSeries(tabs: List<String>, hasSeries: Boolean): List<String> {
@@ -127,7 +128,7 @@ object Films {
         val count = LinkedHashMap<String, Int>()
         var all = 0
         for (f in items) if (f.provider) { count[f.group] = (count[f.group] ?: 0) + 1; all++ }
-        return listOf(Genre(ALL, "All ($all)", all)) + count.map { (g, n) -> Genre(g, "${g.ifBlank { "Other" }} ($n)", n) }
+        return listOf(Genre(ALL, T("All") + " ($all)", all)) + count.map { (g, n) -> Genre(g, g.ifBlank { T("Other") } + " ($n)", n) }
     }
 
     /** The genre shown: [wanted] when it is there, else All. */
@@ -195,7 +196,7 @@ object Films {
 
     /** The badge of a film that cannot be played yet (null when it is ready). */
     fun convertBadge(f: Film): String? = when (f.state) {
-        "converting" -> "converting ${(f.convertProgress * 100).roundToInt()}%"
+        "converting" -> T("converting ") + "${(f.convertProgress * 100).roundToInt()}%"
         "queued" -> "waiting to convert"
         else -> null
     }
@@ -251,9 +252,9 @@ fun FilmsScreen(state: DesktopState) {
     // sorting thousands of provider films (folding every title) is done once per list, off the screen's thread
     val index by produceState<List<Films.Entry>?>(null, items) { value = withContext(Dispatchers.Default) { Films.index(items) } }
     Column(Modifier.fillMaxSize()) {
-        TopBar("Films") {
-            SearchField(query, { query = it }, "Search title or year", Modifier.width(360.dp))
-            IconButton(onClick = { scope.launch { state.refreshFilms() } }) { Icon(Icons.Filled.Refresh, "Refresh") }
+        TopBar(T("Films")) {
+            SearchField(query, { query = it }, T("Search title or year"), Modifier.width(360.dp))
+            IconButton(onClick = { scope.launch { state.refreshFilms() } }) { Icon(Icons.Filled.Refresh, T("Refresh")) }
         }
         if (tabs.size > 1)
             Segmented(tabs.map { Films.label(it) }, tabs.indexOf(tab).coerceAtLeast(0),
@@ -265,15 +266,15 @@ fun FilmsScreen(state: DesktopState) {
         val idx = index
         when {
             tab == Films.SERIES -> SeriesGrid(state, shows, query) { showId = it.id }
-            list == null -> Empty(Icons.Filled.Movie, "Loading…")
+            list == null -> Empty(Icons.Filled.Movie, T("Loading…"))
             // only the Films tab is about the home server; the provider's films come anyway
             tab == Films.FILMS && !available && items.none { Films.kindOf(it) == Films.FILMS } ->
-                Empty(Icons.Filled.CloudOff, "The home server cannot be reached" + (list.reason.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""))
-            idx == null -> Empty(Icons.Filled.Movie, "Loading…")
+                Empty(Icons.Filled.CloudOff, T("The home server cannot be reached") + (list.reason.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""))
+            idx == null -> Empty(Icons.Filled.Movie, T("Loading…"))
             else -> {
                 val sections = remember(idx, tab, genre, query) { Films.sectionsOf(idx, tab, query, genre) }
                 FilmGrid(state, sections, posters = tab != Films.ARCHIVE, searching = query.isNotBlank() && idx.any { Films.kindOf(it.film) == tab }) { f ->
-                    if (f.ready) open = f else state.say("${f.title} is still being converted")
+                    if (f.ready) open = f else state.say(T("%s is still being converted", f.title))
                 }
             }
         }
@@ -299,7 +300,7 @@ private fun GenreRow(genres: List<Films.Genre>, chosen: String, onChoose: (Strin
 @Composable
 private fun FilmGrid(state: DesktopState, sections: List<Section<Film>>, posters: Boolean, searching: Boolean, onClick: (Film) -> Unit) {
     if (sections.isEmpty()) {
-        if (searching) Empty(Icons.Filled.SearchOff, "Nothing found") else Empty(Icons.Filled.Movie, "No films yet. Add a folder on the website: Admin → Media.")
+        if (searching) Empty(Icons.Filled.SearchOff, T("Nothing found")) else Empty(Icons.Filled.Movie, T("No films yet. Add a folder on the website: Admin → Media."))
         return
     }
     val gridState = rememberLazyGridState()
@@ -332,7 +333,7 @@ fun FilmPoster(f: Film, url: String?, modifier: Modifier = Modifier, badges: Boo
             val convert = Films.convertBadge(f)
             val (text, color) = when {
                 convert != null -> convert to (if (f.state == "converting") Tone.warn else Color(0xFFC3C9D6))
-                Films.watched(f) -> "✓ watched" to Tone.ok
+                Films.watched(f) -> T("✓ watched") to Tone.ok
                 else -> null to Color.Unspecified
             }
             if (text != null) Text(text, color = color, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1,
@@ -368,7 +369,7 @@ private fun FilmCard(f: Film, onClick: () -> Unit) {
     Column(Modifier.tappable(shape, onClick).glass(shape).padding(16.dp)) {
         Row {
             Text(f.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (Films.watched(f)) Icon(Icons.Filled.CheckCircle, "Watched", tint = Tone.ok, modifier = Modifier.size(20.dp))
+            if (Films.watched(f)) Icon(Icons.Filled.CheckCircle, T("Watched"), tint = Tone.ok, modifier = Modifier.size(20.dp))
         }
         val sub = listOfNotNull(f.start?.let { Fmt.dayTime(it) }, f.durationS.takeIf { it > 0 }?.let { Fmt.duration(it) }).joinToString(" · ")
         if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -398,13 +399,13 @@ internal fun FilmDialog(state: DesktopState, f: Film, onDismiss: () -> Unit) {
                 if (sub.isNotEmpty()) Text(sub, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (f.overview.isNotBlank()) Text(f.overview, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
                 DetailsPart(details, showOverview = f.overview.isBlank())
-                if (!playable && !f.provider) Text("Only available at home: this film is on srv01, which is not reachable from here.", color = Tone.warn, modifier = Modifier.padding(top = 8.dp))
+                if (!playable && !f.provider) Text(T("Only available at home: this film is on srv01, which is not reachable from here."), color = Tone.warn, modifier = Modifier.padding(top = 8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
                     if (pos != null) {
-                        Button(enabled = playable, onClick = { onDismiss(); state.playFilm(f, pos) }) { Icon(Icons.Filled.PlayArrow, null); Text(" Resume at ${Fmt.duration(pos)}") }
-                        OutlinedButton(enabled = playable, onClick = { onDismiss(); state.playFilm(f) }) { Text("From the start") }
+                        Button(enabled = playable, onClick = { onDismiss(); state.playFilm(f, pos) }) { Icon(Icons.Filled.PlayArrow, null); Text(" " + T("Resume at %s", Fmt.duration(pos))) }
+                        OutlinedButton(enabled = playable, onClick = { onDismiss(); state.playFilm(f) }) { Text(T("From the start")) }
                     } else {
-                        Button(enabled = playable, onClick = { onDismiss(); state.playFilm(f) }) { Icon(Icons.Filled.PlayArrow, null); Text(" Play") }
+                        Button(enabled = playable, onClick = { onDismiss(); state.playFilm(f) }) { Icon(Icons.Filled.PlayArrow, null); Text(" " + T("Play")) }
                     }
                     DetailsButtons(state, details, uk.berrie.tv.data.CastLogic.film(f), pos ?: 0.0)
                 }
@@ -413,6 +414,6 @@ internal fun FilmDialog(state: DesktopState, f: Film, onDismiss: () -> Unit) {
             if (!f.archive) FilmPoster(f, state.posterOf(f), Modifier.padding(start = 24.dp).width(200.dp), badges = false)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(T("Close")) } },
     )
 }

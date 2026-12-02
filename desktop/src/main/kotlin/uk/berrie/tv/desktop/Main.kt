@@ -2,6 +2,7 @@
 
 package uk.berrie.tv.desktop
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.indication
@@ -84,6 +85,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -276,9 +278,12 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
     if (state.api == null) { LoginScreen(state); return@AuroraBackground }
 
     val look = LocalLook.current
+    // T() reads I18n.lang, which Compose does not watch: key(lang) builds the texts again when the profile's language changes.
+    // The video surface stays outside these keys, so mpv's native window is never rebuilt.
+    val lang = state.lang
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
-            if (!videoOnly) NavigationRail(
+            if (!videoOnly) key(lang) { NavigationRail(
                 containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.background(look.glass).edgeLine(look.glassEdge, right = true),
                 header = {
@@ -304,22 +309,22 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                 sections.filter { it != Nav.SETTINGS }.forEach { key ->
                     val d = DESTS.getValue(key)
                     RailItem(selected = tab == key && !expanded, onClick = { wanted = key; expanded = false },
-                        icon = if (tab == key) d.on else d.off, description = d.label, label = d.label)
+                        icon = if (tab == key) d.on else d.off, description = T(d.label), label = T(d.label))
                 }
                 Spacer(Modifier.weight(1f))
                 RailItem(selected = false, onClick = { setFullscreen(!fullscreen) },
                     icon = if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, description = null,
-                    label = if (fullscreen) "Window" else "Full screen")
+                    label = if (fullscreen) T("Window") else T("Full screen"))
                 if (Nav.SETTINGS in sections) {
                     val d = DESTS.getValue(Nav.SETTINGS)
                     RailItem(selected = tab == Nav.SETTINGS && !expanded, onClick = { wanted = Nav.SETTINGS; expanded = false },
-                        icon = if (tab == Nav.SETTINGS) d.on else d.off, description = d.label, label = d.label)
+                        icon = if (tab == Nav.SETTINGS) d.on else d.off, description = T(d.label), label = T(d.label))
                 }
                 Spacer(Modifier.height(12.dp))
-            }
+            } }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Box(Modifier.weight(1f).fillMaxWidth().then(if (videoShown) Modifier.background(Color.Black) else Modifier)) {
-                    if (!videoShown) when (tab) {
+                    if (!videoShown) key(lang) { when (tab) {
                         Nav.TODAY -> TodayScreen(state) { wanted = Nav.RECORDINGS }
                         Nav.SEARCH -> SearchScreen(state)
                         Nav.LIVE -> LiveScreen(state) { g -> guideFor = g; wanted = Nav.GUIDE }
@@ -330,42 +335,49 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                         Nav.ASK -> AskScreen(state)
                         Nav.ADULT -> AdultScreen(state)
                         else -> SettingsScreen(state, fullscreen, setFullscreen)
-                    }
+                    } }
                     // the video: always in the same place in the tree, so its native window (and mpv) stays;
                     // the channel list (live TV) beside it
                     Row(if (videoShown) Modifier.fillMaxSize() else Modifier.size(1.dp)) {
                         VideoSurface(state, if (videoShown) Modifier.weight(1f).fillMaxHeight() else Modifier.size(1.dp))
-                        if (videoShown && state.channelList && playing?.mode == "live") ChannelPanel(state, playing) { state.channelList = false }
+                        if (videoShown && state.channelList && playing?.mode == "live") key(lang) { ChannelPanel(state, playing) { state.channelList = false } }
                     }
                     state.mpvError?.let { err ->
                         if (videoShown) Text(err, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color.Black).padding(24.dp))
                     }
                 }
                 // the next episode: under the picture (Compose cannot draw over mpv), also in full screen
-                state.nextUp?.let { NextEpisodeBar(state, it) }
-                if (videoOnly && playing?.mode == "recording") state.adNow?.let { SkipAdsBar(state) }
-                if (miniOn && playing != null) MiniBar(state, playing)
-                if (playing != null && !videoOnly) PlayerBar(state, playing, expanded, fullscreen, { expanded = it }, setFullscreen)
+                key(lang) {
+                    state.nextUp?.let { NextEpisodeBar(state, it) }
+                    if (videoOnly && playing?.mode == "recording") state.adNow?.let { SkipAdsBar(state) }
+                    if (miniOn && playing != null) MiniBar(state, playing)
+                    if (playing != null && !videoOnly) PlayerBar(state, playing, expanded, fullscreen, { expanded = it }, setFullscreen)
+                }
             }
         }
-        state.radio?.let { RadioPlayer(state, it) }
+        state.radio?.let { key(lang) { RadioPlayer(state, it) } }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp))
     }
     }
+    key(state.lang) { Dialogs(state) }
+}
+
+@Composable
+private fun Dialogs(state: DesktopState) {
     FamilyDialogs(state)
     state.soon?.let { u -> SoonDialog(state, u) { state.soon = null } }
     ReminderDialog(state)
     state.update?.let { rel -> UpdateDialog(state, rel) { state.update = null } }
     if (state.askErrorReports) AlertDialog(
         onDismissRequest = { state.setErrorReports(false) },
-        title = { Text("Send error reports?") },
+        title = { Text(T("Send error reports?")) },
         text = {
-            Text("If something goes wrong, Berrie TV can send the error to your server, so we can see a clear list of what is going wrong. " +
-                "It sends the kind of error, the message with its stack trace, the app version, the computer and the operating system. " +
-                "Nothing else: no passwords, no tokens, no viewing history. You can change this in the settings.")
+            Text(T("If something goes wrong, Berrie TV can send the error to your server, so we can see a clear list of what is going wrong.") + " " +
+                T("It sends the kind of error, the message with its stack trace, the app version, the computer and the operating system.") + " " +
+                T("Nothing else: no passwords, no tokens, no viewing history. You can change this in the settings."))
         },
-        confirmButton = { Button(onClick = { state.setErrorReports(true) }) { Text("Yes, send them") } },
-        dismissButton = { TextButton(onClick = { state.setErrorReports(false) }) { Text("No thanks") } },
+        confirmButton = { Button(onClick = { state.setErrorReports(true) }) { Text(T("Yes, send them")) } },
+        dismissButton = { TextButton(onClick = { state.setErrorReports(false) }) { Text(T("No thanks")) } },
     )
 }
 
@@ -421,8 +433,8 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
                 Text(p.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val pos = p.offset + p.pos
                 Text(listOfNotNull(
-                    when (p.mode) { "live" -> if (state.tsShifted()) state.tsBarText() else "Live" + (p.sub.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""); "reclive" -> p.sub; else -> "${Fmt.duration(pos)} of ${Fmt.duration(p.recording?.durationS ?: p.duration)}" },
-                    if (p.buffering) "buffering…" else if (p.cacheS > 1) "buffer ${p.cacheS.toInt()} s" else null,
+                    when (p.mode) { "live" -> if (state.tsShifted()) state.tsBarText() else T("Live") + (p.sub.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""); "reclive" -> p.sub; else -> T("%s of %s", Fmt.duration(pos), Fmt.duration(p.recording?.durationS ?: p.duration)) },
+                    if (p.buffering) T("buffering…") else if (p.cacheS > 1) T("buffer %s s", p.cacheS.toInt()) else null,
                 ).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             if (p.mode == "live") {
@@ -432,30 +444,30 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
                     IconButton(onClick = { state.tsSeek(-uk.berrie.tv.data.Timeshift.STEP) }) { Icon(Icons.Filled.Replay30, uk.berrie.tv.data.T("30 s back (←)")) }
                     if (state.tsShifted()) IconButton(onClick = { state.tsSeek(uk.berrie.tv.data.Timeshift.STEP) }) { Icon(Icons.Filled.Forward30, uk.berrie.tv.data.T("30 s forward (→)")) }
                 }
-                if (state.tsShifted()) FilledTonalButton(onClick = { state.tsLive() }) { Text("● " + uk.berrie.tv.data.T("Live"), color = MaterialTheme.colorScheme.error) }
-                IconButton(onClick = { if (!expanded) setExpanded(true); state.channelList = !state.channelList }) { Icon(Icons.AutoMirrored.Filled.List, "Channel list (C)") }
-                IconButton(onClick = { state.zap(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, "Previous channel") }
-                IconButton(onClick = { state.zap(1) }) { Icon(Icons.Filled.KeyboardArrowUp, "Next channel") }
+                if (state.tsShifted()) FilledTonalButton(onClick = { state.tsLive() }) { Text("● " + T("Live"), color = MaterialTheme.colorScheme.error) }
+                IconButton(onClick = { if (!expanded) setExpanded(true); state.channelList = !state.channelList }) { Icon(Icons.AutoMirrored.Filled.List, T("Channel list (C)")) }
+                IconButton(onClick = { state.zap(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, T("Previous channel")) }
+                IconButton(onClick = { state.zap(1) }) { Icon(Icons.Filled.KeyboardArrowUp, T("Next channel")) }
             }
             if (p.mode == "film" || p.mode == "adult") {
-                IconButton(onClick = { state.seek(-10) }) { Icon(Icons.Filled.Replay10, "10 s back") }
-                IconButton(onClick = { state.seek(30) }) { Icon(Icons.Filled.Forward30, "30 s forward") }
+                IconButton(onClick = { state.seek(-10) }) { Icon(Icons.Filled.Replay10, T("10 s back")) }
+                IconButton(onClick = { state.seek(30) }) { Icon(Icons.Filled.Forward30, T("30 s forward")) }
             }
             if (p.mode == "recording") {
-                state.adNow?.let { FilledTonalButton(onClick = { state.skipAds() }) { Text("⏭ " + uk.berrie.tv.data.T("Skip ads")) } }
+                state.adNow?.let { FilledTonalButton(onClick = { state.skipAds() }) { Text(T("⏭ Skip ads")) } }
                 p.recording?.markers?.forEach { m -> FilledTonalButton(onClick = { state.playRecording(p.recording, m.byte, m.at - p.recording.start) }) { Text("▶ ${m.label}") } }
-                IconButton(onClick = { state.seek(-10) }) { Icon(Icons.Filled.Replay10, "10 s back") }
-                IconButton(onClick = { state.seek(30) }) { Icon(Icons.Filled.Forward30, "30 s forward") }
+                IconButton(onClick = { state.seek(-10) }) { Icon(Icons.Filled.Replay10, T("10 s back")) }
+                IconButton(onClick = { state.seek(30) }) { Icon(Icons.Filled.Forward30, T("30 s forward")) }
             }
             val paused = if (p.mode == "live") state.tsPausedAt != null || p.paused else p.paused
-            IconButton(onClick = { state.pause() }) { Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (paused) "Play (Space)" else "Pause (Space)") }
-            IconButton(onClick = { state.audioTrack() }) { Icon(Icons.AutoMirrored.Filled.VolumeUp, "Audio track") }
+            IconButton(onClick = { state.pause() }) { Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (paused) T("Play (Space)") else T("Pause (Space)")) }
+            IconButton(onClick = { state.audioTrack() }) { Icon(Icons.AutoMirrored.Filled.VolumeUp, T("Audio track")) }
             SubtitleButton(state)
             CastButton(state, p)
-            IconButton(onClick = { if (fullscreen) setFullscreen(false); state.toggleMini() }) { Icon(Icons.Filled.BrandingWatermark, "Mini player") }
-            IconButton(onClick = { setExpanded(!expanded) }) { Icon(Icons.Filled.PictureInPictureAlt, if (expanded) "Hide the picture (keeps playing)" else "Show the picture") }
-            IconButton(onClick = { if (!expanded) setExpanded(true); setFullscreen(!fullscreen) }) { Icon(if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, "Full screen") }
-            IconButton(onClick = { state.stop() }) { Icon(Icons.Filled.Close, "Stop") }
+            IconButton(onClick = { if (fullscreen) setFullscreen(false); state.toggleMini() }) { Icon(Icons.Filled.BrandingWatermark, T("Mini player")) }
+            IconButton(onClick = { setExpanded(!expanded) }) { Icon(Icons.Filled.PictureInPictureAlt, if (expanded) T("Hide the picture (keeps playing)") else T("Show the picture")) }
+            IconButton(onClick = { if (!expanded) setExpanded(true); setFullscreen(!fullscreen) }) { Icon(if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, T("Full screen")) }
+            IconButton(onClick = { state.stop() }) { Icon(Icons.Filled.Close, T("Stop")) }
             ClockText(Modifier.padding(start = 8.dp))
         }
     }
@@ -468,9 +480,9 @@ private fun MiniBar(state: DesktopState, p: Playing) {
     Surface(color = look.glass, contentColor = MaterialTheme.colorScheme.onSurface) {
         Row(Modifier.fillMaxWidth().height(MiniPlayer.BAR.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(p.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            IconButton(onClick = { state.pause() }) { Icon(if (p.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (p.paused) "Play" else "Pause") }
-            IconButton(onClick = { state.mini = false }) { Icon(Icons.Filled.OpenInFull, "Back to the full window") }
-            IconButton(onClick = { state.stop() }) { Icon(Icons.Filled.Close, "Stop") }
+            IconButton(onClick = { state.pause() }) { Icon(if (p.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (p.paused) T("Play") else T("Pause")) }
+            IconButton(onClick = { state.mini = false }) { Icon(Icons.Filled.OpenInFull, T("Back to the full window")) }
+            IconButton(onClick = { state.stop() }) { Icon(Icons.Filled.Close, T("Stop")) }
         }
     }
 }
@@ -481,7 +493,7 @@ private fun SkipAdsBar(state: DesktopState) {
     val look = LocalLook.current
     Surface(color = look.panel, contentColor = MaterialTheme.colorScheme.onSurface) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
-            Button(onClick = { state.skipAds() }) { Text("⏭ " + uk.berrie.tv.data.T("Skip ads") + " (Enter)") }
+            Button(onClick = { state.skipAds() }) { Text(T("⏭ Skip ads") + " (Enter)") }
         }
     }
 }
@@ -494,12 +506,12 @@ private fun NextEpisodeBar(state: DesktopState, n: NextUp) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Next episode in ${n.left} s", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text(T("Next episode in %s s", n.left), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 Text(n.show.title + " · " + uk.berrie.tv.data.Series.episodeCode(n.episode) + (n.episode.title.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
                     style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Button(onClick = { state.playNext() }) { Icon(Icons.Filled.PlayArrow, null); Text(" Play now") }
-            TextButton(onClick = { state.cancelNext() }) { Text("Cancel (Esc)") }
+            Button(onClick = { state.playNext() }) { Icon(Icons.Filled.PlayArrow, null); Text(" " + T("Play now")) }
+            TextButton(onClick = { state.cancelNext() }) { Text(T("Cancel (Esc)")) }
         }
     }
 }
@@ -526,8 +538,8 @@ private fun ChannelPanel(state: DesktopState, p: Playing, onClose: () -> Unit) {
     val look = LocalLook.current
     Column(Modifier.width(380.dp).fillMaxHeight().background(MaterialTheme.colorScheme.background).background(look.glass).padding(top = 8.dp)) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Channels", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close the channel list") }
+            Text(T("Channels"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, T("Close the channel list")) }
         }
         ChannelTabsRow(tabs, tab?.key, { chosen = it }, Modifier.padding(horizontal = 12.dp))
         LazyColumn(state = listState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
@@ -544,20 +556,20 @@ private fun SoonDialog(state: DesktopState, u: uk.berrie.tv.data.Upcoming, onDis
     val g = u.channelId?.let { state.groupOf(it) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Recording at ${u.start?.let { Fmt.time(it) } ?: ""}") },
+        title = { Text(T("Recording at ") + (u.start?.let { Fmt.time(it) } ?: "")) },
         text = {
             Column(Modifier.width(460.dp)) {
                 Text(u.title, style = MaterialTheme.typography.titleMedium)
                 if (u.channel.isNotBlank()) Text(u.channel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("The recording takes the stream when it starts. A recording on the channel you are watching shares it; with Watch & record the player switches to the recording if it is on another channel.",
+                Text(T("The recording takes the stream when it starts. A recording on the channel you are watching shares it; with Watch & record the player switches to the recording if it is on another channel."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
-                    if (g != null) Button(onClick = { onDismiss(); state.playLive(g); u.id?.let { state.follow(it) } }) { Text("Watch & record") }
-                    if (u.canCancel || (u.id == null && u.rule != null)) OutlinedButton(onClick = { onDismiss(); state.cancel(u) }) { Text("Cancel recording", color = MaterialTheme.colorScheme.error) }
+                    if (g != null) Button(onClick = { onDismiss(); state.playLive(g); u.id?.let { state.follow(it) } }) { Text(T("Watch & record")) }
+                    if (u.canCancel || (u.id == null && u.rule != null)) OutlinedButton(onClick = { onDismiss(); state.cancel(u) }) { Text(T("Cancel recording"), color = MaterialTheme.colorScheme.error) }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Let it record") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(T("Let it record")) } },
     )
 }
 
@@ -567,15 +579,15 @@ private fun UpdateDialog(state: DesktopState, rel: DesktopRelease, onDismiss: ()
     var busy by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Update ${rel.version}") },
-        text = { Text(rel.notes.ifBlank { "A newer version of Berrie TV is available." }) },
+        title = { Text(T("Update %s", rel.version)) },
+        text = { Text(rel.notes.ifBlank { T("A newer version of Berrie TV is available.") }) },
         confirmButton = {
             Button(enabled = !busy, onClick = {
                 busy = true
-                scope.launch { state.say(runCatching { Updater.install(state, rel) }.getOrElse { it.message ?: "Update failed" }); busy = false; onDismiss() }
-            }) { Text(if (busy) "Downloading…" else "Install") }
+                scope.launch { state.say(runCatching { Updater.install(state, rel) }.getOrElse { it.message ?: T("Update failed") }); busy = false; onDismiss() }
+            }) { Text(if (busy) T("Downloading…") else T("Install")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Later") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(T("Later")) } },
     )
 }
 

@@ -117,10 +117,10 @@ fun RadioScreen(state: DesktopState) {
     val scope = rememberCoroutineScope()
     val stations = state.stations
     Column(Modifier.fillMaxSize()) {
-        TopBar("Radio") { IconButton(onClick = { scope.launch { state.refreshRadio() } }) { Icon(Icons.Filled.Refresh, "Refresh") } }
+        TopBar(T("Radio")) { IconButton(onClick = { scope.launch { state.refreshRadio() } }) { Icon(Icons.Filled.Refresh, T("Refresh")) } }
         when {
-            stations == null -> { Empty(Icons.Filled.Radio, "Loading…"); return@Column }
-            stations.isEmpty() -> { Empty(Icons.Filled.Radio, "No stations. Add them on the website: Admin → Radio."); return@Column }
+            stations == null -> { Empty(Icons.Filled.Radio, T("Loading…")); return@Column }
+            stations.isEmpty() -> { Empty(Icons.Filled.Radio, T("No stations. Add them on the website: Admin → Radio.")); return@Column }
         }
         val list = stations!!
         val countries = remember(list) { Radio.countries(list) }
@@ -191,7 +191,7 @@ fun RadioPlayer(state: DesktopState, r: RadioPlaying) {
                         Text(T(mode.label), color = tint, style = MaterialTheme.typography.labelLarge)
                         IconButton(onClick = { state.stepVisMode(1) }) { Icon(Icons.Filled.KeyboardArrowUp, T("Next visualizer"), tint = tint) }
                     }
-                    Text((if (shift.can) T("Space pause / play   ←→ 30 s   ") else "") + T("↑↓ visualizer   PgUp PgDn station   Esc stop"),
+                    Text((if (shift.can) T("Space pause / play   ←→ 30 s") + "   " else "") + T("↑↓ visualizer   PgUp PgDn station   Esc stop"),
                         color = Color.White.copy(alpha = 0.45f), style = MaterialTheme.typography.labelMedium)
                 }
             }
@@ -204,7 +204,7 @@ fun RadioPlayer(state: DesktopState, r: RadioPlaying) {
         if (mode != VisMode.DIMMED && mode != VisMode.LYRICS) PlayedBefore(state, r.station.id, r.now,
             Modifier.align(Alignment.TopEnd).padding(top = 72.dp, end = 40.dp, bottom = 40.dp))
         IconButton(onClick = { state.stopRadio() }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
-            Icon(Icons.Filled.Close, "Stop", tint = Color.White.copy(alpha = if (mode == VisMode.DIMMED) 0.25f else 0.8f))
+            Icon(Icons.Filled.Close, T("Stop"), tint = Color.White.copy(alpha = if (mode == VisMode.DIMMED) 0.25f else 0.8f))
         }
     }
 }

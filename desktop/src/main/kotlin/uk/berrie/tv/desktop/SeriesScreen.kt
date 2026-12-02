@@ -1,5 +1,6 @@
 package uk.berrie.tv.desktop
 
+import uk.berrie.tv.data.T
 import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.layout.Arrangement
@@ -58,7 +59,7 @@ import uk.berrie.tv.ui.common.Fmt
 fun SeriesGrid(state: DesktopState, shows: List<SeriesShow>, query: String, open: (SeriesShow) -> Unit) {
     val sections = remember(shows, query) { Series.aToZ(shows, query) }
     if (sections.isEmpty()) {
-        if (query.isNotBlank()) Empty(Icons.Filled.SearchOff, "Nothing matches “$query”") else Empty(Icons.Filled.Tv, if (state.series == null) "Loading…" else "No series")
+        if (query.isNotBlank()) Empty(Icons.Filled.SearchOff, T("Nothing matches “%s”", query)) else Empty(Icons.Filled.Tv, if (state.series == null) T("Loading…") else T("No series"))
         return
     }
     val grid = rememberLazyGridState()
@@ -107,14 +108,14 @@ fun ShowPage(state: DesktopState, shown: SeriesShow, back: () -> Unit) {
                 modifier = Modifier.padding(end = 8.dp)) { Text("★ " + uk.berrie.tv.data.T("Following")) }
             else androidx.compose.material3.OutlinedButton(onClick = { scope.launch { state.say(state.toggleFollow(show)) } },
                 modifier = Modifier.padding(end = 8.dp)) { Text("☆ " + uk.berrie.tv.data.T("Follow")) }
-            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to the series (Esc)") }
+            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Back to the series (Esc)")) }
         }
         if (show.seasons.size > 1) {
             val rowState = rememberLazyListState()
             LaunchedEffect(show.id) { show.seasons.indexOfFirst { it.season == season }.takeIf { it > 0 }?.let { rowState.scrollToItem(it) } }
             LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 6.dp)) {
                 items(show.seasons, key = { "season:${it.season}" }) { s ->
-                    Pill(s.season == season, { state.rememberSeason(show.id, s.season) }) { Text("Season ${s.season}", maxLines = 1) }
+                    Pill(s.season == season, { state.rememberSeason(show.id, s.season) }) { Text(T("Season %s", s.season), maxLines = 1) }
                 }
             }
         }
@@ -137,7 +138,7 @@ fun ShowPage(state: DesktopState, shown: SeriesShow, back: () -> Unit) {
                     }
                 }
             }
-            if (eps.isEmpty()) item(key = "none") { Empty(Icons.Filled.Tv, "No episodes in this season") }
+            if (eps.isEmpty()) item(key = "none") { Empty(Icons.Filled.Tv, T("No episodes in this season")) }
             items(eps, key = { "ep:${it.id}" }) { ep -> EpisodeRow(ep, isNew = ep.id in show.newEpisodes) { state.playEpisode(show, ep) } }
         }
     }
@@ -152,13 +153,13 @@ private fun EpisodeRow(ep: SeriesEpisode, isNew: Boolean, onClick: () -> Unit) {
             Icon(Icons.Filled.PlayArrow, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             Text(Series.episodeCode(ep), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(start = 8.dp).width(80.dp))
-            Text(ep.title.ifBlank { "Episode ${ep.episode}" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium,
+            Text(ep.title.ifBlank { T("Episode ") + ep.episode }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             when {
                 isNew && !ep.watched && pos == null -> Text(uk.berrie.tv.data.T("new"), style = MaterialTheme.typography.labelMedium, color = Tone.live,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
-                ep.watched -> Icon(Icons.Filled.CheckCircle, "Watched", tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
-                pos != null -> Text("Resume at ${Fmt.duration(pos)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                ep.watched -> Icon(Icons.Filled.CheckCircle, T("Watched"), tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
+                pos != null -> Text(T("Resume at %s", Fmt.duration(pos)), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 8.dp))
             }
         }

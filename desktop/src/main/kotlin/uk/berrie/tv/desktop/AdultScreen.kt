@@ -1,5 +1,6 @@
 package uk.berrie.tv.desktop
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -94,7 +95,7 @@ private class AdultBrowser(private val state: DesktopState) {
         busy = true
         val r = state.guard { it.adultRefresh(cat) }
         busy = false
-        r?.let { state.say("${it.videos} videos" + if (it.failed.isNotEmpty()) " · failed: ${it.failed.joinToString()}" else "") }
+        r?.let { state.say(T("%s videos", it.videos) + if (it.failed.isNotEmpty()) " " + T("· failed: %s", it.failed.joinToString()) else "") }
         state.refreshAdult()
         load(cat)
     }
@@ -120,17 +121,17 @@ fun AdultScreen(state: DesktopState) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        TopBar("Adult") {
+        TopBar(T("Adult")) {
             if (info.unlocked) {
-                SearchField(b.query, { b.query = it }, "Search the videos", Modifier.width(320.dp))
-                IconButton(onClick = { scope.launch { b.refresh() } }, enabled = !b.busy) { Icon(Icons.Filled.Refresh, "Refresh this category") }
-                IconButton(onClick = { changePin = true }) { Icon(Icons.Filled.Password, "Change PIN") }
+                SearchField(b.query, { b.query = it }, T("Search the videos"), Modifier.width(320.dp))
+                IconButton(onClick = { scope.launch { b.refresh() } }, enabled = !b.busy) { Icon(Icons.Filled.Refresh, T("Refresh this category")) }
+                IconButton(onClick = { changePin = true }) { Icon(Icons.Filled.Password, T("Change PIN")) }
             }
         }
         if (!info.unlocked) {
             Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Empty(Icons.Filled.Lock, "Locked")
-                Button(onClick = { unlock = true }) { Text("Enter the PIN") }
+                Empty(Icons.Filled.Lock, T("Locked"))
+                Button(onClick = { unlock = true }) { Text(T("Enter the PIN")) }
             }
         } else {
             if (cats.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 6.dp)) {
@@ -142,10 +143,10 @@ fun AdultScreen(state: DesktopState) {
             }
             val items = b.items
             when {
-                b.busy -> Empty(Icons.Filled.Refresh, "Refreshing… this takes a while")
-                cats.isEmpty() -> Empty(Icons.Filled.Lock, "No categories")
-                items == null -> Empty(Icons.Filled.Lock, "Loading…")
-                items.isEmpty() -> Empty(Icons.Filled.SearchOff, if (b.query.trim().length >= 2) "Nothing matches “${b.query}”" else "No videos yet: Refresh fills this category")
+                b.busy -> Empty(Icons.Filled.Refresh, T("Refreshing… this takes a while"))
+                cats.isEmpty() -> Empty(Icons.Filled.Lock, T("No categories"))
+                items == null -> Empty(Icons.Filled.Lock, T("Loading…"))
+                items.isEmpty() -> Empty(Icons.Filled.SearchOff, if (b.query.trim().length >= 2) T("Nothing matches “%s”", b.query) else T("No videos yet: Refresh fills this category"))
                 else -> {
                     val grid = rememberLazyGridState()
                     LaunchedEffect(b.category, b.query) { grid.scrollToItem(0) }
@@ -212,12 +213,12 @@ internal fun PinDialog(title: String, error: String?, onPin: (String) -> Unit, o
                         row.forEach { k -> FilledTonalButton(onClick = { press(k); runCatching { focus.requestFocus() } }, modifier = Modifier.width(76.dp)) { Text(k, fontSize = 20.sp) } }
                     }
                 }
-                Text("Or type the digits", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(T("Or type the digits"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp))
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(T("Cancel")) } },
     )
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }
@@ -227,7 +228,7 @@ internal fun PinDialog(title: String, error: String?, onPin: (String) -> Unit, o
 private fun UnlockDialog(state: DesktopState, onUnlocked: () -> Unit, onDismiss: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    PinDialog("Adult · enter the PIN", error, onPin = { pin ->
+    PinDialog(T("Adult · enter the PIN"), error, onPin = { pin ->
         scope.launch {
             val e = state.unlockAdult(pin)
             if (e == null) onUnlocked() else error = e
@@ -252,7 +253,7 @@ private fun ChangePinDialog(state: DesktopState, onDismiss: () -> Unit) {
                 if (problem != null) { error = problem; step = 1 }
                 else scope.launch {
                     val e = state.changeAdultPin(old, new)
-                    if (e == null) { state.say("The PIN is changed"); onDismiss() } else { error = e; step = 0 }
+                    if (e == null) { state.say(T("The PIN is changed")); onDismiss() } else { error = e; step = 0 }
                 }
             }
         }

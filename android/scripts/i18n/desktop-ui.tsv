@@ -1,0 +1,103 @@
+# desktop/: the Windows and Ubuntu app (screens, player bar, settings, messages)
+· failed: %s	· mislukt: %s	· başarısız: %s
+Refresh this category	Deze categorie vernieuwen	Bu kategoriyi yenile
+No categories	Geen categorieën	Kategori yok
+Or type the digits	Of typ de cijfers	Ya da rakamları yaz
+Adult · enter the PIN	Volwassenen · voer de pincode in	Yetişkin · PIN’i gir
+Cannot reach the server	De server is niet bereikbaar	Sunucuya ulaşılamıyor
+“%s” will not be recorded	“%s” wordt niet opgenomen	“%s” kaydedilmeyecek
+Deleted: %s	Verwijderd: %s	Silindi: %s
+The player could not start (%s)	De speler kon niet starten (%s)	Oynatıcı başlatılamadı (%s)
+mpv is not installed: sudo apt install mpv	mpv is niet geïnstalleerd: sudo apt install mpv	mpv yüklü değil: sudo apt install mpv
+Cannot play %s	Kan %s niet afspelen	%s oynatılamıyor
+This recording is not reachable from here (only on srv01 at home)	Deze opname is van hieruit niet bereikbaar (alleen op srv01 thuis)	Bu kayda buradan ulaşılamıyor (yalnızca evdeki srv01’de)
+%s is still being converted	%s wordt nog omgezet	%s hâlâ dönüştürülüyor
+%s cannot be played: not signed in	%s kan niet worden afgespeeld: niet ingelogd	%s oynatılamıyor: oturum açılmamış
+%s is only available at home (srv01 is not reachable from here)	%s is alleen thuis beschikbaar (srv01 is van hieruit niet bereikbaar)	%s yalnızca evde kullanılabilir (srv01’e buradan ulaşılamıyor)
+“%s” is not in the recordings (yet)	“%s” staat (nog) niet bij de opnames	“%s” kayıtlarda (henüz) yok
+The end of %s	Het einde van %s	%s sona erdi
+⏭ Skip ads (Enter)	⏭ Reclame overslaan (Enter)	⏭ Reklamları atla (Enter)
+Recording in %s min: %s	Opname over %s min: %s	%s dk sonra kayıt: %s
+%s · starts %s. Open Berrie TV to cancel it, or to watch it while it records.	%s · begint %s. Open Berrie TV om hem te annuleren, of om te kijken terwijl hij opneemt.	%s · başlangıç %s. İptal etmek ya da kaydedilirken izlemek için Berrie TV’yi aç.
+Subtitles not available now	Ondertiteling is nu niet beschikbaar	Altyazı şu an kullanılamıyor
+Reminder: 2 minutes before “%s” starts	Herinnering: 2 minuten voordat “%s” begint	Hatırlatıcı: “%s” başlamadan 2 dakika önce
+Playing on %s	Speelt op %s	%s üzerinde oynuyor
+This recording is not here (yet)	Deze opname is hier (nog) niet	Bu kayıt (henüz) burada değil
+Berrie TV is up to date (%s)	Berrie TV is bijgewerkt (%s)	Berrie TV güncel (%s)
+Nothing found	Niets gevonden	Hiçbir şey bulunamadı
+Only available at home: this film is on srv01, which is not reachable from here.	Alleen thuis beschikbaar: deze film staat op srv01, en die is van hieruit niet bereikbaar.	Yalnızca evde kullanılabilir: bu film srv01’de ve ona buradan ulaşılamıyor.
+Window	Venster	Pencere
+Full screen	Volledig scherm	Tam ekran
+If something goes wrong, Berrie TV can send the error to your server, so we can see a clear list of what is going wrong.	Als er iets misgaat, kan Berrie TV de fout naar je server sturen, zodat we een duidelijke lijst zien van wat er misgaat.	Bir şeyler ters giderse Berrie TV hatayı sunucuna gönderebilir; böylece neyin ters gittiğini açık bir listede görürüz.
+It sends the kind of error, the message with its stack trace, the app version, the computer and the operating system.	Het stuurt het soort fout, de melding met de stack trace, de app-versie, de computer en het besturingssysteem.	Hatanın türünü, yığın izli mesajı, uygulama sürümünü, bilgisayarı ve işletim sistemini gönderir.
+Nothing else: no passwords, no tokens, no viewing history. You can change this in the settings.	Verder niets: geen wachtwoorden, geen tokens, geen kijkgeschiedenis. Je kunt dit wijzigen in de instellingen.	Başka bir şey yok: parola yok, token yok, izleme geçmişi yok. Bunu ayarlardan değiştirebilirsin.
+buffering…	bufferen…	arabelleğe alınıyor…
+30 s back (←)	30 s terug (←)	30 sn geri (←)
+30 s forward (→)	30 s vooruit (→)	30 sn ileri (→)
+Channel list (C)	Zenderlijst (C)	Kanal listesi (C)
+Previous channel	Vorige zender	Önceki kanal
+Next channel	Volgende zender	Sonraki kanal
+10 s back	10 s terug	10 sn geri
+30 s forward	30 s vooruit	30 sn ileri
+Play (Space)	Afspelen (spatie)	Oynat (Boşluk)
+Pause (Space)	Pauze (spatie)	Duraklat (Boşluk)
+Audio track	Audiospoor	Ses parçası
+Mini player	Minispeler	Mini oynatıcı
+Hide the picture (keeps playing)	Beeld verbergen (blijft spelen)	Görüntüyü gizle (oynamaya devam eder)
+Show the picture	Beeld tonen	Görüntüyü göster
+Back to the full window	Terug naar het volledige venster	Tam pencereye dön
+Play now	Nu afspelen	Şimdi oynat
+Cancel (Esc)	Annuleren (Esc)	İptal (Esc)
+Close the channel list	Zenderlijst sluiten	Kanal listesini kapat
+The recording takes the stream when it starts. A recording on the channel you are watching shares it; with Watch & record the player switches to the recording if it is on another channel.	De opname neemt de stream over als hij begint. Een opname op de zender die je kijkt deelt hem; met Kijken & opnemen schakelt de speler naar de opname als die op een andere zender is.	Kayıt başladığında yayını devralır. İzlediğin kanaldaki bir kayıt yayını paylaşır; İzle ve kaydet ile kayıt başka bir kanaldaysa oynatıcı kayda geçer.
+A newer version of Berrie TV is available.	Er is een nieuwere versie van Berrie TV.	Berrie TV’nin daha yeni bir sürümü var.
+Update failed	Bijwerken mislukt	Güncelleme başarısız
+Downloading…	Downloaden…	İndiriliyor…
+Director: %s	Regie: %s	Yönetmen: %s
+Subtitles:	Ondertiteling:	Altyazı:
+No other Berrie TV app is open on this account right now.	Er is nu geen andere Berrie TV-app open op dit account.	Şu an bu hesapta açık başka bir Berrie TV uygulaması yok.
+Languages · the first one a film has is used (click to move up)	Talen · de eerste die een film heeft wordt gebruikt (klik om omhoog te zetten)	Diller · filmde bulunan ilk dil kullanılır (yukarı taşımak için tıkla)
+Reminder set	Herinnering gezet	Hatırlatıcı kuruldu
+Channel, programme, film, series, station…	Zender, programma, film, serie, station…	Kanal, program, film, dizi, istasyon…
+Search channels, the guide of the coming 7 days, films, series and radio	Zoek in zenders, de gids van de komende 7 dagen, films, series en radio	Kanallarda, önümüzdeki 7 günün rehberinde, filmlerde, dizilerde ve radyoda ara
+This series is not in your list (yet)	Deze serie staat (nog) niet in je lijst	Bu dizi listende (henüz) yok
+● on now	● nu bezig	● şimdi yayında
+This station is not in your list	Dit station staat niet in je lijst	Bu istasyon listende yok
+Search on YouTube	Zoeken op YouTube	YouTube’da ara
+Click: Spotify · ♪ YouTube	Klik: Spotify · ♪ YouTube	Tıkla: Spotify · ♪ YouTube
+tuning in…	afstemmen…	ayarlanıyor…
+Previous station (Page Down)	Vorig station (Page Down)	Önceki istasyon (Page Down)
+Next station (Page Up)	Volgend station (Page Up)	Sonraki istasyon (Page Up)
+Previous visualizer	Vorige visualisatie	Önceki görselleştirme
+Next visualizer	Volgende visualisatie	Sonraki görselleştirme
+Space pause / play   ←→ 30 s	Spatie pauze / afspelen   ←→ 30 s	Boşluk duraklat / oynat   ←→ 30 sn
+↑↓ visualizer   PgUp PgDn station   Esc stop	↑↓ visualisatie   PgUp PgDn station   Esc stop	↑↓ görselleştirme   PgUp PgDn istasyon   Esc durdur
+Which viewer does this computer watch as?	Als welke kijker kijkt deze computer?	Bu bilgisayar hangi izleyici olarak izliyor?
+Now: %s · until %s	Nu: %s · tot %s	Şimdi: %s · %s’e kadar
+Remove favourite	Favoriet verwijderen	Favoriyi kaldır
+The provider allows one stream at a time. A recording on the channel being watched shares it; another channel stops the viewer.	De provider staat één stream tegelijk toe. Een opname op de zender die bekeken wordt deelt hem; een andere zender stopt de kijker.	Sağlayıcı aynı anda tek yayına izin verir. İzlenen kanaldaki bir kayıt yayını paylaşır; başka bir kanal izleyiciyi durdurur.
+Nothing here	Niets hier	Burada bir şey yok
+No recordings here	Geen opnames hier	Burada kayıt yok
+ · auto-record: 	 · automatisch opnemen: 	 · otomatik kayıt: 
+is stopped and the part recorded so far is deleted.	wordt gestopt en het deel dat al is opgenomen wordt verwijderd.	durdurulur ve şimdiye kadar kaydedilen kısım silinir.
+is removed.	wordt verwijderd.	kaldırılır.
+Berrie TV window	Berrie TV-venster	Berrie TV penceresi
+F11 switches between full screen and windowed; size and position are remembered	F11 wisselt tussen volledig scherm en venster; grootte en plek worden onthouden	F11 tam ekran ile pencere arasında geçiş yapar; boyut ve konum hatırlanır
+Windowed	In een venster	Pencerede
+Open the player	De speler openen	Oynatıcıyı aç
+Full screen when you start a channel or recording; F or a double click in the picture switches	Volledig scherm als je een zender of opname start; F of dubbelklikken in het beeld wisselt	Bir kanal ya da kayıt başlattığında tam ekran; F ya da görüntüye çift tıklama geçiş yapar
+Which version of a channel to play	Welke versie van een zender wordt afgespeeld	Bir kanalın hangi sürümünün oynatılacağı
+Seconds collected before playing: more starts later and runs further behind live, but rides out connection dips. Recordings always read far ahead, on disk.	Seconden die worden verzameld voor het afspelen: meer start later en loopt verder achter op live, maar vangt verbindingsdips op. Opnames lezen altijd ver vooruit, op schijf.	Oynatmadan önce toplanan saniyeler: daha fazlası daha geç başlar ve canlının daha gerisinde kalır ama bağlantı kesintilerini atlatır. Kayıtlar her zaman diskte çok ileriyi okur.
+Keys	Toetsen	Tuşlar
+Page Up / Page Down: next / previous channel · Backspace: last channel · C or ↓: channel list · Space: pause / play (live TV goes on where it was paused) · ← →: live TV 30 s back / forward, recordings and films 10 s back / 30 s forward · Enter: skip ads in a recording · F or double click: full screen · Esc: leave full screen · #: audio track. Radio: Space pause / play · ← → 30 s back / forward · ↑ ↓ visualizer · Page Up / Page Down station · Esc: stop	Page Up / Page Down: volgende / vorige zender · Backspace: laatste zender · C of ↓: zenderlijst · Spatie: pauze / afspelen (live tv gaat verder waar hij gepauzeerd was) · ← →: live tv 30 s terug / vooruit, opnames en films 10 s terug / 30 s vooruit · Enter: reclame overslaan in een opname · F of dubbelklik: volledig scherm · Esc: volledig scherm verlaten · #: audiospoor. Radio: spatie pauze / afspelen · ← → 30 s terug / vooruit · ↑ ↓ visualisatie · Page Up / Page Down station · Esc: stop	Page Up / Page Down: sonraki / önceki kanal · Backspace: son kanal · C ya da ↓: kanal listesi · Boşluk: duraklat / oynat (canlı TV duraklatıldığı yerden devam eder) · ← →: canlı TV 30 sn geri / ileri, kayıtlar ve filmler 10 sn geri / 30 sn ileri · Enter: kayıtta reklamları atla · F ya da çift tıklama: tam ekran · Esc: tam ekrandan çık · #: ses parçası. Radyo: Boşluk duraklat / oynat · ← → 30 sn geri / ileri · ↑ ↓ görselleştirme · Page Up / Page Down istasyon · Esc: durdur
+Only the error: the type, the message with its stack trace, the app version, the computer and the operating system.	Alleen de fout: het soort, de melding met de stack trace, de app-versie, de computer en het besturingssysteem.	Yalnızca hata: türü, yığın izli mesajı, uygulama sürümü, bilgisayar ve işletim sistemi.
+No passwords, no tokens, no viewing history.	Geen wachtwoorden, geen tokens, geen kijkgeschiedenis.	Parola yok, token yok, izleme geçmişi yok.
+This computer is signed out on the server too	Deze computer wordt ook op de server uitgelogd	Bu bilgisayarın sunucudaki oturumu da kapatılır
+This computer is signed out on the server too.	Deze computer wordt ook op de server uitgelogd.	Bu bilgisayarın sunucudaki oturumu da kapatılır.
+Following	Gevolgd	Takip ediliyor
+Follow	Volgen	Takip et
+Back to the series (Esc)	Terug naar de serie (Esc)	Diziye dön (Esc)
+Season %s	Seizoen %s	Sezon %s
+All recordings	Alle opnames	Tüm kayıtlar
+wind %s km/h	wind %s km/u	rüzgâr %s km/sa
+Opened the package: install it there, then restart Berrie TV	Het pakket is geopend: installeer het daar en start Berrie TV daarna opnieuw	Paket açıldı: oradan kur, ardından Berrie TV’yi yeniden başlat

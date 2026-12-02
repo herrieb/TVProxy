@@ -2,6 +2,7 @@
 
 package uk.berrie.tv.desktop
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -140,11 +141,11 @@ fun DetailsPart(d: Details?, showOverview: Boolean) {
     if (d == null) return
     val facts = DetailsLogic.facts(d)
     if (facts.isNotBlank()) Text(facts, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-    if (d.director.isNotBlank()) Text("Director: ${d.director}", style = MaterialTheme.typography.bodySmall,
+    if (d.director.isNotBlank()) Text(T("Director: %s", d.director), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
     if (showOverview && d.overview.isNotBlank()) Text(d.overview, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
     if (d.cast.isNotEmpty()) {
-        Text("Cast", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+        Text(T("Cast"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(d.cast, key = { it.name + "|" + it.character }) { c ->
                 Column(Modifier.width(84.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -166,19 +167,19 @@ fun DetailsPart(d: Details?, showOverview: Boolean) {
 fun DetailsButtons(state: DesktopState, d: Details?, cast: CastItem?, castPos: Double = 0.0) {
     var castOpen by remember { mutableStateOf(false) }
     var subsOpen by remember { mutableStateOf(false) }
-    DetailsLogic.trailerUrl(d)?.let { url -> OutlinedButton(onClick = { openUrl(url) }) { Icon(Icons.Filled.Movie, null); Text(" Trailer") } }
+    DetailsLogic.trailerUrl(d)?.let { url -> OutlinedButton(onClick = { openUrl(url) }) { Icon(Icons.Filled.Movie, null); Text(" " + T("Trailer")) } }
     if (d?.subtitles == true) Box {
         val pref = state.preferredSubtitle()
         OutlinedButton(onClick = { subsOpen = true }) {
             Icon(Icons.Filled.ClosedCaption, null)
-            Text(" Subtitles: " + if (pref.isBlank() || pref == Subtitles.OFF) "Off" else Subtitles.label(pref))
+            Text(" " + T("Subtitles:") + " " + if (pref.isBlank() || pref == Subtitles.OFF) T("Off") else Subtitles.label(pref))
         }
         DropdownMenu(subsOpen, { subsOpen = false }) {
-            DropdownMenuItem({ Text("Off") }, { subsOpen = false; state.preferSubtitle(Subtitles.OFF) })
+            DropdownMenuItem({ Text(T("Off")) }, { subsOpen = false; state.preferSubtitle(Subtitles.OFF) })
             Subtitles.ORDER.forEach { l -> DropdownMenuItem({ Text(Subtitles.label(l)) }, { subsOpen = false; state.preferSubtitle(l) }) }
         }
     }
-    if (cast != null && state.castAvailable) OutlinedButton(onClick = { castOpen = true }) { Icon(Icons.Filled.Cast, null); Text(" Play on…") }
+    if (cast != null && state.castAvailable) OutlinedButton(onClick = { castOpen = true }) { Icon(Icons.Filled.Cast, null); Text(" " + T("Play on…")) }
     if (castOpen && cast != null) CastDialog(state, cast, castPos) { castOpen = false }
 }
 
@@ -189,13 +190,13 @@ fun CastDialog(state: DesktopState, item: CastItem, positionS: Double, onDismiss
     val devices by produceState<List<CastDevice>?>(null) { value = state.castDevices() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Play on…") },
+        title = { Text(T("Play on…")) },
         text = {
             Column(Modifier.widthIn(min = 360.dp, max = 480.dp)) {
                 val list = devices
                 when {
-                    list == null -> Text("Looking for your devices…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    list.isEmpty() -> Text("No other Berrie TV app is open on this account right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    list == null -> Text(T("Looking for your devices…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    list.isEmpty() -> Text(T("No other Berrie TV app is open on this account right now."), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else -> list.forEach { d ->
                         ListItem(
                             headlineContent = { Text(d.name.ifBlank { CastLogic.kindLabel(d.kind) }) },
@@ -208,7 +209,7 @@ fun CastDialog(state: DesktopState, item: CastItem, positionS: Double, onDismiss
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(T("Close")) } },
     )
 }
 
@@ -218,7 +219,7 @@ fun CastButton(state: DesktopState, p: Playing) {
     val item = CastOf.playing(p) ?: return
     if (!state.castAvailable) return
     var open by remember { mutableStateOf(false) }
-    IconButton(onClick = { open = true }) { Icon(Icons.Filled.Cast, "Play on…") }
+    IconButton(onClick = { open = true }) { Icon(Icons.Filled.Cast, T("Play on…")) }
     if (open) CastDialog(state, item, CastOf.position(p)) { open = false }
 }
 
@@ -231,22 +232,22 @@ fun SubtitleButton(state: DesktopState) {
     var settings by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
-            Icon(Icons.Filled.ClosedCaption, "Subtitles", tint = if (state.subtitleOn.isNotBlank()) MaterialTheme.colorScheme.primary else LocalContentColorOrDefault())
+            Icon(Icons.Filled.ClosedCaption, T("Subtitles"), tint = if (state.subtitleOn.isNotBlank()) MaterialTheme.colorScheme.primary else LocalContentColorOrDefault())
         }
         DropdownMenu(open, { open = false }) {
-            DropdownMenuItem({ Text((if (state.subtitleOn.isBlank()) "● " else "") + "Off") }, { open = false; state.chooseSubtitle(null) })
+            DropdownMenuItem({ Text((if (state.subtitleOn.isBlank()) "● " else "") + T("Off")) }, { open = false; state.chooseSubtitle(null) })
             subs.forEach { s ->
                 DropdownMenuItem({ Text((if (state.subtitleOn.equals(s.lang, true)) "● " else "") + Subtitles.label(s.lang) + (s.name.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")) },
                     { open = false; state.chooseSubtitle(s) })
             }
-            DropdownMenuItem({ Text("Subtitle settings…") }, { open = false; settings = true })
+            DropdownMenuItem({ Text(T("Subtitle settings…")) }, { open = false; settings = true })
         }
     }
     if (settings) AlertDialog(
         onDismissRequest = { settings = false },
-        title = { Text("Subtitle settings") },
+        title = { Text(T("Subtitle settings")) },
         text = { Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { SubtitleSettingsPanel(state) } },
-        confirmButton = { TextButton(onClick = { settings = false }) { Text("Close") } },
+        confirmButton = { TextButton(onClick = { settings = false }) { Text(T("Close")) } },
     )
 }
 
@@ -263,20 +264,20 @@ fun SubtitleSettingsPanel(state: DesktopState) {
             options.forEach { (k, l) -> FilterChip(selected = k == value, onClick = { onPick(k) }, label = { Text(l) }) }
         }
     Column {
-        Label("Languages · the first one a film has is used (click to move up)")
+        Label(T("Languages · the first one a film has is used (click to move up)"))
         val order = uk.berrie.tv.data.SubtitleStyle.order(p.order)
         Chips(order.mapIndexed { i, l -> l to "${i + 1}. ${Subtitles.label(l)}" + if (i > 0) "  ↑" else "" }, order.first()) { l ->
             state.setSubtitlePrefs { it.copy(order = uk.berrie.tv.data.SubtitleStyle.moveUp(it.order, l)) }
         }
-        Label("By default")
-        Chips(listOf("off" to "Off (unless I choose)", "on" to "On, first language"), if (p.offByDefault) "off" else "on") { v ->
+        Label(T("By default"))
+        Chips(listOf("off" to T("Off (unless I choose)"), "on" to T("On, first language")), if (p.offByDefault) "off" else "on") { v ->
             state.setSubtitlePrefs { it.copy(offByDefault = v == "off") }
         }
-        Label("Size")
+        Label(T("Size"))
         Chips(uk.berrie.tv.data.SubtitleStyle.SIZES, p.size) { v -> state.setSubtitlePrefs { it.copy(size = v) } }
-        Label("Style")
+        Label(T("Style"))
         Chips(uk.berrie.tv.data.SubtitleStyle.STYLES, p.style) { v -> state.setSubtitlePrefs { it.copy(style = v) } }
-        Label("Position")
+        Label(T("Position"))
         Chips(uk.berrie.tv.data.SubtitleStyle.POSITIONS, p.position) { v -> state.setSubtitlePrefs { it.copy(position = v) } }
     }
 }
@@ -303,10 +304,10 @@ fun ReminderDialog(state: DesktopState) {
         },
         confirmButton = {
             if (g != null) Button(onClick = { state.reminderDue = null; state.playLive(g, g.variants.firstOrNull { it.id == r.channelId }) }) {
-                Icon(Icons.Filled.PlayArrow, null); Text(" Watch")
+                Icon(Icons.Filled.PlayArrow, null); Text(" " + T("Watch"))
             }
         },
-        dismissButton = { TextButton(onClick = { state.reminderDue = null }) { Text("Close") } },
+        dismissButton = { TextButton(onClick = { state.reminderDue = null }) { Text(T("Close")) } },
     )
 }
 
@@ -318,7 +319,7 @@ fun RemindButton(state: DesktopState, p: Programme, channel: String = "") {
     val on = state.hasReminder(p.id)
     OutlinedButton(onClick = { scope.launch { state.toggleReminder(p.id, p.title, p.start, p.end, p.channelId, channel) } }) {
         Icon(if (on) Icons.Filled.NotificationsActive else Icons.Filled.Notifications, null)
-        Text(if (on) " Reminder set" else " Remind me")
+        Text(if (on) " " + T("Reminder set") else " " + T("Remind me"))
     }
 }
 
@@ -339,37 +340,37 @@ fun SearchScreen(state: DesktopState) {
     }
     show?.let { s -> ShowPage(state, s) { show = null }; return }
     Column(Modifier.fillMaxSize()) {
-        TopBar("Search") { SearchField(q, { q = it }, "Channel, programme, film, series, station…", Modifier.width(480.dp)) }
+        TopBar(T("Search")) { SearchField(q, { q = it }, T("Channel, programme, film, series, station…"), Modifier.width(480.dp)) }
         val r = result
         when {
-            !SearchLogic.valid(q) -> Empty(Icons.Filled.Search, "Search channels, the guide of the coming 7 days, films, series and radio")
-            r == null -> Empty(Icons.Filled.Search, "Searching…")
-            r.empty -> Empty(Icons.Filled.SearchOff, "Nothing found for “${q.trim()}”")
+            !SearchLogic.valid(q) -> Empty(Icons.Filled.Search, T("Search channels, the guide of the coming 7 days, films, series and radio"))
+            r == null -> Empty(Icons.Filled.Search, T("Searching…"))
+            r.empty -> Empty(Icons.Filled.SearchOff, T("Nothing found for “%s”", q.trim()))
             else -> LazyColumn(contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
                 if (r.channels.isNotEmpty()) {
-                    item(key = "hc") { SectionTitle("Channels", "${r.channels.size}") }
+                    item(key = "hc") { SectionTitle(T("Channels"), "${r.channels.size}") }
                     items(r.channels, key = { "c${it.channelId}" }) { c -> ChannelHit(state, c) }
                 }
                 if (r.programmes.isNotEmpty()) {
-                    item(key = "hp") { SectionTitle("Guide", "${r.programmes.size}") }
+                    item(key = "hp") { SectionTitle(T("Guide"), "${r.programmes.size}") }
                     items(r.programmes, key = { "p${it.id}" }) { p ->
                         ProgrammeHit(state, p, { programme = p.programme() }) { upd -> result = upd(result ?: r) }
                     }
                 }
                 if (r.films.isNotEmpty()) {
-                    item(key = "hf") { SectionTitle("Films", "${r.films.size}") }
+                    item(key = "hf") { SectionTitle(T("Films"), "${r.films.size}") }
                     item(key = "f") { PosterRow(r.films.map { Triple(it.id, it.title + (it.year.takeIf { y -> y.isNotBlank() }?.let { y -> " ($y)" } ?: ""), it.poster) }) { id ->
-                        r.films.firstOrNull { it.id == id }?.let { sf -> filmOf(state, sf)?.let { film = it } ?: state.say("“${sf.title}” is not reachable from here") }
+                        r.films.firstOrNull { it.id == id }?.let { sf -> filmOf(state, sf)?.let { film = it } ?: state.say(T("“%s” is not reachable from here", sf.title)) }
                     } }
                 }
                 if (r.series.isNotEmpty()) {
-                    item(key = "hs") { SectionTitle("Series", "${r.series.size}") }
+                    item(key = "hs") { SectionTitle(T("Series"), "${r.series.size}") }
                     item(key = "s") { PosterRow(r.series.map { Triple(it.id, it.title + (it.year.takeIf { y -> y.isNotBlank() }?.let { y -> " ($y)" } ?: ""), it.poster) }) { id ->
-                        state.series?.items?.firstOrNull { it.id == id }?.let { show = it } ?: state.say("This series is not in your list (yet)")
+                        state.series?.items?.firstOrNull { it.id == id }?.let { show = it } ?: state.say(T("This series is not in your list (yet)"))
                     } }
                 }
                 if (r.radio.isNotEmpty()) {
-                    item(key = "hr") { SectionTitle("Radio", "${r.radio.size}") }
+                    item(key = "hr") { SectionTitle(T("Radio"), "${r.radio.size}") }
                     items(r.radio, key = { "r${it.id}" }) { st -> StationHit(state, st) }
                 }
             }
@@ -409,7 +410,7 @@ private fun ChannelHit(state: DesktopState, c: SearchChannel) {
         supportingContent = { g?.let { state.nowFor(it) }?.now?.let { Text("${Fmt.time(it.start)} ${it.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.tappable(RoundedCornerShape(12.dp)) {
-            if (g != null) state.playLive(g, g.variants.firstOrNull { it.id == c.channelId }) else state.say("This channel is not in your channel list")
+            if (g != null) state.playLive(g, g.variants.firstOrNull { it.id == c.channelId }) else state.say(T("This channel is not in your channel list"))
         },
     )
 }
@@ -424,22 +425,22 @@ private fun ProgrammeHit(state: DesktopState, p: SearchProgramme, open: () -> Un
         leadingContent = { Text(Fmt.dayTime(p.start), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(130.dp)) },
         headlineContent = { Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = { Text(listOfNotNull(g?.name ?: p.channel.ifBlank { null }, if (onAir) "● on now" else null,
+        supportingContent = { Text(listOfNotNull(g?.name ?: p.channel.ifBlank { null }, if (onAir) T("● on now") else null,
             p.recording?.let { r -> uk.berrie.tv.data.TodayLogic.recordMark(r) }).joinToString(" · ")) },
         trailingContent = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (onAir && g != null) FilledTonalButton(onClick = { state.playLive(g, g.variants.firstOrNull { it.id == p.channelId }) }) { Icon(Icons.Filled.PlayArrow, null); Text(" Watch") }
+                if (onAir && g != null) FilledTonalButton(onClick = { state.playLive(g, g.variants.firstOrNull { it.id == p.channelId }) }) { Icon(Icons.Filled.PlayArrow, null); Text(" " + T("Watch")) }
                 if (!onAir && p.start > now && state.remindersAvailable) {
                     val on = p.reminder || state.hasReminder(p.id)
                     OutlinedButton(onClick = {
                         scope.launch {
                             state.toggleReminder(p.id, p.title, p.start, p.end, p.channelId, g?.name ?: p.channel)?.let { v -> update { SearchLogic.withReminder(it, p.id, v) } }
                         }
-                    }) { Icon(if (on) Icons.Filled.NotificationsActive else Icons.Filled.Notifications, null); Text(if (on) " Reminder set" else " Remind me") }
+                    }) { Icon(if (on) Icons.Filled.NotificationsActive else Icons.Filled.Notifications, null); Text(if (on) " " + T("Reminder set") else " " + T("Remind me")) }
                 }
                 if (p.end > now && p.recording == null) OutlinedButton(onClick = {
                     state.recordProgrammeId(p.id, p.title) { id -> update { SearchLogic.withRecording(it, p.id, ItemRecording(id, "planned")) } }
-                }) { Icon(Icons.Filled.FiberManualRecord, null, Modifier.size(16.dp), tint = Tone.live); Text(" Record") }
+                }) { Icon(Icons.Filled.FiberManualRecord, null, Modifier.size(16.dp), tint = Tone.live); Text(" " + T("Record")) }
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -455,7 +456,7 @@ private fun StationHit(state: DesktopState, s: SearchStation) {
         headlineContent = { Text(s.name) },
         supportingContent = { st?.country?.takeIf { it.isNotBlank() }?.let { Text(it) } },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.tappable(RoundedCornerShape(12.dp)) { st?.let { state.playRadio(it) } ?: state.say("This station is not in your list") },
+        modifier = Modifier.tappable(RoundedCornerShape(12.dp)) { st?.let { state.playRadio(it) } ?: state.say(T("This station is not in your list")) },
     )
 }
 
@@ -482,7 +483,7 @@ fun PlayedBefore(state: DesktopState, stationId: Long, now: String, modifier: Mo
     LaunchedEffect(stationId, now) { items = state.radioHistory(stationId) }
     if (items.isEmpty()) return
     Column(modifier.widthIn(max = 380.dp).fillMaxHeight().background(VDark.copy(alpha = 0.72f), RoundedCornerShape(24.dp)).padding(16.dp)) {
-        Text("Played before", color = VBlueLight, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
+        Text(T("Played before"), color = VBlueLight, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
         LazyColumn(Modifier.heightIn(max = 2000.dp)) {
             items(items, key = { "${it.at}|${it.raw}" }) { s ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { openUrl(SongLogic.spotifyUrl(s)) }.padding(vertical = 4.dp, horizontal = 6.dp),
@@ -491,11 +492,11 @@ fun PlayedBefore(state: DesktopState, stationId: Long, now: String, modifier: Mo
                     Text(SongLogic.line(s), color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f))
                     IconButton(onClick = { openUrl(SongLogic.youtubeUrl(s)) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.MusicNote, "Search on YouTube", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.MusicNote, T("Search on YouTube"), tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
                     }
                 }
             }
         }
-        Text("Click: Spotify · ♪ YouTube", color = Color.White.copy(alpha = 0.4f), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 6.dp))
+        Text(T("Click: Spotify · ♪ YouTube"), color = Color.White.copy(alpha = 0.4f), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 6.dp))
     }
 }

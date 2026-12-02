@@ -1,5 +1,6 @@
 package uk.berrie.tv.desktop
 
+import uk.berrie.tv.data.T
 import uk.berrie.tv.data.AdultPin
 import uk.berrie.tv.data.ContinueItem
 import uk.berrie.tv.data.Film
@@ -84,7 +85,7 @@ object PinPad {
     fun dots(pin: String): String = (0 until AdultPin.LENGTH).joinToString("  ") { if (it < pin.length) "●" else "○" }
 
     /** The steps of Change PIN. */
-    fun changeTitle(step: Int) = when (step) { 0 -> "Current PIN"; 1 -> "New PIN"; else -> "New PIN again" }
+    fun changeTitle(step: Int) = when (step) { 0 -> T("Current PIN"); 1 -> T("New PIN"); else -> T("New PIN again") }
 }
 
 /** The mini player: a small always-on-top window in the bottom-right corner of the screen. */

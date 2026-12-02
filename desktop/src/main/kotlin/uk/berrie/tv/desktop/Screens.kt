@@ -2,6 +2,7 @@
 
 package uk.berrie.tv.desktop
 
+import uk.berrie.tv.data.T
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.HorizontalScrollbar
@@ -137,7 +138,7 @@ fun SearchField(query: String, onChange: (String) -> Unit, placeholder: String, 
         value = query, onValueChange = onChange, singleLine = true,
         placeholder = { Text(placeholder, maxLines = 1) },
         leadingIcon = { Icon(Icons.Filled.Search, null) },
-        trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, "Clear") } },
+        trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, T("Clear")) } },
         shape = RoundedCornerShape(28.dp),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
@@ -179,11 +180,11 @@ fun Progress(f: Float, modifier: Modifier = Modifier) =
 
 @Composable
 fun statusText(s: StreamStatus): Pair<Color, String> = when {
-    s.state == "recording" && s.recording != null -> Tone.live to "Recording ${s.recording!!.title} until ${Fmt.time(s.recording!!.end)}"
-    s.state == "recording" -> Tone.live to "Stream in use by the recorder"
-    s.state == "watching" -> Tone.warn to ("Watching" + (s.streams.firstOrNull { it.kind == "viewer" }?.let { " ${it.channel}" } ?: ""))
-    s.startingSoon && s.nextRecording != null -> Tone.warn to "Recording ${s.nextRecording!!.title} starts at ${Fmt.time(s.nextRecording!!.start)}"
-    else -> Tone.ok to ("Stream free" + (s.nextRecording?.let { " · next recording ${Fmt.dayTime(it.start)}" } ?: ""))
+    s.state == "recording" && s.recording != null -> Tone.live to T("Recording %s until %s", s.recording!!.title, Fmt.time(s.recording!!.end))
+    s.state == "recording" -> Tone.live to T("Stream in use by the recorder")
+    s.state == "watching" -> Tone.warn to (T("Watching") + (s.streams.firstOrNull { it.kind == "viewer" }?.let { " ${it.channel}" } ?: ""))
+    s.startingSoon && s.nextRecording != null -> Tone.warn to T("Recording %s starts at %s", s.nextRecording!!.title, Fmt.time(s.nextRecording!!.start))
+    else -> Tone.ok to (T("Stream free") + (s.nextRecording?.let { T(" · next recording ") + Fmt.dayTime(it.start) } ?: ""))
 }
 
 // --- login --------------------------------------------------------------------------------------
@@ -219,26 +220,26 @@ fun LoginScreen(state: DesktopState) {
                 Icon(Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(34.dp))
             }
             BrandTitle(MaterialTheme.typography.displaySmall, Modifier.padding(top = 16.dp))
-            Text("Sign in with your Berrie TV account", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(T("Sign in with your Berrie TV account"), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
             if (choose.isNotEmpty()) {
-                Text("Which viewer does this computer watch as?", style = MaterialTheme.typography.titleMedium)
+                Text(T("Which viewer does this computer watch as?"), style = MaterialTheme.typography.titleMedium)
                 choose.forEach { v -> Button(onClick = { submit(v.id) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), enabled = !busy) { Text(v.name) } }
-                TextButton(onClick = { choose = emptyList() }) { Text("Back") }
+                TextButton(onClick = { choose = emptyList() }) { Text(T("Back")) }
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
                     SERVERS.forEach { (url, label) -> Pill(server == url, { server = url }) { Text(label) } }
                 }
-                OutlinedTextField(server, { server = it }, label = { Text("Server address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                OutlinedTextField(server, { server = it }, label = { Text(T("Server address")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(email, { email = it }, label = { Text(T("Email")) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next))
-                OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                OutlinedTextField(password, { password = it }, label = { Text(T("Password")) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { submit() }))
                 Button(onClick = { submit() }, enabled = !busy && email.isNotBlank() && password.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
-                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Sign in")
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(T("Sign in"))
                 }
-                Text("The Pi and srv01 each have their own accounts and recordings.", style = MaterialTheme.typography.bodySmall,
+                Text(T("The Pi and srv01 each have their own accounts and recordings."), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp)) }
@@ -278,7 +279,7 @@ fun ChannelRow(state: DesktopState, g: ChannelGroup, playing: Boolean = false, o
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (g.favorite) Icon(Icons.Filled.Star, "Favourite", tint = Tone.warn, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+                if (g.favorite) Icon(Icons.Filled.Star, T("Favourite"), tint = Tone.warn, modifier = Modifier.padding(start = 6.dp).size(16.dp))
             }
         },
         supportingContent = nn?.now?.let { now -> { Column { Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis); Progress(progressOf(nn), Modifier.padding(top = 6.dp).widthIn(max = 480.dp)) } } },
@@ -286,7 +287,7 @@ fun ChannelRow(state: DesktopState, g: ChannelGroup, playing: Boolean = false, o
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (g.variants.size > 1) Text(g.variants.joinToString(" ") { it.quality.ifBlank { "SD" } }, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                IconButton(onClick = { menu(g) }) { Icon(Icons.Filled.MoreVert, "More") }
+                IconButton(onClick = { menu(g) }) { Icon(Icons.Filled.MoreVert, T("More")) }
             }
         } },
         colors = if (playing) ListItemDefaults.colors(containerColor = Color.Transparent, headlineColor = Color.White, supportingColor = Color.White.copy(alpha = 0.85f))
@@ -311,7 +312,7 @@ fun LiveScreen(state: DesktopState, openGuide: (ChannelGroup) -> Unit) {
     val listState = rememberLazyListState()
     LaunchedEffect(chosen) { listState.scrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
-        TopBar("Live TV") { SearchField(query, { query = it }, "Search channel, number or group", Modifier.width(360.dp)) }
+        TopBar(T("Live TV")) { SearchField(query, { query = it }, "Search channel, number or group", Modifier.width(360.dp)) }
         val (color, text) = statusText(state.status)
         Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp).tappable(RoundedCornerShape(16.dp)) { statusInfo = true }.glass(RoundedCornerShape(16.dp))) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -319,11 +320,11 @@ fun LiveScreen(state: DesktopState, openGuide: (ChannelGroup) -> Unit) {
                 Text(text, modifier = Modifier.padding(start = 12.dp), fontWeight = FontWeight.Medium)
             }
         }
-        if (groups.isEmpty()) { Empty(Icons.Filled.LiveTv, "Loading channels…"); return@Column }
+        if (groups.isEmpty()) { Empty(Icons.Filled.LiveTv, T("Loading channels…")); return@Column }
         if (query.isBlank()) ChannelTabsRow(tabs, chosen, { state.chooseLiveTab(it) }, Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp))
         Box(Modifier.fillMaxSize()) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 32.dp, bottom = 24.dp)) {
-                if (sections.isEmpty()) item { Empty(Icons.Filled.SearchOff, "No channels") }
+                if (sections.isEmpty()) item { Empty(Icons.Filled.SearchOff, T("No channels")) }
                 sections.forEach { sec ->
                     if (headings) stickyHeader(key = "h${sec.title}") {
                         // opaque enough that the rows scrolling under it stay out of the way; a little of the aurora shows
@@ -345,9 +346,9 @@ fun LiveScreen(state: DesktopState, openGuide: (ChannelGroup) -> Unit) {
             title = { Text(g.name) },
             text = {
                 Column {
-                    nn?.now?.let { Text("Now: ${it.title} · until ${Fmt.time(it.end)}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    nn?.now?.let { Text(T("Now: %s · until %s", it.title, Fmt.time(it.end)), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     if (g.variants.size > 1) {
-                        Text("Play in quality", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 12.dp))
+                        Text(T("Play in quality"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                             g.variants.forEach { v -> FilledTonalButton(onClick = { menu = null; state.playLive(g, v) }) { Text(v.quality.ifBlank { "SD" }) } }
                         }
@@ -355,34 +356,34 @@ fun LiveScreen(state: DesktopState, openGuide: (ChannelGroup) -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
                         OutlinedButton(onClick = { state.toggleFavorite(g); menu = null }) {
                             Icon(if (g.favorite) Icons.Filled.Star else Icons.Filled.StarBorder, null, Modifier.size(18.dp))
-                            Text(if (g.favorite) "  Remove favourite" else "  Favourite")
+                            Text(if (g.favorite) "  " + T("Remove favourite") else "  " + T("Favourite"))
                         }
-                        OutlinedButton(onClick = { menu = null; openGuide(g) }) { Text("Guide") }
+                        OutlinedButton(onClick = { menu = null; openGuide(g) }) { Text(T("Guide")) }
                         OutlinedButton(onClick = { menu = null; state.recordNow(g) }) {
-                            Icon(Icons.Filled.FiberManualRecord, null, Modifier.size(18.dp), tint = Tone.live); Text("  Record now")
+                            Icon(Icons.Filled.FiberManualRecord, null, Modifier.size(18.dp), tint = Tone.live); Text("  " + T("Record now"))
                         }
                     }
                 }
             },
-            confirmButton = { Button(onClick = { menu = null; state.playLive(g) }) { Text("Watch") } },
-            dismissButton = { TextButton(onClick = { menu = null }) { Text("Close") } },
+            confirmButton = { Button(onClick = { menu = null; state.playLive(g) }) { Text(T("Watch")) } },
+            dismissButton = { TextButton(onClick = { menu = null }) { Text(T("Close")) } },
         )
     }
     if (statusInfo) {
         val s = state.status
         AlertDialog(
             onDismissRequest = { statusInfo = false },
-            title = { Text("Stream status") },
+            title = { Text(T("Stream status")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(statusText(s).second)
-                    s.streams.forEach { x -> Text("• ${if (x.kind == "recorder") "Recorder" else "Viewer"}: ${x.channel} since ${Fmt.time(x.since)}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    Text("The provider allows one stream at a time. A recording on the channel being watched shares it; another channel stops the viewer.",
+                    s.streams.forEach { x -> Text("• " + if (x.kind == "recorder") T("Recorder: %s since %s", x.channel, Fmt.time(x.since)) else T("Viewer: %s since %s", x.channel, Fmt.time(x.since)), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Text(T("The provider allows one stream at a time. A recording on the channel being watched shares it; another channel stops the viewer."),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
-            confirmButton = { s.recording?.let { r -> TextButton(onClick = { statusInfo = false; state.playRecordingLive(r.id, r.title) }) { Text("Watch the recording") } } },
-            dismissButton = { TextButton(onClick = { statusInfo = false }) { Text("Close") } },
+            confirmButton = { s.recording?.let { r -> TextButton(onClick = { statusInfo = false; state.playRecordingLive(r.id, r.title) }) { Text(T("Watch the recording")) } } },
+            dismissButton = { TextButton(onClick = { statusInfo = false }) { Text(T("Close")) } },
         )
     }
 }
@@ -397,11 +398,11 @@ fun Modifier.onRightClick(action: () -> Unit) = this.onPointerEvent(PointerEvent
 fun guideDays(): List<Triple<String, Double, Double>> {
     val zone = Fmt.zone()
     val today = LocalDate.now(zone)
-    val f = DateTimeFormatter.ofPattern("EEE d", Locale.getDefault())
+    val f = DateTimeFormatter.ofPattern("EEE d", uk.berrie.tv.data.I18n.locale())
     return (0..6).map { i ->
         val d = today.plusDays(i.toLong())
         val start = d.atStartOfDay(zone).toEpochSecond().toDouble()
-        Triple(if (i == 0) "Today" else if (i == 1) "Tomorrow" else f.format(d), start, start + 86400)
+        Triple(if (i == 0) T("Today") else if (i == 1) T("Tomorrow") else f.format(d), start, start + 86400)
     }
 }
 
@@ -415,8 +416,8 @@ fun GuideScreen(state: DesktopState, initial: ChannelGroup?) {
     var selected by remember(initial) { mutableStateOf(initial) }
     val days = remember { guideDays() }
     Column(Modifier.fillMaxSize()) {
-        TopBar("Guide") {
-            Segmented(listOf("Grid", "Channel"), tab, { tab = it })
+        TopBar(T("Guide")) {
+            Segmented(listOf(T("Grid"), T("Channel")), tab, { tab = it })
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(days.size) { i -> Pill(day == i, { day = i }) { Text(days[i].first) } }
@@ -462,8 +463,8 @@ private fun GuideGrid(state: DesktopState, day: Triple<String, Double, Double>, 
     val total = ((to - from) / 60 * DP_PER_MIN).dp
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp), modifier = Modifier.padding(vertical = 2.dp)) {
-            if (favourites.isNotEmpty()) item { Pill(filter == "★", { filter = "★" }) { Text("★ Favourites") } }
-            item { Pill(filter == "", { filter = "" }) { Text("All") } }
+            if (favourites.isNotEmpty()) item { Pill(filter == "★", { filter = "★" }) { Text(T("★ Favourites")) } }
+            item { Pill(filter == "", { filter = "" }) { Text(T("All")) } }
             items(names) { n -> Pill(filter == n, { filter = n }) { Text(n) } }
         }
         Box(Modifier.fillMaxSize().padding(bottom = 16.dp).glass(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))) {
@@ -537,9 +538,9 @@ private fun ChannelDay(state: DesktopState, g: ChannelGroup?, day: Triple<String
     }
     Column(Modifier.padding(horizontal = 24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
-            OutlinedButton(onClick = { pick = true }) { g?.let { Logo(it.logo, 24.dp) }; Text("  ${g?.name ?: "Choose a channel"}") }
+            OutlinedButton(onClick = { pick = true }) { g?.let { Logo(it.logo, 24.dp) }; Text("  " + (g?.name ?: T("Choose a channel"))) }
             Spacer(Modifier.width(8.dp))
-            g?.let { FilledTonalButton(onClick = { state.playLive(it) }) { Icon(Icons.Filled.PlayArrow, null); Text(" Watch") } }
+            g?.let { FilledTonalButton(onClick = { state.playLive(it) }) { Icon(Icons.Filled.PlayArrow, null); Text(" " + T("Watch")) } }
         }
         ProgrammeList(state, items, g, false, onProgramme)
     }
@@ -549,8 +550,8 @@ private fun ChannelDay(state: DesktopState, g: ChannelGroup?, day: Triple<String
 @Composable
 private fun ProgrammeList(state: DesktopState, items: List<Programme>?, group: ChannelGroup?, showChannel: Boolean, onClick: (Programme) -> Unit) {
     when {
-        items == null -> Empty(Icons.Filled.CalendarMonth, "Loading…")
-        items.isEmpty() -> Empty(Icons.Filled.SearchOff, "Nothing here")
+        items == null -> Empty(Icons.Filled.CalendarMonth, T("Loading…"))
+        items.isEmpty() -> Empty(Icons.Filled.SearchOff, T("Nothing here"))
         else -> {
             val now = Fmt.now()
             val ls = rememberLazyListState(initialFirstVisibleItemIndex = items.indexOfFirst { it.end > now }.coerceAtLeast(0))
@@ -579,10 +580,10 @@ private fun ProgrammeList(state: DesktopState, items: List<Programme>?, group: C
 fun ChannelPicker(groups: List<ChannelGroup>, onDismiss: () -> Unit, onPick: (ChannelGroup) -> Unit) {
     var q by remember { mutableStateOf("") }
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Channel") },
+        onDismissRequest = onDismiss, title = { Text(T("Channel")) },
         text = {
             Column {
-                SearchField(q, { q = it }, "Search", Modifier.fillMaxWidth())
+                SearchField(q, { q = it }, T("Search"), Modifier.fillMaxWidth())
                 val list = remember(q, groups) { (groups.filter { it.favorite } + groups.filter { !it.favorite }).search(q) }
                 LazyColumn(Modifier.heightIn(max = 440.dp).padding(top = 8.dp)) {
                     items(list, key = { it.key }) { g ->
@@ -592,7 +593,7 @@ fun ChannelPicker(groups: List<ChannelGroup>, onDismiss: () -> Unit, onPick: (Ch
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(T("Close")) } },
     )
 }
 
@@ -616,12 +617,12 @@ fun ProgrammeDialog(state: DesktopState, p: Programme, onDismiss: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RemindButton(state, p, g?.name ?: "")
                 if (p.end > now) FilledTonalButton(onClick = { onDismiss(); state.record(p) }) {
-                    Icon(Icons.Filled.FiberManualRecord, null, Modifier.size(18.dp), tint = Tone.live); Text("  Record")
+                    Icon(Icons.Filled.FiberManualRecord, null, Modifier.size(18.dp), tint = Tone.live); Text("  " + T("Record"))
                 }
-                if (p.start <= now && p.end > now && g != null) Button(onClick = { onDismiss(); state.playLive(g) }) { Icon(Icons.Filled.PlayArrow, null); Text(" Watch") }
+                if (p.start <= now && p.end > now && g != null) Button(onClick = { onDismiss(); state.playLive(g) }) { Icon(Icons.Filled.PlayArrow, null); Text(" " + T("Watch")) }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(T("Close")) } },
     )
 }
 
@@ -642,8 +643,8 @@ fun RecordingsScreen(state: DesktopState) {
     // library + upcoming every time Recordings opens, and every minute while it is open
     LaunchedEffect(Unit) { while (true) { state.refreshLibrary(); state.refreshUpcoming(); delay(60_000) } }
     Column(Modifier.fillMaxSize()) {
-        TopBar("Recordings") { IconButton(onClick = { scope.launch { state.refreshLibrary(); state.refreshUpcoming() } }) { Icon(Icons.Filled.Refresh, "Refresh") } }
-        Segmented(listOf("Library", "Upcoming"), tab, { tab = it }, Modifier.padding(horizontal = 24.dp))
+        TopBar(T("Recordings")) { IconButton(onClick = { scope.launch { state.refreshLibrary(); state.refreshUpcoming() } }) { Icon(Icons.Filled.Refresh, T("Refresh")) } }
+        Segmented(listOf(T("Library"), T("Upcoming")), tab, { tab = it }, Modifier.padding(horizontal = 24.dp))
         if (tab == 0) Library(state) else UpcomingList(state)
     }
 }
@@ -654,17 +655,17 @@ private fun Library(state: DesktopState) {
     var kind by remember { mutableStateOf("All") }
     var open by remember { mutableStateOf<Recording?>(null) }
     val library = state.library
-    if (library == null) { Empty(Icons.Filled.VideoLibrary, "Loading…"); return }
+    if (library == null) { Empty(Icons.Filled.VideoLibrary, T("Loading…")); return }
     val list = library.filter { kind == "All" || (kind == "Not watched" && !it.watched) || kindOf(it) == kind }
     val resume = library.filter { it.resumeAt != null }.sortedByDescending { it.progress?.updatedAt ?: 0.0 }.take(8)
     LazyVerticalGrid(GridCells.Adaptive(330.dp), contentPadding = PaddingValues(24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (resume.isNotEmpty()) {
-            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { SectionTitle("Continue watching") }
+            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { SectionTitle(T("Continue watching")) }
             items(resume, key = { "r${it.id}" }) { r ->
                 Box(Modifier.tappable(RoundedCornerShape(16.dp)) { state.playRecording(r, resume = true) }.glass(RoundedCornerShape(16.dp))) {
                     Column(Modifier.padding(16.dp)) {
                         Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${Fmt.duration(r.resumeAt ?: 0.0)} of ${Fmt.duration(r.durationS)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(T("%s of %s", Fmt.duration(r.resumeAt ?: 0.0), Fmt.duration(r.durationS)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Progress(((r.resumeAt ?: 0.0) / r.durationS.coerceAtLeast(1.0)).toFloat(), Modifier.padding(top = 8.dp))
                     }
                 }
@@ -672,21 +673,21 @@ private fun Library(state: DesktopState) {
         }
         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                listOf("All", "Not watched", "Football", "F1", "Other").forEach { k -> Pill(kind == k, { kind = k }) { Text(k) } }
+                listOf("All", "Not watched", "Football", "F1", "Other").forEach { k -> Pill(kind == k, { kind = k }) { Text(T(k)) } }
             }
         }
-        if (list.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Empty(Icons.Filled.VideoLibrary, "No recordings here") }
+        if (list.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Empty(Icons.Filled.VideoLibrary, T("No recordings here")) }
         items(list, key = { it.id }) { r ->
             Box(Modifier.tappable(RoundedCornerShape(16.dp)) { open = r }.glass(RoundedCornerShape(16.dp))) {
                 Column(Modifier.padding(16.dp)) {
                     Row {
                         Text(r.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        if (r.watched) Icon(Icons.Filled.CheckCircle, "Watched", tint = Tone.ok, modifier = Modifier.size(20.dp))
+                        if (r.watched) Icon(Icons.Filled.CheckCircle, T("Watched"), tint = Tone.ok, modifier = Modifier.size(20.dp))
                     }
                     Text("${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)} · ${r.channel}", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                     if (r.badges.isNotEmpty() || r.markers.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
-                        r.badges.forEach { Badge(if (it == "channel_switched") "switched channel" else it, badgeColor(it)) }
+                        r.badges.forEach { Badge(if (it == "channel_switched") T("switched channel") else it, badgeColor(it)) }
                         r.markers.forEach { Badge("▶ ${it.label}", MaterialTheme.colorScheme.primary) }
                     }
                     r.resumeAt?.let { Progress((it / r.durationS.coerceAtLeast(1.0)).toFloat(), Modifier.padding(top = 10.dp)) }
@@ -708,47 +709,47 @@ private fun RecordingDialog(state: DesktopState, r: Recording, onDismiss: () -> 
         text = {
             Column(Modifier.widthIn(max = 600.dp)) {
                 Text("${r.channel} · ${Fmt.dayTime(r.start)}–${Fmt.time(r.end)} · ${Fmt.duration(r.durationS)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!playable) Text("Only at home: this copy is on srv01, which is not reachable from here.", color = Tone.warn, modifier = Modifier.padding(top = 8.dp))
+                if (!playable) Text(T("Only at home: this copy is on srv01, which is not reachable from here."), color = Tone.warn, modifier = Modifier.padding(top = 8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
-                    r.resumeAt?.let { pos -> Button(enabled = playable, onClick = { onDismiss(); state.playRecording(r, resume = true) }) { Icon(Icons.Filled.PlayArrow, null); Text(" Resume at ${Fmt.duration(pos)}") } }
-                    if (r.resumeAt == null) Button(enabled = playable, onClick = { onDismiss(); state.playRecording(r) }) { Icon(Icons.Filled.PlayArrow, null); Text(" Play") }
-                    else OutlinedButton(enabled = playable, onClick = { onDismiss(); state.playRecording(r) }) { Text("From the start") }
+                    r.resumeAt?.let { pos -> Button(enabled = playable, onClick = { onDismiss(); state.playRecording(r, resume = true) }) { Icon(Icons.Filled.PlayArrow, null); Text(" " + T("Resume at %s", Fmt.duration(pos))) } }
+                    if (r.resumeAt == null) Button(enabled = playable, onClick = { onDismiss(); state.playRecording(r) }) { Icon(Icons.Filled.PlayArrow, null); Text(" " + T("Play")) }
+                    else OutlinedButton(enabled = playable, onClick = { onDismiss(); state.playRecording(r) }) { Text(T("From the start")) }
                     r.markers.forEach { m -> FilledTonalButton(enabled = playable, onClick = { onDismiss(); state.playRecording(r, m.byte, m.at - r.start) }) { Text("▶ ${m.label}") } }
                 }
                 if (r.note.isNotBlank()) Text(r.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(T("Close")) } },
         dismissButton = {
             Row {
-                TextButton(onClick = { state.setWatched(r, !r.watched); onDismiss() }) { Text(if (r.watched) "Mark as not watched" else "Mark as watched") }
-                if (r.sources.any { it.where == "server" }) TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { state.setWatched(r, !r.watched); onDismiss() }) { Text(if (r.watched) T("Mark as not watched") else T("Mark as watched")) }
+                if (r.sources.any { it.where == "server" }) TextButton(onClick = { confirmDelete = true }) { Text(T("Delete"), color = MaterialTheme.colorScheme.error) }
             }
         },
     )
     if (confirmDelete) AlertDialog(
-        onDismissRequest = { confirmDelete = false }, title = { Text("Delete recording?") },
-        text = { Text("“${r.title}” is deleted from the server. A copy on srv01 (home) stays.") },
-        confirmButton = { TextButton(onClick = { confirmDelete = false; onDismiss(); state.delete(r) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep") } },
+        onDismissRequest = { confirmDelete = false }, title = { Text(T("Delete recording?")) },
+        text = { Text(T("“%s” is deleted from the server. A copy on srv01 (home) stays.", r.title)) },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; onDismiss(); state.delete(r) }) { Text(T("Delete"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(T("Keep")) } },
     )
 }
 
 fun stateText(u: Upcoming) = when (u.state) {
-    "recording" -> "Recording now"; "waiting" -> "Waiting for the stream"; "cancelling" -> "Stopping…"
-    "conflict" -> "Not recorded (conflict)"; "skipped" -> "Skipped"; "planned" -> "Will be planned"; else -> "Scheduled"
+    "recording" -> T("Recording now"); "waiting" -> T("Waiting for the stream"); "cancelling" -> T("Stopping…")
+    "conflict" -> T("Not recorded (conflict)"); "skipped" -> T("Skipped"); "planned" -> T("Will be planned"); else -> T("Scheduled")
 }
 
 @Composable
 private fun UpcomingList(state: DesktopState) {
     val list = state.upcoming
     var cancelItem by remember { mutableStateOf<Upcoming?>(null) }
-    if (list == null) { Empty(Icons.Filled.CalendarMonth, "Loading…"); return }
-    if (list.isEmpty()) { Empty(Icons.Filled.CalendarMonth, "Nothing planned"); return }
+    if (list == null) { Empty(Icons.Filled.CalendarMonth, T("Loading…")); return }
+    if (list.isEmpty()) { Empty(Icons.Filled.CalendarMonth, T("Nothing planned")); return }
     val byDay = list.groupBy { u -> u.start?.let { Instant.ofEpochSecond(it.toLong()).atZone(Fmt.zone()).toLocalDate() } }
     LazyColumn(contentPadding = PaddingValues(24.dp)) {
         byDay.forEach { (_, items) ->
-            item { SectionTitle(items.first().start?.let { Fmt.dayTime(it).substringBeforeLast(' ') } ?: "Later", "${items.size}") }
+            item { SectionTitle(items.first().start?.let { Fmt.dayTime(it).substringBeforeLast(' ') } ?: T("Later"), "${items.size}") }
             items(items, key = { "${it.kind}_${it.id}_${it.rule?.key}_${it.start}" }) { u ->
                 val color = badgeColor(u.state)
                 Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))) {
@@ -761,20 +762,20 @@ private fun UpcomingList(state: DesktopState) {
                                 if (state.isManager && u.viewer.isNotBlank()) Text(u.viewer, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(u.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
-                            Text("${u.start?.let { Fmt.time(it) } ?: ""}–${u.end?.let { Fmt.time(it) } ?: ""} · ${u.channel}" + (u.rule?.let { " · auto-record: ${it.name}" } ?: ""),
+                            Text("${u.start?.let { Fmt.time(it) } ?: ""}–${u.end?.let { Fmt.time(it) } ?: ""} · ${u.channel}" + (u.rule?.let { T(" · auto-record: ") + it.name } ?: ""),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (u.note.isNotBlank() && u.state != "scheduled") Text(u.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Row(Modifier.align(Alignment.CenterVertically).padding(end = 8.dp)) {
                             if (u.state == "recording" && u.id != null) {
-                                TextButton(onClick = { state.playRecordingLive(u.id!!, u.title, fromStart = true) }) { Text("From the start") }
-                                TextButton(onClick = { state.playRecordingLive(u.id!!, u.title) }) { Text("Watch live") }
+                                TextButton(onClick = { state.playRecordingLive(u.id!!, u.title, fromStart = true) }) { Text(T("From the start")) }
+                                TextButton(onClick = { state.playRecordingLive(u.id!!, u.title) }) { Text(T("Watch live")) }
                             }
                             if (u.kind == "autorecord" && u.rule != null) {
-                                if (u.state == "skipped") TextButton(onClick = { state.skip(u, undo = true) }) { Text("Un-skip") }
-                                else TextButton(onClick = { state.skip(u, undo = false) }) { Text("Skip") }
+                                if (u.state == "skipped") TextButton(onClick = { state.skip(u, undo = true) }) { Text(T("Un-skip")) }
+                                else TextButton(onClick = { state.skip(u, undo = false) }) { Text(T("Skip")) }
                             }
-                            if (u.canCancel) TextButton(onClick = { cancelItem = u }) { Text(if (u.state == "recording") "Stop" else "Cancel", color = MaterialTheme.colorScheme.error) }
+                            if (u.canCancel) TextButton(onClick = { cancelItem = u }) { Text(if (u.state == "recording") T("Stop") else T("Cancel"), color = MaterialTheme.colorScheme.error) }
                         }
                     }
                 }
@@ -784,10 +785,10 @@ private fun UpcomingList(state: DesktopState) {
     cancelItem?.let { u ->
         AlertDialog(
             onDismissRequest = { cancelItem = null },
-            title = { Text(if (u.state == "recording") "Stop this recording?" else "Cancel this recording?") },
-            text = { Text("“${u.title}”" + (if (u.state == "recording") " is stopped and the part recorded so far is deleted." else " is removed.") + (if (u.rule != null) " Auto-record will not add it again." else "")) },
-            confirmButton = { TextButton(onClick = { cancelItem = null; state.cancel(u) }) { Text("Yes, cancel", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { cancelItem = null }) { Text("No") } },
+            title = { Text(if (u.state == "recording") T("Stop this recording?") else T("Cancel this recording?")) },
+            text = { Text("“${u.title}”" + (if (u.state == "recording") " " + T("is stopped and the part recorded so far is deleted.") else " " + T("is removed.")) + (if (u.rule != null) " " + T("Auto-record will not add it again.") else "")) },
+            confirmButton = { TextButton(onClick = { cancelItem = null; state.cancel(u) }) { Text(T("Yes, cancel"), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { cancelItem = null }) { Text(T("No")) } },
         )
     }
 }
@@ -819,7 +820,7 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
         Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).padding(vertical = 4.dp)) { content() }
     }
     Column(Modifier.fillMaxSize()) {
-        TopBar("Settings")
+        TopBar(T("Settings"))
         Column(Modifier.widthIn(max = 820.dp).padding(horizontal = 24.dp).verticalScroll(rememberScrollState())) {
             Card {
                 ListItem(
@@ -829,7 +830,7 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
                         }
                     },
                     headlineContent = { Text(me?.account?.name?.ifBlank { me.account.email } ?: "") },
-                    supportingContent = { Text("${me?.account?.role ?: ""} · watching as ${me?.viewer?.name ?: ""} · ${s.server}") },
+                    supportingContent = { Text((me?.account?.role ?: "") + T(" · watching as ") + (me?.viewer?.name ?: "") + " · " + s.server) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
             }
@@ -856,59 +857,59 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
                     }
                 }
             }
-            SectionTitle("Appearance")
-            Card { Row2("Theme", null) { Seg(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), s.theme) { v -> state.updateSettings { it.copy(theme = v) } } } }
-            SectionTitle("Window")
+            SectionTitle(T("Appearance"))
+            Card { Row2(T("Theme"), null) { Seg(listOf("system" to T("System"), "light" to T("Light"), "dark" to T("Dark")), s.theme) { v -> state.updateSettings { it.copy(theme = v) } } } }
+            SectionTitle(T("Window"))
             Card {
-                Row2("Berrie TV window", "F11 switches between full screen and windowed; size and position are remembered") {
-                    Seg(listOf(false to "Windowed", true to "Full screen"), fullscreen) { setFullscreen(it) }
+                Row2(T("Berrie TV window"), T("F11 switches between full screen and windowed; size and position are remembered")) {
+                    Seg(listOf(false to T("Windowed"), true to T("Full screen")), fullscreen) { setFullscreen(it) }
                 }
-                Row2("Open the player", "Full screen when you start a channel or recording; F or a double click in the picture switches") {
-                    Seg(listOf(false to "Windowed", true to "Full screen"), s.playerFullscreen) { v -> state.updateSettings { it.copy(playerFullscreen = v) } }
+                Row2(T("Open the player"), T("Full screen when you start a channel or recording; F or a double click in the picture switches")) {
+                    Seg(listOf(false to T("Windowed"), true to T("Full screen")), s.playerFullscreen) { v -> state.updateSettings { it.copy(playerFullscreen = v) } }
                 }
             }
-            SectionTitle("Playback")
+            SectionTitle(T("Playback"))
             Card {
-                Row2("Quality", "Which version of a channel to play") { Seg(listOf("auto" to "Auto", "FHD" to "FHD", "HD" to "HD", "SD" to "SD"), s.quality) { v -> state.updateSettings { it.copy(quality = v) } } }
-                Row2("Buffer (live TV)", "Seconds collected before playing: more starts later and runs further behind live, but rides out connection dips. Recordings always read far ahead, on disk.") {
+                Row2(T("Quality"), T("Which version of a channel to play")) { Seg(listOf("auto" to T("Auto"), "FHD" to "FHD", "HD" to "HD", "SD" to "SD"), s.quality) { v -> state.updateSettings { it.copy(quality = v) } } }
+                Row2(T("Buffer (live TV)"), T("Seconds collected before playing: more starts later and runs further behind live, but rides out connection dips. Recordings always read far ahead, on disk.")) {
                     Seg(listOf(2 to "2 s", 10 to "10 s", 30 to "30 s", 60 to "60 s"), s.bufferS) { v -> state.updateSettings { it.copy(bufferS = v) } }
                 }
-                Row2("Recordings from", "srv01 at home is faster; the server works everywhere") {
-                    Seg(listOf("auto" to "Automatic", "home" to "srv01", "server" to "Server"), s.homeMode) { v -> state.updateSettings { it.copy(homeMode = v) } }
+                Row2(T("Recordings from"), T("srv01 at home is faster; the server works everywhere")) {
+                    Seg(listOf("auto" to T("Automatic"), "home" to "srv01", "server" to T("Server")), s.homeMode) { v -> state.updateSettings { it.copy(homeMode = v) } }
                 }
             }
-            SectionTitle("Subtitles")
+            SectionTitle(T("Subtitles"))
             Card { Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SubtitleSettingsPanel(state) } }
-            SectionTitle("Notifications")
-            Card { Row2("5 minutes before a recording", "Cancel it, or watch it while it records") { Switch(s.notifySoon, { v -> state.updateSettings { it.copy(notifySoon = v) } }) } }
-            SectionTitle("Keys")
+            SectionTitle(T("Notifications"))
+            Card { Row2(T("5 minutes before a recording"), T("Cancel it, or watch it while it records")) { Switch(s.notifySoon, { v -> state.updateSettings { it.copy(notifySoon = v) } }) } }
+            SectionTitle(T("Keys"))
             Card {
-                Text("Page Up / Page Down: next / previous channel · Backspace: last channel · C or ↓: channel list · Space: pause / play (live TV goes on where it was paused) · ← →: live TV 30 s back / forward, recordings and films 10 s back / 30 s forward · Enter: skip ads in a recording · F or double click: full screen · Esc: leave full screen · #: audio track. Radio: Space pause / play · ← → 30 s back / forward · ↑ ↓ visualizer · Page Up / Page Down station · Esc: stop",
+                Text(T("Page Up / Page Down: next / previous channel · Backspace: last channel · C or ↓: channel list · Space: pause / play (live TV goes on where it was paused) · ← →: live TV 30 s back / forward, recordings and films 10 s back / 30 s forward · Enter: skip ads in a recording · F or double click: full screen · Esc: leave full screen · #: audio track. Radio: Space pause / play · ← → 30 s back / forward · ↑ ↓ visualizer · Page Up / Page Down station · Esc: stop"),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
             }
-            SectionTitle("Privacy")
+            SectionTitle(T("Privacy"))
             Card {
-                Row2("Send error reports", "Crashes and playback errors go to your server; nothing else") {
+                Row2(T("Send error reports"), T("Crashes and playback errors go to your server; nothing else")) {
                     Switch(s.errorReports == "yes", { v -> state.setErrorReports(v) })
                 }
-                if (state.adult.available) Row2("Show Adult section", "Until the app is closed: hidden again at the next start. Off also locks it again") {
+                if (state.adult.available) Row2(T("Show Adult section"), T("Until the app is closed: hidden again at the next start. Off also locks it again")) {
                     Switch(state.adultShown, { v -> state.showAdult(v) })
                 }
-                Text("Only the error: the type, the message with its stack trace, the app version, the computer and the operating system. " +
-                    "No passwords, no tokens, no viewing history.", style = MaterialTheme.typography.bodySmall,
+                Text(T("Only the error: the type, the message with its stack trace, the app version, the computer and the operating system.") + " " +
+                    T("No passwords, no tokens, no viewing history."), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
-            SectionTitle("App")
+            SectionTitle(T("App"))
             Card {
-                Row2("Berrie TV ${state.version}", if (Mpv.isWindows) "Windows" else "Ubuntu") { FilledTonalButton(onClick = { scope.launch { state.checkUpdate(true) } }) { Text("Check for updates") } }
-                Row2("Sign out", "This computer is signed out on the server too") { OutlinedButton(onClick = { confirmLogout = true }) { Text("Sign out", color = MaterialTheme.colorScheme.error) } }
+                Row2("Berrie TV ${state.version}", if (Mpv.isWindows) "Windows" else "Ubuntu") { FilledTonalButton(onClick = { scope.launch { state.checkUpdate(true) } }) { Text(T("Check for updates")) } }
+                Row2(T("Sign out"), T("This computer is signed out on the server too")) { OutlinedButton(onClick = { confirmLogout = true }) { Text(T("Sign out"), color = MaterialTheme.colorScheme.error) } }
             }
             Spacer(Modifier.height(32.dp))
         }
     }
     if (confirmLogout) AlertDialog(
-        onDismissRequest = { confirmLogout = false }, title = { Text("Sign out?") }, text = { Text("This computer is signed out on the server too.") },
-        confirmButton = { TextButton(onClick = { confirmLogout = false; state.logout() }) { Text("Sign out", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancel") } },
+        onDismissRequest = { confirmLogout = false }, title = { Text(T("Sign out?")) }, text = { Text(T("This computer is signed out on the server too.")) },
+        confirmButton = { TextButton(onClick = { confirmLogout = false; state.logout() }) { Text(T("Sign out"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text(T("Cancel")) } },
     )
 }

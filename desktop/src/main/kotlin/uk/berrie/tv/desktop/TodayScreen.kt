@@ -161,11 +161,11 @@ fun TodayScreen(state: DesktopState, openRecordings: () -> Unit) {
         TopBar(hello) {
             Text(dateFmt.withLocale(uk.berrie.tv.data.I18n.locale()).format(date), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(end = 12.dp))
-            IconButton(onClick = { scope.launch { state.refreshToday() } }) { Icon(Icons.Filled.Refresh, "Refresh") }
+            IconButton(onClick = { scope.launch { state.refreshToday() } }) { Icon(Icons.Filled.Refresh, T("Refresh")) }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
             if (t == null) {
-                item(key = "loading") { Empty(Icons.Filled.WbSunny, "Loading…") }
+                item(key = "loading") { Empty(Icons.Filled.WbSunny, T("Loading…")) }
                 return@LazyColumn
             }
             row(this, "recent", T("Last watched"), last) {
@@ -366,8 +366,8 @@ private fun WeatherCard(w: Weather) {
             if (w.text.isNotBlank()) Text(w.text, style = MaterialTheme.typography.bodyMedium)
             Text(listOfNotNull(
                 if (w.minC != null && w.maxC != null) "${TodayLogic.degrees(w.minC)} / ${TodayLogic.degrees(w.maxC)}" else null,
-                w.rainMm?.takeIf { it > 0 }?.let { String.format(Locale.US, "%.1f mm rain", it) },
-                w.windKmh?.takeIf { it > 0 }?.let { "wind ${Math.round(it)} km/h" },
+                w.rainMm?.takeIf { it > 0 }?.let { String.format(Locale.US, "%.1f mm", it) },
+                w.windKmh?.takeIf { it > 0 }?.let { T("wind %s km/h", Math.round(it)) },
             ).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -383,11 +383,11 @@ private data class ProgrammeActions(
 @Composable
 private fun ActionButtons(state: DesktopState, a: ProgrammeActions, after: () -> Unit = {}) {
     val now = Fmt.now()
-    if (a.on) Button(onClick = { after(); state.watchChannels(a.ids) }) { PlayIcon(); Text("Watch") }
+    if (a.on) Button(onClick = { after(); state.watchChannels(a.ids) }) { PlayIcon(); Text(T("Watch")) }
     when (TodayLogic.recordAction(a.programId, a.end, a.rec, now)) {
-        RecordAction.RECORD -> OutlinedButton(onClick = { state.recordProgramme(a.programId!!, a.title) }) { RecIcon(); Text("Record") }
+        RecordAction.RECORD -> OutlinedButton(onClick = { state.recordProgramme(a.programId!!, a.title) }) { RecIcon(); Text(T("Record")) }
         RecordAction.CANCEL, RecordAction.STOP -> OutlinedButton(onClick = { state.cancelProgramme(a.programId!!, a.rec!!, a.title) }) {
-            Text(if (a.rec?.state == "recording") "Stop recording" else "Cancel recording", color = Tone.live)
+            Text(if (a.rec?.state == "recording") T("Stop recording") else T("Cancel recording"), color = Tone.live)
         }
         RecordAction.NONE -> TodayLogic.recordMark(a.rec)?.let { Text(it, color = Tone.live, modifier = Modifier.padding(top = 10.dp)) }
     }
@@ -405,14 +405,14 @@ private fun TipCard(state: DesktopState, t: Today, modifier: Modifier) {
     Row(modifier.glass(shape, strong = true).padding(18.dp)) {
         if (tip.poster.isNotBlank()) FilmPoster(Posters.film("tip", tip.title, tip.poster), tip.poster, Modifier.width(96.dp).padding(end = 16.dp), badges = false)
         Column(Modifier.weight(1f)) {
-            Text("Tip of the day" + if (tip.reason.isNotBlank()) " · ${tip.reason}" else "", style = MaterialTheme.typography.labelLarge,
+            Text(T("Tip of the day") + if (tip.reason.isNotBlank()) " · ${tip.reason}" else "", style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary)
             Text(tip.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             if (tip.subtitle.isNotBlank()) Text(tip.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (m?.live == true) Text("● LIVE", color = Tone.live, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+            if (m?.live == true) Text(T("● LIVE"), color = Tone.live, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
                 when {
-                    h != null -> Button(onClick = { state.playHighlight(h) }) { PlayIcon(); Text("Watch") }
+                    h != null -> Button(onClick = { state.playHighlight(h) }) { PlayIcon(); Text(T("Watch")) }
                     m != null -> ActionButtons(state, ProgrammeActions(m.teams, m.channelIds, m.live, m.programId, m.end, m.recording, m.start))
                     f != null -> ActionButtons(state, ProgrammeActions(f.title, listOfNotNull(f.channelId), TodayLogic.isOn(f.start, f.end, Fmt.now()),
                         f.programId, f.end, f.recording, f.start))
@@ -439,7 +439,7 @@ private fun MatchRow(m: Match, modifier: Modifier, onClick: () -> Unit) {
     Row(modifier.fillMaxWidth().tappable(shape, onClick).glass(shape).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(72.dp)) {
             Text(Fmt.time(m.start), style = MaterialTheme.typography.titleMedium)
-            if (m.live) Text("● LIVE", color = Tone.live, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            if (m.live) Text(T("● LIVE"), color = Tone.live, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
         }
         Column(Modifier.weight(1f)) {
             Text(m.competition, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
@@ -461,7 +461,7 @@ private fun TonightCard(f: TonightFilm, onClick: () -> Unit) {
             FilmPoster(Posters.film("ft", f.title, f.poster), f.poster.ifBlank { null }, Modifier.fillMaxWidth(), badges = false)
             val mark = when {
                 f.recording != null -> "⏺"
-                TodayLogic.isOn(f.start, f.end, Fmt.now()) -> "● now"
+                TodayLogic.isOn(f.start, f.end, Fmt.now()) -> T("● now")
                 else -> null
             }
             mark?.let {
@@ -507,7 +507,7 @@ private fun PickDialog(state: DesktopState, pick: TodayPick, onDismiss: () -> Un
             Row(Modifier.widthIn(max = 720.dp)) {
                 Column(Modifier.weight(1f, fill = false).widthIn(max = 500.dp).verticalScroll(rememberScrollState())) {
                     Text(p.sub, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (p.a.on) Text("● LIVE", color = Tone.live, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                    if (p.a.on) Text(T("● LIVE"), color = Tone.live, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
                     if (p.overview.isNotBlank()) Text(p.overview, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
                         ActionButtons(state, p.a, after = onDismiss)
@@ -516,6 +516,6 @@ private fun PickDialog(state: DesktopState, pick: TodayPick, onDismiss: () -> Un
                 if (p.poster.isNotBlank()) FilmPoster(Posters.film("pick", p.a.title, p.poster), p.poster, Modifier.padding(start = 24.dp).width(160.dp), badges = false)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(T("Close")) } },
     )
 }
