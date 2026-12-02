@@ -72,7 +72,7 @@ test('the app opens on Today, with all its rows from /today and /continue', asyn
   assert.ok(d.querySelector('[data-id="menu-today"].active'), 'Today is the first menu item, chosen');
   assert.strictEqual(d.querySelector('#app .menu .item').getAttribute('data-id'), 'menu-today');
   assert.ok(calls.some((c) => c.url.endsWith('/today')) && calls.some((c) => c.url.endsWith('/continue')));
-  assert.deepStrictEqual(sections(d), ['Continue watching', 'Matches today', 'Live now', 'Films tonight', 'Best film of the day', 'Recorded today and yesterday', 'Radio']);
+  assert.deepStrictEqual(sections(d), ['Continue watching', 'Matches: now and the next 24 hours', 'Live now', 'Films tonight', 'Best film of the day', 'Recorded today and yesterday', 'Radio']);
   const text = d.getElementById('app').textContent;
   assert.match(text, /Weert · Light rain/);
   assert.match(text, /6°/);
@@ -340,4 +340,18 @@ test('Last watched: the Clear card empties it', async () => {
   assert.strictEqual(d.querySelector('[data-id="tr-live-' + g.key + '"]'), null);
   assert.strictEqual(d.querySelector('[data-id="tr-clear"]'), null);
   closeAll();
+});
+
+test('Today: a match or tip that ended since the page loaded is not shown', async () => {
+  const t = Date.now() / 1000;
+  const T = today();
+  T.matches = [Object.assign({}, T.matches[0] || {}, { title: 'Over – Done', home: 'Over', away: 'Done', start: t - 9000, end: t - 60, live: false, channels: [] }),
+    Object.assign({}, T.matches[0] || {}, { title: 'Soon – Later', home: 'Soon', away: 'Later', start: t + 3600, end: t + 9000, live: false, channels: [] })];
+  T.tip = { kind: 'match', title: 'Over – Done', subtitle: '', reason: 'Top match today', poster: '', ref: { match: 0 } };
+  const { d } = bootToday({ routes: { '/today': () => T, '/continue': CONTINUE, '/series': SERIES, '/radio': RADIO, '/channels': channels } });
+  await settle(); await settle(); await settle();
+  const text = d.getElementById('app').textContent;
+  assert.doesNotMatch(text, /Over/);
+  assert.match(text, /Soon/);
+  assert.doesNotMatch(text, /Tip of the day/);
 });

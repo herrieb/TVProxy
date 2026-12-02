@@ -381,11 +381,15 @@ def test_matches_merge_variants_and_leave_reruns_out(tmp_path):
     add_prog(d, ch["NL: Ziggo Sport"], local(day + dt.timedelta(days=1), 1), local(day + dt.timedelta(days=1), 3),
              "Formule 1: Grand Prix van Las Vegas")                                                   # tomorrow 01:00
     add_prog(d, ch["NL: Ziggo Sport"], local(day + dt.timedelta(days=1), 3), local(day + dt.timedelta(days=1), 5),
-             "Twente - Utrecht")                                                                      # too late
+             "Twente - Utrecht")                                                                      # within 24 hours
+    add_prog(d, ch["NL: Ziggo Sport"], local(day + dt.timedelta(days=1), 21), local(day + dt.timedelta(days=1), 23),
+             "Ajax - Twente")                                                                         # > 24 h: too late
+    add_prog(d, ch["NL: Ziggo Sport"], local(day, 18, 45), local(day, 20, 25), "Heracles - NEC")      # just ended
     recs = [{"id": 5, "channel_id": ch["NL: ESPN 1 4K"], "start_at": local(day, 19, 55), "end_at": local(day, 22, 5),
              "status": "scheduled"}]
     out = today.build_matches(d, [], recs, now)
-    assert [m["title"] for m in out] == ["Ajax – PSV", "Galatasaray – Aston Villa", "Formule 1: Grand Prix van Las Vegas"]
+    assert [m["title"] for m in out] == ["Ajax – PSV", "Galatasaray – Aston Villa", "Formule 1: Grand Prix van Las Vegas",
+                                         "FC Twente – FC Utrecht"]
     ajax = out[0]
     assert ajax["competition"] == "Eredivisie" and (ajax["home"], ajax["away"]) == ("Ajax", "PSV")
     assert [c["name"] for c in ajax["channels"]] == ["NL: ESPN 1 4K", "NL: ESPN 1 FHD", "NL: ESPN 1"]

@@ -1444,6 +1444,7 @@
     var ref = tip.ref || {}, item = null, actions = [];
     if (ref.match !== undefined && TD.matches) item = TD.matches[ref.match];
     else if (ref.film !== undefined && TD.films) item = TD.films[ref.film];
+    if (item && item.end <= now()) return null;            // over since the page was loaded
     if (ref.highlight && TD.highlight) actions.push(btn(T('▶ Watch'), function () { playHighlight(TD.highlight); }, 'primary', 'tip-watch', true));
     else if (item) {
       var live = tip.kind === 'match' ? item.live : isOn(item);
@@ -1473,6 +1474,8 @@
       return item ? { kind: x.kind, item: item } : null;
     }).filter(Boolean).slice(0, 10);
   }
+  /** Live now or still to come (the page may have been loaded a while ago). */
+  function notOver(items) { var t = now(); return (items || []).filter(function (x) { return !x.end || x.end > t; }); }
   function todayView() {
     var TD = S.today, list = h('div', { class: 'scroll today' });
     list.appendChild(h('div', { class: 'today-head' }, h('div', { class: 'grow' }, h('div', { class: 'title', text: todayHello() }),
@@ -1488,14 +1491,14 @@
     });
     todayRow(list, 'continue', T('Continue watching'), S.cont, contCard);
     var tip = tipCard(TD); if (tip) list.appendChild(tip);
-    todayRow(list, 'matches', T('Matches today'), TD.matches, matchCard);
+    todayRow(list, 'matches', T('Matches: now and the next 24 hours'), notOver(TD.matches), matchCard);
     var favs = S.groups.filter(function (g) { return g.favorite; }), live = [];
     Logic.orderFavourites(favs, S.watch, now()).forEach(function (p) { live = live.concat(p.items); });
     todayRow(list, 'live', T('Live now'), live.slice(0, 24), liveCard);
     var usual = Logic.usualNow(S.watchHours || store.get('watchHours', {}), now(), 8).map(function (k) {
       return S.groups.filter(function (g) { return g.key === k; })[0]; }).filter(Boolean);
     if (usual.length >= 2) todayRow(list, 'usual', T('Usually on now'), usual, function (g) { var c = liveCard(g); c.setAttribute('data-id', 'tu-' + g.key); return c; });
-    todayRow(list, 'films', T('Films tonight'), TD.films, filmTonightCard);
+    todayRow(list, 'films', T('Films tonight'), notOver(TD.films), filmTonightCard);
     todayRow(list, 'highlight', T('Best film of the day'), TD.highlight ? [TD.highlight] : null, highlightCard);
     todayRow(list, 'recs', T('Recorded today and yesterday'), TD.new_recordings, newRecCard);
     todayRow(list, 'neweps', T('New episodes'), TD.new_episodes, newEpCard);

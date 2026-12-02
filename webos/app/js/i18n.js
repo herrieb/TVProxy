@@ -405,6 +405,7 @@
     ['Clear', 'Wissen', 'Temizle'],
     ['Last watched is cleared', 'Laatst bekeken is gewist', 'Son izlenenler temizlendi'],
     ['Recorded today and yesterday', 'Vandaag en gisteren opgenomen', 'Bugün ve dün kaydedilenler'],
+    ['Matches: now and the next 24 hours', 'Wedstrijden: nu en komende 24 uur', 'Maçlar: şimdi ve önümüzdeki 24 saat'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });

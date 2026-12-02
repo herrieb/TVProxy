@@ -576,15 +576,15 @@ def build_matches(db, allowed: list[int], recs: list[dict], now: float) -> list[
     channels = _viewer_channels(db, allowed)
     if not channels:
         return []
-    _, _, window_end = _day_bounds(now)
+    window_end = now + 24 * 3600                   # live now, or starting in the coming 24 hours
     try:
         rows = [dict(r) for r in db.execute(
             "SELECT id, channel_id, start_at, end_at, title FROM epg_programs "
             "WHERE channel_id IN (SELECT value FROM json_each(?)) AND end_at - start_at >= ? "
-            "AND start_at < ? AND (start_at >= ? OR end_at > ?) "
+            "AND start_at < ? AND end_at > ? "
             "AND (title LIKE '% - %' OR title LIKE '% – %' OR title LIKE '% — %' OR title LIKE '% vs%' "
             "OR title LIKE '% v %' OR title LIKE '%F1%' OR title LIKE '%formul%') ORDER BY start_at",
-            (json.dumps(sorted(channels)), MIN_MATCH, window_end, now - 2 * 3600, now))]
+            (json.dumps(sorted(channels)), MIN_MATCH, window_end, now))]
     except sqlite3.OperationalError:
         return []
     groups: list[dict] = []
@@ -898,7 +898,7 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
     day = local_now(now).date()
     recs = _recordings(db, viewer_id, now - 86400)
     matches = build_matches(db, allowed, recs, now)
-    films = build_films(db, allowed, recs, now, img)
+    films = [f for f in build_films(db, allowed, recs, now, img) if f["end"] > now]     # not the ones that ended
     key = (scope, day.isoformat())
     hit = _HIGHLIGHTS.get(key)
     if hit and time.time() - hit[0] < 900:
