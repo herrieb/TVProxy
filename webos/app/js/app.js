@@ -2274,6 +2274,7 @@
     if (!S.playing) return;
     if (S.playing.mode === 'live') tsDrop();
     saveProgress(false); clearSubs(); S.playing = null;
+    var ad = document.getElementById('adskip'); if (ad) ad.remove();
     video.pause(); video.removeAttribute('src'); video.load();
     document.body.classList.remove('playing');
   }
@@ -2433,6 +2434,29 @@
     if (p.rec.film) { api('PUT', '/films/' + p.rec.id + '/progress', { position_s: pos, duration_s: dur, watched: watched }).catch(function () {}); return; }
     api('PUT', '/progress/' + p.rec.id, { position_s: pos, position_byte: p.byte || 0, duration_s: dur, watched: watched }).catch(function () {});
   }
+  // Ad breaks the Pi found at night (app/adskip.py): "Skip ads" while one plays; OK jumps to its end.
+  function adNow() {
+    var p = S.playing;
+    if (!p || p.mode !== 'recording' || !p.rec.ads || !p.rec.ads.length || p.seekTo !== undefined) return null;
+    return Logic.adAt(p.rec.ads, position());
+  }
+  function checkAds() {
+    var a = adNow(), el = document.getElementById('adskip');
+    if (!a) { if (el) el.remove(); return; }
+    if (!el) {
+      el = h('div', { id: 'adskip', class: 'adskip', text: '\u23ED Skip ads (OK)', onclick: skipAds });
+      document.body.appendChild(el);
+    }
+  }
+  function skipAds() {
+    var a = adNow(); if (!a) return false;
+    var el = document.getElementById('adskip'); if (el) el.remove();
+    var p = S.playing;
+    toast('Ads skipped (' + clock(a.end_s - Math.max(a.start_s, position())) + ')');
+    playRecording(p.rec, a.end_byte, a.end_s, 0);
+    return true;
+  }
+  setInterval(checkAds, 1000);
   progressTimer = setInterval(function () { if (S.playing && S.playing.mode === 'recording' && !video.paused) saveProgress(false); }, 15000);
 
   onVideo('error', function () {
@@ -2986,6 +3010,7 @@
       if (k >= 48 && k <= 57 && p.mode === 'live') { numberKey(k - 48); return; }
       if (k === K.RED || k === K.GREEN) { playerOptions(); return; }
       if (k === K.OK && p.mode === 'live') { channelList(); return; }
+      if (k === K.OK && !ov.querySelector('.osd .f') && skipAds()) { e.preventDefault(); return; }
       if (k === K.OK && !ov.querySelector('.osd .f')) { togglePause(); return; }
       if ((p.mode === 'recording' || p.mode === 'adult') && (k === K.REW || k === K.FF || ((k === K.LEFT || k === K.RIGHT) && !ov.querySelector('.osd .f')))) {
         seekBy(k === K.LEFT || k === K.REW ? -SEEK_STEP : SEEK_STEP); e.preventDefault(); return;

@@ -40,6 +40,7 @@ from . import adult as adult_mod
 from . import errors as errors_mod
 from . import home_media
 from . import radio as radio_mod
+from . import adskip as adskip_mod
 from . import markers as markers_mod
 from . import tmdb as tmdb_mod
 
@@ -951,17 +952,18 @@ def _library_db(db, viewer_id: int, account_id: int):
         "WHERE r.viewer_id=? AND r.status='completed' ORDER BY r.start_at DESC", (viewer_id,))]
     ids = [r["id"] for r in rows]
     marks = markers_mod.load_db(db, ids)
+    ads = adskip_mod.load(db, ids)
     try:
         progress = {r["recording_id"]: dict(r) for r in db.execute(
             "SELECT * FROM app_progress WHERE account_id=?", (account_id,))}
     except sqlite3.OperationalError:
         progress = {}
-    return rows, marks, progress
+    return rows, marks, progress, ads
 
 
 async def app_library(request: web.Request) -> web.Response:
-    viewer, account = request["viewer"], request["account"]
-    rows, marks, progress = await _run(_db_path(request), _library_db, viewer["id"], account["id"])
+    viewer = request["viewer"]
+    rows, marks, progress, ads = await _run(_db_path(request), _library_db, viewer["id"], _who(request))
     public = await _public_url(request)
     homes = _home_bases()
     root = _recording_dir().resolve()
@@ -994,6 +996,7 @@ async def app_library(request: web.Request) -> web.Response:
             "time_zone": r.get("timezone") or "UTC", "badges": _badges(r["title"] or "", r.get("error") or ""),
             "note": r.get("error") or "", "sources": sources,
             "markers": [{"label": x["label"], "at": x["at"], "byte": x["byte"]} for x in (m or [])],
+            "ads": ads.get(r["id"], []),
             "progress": None if not p else {k: p[k] for k in ("position_s", "position_byte", "duration_s",
                                                               "watched", "updated_at")},
         })

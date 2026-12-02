@@ -302,8 +302,16 @@
     out.sort(function (a, b) { return b.score - a.score; });
     return out.slice(0, max || 8).map(function (x) { return x.key; });
   }
+  /** The ad break (app/adskip.py) playing at second t of a recording, if any; not in its last 3 seconds. */
+  function adAt(ads, t) {
+    for (var i = 0; i < (ads || []).length; i++) {
+      var a = ads[i];
+      if (t >= a.start_s && t < a.end_s - 3) return a;
+    }
+    return null;
+  }
 
-  var L = { shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
+  var L = { adAt: adAt, shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
     orderFavourites: orderFavourites, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey,
