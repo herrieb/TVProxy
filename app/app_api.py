@@ -397,7 +397,7 @@ PUBLIC_PATHS = {"/login", ""}
 # still signed in. The device token itself never appears in a URL.
 
 MEDIA_LINK_TTL = 6 * 3600
-_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+|/adult/stream/\d+|/subtitles/\d+\.vtt"
+_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+|/timeshift/\d+/stream|/adult/stream/\d+|/subtitles/\d+\.vtt"
                               r"|/audio/live/\d+)$")
 _LINK_PARAMS = ("dev", "exp", "sig")
 
@@ -2005,6 +2005,12 @@ def make_app_api(stores: dict) -> web.Application:
     from . import gcast as gcast_mod
     app["gcast"] = gcast_mod.CastManager()
     app["radio_viz"] = {}                       # the TV radio visualizer's meters (radio_viz)
+    from . import timeshift as timeshift_mod
+    app["timeshift"] = timeshift_mod.Timeshift()   # pause & rewind live TV (timeshift)
+
+    async def _close_timeshift(a):
+        await a["timeshift"].close()
+    app.on_cleanup.append(_close_timeshift)
     app.on_cleanup.append(gcast_mod.on_cleanup)
     r.add_post("/cast/google", gcast_mod.app_cast_google)
     r.add_get(r"/cg/{sig:\d+-[0-9a-f]{32}}/radio/{id:\d+}", gcast_mod.app_cg_radio)
@@ -2046,6 +2052,10 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_put("/films/{id}/progress", app_film_progress_put)
     r.add_get("/vod/{id}", app_vod)
     r.add_get("/vod/{id}/info", app_vod_info)
+    from .timeshift import app_timeshift_keep, app_timeshift_drop, app_timeshift_stream
+    r.add_post("/timeshift/{id}", app_timeshift_keep)
+    r.add_delete("/timeshift/{id}", app_timeshift_drop)
+    r.add_get("/timeshift/{id}/stream", app_timeshift_stream)
     from . import today as today_mod
     r.add_get("/series", today_mod.app_series)
     r.add_get("/continue", today_mod.app_continue)

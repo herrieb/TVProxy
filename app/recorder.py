@@ -28,11 +28,13 @@ logger = logging.getLogger("tvproxy.recorder")
 
 
 def storage_status() -> dict:
+    from .timeshift import disk_bytes
     usage = shutil.disk_usage(RECORDING_DIR if RECORDING_DIR.exists() else "/")
+    paused = disk_bytes()           # pause-live-TV files live inside the reserve: free for recordings' sums
     return {"path": str(RECORDING_DIR), "total_bytes": usage.total,
             "used_bytes": usage.used, "free_bytes": usage.free,
-            "reserve_bytes": DISK_RESERVE,
-            "recording_space_available": max(0, usage.free - DISK_RESERVE)}
+            "reserve_bytes": DISK_RESERVE, "timeshift_bytes": paused,
+            "recording_space_available": max(0, usage.free + paused - DISK_RESERVE)}
 
 
 STALL_TIMEOUT = 20      # seconds without data before ffmpeg gives up on the stream

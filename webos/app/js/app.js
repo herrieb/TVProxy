@@ -1694,6 +1694,7 @@
 
   function playUrl(url, startS) {
     if (S.radio) { var keep = S.view; stopRadio(); S.view = keep; }
+    if (TS.cid && !(S.playing && S.playing.mode === 'live')) tsDrop();      // a film/recording: free the provider
     document.body.classList.add('playing');
     // Equal volume: Web Audio needs a CORS request (crossOrigin). Off keeps today's element exactly as it was.
     var eq = eqWanted(S.playing);
@@ -1724,6 +1725,91 @@
     store.set('lastChannel', g.key);
     playUrl(url, 0);
     watchStart(S.playing);
+    tsKeep(S.playing);
+  }
+
+  // --- pause & rewind live TV (the Pi keeps the channel watched: app/timeshift.py) -----------------------------------
+  // While a channel plays the TV renews a lease every minute (POST /timeshift/<channel>); the Pi then writes the last
+  // ~90 minutes to disk. Pause = the picture stops; play = the stream from the Pi from that moment
+  // (/timeshift/<channel>/stream?at=<unix time>), ◀ ▶ ⏪ ⏩ = a minute back/forward, forward past live = live again.
+  // p.shift = { at: the moment the stream started at, t0: the video clock then } while not live.
+  var TS = { timer: null, cid: 0, since: 0 }, TS_STEP = 60, tsSeekTimer = null;
+  function tsKeep(p) {
+    var cid = p.variant.id;
+    if (TS.cid !== cid) TS.since = 0;
+    TS.cid = cid;
+    function renew() {
+      if (!S.playing || S.playing.mode !== 'live' || S.playing.variant.id !== cid) return;
+      api('POST', '/timeshift/' + cid).then(function (r) {
+        if (r && r.buffering) { TS.since = r.since; S.playing.tsOk = true; }
+      }, function () { if (S.playing) S.playing.tsOk = false; });
+    }
+    clearInterval(TS.timer);
+    renew();
+    TS.timer = setInterval(renew, 60000);
+  }
+  function tsDrop() {
+    clearInterval(TS.timer); TS.timer = null;
+    if (TS.cid) api('DELETE', '/timeshift/' + TS.cid).catch(function () {});
+    TS.cid = 0; TS.since = 0;
+  }
+  function nowS() { return Date.now() / 1000; }
+  /** The moment of the broadcast on screen (unix time). */
+  function liveAt(p) {
+    if (p.pausedAt) return p.pausedAt;
+    if (!p.shift) return nowS();
+    var t = video.currentTime || 0;
+    if (p.shift.t0 === undefined) return p.shift.at;
+    return p.shift.at + Math.max(0, t - p.shift.t0);
+  }
+  function behind(p) { return Math.max(0, nowS() - (p.seekAt !== undefined ? p.seekAt : liveAt(p))); }
+  /** Play the channel from moment `at` out of the Pi's buffer (or live, when `at` is (nearly) now). */
+  function tsPlay(p, at) {
+    delete p.pausedAt;
+    if (at >= nowS() - 8 || !p.tsOk) { tsLive(p); return; }
+    at = Math.max(TS.since || at, at);
+    p.shift = { at: at };
+    mediaLink('/timeshift/' + p.variant.id + '/stream?at=' + at.toFixed(1)).then(function (url) {
+      if (S.playing !== p) return;
+      playUrl(url, 0);
+      var mark = function () { if (p.shift && p.shift.t0 === undefined) p.shift.t0 = video.currentTime || 0; video.removeEventListener('playing', mark); };
+      video.addEventListener('playing', mark);
+      renderOsd(true, true);
+    }, function () { toast('The paused part is not available'); tsLive(p); });
+  }
+  function tsLive(p) {
+    delete p.shift; delete p.pausedAt;
+    var url = (p.variant.streams && (p.variant.streams.ts || p.variant.streams.direct)) || '';
+    playUrl(url, 0);
+    renderOsd(true);
+  }
+  function tsPause(p) {
+    if (p.pausedAt) return;
+    p.pausedAt = liveAt(p);
+    video.pause();
+    renderOsd(true);
+  }
+  function tsResume(p) {
+    var at = p.pausedAt || liveAt(p);
+    if (!p.tsOk) { delete p.pausedAt; tsLive(p); return; }
+    tsPlay(p, at);
+  }
+  function tsSeek(p, delta) {
+    if (!p.tsOk) { toast('Rewinding starts a moment after the channel starts'); return; }
+    var from = p.seekAt !== undefined ? p.seekAt : liveAt(p);
+    p.seekAt = Math.min(nowS(), Math.max(TS.since || from, from + delta));
+    renderOsd(true, true);
+    clearTimeout(tsSeekTimer);
+    tsSeekTimer = setTimeout(function () {
+      if (S.playing !== p || p.seekAt === undefined) return;
+      var at = p.seekAt; delete p.seekAt;
+      tsPlay(p, at);
+    }, 800);
+  }
+  /** The programme on now (or at the moment on screen), when the buffer holds its start. */
+  function tsProgrammeStart(p) {
+    var nn = nowFor(p.group), prog = nn && nn.now;
+    return prog && TS.since && prog.start >= TS.since ? prog : null;
   }
 
   // A quality that does not run (a 4K channel outside its events, a dead link): the next quality of
@@ -1817,6 +1903,7 @@
   /** Leave the player without the redraw (the caller draws the next screen). */
   function stopVideoQuiet() {
     if (!S.playing) return;
+    if (S.playing.mode === 'live') tsDrop();
     saveProgress(false); clearSubs(); S.playing = null;
     video.pause(); video.removeAttribute('src'); video.load();
     document.body.classList.remove('playing');
@@ -1930,6 +2017,9 @@
     if (p.mode === 'live') {
       var g = p.group;
       g.variants.length > 1 && g.variants.forEach(function (v) { actions.push(btn((v.id === p.variant.id ? '● ' : '') + (v.quality || 'SD'), function () { closeDialog(); playLive(g, v); }, v.id === p.variant.id ? 'primary' : '')); });
+      var ps = tsProgrammeStart(p);
+      if (ps) actions.push(btn('⏮ From the start of ' + ps.title, function () { closeDialog(); tsPlay(p, ps.start); }, null, 'opt-start'));
+      if (p.shift || p.pausedAt) actions.push(btn('● Back to live', function () { closeDialog(); tsLive(p); }, 'primary', 'opt-live'));
       actions.push(btn('● Record now', function () { closeDialog(); recordNow(g); }, 'danger', null, true));
       actions.push(btn(g.favorite ? '★ Remove favourite' : '☆ Favourite', function () { closeDialog(); toggleFavourite(g); }));
     }
@@ -1952,6 +2042,7 @@
   }
 
   function stopVideo() {
+    if (S.playing && S.playing.mode === 'live') tsDrop();
     saveProgress(false);
     clearSubs();
     S.playing = null;
@@ -1991,6 +2082,7 @@
   onVideo('ended', function () {
     var p = S.playing; if (!p) return;
     if (p.mode === 'recording') { saveProgress(true); stopVideo(); if (p.rec.episode) nextUp(p.rec.show, p.rec.episode); else toast('The end'); }
+    else if (p.mode === 'live' && p.shift) tsLive(p);                    // the Pi's buffer ended: live again
     else if (p.mode === 'live') setTimeout(function () { if (S.playing === p) playLive(p.group, p.variant); }, 2000);   // stream closed: reconnect
     else if (p.mode === 'adult') { stopVideo(); toast('The video has ended'); }
     else { stopVideo(); toast('The recording has ended'); }
@@ -2047,7 +2139,12 @@
     if (!show && !ov.querySelector('.osd')) return;
     ov.innerHTML = '';
     var sub = '';
-    if (p.mode === 'live') { var nn = nowFor(p.group); sub = nn && nn.now ? nn.now.title + ' · until ' + fmtTime(nn.now.end) + (nn.next ? '   Next ' + fmtTime(nn.next.start) + ' ' + nn.next.title : '') : (p.variant.quality || ''); }
+    if (p.mode === 'live' && (p.shift || p.pausedAt || p.seekAt !== undefined)) {
+      var bh = behind(p);
+      sub = (p.pausedAt ? '⏸ Paused · ' : p.seekAt !== undefined ? (p.seekAt >= liveAt(p) ? '⏩ ' : '⏪ ') : '⏵ ') +
+        (bh < 8 ? 'live' : clock(bh) + ' behind live') + '   ◀ ▶ 1 min · ▶ play' + (p.shift ? ' · red: back to live' : '');
+    }
+    else if (p.mode === 'live') { var nn = nowFor(p.group); sub = nn && nn.now ? nn.now.title + ' · until ' + fmtTime(nn.now.end) + (nn.next ? '   Next ' + fmtTime(nn.next.start) + ' ' + nn.next.title : '') : (p.variant.quality || ''); }
     else if (p.mode === 'recording') {
       var at = p.seekTo !== undefined ? p.seekTo : position(), cur = position();
       sub = (p.seekTo !== undefined ? (at >= cur ? '⏩ ' : '⏪ ') + 'to ' : '') + clock(at) + ' of ' + clock(p.rec.duration_s || 0) + '   ◀ ▶ 1 min' + ((p.rec.markers || []).length && seeking ? ' · OK jump points' : '');
@@ -2522,8 +2619,14 @@
       if ((p.mode === 'recording' || p.mode === 'adult') && (k === K.REW || k === K.FF || ((k === K.LEFT || k === K.RIGHT) && !ov.querySelector('.osd .f')))) {
         seekBy(k === K.LEFT || k === K.REW ? -SEEK_STEP : SEEK_STEP); e.preventDefault(); return;
       }
+      if (p.mode === 'live' && (k === K.REW || k === K.FF || ((k === K.LEFT || k === K.RIGHT) && !ov.querySelector('.osd .f')))) {
+        tsSeek(p, k === K.LEFT || k === K.REW ? -TS_STEP : TS_STEP); e.preventDefault(); return;
+      }
       if (k === K.PAUSE || k === K.PLAY) {
-        if (p.mode === 'live') { if (k === K.PAUSE || !video.paused) video.pause(); else video.play(); renderOsd(true); }
+        if (p.mode === 'live') {
+          var paused = !!p.pausedAt || video.paused;
+          if (k === K.PAUSE || (k === K.PLAY && !paused)) tsPause(p); else tsResume(p);
+        }
         else if ((k === K.PAUSE) !== video.paused || (k === K.PLAY && !video.paused)) togglePause();
         else renderOsd(true);
         return;

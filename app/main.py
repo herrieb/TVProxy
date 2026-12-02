@@ -1543,6 +1543,8 @@ async def _run() -> None:
     # ffmpeg/ffprobe under MemoryDenyWriteExecute: private copies of libraries marked "executable stack"
     from . import media_libs
     await asyncio.to_thread(media_libs.prepare)
+    from .timeshift import clean_leftovers
+    await asyncio.to_thread(clean_leftovers)                  # pause-live-TV files of a previous run
     from .app_api import warm_posters
     poster_task = asyncio.create_task(warm_posters(DB_PATH))
     from .tmdb import warm_tmdb

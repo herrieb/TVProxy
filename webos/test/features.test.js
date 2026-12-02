@@ -684,3 +684,56 @@ test('films: a film whose sound the TV plays is passed through as before (the TV
   assert.ok(calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/vod/52'))));
   assert.match(d.getElementById('video').getAttribute('src'), /\/vod\/52&dev=1/);
 });
+
+test('live TV: pause and rewind out of the Pi\'s buffer; forward past live is live again; leaving frees it', async () => {
+  const since = Date.now() / 1000 - 1800;           // the Pi holds the last half hour
+  const { d, w, app, calls } = boot({ routes: { '/timeshift': (b, p) => (p.endsWith('/stream') ? {} : { buffering: true, since, now: Date.now() / 1000 }) } });
+  await settle(); await settle();
+  await openLive(d);
+  d.querySelector('[data-id^="ch-"]').click(); await settle(); await settle();
+  const p = app.state.playing, cid = p.variant.id, liveSrc = d.getElementById('video').getAttribute('src');
+  assert.ok(calls.some((c) => c.method === 'POST' && c.url.endsWith('/timeshift/' + cid)), 'the lease is asked');
+  const links = () => calls.filter((c) => c.url.includes('/media-link?path=')).map((c) => decodeURIComponent(c.url.split('path=')[1]));
+  // pause: the picture stops; the OSD says so
+  const PAUSE = 19, PLAY = 415, REW = 412, FF = 417;
+  key(w, PAUSE); await settle();
+  assert.ok(p.pausedAt > 0 && /Paused/.test(overlayText(d)), overlayText(d));
+  // 3 s later: play = from the pause, out of the buffer
+  p.pausedAt -= 120;                                   // (as if paused two minutes ago)
+  const pausedAt = p.pausedAt;
+  key(w, PLAY); await settle(); await settle();
+  const l1 = links().pop();
+  assert.match(l1, new RegExp('^/timeshift/' + cid + '/stream\\?at=' + Math.floor(pausedAt)));
+  assert.match(d.getElementById('video').getAttribute('src'), /\/timeshift\/\d+\/stream\?at=/);
+  assert.ok(p.shift && !p.pausedAt);
+  // ⏪ twice = two minutes further back (one jump after the last press)
+  key(w, REW); key(w, REW); await settle(1000); await settle();
+  const at2 = +links().pop().split('at=')[1];
+  assert.ok(Math.abs(at2 - (p.shift.at)) < 1 && Math.abs(at2 - (pausedAt - 120)) < 2, at2 + ' vs ' + (pausedAt - 120));
+  assert.match(overlayText(d), /behind live/);
+  // never before what the Pi holds
+  for (let i = 0; i < 40; i++) key(w, REW);
+  await settle(1000); await settle();
+  assert.ok(+links().pop().split('at=')[1] >= since - 1);
+  // ⏩ far past now: live again (the normal stream, not the buffer)
+  for (let i = 0; i < 60; i++) key(w, FF);
+  await settle(1000); await settle();
+  assert.strictEqual(d.getElementById('video').getAttribute('src'), liveSrc);
+  assert.ok(!p.shift);
+  // stop: the Pi is told at once (the provider connection is free for what comes next)
+  key(w, 413); await settle();
+  assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/timeshift/' + cid)));
+});
+
+test('live TV: without a buffer (the Pi cannot keep it) pause still pauses and play goes live', async () => {
+  const { d, w, app, calls } = boot({ routes: { '/timeshift': () => ({ __status: 409, body: { error: { code: 'RECORDING', message: 'busy' } } }) } });
+  await settle(); await settle();
+  await openLive(d);
+  d.querySelector('[data-id^="ch-"]').click(); await settle(); await settle();
+  const liveSrc = d.getElementById('video').getAttribute('src');
+  key(w, 19); await settle();
+  key(w, 415); await settle(); await settle();
+  assert.strictEqual(d.getElementById('video').getAttribute('src'), liveSrc);
+  assert.ok(!calls.some((c) => c.url.includes('/media-link?path=' + encodeURIComponent('/timeshift'))));
+  assert.ok(!app.state.playing.shift);
+});

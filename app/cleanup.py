@@ -79,7 +79,8 @@ def plan(db: sqlite3.Connection, now: float | None = None, free_bytes: int | Non
     """What to delete, and notes about what is kept for now."""
     now = time.time() if now is None else now
     if free_bytes is None:
-        free_bytes = shutil.disk_usage(root).free
+        from .timeshift import disk_bytes      # pause-live-TV files live in the reserve: never a reason to delete
+        free_bytes = shutil.disk_usage(root).free + disk_bytes()
     rows = {r["id"]: dict(r) for r in db.execute("SELECT id, status, local_path, end_at FROM recordings")}
     by_file = {os.path.basename(r["local_path"]): r for r in rows.values() if r["local_path"]}
     actions: list[Action] = []
