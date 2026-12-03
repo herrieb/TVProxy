@@ -35,11 +35,11 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `7e21eb0` + this commit | — | Pi: this commit (3 Dec 23:0x CEST) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.26.1 (`webos/app/appinfo.json`) | 1.26.1 | **1.26.1 on the LG TV** (3 Dec 23:0x) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.28, code 28 | 2026.12.28 | **2026.12.28** (3 Dec 23:0x) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.28 | 2026.12.28 | **2026.12.28** (3 Dec 23:0x) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.28 | 2026.12.28 | **2026.12.28** (3 Dec 23:0x) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Server | `553bc71` | — | Pi: `553bc71` (3 Dec 23:05 CEST) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
+| webOS | 1.26.1 (`webos/app/appinfo.json`) | 1.26.1 | **1.26.1 on the LG TV** (3 Dec 22:45) | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.28, code 28 | 2026.12.28 (3 Dec 23:20, sha256 e6d9aa78…) | **2026.12.28** (3 Dec 23:22) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.28 | 2026.12.28 (3 Dec 23:18) | **2026.12.28** (3 Dec 23:25) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.28 | 2026.12.28 (3 Dec 23:12) | **2026.12.28** (3 Dec 23:25) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
@@ -325,9 +325,9 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 
 ## 8. Open items (also see docs/STATUS.md "Open items")
 
-1. **Deploy the work of 3 Dec (evening)** (server to the Pi, webOS 1.26.0 to
-   the TV, Android 2026.12.27 to the Pi, desktop 2026.12.27 to the Pi) — the
-   code and the tests are green, the versions are raised.
+1. ~~Deploy the work of 3 Dec (evening)~~ **done**: the server is on the Pi
+   (`553bc71`), webOS 1.26.1 is on the TV, Android 2026.12.28 and desktop
+   2026.12.28 are published on the Pi.
 2. **Deploy the server to srv01**: its own tv-proxy is behind (checkout
    `/opt/tv-proxy-src` at `767558e`, 30 Nov era). `deploy/update-srv01.sh`
    pulls from the Pi (which is now at `621f8bb`) and rsyncs `app/` into
