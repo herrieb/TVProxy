@@ -1564,6 +1564,10 @@ async def warm_today(db_path: str, settings) -> None:
             now = _clock()
             for r in db.execute("SELECT * FROM viewers").fetchall():
                 viewer = dict(r)
+                try:                                   # the ids of the channels of this viewer
+                    viewer["allowed_channel_ids"] = json.loads(viewer.get("allowed_channels") or "[]")
+                except (TypeError, ValueError):
+                    viewer["allowed_channel_ids"] = []
                 allowed = _allowed_ids(viewer)
                 scope = "%s|%s" % (viewer.get("id", ""), viewer.get("account_id", ""))
                 people = [None] + [dict(p)["id"] for p in db.execute(
