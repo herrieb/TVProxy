@@ -731,6 +731,7 @@ def save_leagues(db, who: int, leagues: list[str]) -> list[str]:
     db.execute("INSERT OR REPLACE INTO app_leagues (who, leagues, at) VALUES (?,?,?)",
                (who, json.dumps(got), time.time()))
     db.commit()
+    _MATCHES_CACHE.clear()          # the matches of the other competitions go at once
     return got
 
 
@@ -1012,8 +1013,9 @@ def build_matches(db, allowed: list[int], recs: list[dict], now: float, who: int
     if not channels:
         return []
     day = local_now(now).date()
-    key = (hash(tuple(sorted(channels))), who, day.isoformat())
-    hit = _MATCHES_CACHE.get(key)
+    # the fixtures are in the key: when they change (every 15 min) the matches are built again
+    cache_key = (hash(tuple(sorted(channels))), who, day.isoformat(), fx_mod.fixtures_version(db))
+    hit = _MATCHES_CACHE.get(cache_key)
     if hit and time.time() - hit[0] < MATCHES_TTL:
         out = hit[1]
         _mark_recordings(out, recs)
@@ -1106,7 +1108,7 @@ def build_matches(db, allowed: list[int], recs: list[dict], now: float, who: int
     out.sort(key=lambda x: (competition_rank(x["competition_id"]), x["start"], x["title"]))
     if len(_MATCHES_CACHE) > 40:
         _MATCHES_CACHE.clear()
-    _MATCHES_CACHE[key] = (time.time(), out)
+    _MATCHES_CACHE[cache_key] = (time.time(), out)
     _mark_recordings(out, recs)
     return out
 

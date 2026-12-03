@@ -247,6 +247,15 @@ def store(db, fixtures: list[dict]) -> int:
     return len(rows)
 
 
+def fixtures_version(db) -> float:
+    """When the fixtures were fetched last: the matches are built again when they change."""
+    try:
+        r = db.execute("SELECT MAX(updated_at) FROM app_fixtures").fetchone()
+    except sqlite3.OperationalError:
+        return 0.0
+    return float(r[0] or 0.0)
+
+
 def f1_races(db) -> list[dict]:
     """The Formula 1 races we know (this weekend and the next one)."""
     ensure_schema(db)
