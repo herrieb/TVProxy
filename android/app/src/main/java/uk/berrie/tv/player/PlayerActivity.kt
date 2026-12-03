@@ -207,6 +207,15 @@ class PlayerActivity : ComponentActivity() {
     private var showOptions by mutableStateOf(false)
     private var digits by mutableStateOf("")
     private var controllerVisible by mutableStateOf(false)
+    /** Android TV: the buttons on the screen (▲), for remotes without ⏪ ⏩ ⏸ and CH+/CH−; hidden after 10 s unused. */
+    private var tvButtons by mutableStateOf(false)
+    private var tvButtonsJob: Job? = null
+    private fun tvButtonsShow() {
+        tvButtons = true
+        playerView?.hideController()
+        tvButtonsJob?.cancel()
+        tvButtonsJob = lifecycleScope.launch { delay(10_000); if (!paused) tvButtons = false }
+    }
     private var inPip by mutableStateOf(false)
     private var sleepAt by mutableStateOf<Long?>(null)
     private var buffering by mutableStateOf(false)
@@ -1082,8 +1091,16 @@ class PlayerActivity : ComponentActivity() {
     // --- keys (D-pad, remote, number keys) ------------------------------------------
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        // the buttons on the screen have the keys while they show (any key keeps them up; Back hides them)
+        if (tvButtons && askRate == null && askDelete == null && nextUp == null) {
+            if (e.keyCode == KeyEvent.KEYCODE_BACK) { if (e.action == KeyEvent.ACTION_UP) tvButtons = false; return true }
+            if (e.action == KeyEvent.ACTION_DOWN) tvButtonsShow()
+            return super.dispatchKeyEvent(e)
+        }
         if (e.action == KeyEvent.ACTION_DOWN && !showList && !showOptions && !showCast && !showSubSettings && app.reminderDue.value == null) {
             val live = mode == "live"
+            // Android TV: ▲ the buttons on the screen (the remote's media keys keep working as well)
+            if (isTv && e.keyCode == KeyEvent.KEYCODE_DPAD_UP && (live || vod) && liveOrVodOk() && !controllerVisible) { tvButtonsShow(); return true }
             when (e.keyCode) {
                 KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> if (live) { zap(1); return true }
                 KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> if (live) { zap(-1); return true }
@@ -1120,6 +1137,8 @@ class PlayerActivity : ComponentActivity() {
         }
         return super.dispatchKeyEvent(e)
     }
+
+    private fun liveOrVodOk() = if (mode == "live") liveOk() else error == null && askRate == null && askDelete == null && nextUp == null
 
     /** Live TV keys apply: the picture plays (no busy screen, no error, no stream question). */
     private fun liveOk() = busyRec == null && error == null && !choiceShown
@@ -1224,6 +1243,7 @@ class PlayerActivity : ComponentActivity() {
             }
             if (mode == "recording" && controllerVisible && !isTv) recording?.let { r -> JumpRow(r, Modifier.align(Alignment.BottomCenter)) }
             if (mode == "live" && controllerVisible && !isTv && busyRec == null && error == null) LiveRow(Modifier.align(Alignment.BottomCenter))
+            if (isTv && tvButtons && error == null && busyRec == null) TvButtons(Modifier.align(Alignment.BottomCenter))
             adNow?.let { a -> if (error == null && askDelete == null) SkipAds(a, Modifier.align(Alignment.BottomEnd)) }
             val choice = mode == "live" && busyRec == null && status.nextRecording?.let { n ->
                 n.start - nowS in -30.0..STREAM_WARNING_S && n.channel != variant?.name && n.id !in letRecord } == true
@@ -1345,6 +1365,40 @@ class PlayerActivity : ComponentActivity() {
             }
             if (tsShifted()) Button(onClick = { tsLive() }) { Text(T("● Live")) }
         }
+    }
+
+    /** Android TV: everything the media keys do, as buttons (◀ ▶ move, OK presses, Back hides them). */
+    @Composable
+    private fun TvButtons(modifier: Modifier) {
+        val first = remember { FocusRequester() }
+        val live = mode == "live"
+        @Composable fun B(label: String, focus: Boolean = false, onClick: () -> Unit) =
+            OutlinedButton(onClick = { onClick(); if (tvButtons) tvButtonsShow() },
+                modifier = if (focus) Modifier.focusRequester(first) else Modifier) { Text(label, color = Color.White, fontSize = 18.sp) }
+        Row(modifier.padding(bottom = 48.dp, start = 32.dp, end = 32.dp).background(Palette.surface.copy(alpha = 0.92f), RoundedCornerShape(20.dp))
+            .padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (live) {
+                if (tsOk) B("⏪ 30 s") { tsSeek(-Timeshift.STEP) }
+                B(if (tsPausedAt != null) T("▶ Play") else T("⏸ Pause"), focus = true) { tsToggle() }
+                if (tsOk && tsShifted()) B("30 s ⏩") { tsSeek(Timeshift.STEP) }
+                if (tsShifted()) B(T("● Live")) { tsLive() }
+                B("CH−") { zap(-1) }
+                B("CH+") { zap(1) }
+                B("☰ " + T("Channels")) { tvButtons = false; showList = true }
+            } else {
+                B("⏪") { player?.seekBack() }
+                B(if (paused) T("▶ Play") else T("⏸ Pause"), focus = true) { togglePlay() }
+                B("⏩") { player?.seekForward() }
+                val show = showId?.let { sid -> app.series.value?.items?.firstOrNull { it.id == sid } }
+                val next = show?.let { s -> film?.let { f -> uk.berrie.tv.data.Series.nextEpisode(s, f.id) } }
+                if (show != null && next != null) B("⏭ " + T("Next episode")) {
+                    saveProgress(); tvButtons = false; nextUp = show to next; playNext()
+                }
+                if (mode == "recording") recording?.markers?.forEach { m -> B("▶ ${m.label}") { jump(m.byte, Players.offsetOf(recording!!, m)) } }
+            }
+            B("■ " + T("Stop")) { tvButtons = false; saveProgress(); if (!offerRate() && !offerDelete()) finish() }
+        }
+        LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     }
 
     /** "⏭ Skip ads" while an ad break plays (Android TV: OK presses it; phone: tap). */

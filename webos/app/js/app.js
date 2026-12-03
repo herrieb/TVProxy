@@ -2632,6 +2632,7 @@
     var ov = document.getElementById('overlay');
     if (ov.querySelector('.chlist') || ov.querySelector('.busy') || ov.querySelector('.scrim')) return;
     if (!show && !ov.querySelector('.osd')) return;
+    var keep = p.controls ? Nav.currentId() : null;           // the button with the focus keeps it
     ov.innerHTML = '';
     var sub = '';
     if (p.mode === 'live' && (p.shift || p.pausedAt || p.seekAt !== undefined)) {
@@ -2649,24 +2650,58 @@
       sub = clock(at2) + T(' of ') + clock(p.item.duration_s || 0) + T('   ◀ ▶ 1 min');
     }
     else sub = T('A few seconds behind live');
-    var jumps = p.mode === 'recording' && !seeking ? (p.rec.markers || []).map(function (m) { return btn('▶ ' + m.label, function () { playRecording(p.rec, m.byte, Math.max(0, m.at - p.rec.start), 0); }); }) : null;
+    var jumps = p.mode === 'recording' && !seeking && !p.controls ? (p.rec.markers || []).map(function (m) { return btn('▶ ' + m.label, function () { playRecording(p.rec, m.byte, Math.max(0, m.at - p.rec.start), 0); }); }) : null;
     if (jumps && jumps.length) jumps.unshift(btn(video.paused ? T('\u25B6 Play') : T('\u275A\u275A Pause'), function () { togglePause(); }));
+    var controls = p.controls ? playerButtons(p) : null;
     var canPause = p.mode !== 'live';
     var pp = canPause ? h('div', { class: 'pp' + (video.paused ? ' paused' : ''), text: video.paused ? '\u25B6' : '\u275A\u275A',
       onclick: function () { togglePause(); } }) : null;
     var until = p.mode === 'live' ? (nowFor(p.group) && nowFor(p.group).now ? nowFor(p.group).now.end : 0)
       : p.mode === 'recording' && p.rec.duration_s && !video.paused ? now() + Math.max(0, p.rec.duration_s - position()) : 0;
     ov.appendChild(h('div', { class: 'osd layer' + (canPause ? ' with-pp' : '') }, pp, clockEl('osd-clock', until, p.mode === 'live' ? 'until' : 'ends'), h('div', { class: 't', text: p.title }),
-      h('div', { class: 'sub', text: (canPause && video.paused ? T('Paused \u00B7 OK to play   ') : '') + sub }),
+      h('div', { class: 'sub', text: (canPause && video.paused ? T('Paused \u00B7 OK to play   ') : '') + sub + (controls ? '' : T('   \u25B2 buttons')) }),
       video.readyState < 3 && !video.paused ? h('div', { class: 'sub', text: T('Loading…') }) : null,
       p.mode === 'recording' && p.rec.duration_s ? h('div', { class: 'bar' }, h('div', { style: { width: Math.min(100, 100 * (p.seekTo !== undefined ? p.seekTo : position()) / p.rec.duration_s) + '%' } })) : null,
       p.mode === 'adult' && p.item.duration_s ? h('div', { class: 'bar' }, h('div', { style: { width: Math.min(100, 100 * (p.seekTo !== undefined ? p.seekTo : (video.currentTime || 0)) / p.item.duration_s) + '%' } })) : null,
+      controls ? h('div', { class: 'ctl', style: { marginTop: '20px' } }, controls) : null,
       jumps && jumps.length ? h('div', { style: { marginTop: '20px' } }, jumps) : null));
-    if (jumps && jumps.length) Nav.refresh();
+    if (controls) Nav.refresh(keep && document.querySelector('[data-id="' + keep + '"]') ? keep : 'ctl-pause');
+    else if (jumps && jumps.length) Nav.refresh();
     clearTimeout(osdTimer);
     // paused: the bar stays, so you can see it is paused and where
     if (canPause && video.paused) return;
-    osdTimer = setTimeout(function () { var o = ov.querySelector('.osd'); if (o && S.playing) o.remove(); Nav.refresh(); }, 5000);
+    osdTimer = setTimeout(hideOsd, controls ? 10000 : 5000);
+  }
+  function hideOsd() {
+    var o = document.querySelector('#overlay .osd');
+    if (S.playing) S.playing.controls = false;
+    if (o && S.playing) o.remove();
+    Nav.refresh();
+  }
+  /** The buttons on the screen (▲ or Info): everything the remote's media keys do, for remotes without them. */
+  function playerButtons(p) {
+    var out = [], live = p.mode === 'live', seekable = p.mode === 'recording' || p.mode === 'adult';
+    var b = function (label, fn, id) { out.push(btn(label, function () { fn(); }, null, id)); };
+    if (live) {
+      var paused = !!p.pausedAt;                            // the viewer's pause (not a stall)
+      b('\u23EA ' + T('1 min'), function () { tsSeek(p, -TS_STEP); }, 'ctl-rew');
+      b(paused ? T('\u25B6 Play') : T('\u275A\u275A Pause'), function () { if (paused) tsResume(p); else tsPause(p); }, 'ctl-pause');
+      b(T('1 min') + ' \u23E9', function () { tsSeek(p, TS_STEP); }, 'ctl-ff');
+      if (p.shift || p.pausedAt) b('\u25CF ' + T('Live'), function () { tsLive(p); }, 'ctl-live');
+      b('CH\u2212', function () { zap(-1); }, 'ctl-chdown');
+      b('CH+', function () { zap(1); }, 'ctl-chup');
+      b('\u2630 ' + T('Channels'), function () { channelList(); }, 'ctl-list');
+    } else if (seekable) {
+      b('\u23EA ' + T('1 min'), function () { seekBy(-SEEK_STEP); }, 'ctl-rew');
+      b(video.paused ? T('\u25B6 Play') : T('\u275A\u275A Pause'), function () { togglePause(); }, 'ctl-pause');
+      b(T('1 min') + ' \u23E9', function () { seekBy(SEEK_STEP); }, 'ctl-ff');
+      if (p.mode === 'recording' && p.rec.episode && p.rec.show && Logic.nextEpisode(p.rec.show, p.rec.episode.id))
+        b('\u23ED ' + T('Next episode'), function () { var show = p.rec.show, nx = Logic.nextEpisode(show, p.rec.episode.id); saveProgress(false); playEpisode(show, nx); }, 'ctl-next');
+      if (p.mode === 'recording' && (p.rec.markers || []).length)
+        (p.rec.markers || []).forEach(function (m, i) { b('\u25B6 ' + m.label, function () { playRecording(p.rec, m.byte, Math.max(0, m.at - p.rec.start), 0); }, 'ctl-jump' + i); });
+    }
+    b('\u25A0 ' + T('Stop'), function () { stopVideo(); }, 'ctl-stop');
+    return out;
   }
 
   /** Films, series, recordings: pause or play, with the bar showing it. */
@@ -3258,6 +3293,7 @@
       if (hasDialog) { closeDialog(); return; }
       if (S.radio) { stopRadio(); return; }
       if (ov.querySelector('.chlist')) { ov.innerHTML = ''; return; }
+      if (S.playing && S.playing.controls && ov.querySelector('.osd .ctl')) { hideOsd(); return; }
       if (S.playing) { stopVideo(); return; }
       if (S.view === 'details') { closeDetails(); return; }
       if (S.view === 'films' && S.seriesShow) { closeShow(); return; }
@@ -3267,6 +3303,8 @@
     if (hasDialog && S.pinOpen && k >= 48 && k <= 57) { S.pinOpen(k - 48); e.preventDefault(); return; }
     if (S.playing && !hasDialog && !ov.querySelector('.chlist') && !ov.querySelector('.busy')) {
       var p = S.playing;
+      // the buttons on the screen stay while they are used
+      if (p.controls && ov.querySelector('.osd .ctl') && !video.paused) { clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 10000); }
       if (k === K.CH_UP) { zap(1); e.preventDefault(); return; }
       if (k === K.CH_DOWN) { zap(-1); e.preventDefault(); return; }
       // live TV like films: OK pauses and plays; ▼ the channel list (▲ the info bar, below)
@@ -3295,7 +3333,9 @@
         return;
       }
       if (k === K.STOP) { stopVideo(); return; }
-      if (k === K.INFO || k === K.UP || k === K.DOWN) { renderOsd(true); }
+      // ▲ or Info: the buttons on the screen (the remote may lack ⏪ ⏩ ⏸ and CH+/CH−)
+      if ((k === K.INFO || k === K.UP) && !ov.querySelector('.osd .f')) { p.controls = true; renderOsd(true); e.preventDefault(); return; }
+      if (k === K.INFO || k === K.UP || k === K.DOWN) { if (!ov.querySelector('.osd .ctl')) renderOsd(true); }
       if (k === 46 || k === K.BACKSPACE) return;
     }
     if (!S.playing && !hasDialog && S.view === 'picks' && (k === K.GREEN || k === K.RED || k === K.YELLOW) && picksCard()) {
