@@ -1,5 +1,7 @@
 package uk.berrie.tv.desktop
 
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,29 +62,44 @@ fun PicksScreen(state: DesktopState, openToday: () -> Unit) {
     val s by state.picks.state.collectAsState()
     val focus = remember { FocusRequester() }
     var confirmReset by remember { mutableStateOf(false) }
-    var askWhy by remember { mutableStateOf(false) }            // the "why" popup: the keys are for the text
+    var askWhy by remember { mutableStateOf(false) }
+    var talkOpen by remember { mutableStateOf(false) }          // Talk to Berrie: the keys are for the text            // the "why" popup: the keys are for the text
     LaunchedEffect(Unit) { state.picks.open() }
     LaunchedEffect(s?.i, s?.loading, confirmReset) { if (!confirmReset) runCatching { focus.requestFocus() } }
     val p = s
     val c = p?.card
 
     Box(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
-        if (e.type != KeyEventType.KeyDown || confirmReset || askWhy) return@onPreviewKeyEvent false
+        if (e.type != KeyEventType.KeyDown || confirmReset || askWhy || talkOpen) return@onPreviewKeyEvent false
         val cur = state.picks.state.value ?: return@onPreviewKeyEvent false
         val v = PicksKeys.vote(e.key)
         when {
             v != null && cur.card != null -> { state.picks.vote(v); true }
             PicksKeys.undo(e.key) && cur.done.isNotEmpty() -> { state.picks.undo(); true }
-            e.key == androidx.compose.ui.input.key.Key.W && cur.card != null -> { askWhy = true; true }
+            e.key == androidx.compose.ui.input.key.Key.W && cur.card != null && cur.card!!.ask.isEmpty() -> { askWhy = true; true }
             else -> false
         }
     }) {
         if (c != null && c.backdrop.isNotBlank()) AsyncImage(c.backdrop, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(.16f))
         Column(Modifier.fillMaxSize()) {
             TopBar(T("Berrie picks")) {
-                if (c != null && p != null) Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(Picks.counter(p), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    Text(Picks.soFar(p.counts), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (c != null && p != null) {
+                        Text(Picks.counter(p), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        Text(Picks.soFar(p.counts), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedButton(onClick = { talkOpen = true }) { Text("💬 " + T("Talk to Berrie")) }
+                }
+            }
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
+                p?.let { Picks.themeTitle(it.theme) }?.takeIf { c != null }?.let {
+                    Text("❓ " + it, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+                p?.let { Picks.steerLine(it.steer) }?.let { line ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(line, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        TextButton(onClick = { state.picks.forgetSteer() }) { Text(T("Forget")) }
+                    }
                 }
             }
             Column(Modifier.padding(horizontal = 24.dp).widthIn(max = 1100.dp).verticalScroll(rememberScrollState())) {
@@ -106,6 +123,7 @@ fun PicksScreen(state: DesktopState, openToday: () -> Unit) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(onClick = { state.picks.load() }) { Text(T("▶ Next 10")) }
                             if (p.done.isNotEmpty()) OutlinedButton(onClick = { state.picks.undo() }) { Text(T("↶ Back")) }
+                            OutlinedButton(onClick = { talkOpen = true }) { Text("💬 " + T("Talk to Berrie: tell what you want")) }
                             OutlinedButton(onClick = openToday) { Text(T("Today")) }
                             OutlinedButton(onClick = { confirmReset = true }) { Text(T("Start again"), color = MaterialTheme.colorScheme.error) }
                         }
@@ -114,6 +132,45 @@ fun PicksScreen(state: DesktopState, openToday: () -> Unit) {
                 }
             }
         }
+    }
+    if (talkOpen) {
+        val talk by state.picks.talk.collectAsState()
+        val busy by state.picks.talking.collectAsState()
+        var text by remember { mutableStateOf("") }
+        val fr = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = { talkOpen = false },
+            title = { Text("💬 " + T("Talk to Berrie")) },
+            text = {
+                Column(Modifier.widthIn(min = 560.dp, max = 720.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (talk.isEmpty()) Text(T("Tell Berrie what you like or don't like, in your own words: a genre, a decade, an actor, a film you love. Berrie uses it for the next rounds."),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    talk.forEach { (who, msg) ->
+                        val me = who == "me"
+                        Text(msg, modifier = Modifier.padding(start = if (me) 48.dp else 0.dp, end = if (me) 0.dp else 48.dp)
+                            .background(if (me) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                            color = if (me) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                    }
+                    if (busy) CircularProgressIndicator(Modifier.width(24.dp))
+                    OutlinedTextField(text, { text = it.take(800) }, placeholder = { Text(T("E.g. I love comedies, just not the silly ones")) },
+                        minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth().focusRequester(fr)
+                            .onPreviewKeyEvent { e ->      // Enter sends, Shift+Enter a new line
+                                if (e.type == KeyEventType.KeyDown && e.key == androidx.compose.ui.input.key.Key.Enter && !e.isShiftPressed && text.isNotBlank() && !busy) {
+                                    state.picks.say(text); text = ""; true
+                                } else false
+                            })
+                    LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (talk.any { it.first == "berrie" } && !busy) OutlinedButton(onClick = { talkOpen = false; state.picks.load() }) { Text(T("▶ Next 10")) }
+                    Button(enabled = text.isNotBlank() && !busy, onClick = { state.picks.say(text); text = "" }) { Text(T("Send")) }
+                }
+            },
+            dismissButton = { TextButton(onClick = { talkOpen = false }) { Text(T("Close")) } },
+        )
     }
     if (askWhy && c != null && p != null) AlertDialog(
         onDismissRequest = { askWhy = false },
@@ -155,15 +212,15 @@ private fun CardView(state: DesktopState, c: TasteCard, canUndo: Boolean, why: (
             if (c.tagline.isNotBlank()) Text("“" + c.tagline + "”", fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.primary)
             Text(c.overview, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp))
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { state.picks.vote(PickVote.LIKE) }) { Text(Picks.label(PickVote.LIKE)) }
-                FilledTonalButton(onClick = { state.picks.vote(PickVote.UNKNOWN) }) { Text(Picks.label(PickVote.UNKNOWN)) }
-                FilledTonalButton(onClick = { state.picks.vote(PickVote.DISLIKE) }) { Text(Picks.label(PickVote.DISLIKE)) }
+                Button(onClick = { state.picks.vote(PickVote.LIKE) }) { Text(Picks.label(PickVote.LIKE, c.ask.isNotEmpty())) }
+                FilledTonalButton(onClick = { state.picks.vote(PickVote.UNKNOWN) }) { Text(Picks.label(PickVote.UNKNOWN, c.ask.isNotEmpty())) }
+                FilledTonalButton(onClick = { state.picks.vote(PickVote.DISLIKE) }) { Text(Picks.label(PickVote.DISLIKE, c.ask.isNotEmpty())) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val trailer = c.trailerUrl.ifBlank { if (c.trailer.isNotBlank()) "https://www.youtube.com/watch?v=" + c.trailer else "" }
                 if (trailer.isNotBlank()) OutlinedButton(onClick = { openUrl(trailer) }) { Text("▶ " + T("Trailer")) }
                 Picks.film(c)?.let { f -> OutlinedButton(onClick = { state.playFilm(f) }) { Text("▶ " + T("Watch")) } }
-                OutlinedButton(onClick = why) { Text("✎ " + T("Why?")) }
+                if (c.ask.isEmpty()) OutlinedButton(onClick = why) { Text("✎ " + T("Why?")) }
                 if (canUndo) OutlinedButton(onClick = { state.picks.undo() }) { Text("↶") }
             }
             Text(T("Keys: → like · ↑ don't know · ← don't like · W why · Backspace back"), style = MaterialTheme.typography.labelMedium,

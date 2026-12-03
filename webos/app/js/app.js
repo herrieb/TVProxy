@@ -2964,7 +2964,7 @@
     api('GET', '/taste?lang=' + T.lang()).then(function (r) {
       if (!S.picks) return;
       S.picks.loading = false; S.picks.cards = r.cards || []; S.picks.counts = r.counts || {}; S.picks.taste = r.taste || {};
-      S.picks.available = r.available; S.picks.readyAt = r.ready_at || 20;
+      S.picks.available = r.available; S.picks.readyAt = r.ready_at || 20; S.picks.theme = r.theme || null; S.picks.steer = r.steer || {};
       if (S.view === 'picks' && !S.playing) { render(); Nav.refresh('pk-like'); }
     }, function (e) {
       if (!S.picks) return;
@@ -2976,18 +2976,31 @@
   function picksCard() { var P = S.picks; return P && !P.loading && P.cards[P.i] || null; }
   function pickVote(v) {
     var P = S.picks, c = picksCard(); if (!c) return;
-    P.round[v]++; P.done.push({ id: c.id, v: v }); P.i++;
-    api('PUT', '/taste/' + c.id, { vote: v }).then(function (r) { if (r && r.counts) { P.counts = r.counts; if (S.view === 'picks' && !S.playing && !picksCard()) render(); } },
+    P.round[v]++; P.done.push({ id: c.id, v: v, ask: c.ask, key: c.key }); P.i++;
+    // a question card (actors, genres, languages, decades: app/taste_ask.py) goes into the steering
+    if (c.ask) api('PUT', '/taste/ask/' + c.ask + '/' + encodeURIComponent(c.key), { vote: v, title: c.title }).then(function (r) { if (r && r.steer) P.steer = r.steer; },
+      function (e) { toast(e.message); });
+    else api('PUT', '/taste/' + c.id, { vote: v }).then(function (r) { if (r && r.counts) { P.counts = r.counts; if (S.view === 'picks' && !S.playing && !picksCard()) render(); } },
       function (e) { toast(e.message); });
     render(); Nav.refresh(picksCard() ? 'pk-like' : 'pk-next');
   }
   function pickUndo() {
     var P = S.picks, last = P && P.done.pop(); if (!last) return;
     P.i--; P.round[last.v]--;
-    api('DELETE', '/taste/' + last.id).then(function (r) { if (r && r.counts) P.counts = r.counts; }, function () {});
+    if (last.ask) api('DELETE', '/taste/ask/' + last.ask + '/' + encodeURIComponent(last.key)).then(function (r) { if (r && r.steer) P.steer = r.steer; }, function () {});
+    else api('DELETE', '/taste/' + last.id).then(function (r) { if (r && r.counts) P.counts = r.counts; }, function () {});
     render(); Nav.refresh('pk-like');
   }
   var PICK_WORDS = { like: '👍', dislike: '👎', unknown: '🤷' };
+  /** "You told Berrie: more Comedy · less Horror · 1990– · Jim Carrey" (said on the phone or the desktop). */
+  function steerLine(st) {
+    if (!st || !st.on) return null;
+    var pp = st.people || [];
+    var parts = [st.more && st.more.length ? T('more ') + st.more.join(', ') : '', st.less && st.less.length ? T('less ') + st.less.join(', ') : '',
+      st.years || '', pp.length > 4 ? pp.slice(0, 4).join(', ') + ' +' + (pp.length - 4) : pp.join(', '),
+      (st.languages || []).join(', '), (st.decades || []).join(', ')].filter(Boolean);
+    return h('div', { class: 'sub ellipsis', text: T('You told Berrie: ') + parts.join(' · ') });
+  }
   function picksView() {
     var P = S.picks, title = h('div', { class: 'title', text: T('Berrie picks') });
     if (!P || P.loading) return [title, h('div', { class: 'sub', text: T('Berrie is choosing 10 films for you…') })];
@@ -3006,6 +3019,7 @@
           t.likes && t.likes.length ? h('div', { class: 'sub', text: T('Berrie thinks you like: ') + t.likes.join(', ') }) : null,
           t.dislikes && t.dislikes.length ? h('div', { class: 'sub', text: T('…and not so much: ') + t.dislikes.join(', ') }) : null,
           h('div', { class: 'sub pk-known', text: known }),
+          steerLine(P.steer),
           h('div', { class: 'd-actions' },
             btn(T('▶ Next 10'), loadPicks, 'primary', 'pk-next', true),
             P.done.length ? btn(T('↶ Back'), pickUndo, null, 'pk-undo') : null,
@@ -3022,9 +3036,9 @@
     var facts = [c.year, c.runtime ? fmtDur(c.runtime * 60) : '', c.rating ? '★ ' + c.rating : '', c.age != null ? c.age + '+' : '',
       (c.genres || []).join(', ')].filter(Boolean).join(' · ');
     var actions = [
-      btn('👍 ' + T('Like it'), function () { pickVote('like'); }, 'primary', 'pk-like', true),
-      btn('🤷 ' + T("Don't know it"), function () { pickVote('unknown'); }, null, 'pk-unknown'),
-      btn('👎 ' + T("Don't like it"), function () { pickVote('dislike'); }, null, 'pk-dislike'),
+      btn('👍 ' + (c.ask ? T('Yes, more of this') : T('Like it')), function () { pickVote('like'); }, 'primary', 'pk-like', true),
+      btn('🤷 ' + (c.ask ? T('No opinion') : T("Don't know it")), function () { pickVote('unknown'); }, null, 'pk-unknown'),
+      btn('👎 ' + (c.ask ? T('Less of this') : T("Don't like it")), function () { pickVote('dislike'); }, null, 'pk-dislike'),
       c.trailer ? btn('▶ ' + T('Trailer'), function () { playTrailer({ youtube: c.trailer, url: c.trailer_url }); }, null, 'pk-trailer') : null,
       c.vod ? btn('▶ ' + T('Watch'), function () { playItem({ kind: 'provider', vod: c.vod, title: c.title }, 0); }, null, 'pk-watch') : null,
       P.done.length ? btn('↶', pickUndo, null, 'pk-undo') : null];
@@ -3032,6 +3046,8 @@
       h('div', { class: 'row pk-head' }, h('div', { class: 'title grow', text: T('Berrie picks') }),
         h('div', { class: 'pk-count', text: (P.i + 1) + ' / ' + P.cards.length }),
         h('div', { class: 'pk-sofar', text: '👍 ' + (n.like || 0) + '  👎 ' + (n.dislike || 0) + '  🤷 ' + (n.unknown || 0) })),
+      P.theme && P.theme.label ? h('div', { class: 'pk-theme', text: P.theme.label }) : null,
+      steerLine(P.steer),
       h('div', { class: 'details pk-card' },
         h('div', { class: 'poster big' }, h('div', { class: 'poster-none', text: c.title }), c.poster ? posterImg(c.poster) : null),
         h('div', { class: 'grow d-body' },

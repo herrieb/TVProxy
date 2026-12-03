@@ -166,6 +166,18 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
     - **TV player buttons** (webOS, Android TV): ▲ / Info shows ⏪ ⏩, pause,
       live, CH−/CH+, channels, next episode, jump points, stop; the remote's
       keys work as before.
+    - **Talk to Berrie** (`app/taste_talk.py`, `POST /taste/talk`; phone and
+      desktop): say what you want in your own words; Berrie (the Ask Berrie
+      key/model) answers and keeps steering per person: genres more/less,
+      years, actors/directors, films named as loved/hated (looked up on TMDB,
+      kept as votes). The choosing uses it; a liked genre is never pushed far
+      away by a few dislikes. The TVs show "You told Berrie: …".
+    - **Question rounds** (`app/taste_ask.py`): every 3rd round asks about
+      something else instead of films, in turn: actors (photo, known for),
+      genres, film languages, decades. Same buttons ("Yes, more of this / No
+      opinion / Less of this") and swipes; the answers go into the steering
+      and the film rounds use them (actors ±1, languages +0.6/-0.8, decades
+      +0.5/-0.7, genres ±0.6). Asked once each; undo takes it back.
     - **Recording tips** (`app/rec_tips.py`): every day at 05:00, per viewer,
       programmes of the coming week like what was recorded before (the same
       programme, or TMDB "like it"); Today row "Berrie suggests recording".

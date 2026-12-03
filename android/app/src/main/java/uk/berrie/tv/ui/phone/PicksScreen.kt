@@ -2,6 +2,7 @@ package uk.berrie.tv.ui.phone
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,12 +78,26 @@ fun PicksScreen(state: AppState, back: () -> Unit, openToday: () -> Unit) {
     val s by state.picks.state.collectAsState()
     val ctx = LocalContext.current
     var confirmReset by remember { mutableStateOf(false) }
+    var talkOpen by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { state.picks.open() }
 
     Column(Modifier.fillMaxSize()) {
         AppBar(T("Berrie picks"), subtitle = s?.takeIf { it.card != null }?.let { Picks.counter(it) + "   " + Picks.soFar(it.counts) },
-            navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Back")) } })
+            navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Back")) } },
+            actions = { TextButton(onClick = { talkOpen = true }) { Text("💬 " + T("Talk to Berrie")) } })
         val p = s
+        // an actor round, and what was told to Berrie (with Forget)
+        p?.let { Picks.themeTitle(it.theme) }?.takeIf { p.card != null }?.let {
+            Text("❓ " + it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp))
+        }
+        p?.let { Picks.steerLine(it.steer) }?.let { line ->
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(line, style = MaterialTheme.typography.bodySmall, color = Tone.muted, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                TextButton(onClick = { state.picks.forgetSteer() }) { Text(T("Forget")) }
+            }
+        }
         when {
             p == null || p.loading -> Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator()
@@ -94,10 +109,11 @@ fun PicksScreen(state: AppState, back: () -> Unit, openToday: () -> Unit) {
             }
             !p.available -> Text(T("Berrie has no films to choose from yet: a TMDB key is needed on the website (Media). Try again later."),
                 color = Tone.muted, modifier = Modifier.padding(16.dp))
-            p.card == null -> RoundDone(state, p, openToday) { confirmReset = true }
+            p.card == null -> RoundDone(state, p, openToday, { talkOpen = true }) { confirmReset = true }
             else -> CardView(state, p, p.card!!) { PicksActions.trailer(ctx, state, it) }
         }
     }
+    if (talkOpen) TalkDialog(state, close = { talkOpen = false }) { talkOpen = false; state.picks.load() }
     if (confirmReset) AlertDialog(
         onDismissRequest = { confirmReset = false },
         title = { Text(T("Start again?")) },
@@ -177,15 +193,15 @@ private fun CardView(state: AppState, p: PicksState, c: TasteCard, trailer: (Tas
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { fly(PickVote.LIKE) }, modifier = Modifier.weight(1f)) { Text(Picks.label(PickVote.LIKE), maxLines = 1) }
-                FilledTonalButton(onClick = { fly(PickVote.UNKNOWN) }, modifier = Modifier.weight(1f)) { Text(Picks.label(PickVote.UNKNOWN), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                FilledTonalButton(onClick = { fly(PickVote.DISLIKE) }, modifier = Modifier.weight(1f)) { Text(Picks.label(PickVote.DISLIKE), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Button(onClick = { fly(PickVote.LIKE) }, modifier = Modifier.weight(1f)) { Text(Picks.label(PickVote.LIKE, c.ask.isNotEmpty()), maxLines = 1) }
+                FilledTonalButton(onClick = { fly(PickVote.UNKNOWN) }, modifier = Modifier.weight(1f)) { Text(Picks.label(PickVote.UNKNOWN, c.ask.isNotEmpty()), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                FilledTonalButton(onClick = { fly(PickVote.DISLIKE) }, modifier = Modifier.weight(1f)) { Text(Picks.label(PickVote.DISLIKE, c.ask.isNotEmpty()), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (c.trailer.isNotBlank() || c.trailerUrl.isNotBlank()) OutlinedButton(onClick = { trailer(c) }) { Text("▶ " + T("Trailer")) }
                 if (c.vod != null) OutlinedButton(onClick = { PicksActions.watch(ctx, state, c) }) { Text("▶ " + T("Watch")) }
-                OutlinedButton(onClick = { askWhy = true }) { Text("✎ " + T("Why?")) }
+                if (c.ask.isEmpty()) OutlinedButton(onClick = { askWhy = true }) { Text("✎ " + T("Why?")) }
                 if (p.done.isNotEmpty()) OutlinedButton(onClick = { state.picks.undo() }) { Text("↶") }
             }
             if (askWhy) WhyDialog(p.draft, c.title, { state.picks.type(it) }, { askWhy = false }) { v -> askWhy = false; fly(v) }
@@ -193,6 +209,47 @@ private fun CardView(state: AppState, p: PicksState, c: TasteCard, trailer: (Tas
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
         }
     }
+}
+
+/**
+ * Talk to Berrie: say what you want ("I love comedies, just not slapstick", "more 90s films", "anything with Jim
+ * Carrey"); Berrie answers and steers the next rounds. "Next 10 with this" starts a round with it.
+ */
+@Composable
+private fun TalkDialog(state: AppState, close: () -> Unit, next: () -> Unit) {
+    val talk by state.picks.talk.collectAsState()
+    val busy by state.picks.talking.collectAsState()
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("💬 " + T("Talk to Berrie")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (talk.isEmpty()) Text(T("Tell Berrie what you like or don't like, in your own words: a genre, a decade, an actor, a film you love. Berrie uses it for the next rounds."),
+                    color = Tone.muted, style = MaterialTheme.typography.bodyMedium)
+                talk.forEach { (who, msg) ->
+                    val me = who == "me"
+                    Text(msg, style = MaterialTheme.typography.bodyMedium,
+                        color = if (me) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxWidth().padding(start = if (me) 32.dp else 0.dp, end = if (me) 0.dp else 32.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (me) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(10.dp))
+                }
+                if (busy) CircularProgressIndicator(Modifier.padding(4.dp))
+                OutlinedTextField(text, { text = it.take(800) }, placeholder = { Text(T("E.g. I love comedies, just not the silly ones")) },
+                    minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (talk.any { it.first == "berrie" } && !busy) OutlinedButton(onClick = next) { Text(T("▶ Next 10")) }
+                Button(enabled = text.isNotBlank() && !busy, onClick = { state.picks.say(text); text = "" }) { Text(T("Send")) }
+            }
+        },
+        dismissButton = { TextButton(onClick = close) { Text(T("Close")) } },
+    )
 }
 
 /** "Why?": the reason in your own words, then like or don't like (Cancel keeps the text for the card). */
@@ -216,7 +273,7 @@ private fun WhyDialog(text: String, title: String, type: (String) -> Unit, close
 }
 
 @Composable
-private fun RoundDone(state: AppState, p: PicksState, openToday: () -> Unit, reset: () -> Unit) {
+private fun RoundDone(state: AppState, p: PicksState, openToday: () -> Unit, talk: () -> Unit, reset: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(T("Round done!"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(Picks.roundScore(p), style = MaterialTheme.typography.titleLarge)
@@ -224,6 +281,7 @@ private fun RoundDone(state: AppState, p: PicksState, openToday: () -> Unit, res
         Picks.dislikesLine(p.taste)?.let { Text(it) }
         Text(Picks.known(p.counts, p.readyAt), color = Tone.muted)
         Button(onClick = { state.picks.load() }, modifier = Modifier.fillMaxWidth()) { Text(T("▶ Next 10")) }
+        OutlinedButton(onClick = talk, modifier = Modifier.fillMaxWidth()) { Text("💬 " + T("Talk to Berrie: tell what you want")) }
         if (p.done.isNotEmpty()) OutlinedButton(onClick = { state.picks.undo() }, modifier = Modifier.fillMaxWidth()) { Text(T("↶ Back")) }
         OutlinedButton(onClick = openToday, modifier = Modifier.fillMaxWidth()) { Text(T("Today")) }
         OutlinedButton(onClick = reset, modifier = Modifier.fillMaxWidth()) { Text(T("Start again"), color = MaterialTheme.colorScheme.error) }

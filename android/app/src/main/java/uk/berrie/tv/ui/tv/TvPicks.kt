@@ -89,6 +89,9 @@ internal fun TvPicks(state: AppState, autoFocus: Boolean, openToday: () -> Unit)
                     Text(Picks.soFar(p.counts), fontSize = 18.sp, color = Palette.muted)
                 }
             }
+            // an actor round; what was told to Berrie (on the phone or the desktop)
+            p?.let { Picks.themeTitle(it.theme) }?.takeIf { c != null }?.let { Text("❓ " + it, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Palette.cyan) }
+            p?.let { Picks.steerLine(it.steer) }?.let { Text(it, fontSize = 16.sp, color = Palette.muted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
             when {
                 p == null || p.loading -> Text(T("Berrie is choosing 10 films for you…"), color = Palette.muted, modifier = Modifier.padding(top = 12.dp))
                 p.error != null -> Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -130,9 +133,9 @@ internal fun TvPicks(state: AppState, autoFocus: Boolean, openToday: () -> Unit)
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(c.overview, fontSize = 16.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Box(Modifier.focusRequester(first)) { TvButton(TvStyle.Primary, { vote(PickVote.LIKE) }) { Text(Picks.label(PickVote.LIKE)) } }
-                            TvButton(TvStyle.Secondary, { vote(PickVote.UNKNOWN) }) { Text(Picks.label(PickVote.UNKNOWN)) }
-                            TvButton(TvStyle.Secondary, { vote(PickVote.DISLIKE) }) { Text(Picks.label(PickVote.DISLIKE)) }
+                            Box(Modifier.focusRequester(first)) { TvButton(TvStyle.Primary, { vote(PickVote.LIKE) }) { Text(Picks.label(PickVote.LIKE, c.ask.isNotEmpty())) } }
+                            TvButton(TvStyle.Secondary, { vote(PickVote.UNKNOWN) }) { Text(Picks.label(PickVote.UNKNOWN, c.ask.isNotEmpty())) }
+                            TvButton(TvStyle.Secondary, { vote(PickVote.DISLIKE) }) { Text(Picks.label(PickVote.DISLIKE, c.ask.isNotEmpty())) }
                             if (c.trailer.isNotBlank() || c.trailerUrl.isNotBlank()) TvButton(TvStyle.Secondary, { PicksActions.trailer(ctx, state, c) }) { Text("▶ " + T("Trailer")) }
                             if (c.vod != null) TvButton(TvStyle.Secondary, { PicksActions.watch(ctx, state, c) }) { Text("▶ " + T("Watch")) }
                             if (p.done.isNotEmpty()) TvButton(TvStyle.Secondary, { focusWanted = true; state.picks.undo() }) { Text("↶") }

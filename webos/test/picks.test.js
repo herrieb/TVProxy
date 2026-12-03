@@ -65,3 +65,24 @@ test('the menu is a rail of icons that opens with the focus in it', async () => 
   d.defaultView.Nav.focus(d.querySelector('[data-id="menu-live"]')); await settle();   // into the menu (jsdom has no layout)
   assert.ok(d.querySelector('#app .menu-slot').classList.contains('zone-focus'), 'open with the focus in it');
 });
+
+test('a question round: actors as cards, the answer goes into the steering, undo takes it back', async () => {
+  const page = { cards: [{ id: -1, ask: 'actor', key: '31', title: 'Tom Hanks', overview: 'Known for: Big', poster: '' },
+    { id: -2, ask: 'actor', key: '5', title: 'Zendaya', overview: 'Known for: Dune', poster: '' }],
+  counts: { like: 0, dislike: 0, unknown: 0, total: 20, ready: false }, taste: {}, round: 10, ready_at: 20, available: true,
+  theme: { kind: 'ask', ask: 'actor', label: 'Which actors do you like?' }, steer: { on: true, people: ['Jim Carrey'], more: [], less: [] } };
+  const { d, calls } = boot({ routes: { '/taste': () => page } });
+  await settle(); await settle();
+  d.querySelector('[data-id="menu-picks"]').click(); await settle(); await settle();
+  const text = d.getElementById('app').textContent;
+  assert.match(text, /Which actors do you like\?/);
+  assert.match(text, /You told Berrie: Jim Carrey/);
+  assert.match(d.querySelector('[data-id="pk-like"]').textContent, /Yes, more of this/);
+  d.querySelector('[data-id="pk-like"]').click(); await settle();
+  const put = calls.filter((c) => c.method === 'PUT' && c.url.includes('/taste/ask/actor/31'));
+  assert.strictEqual(put.length, 1);
+  assert.deepStrictEqual(put[0].body, { vote: 'like', title: 'Tom Hanks' });
+  assert.ok(!calls.some((c) => c.method === 'PUT' && /\/taste\/-1/.test(c.url)), 'not a film vote');
+  d.querySelector('[data-id="pk-undo"]').click(); await settle();
+  assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.includes('/taste/ask/actor/31')));
+});

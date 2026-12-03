@@ -35,6 +35,8 @@ data class PicksState(
     val notes: Map<Long, String> = emptyMap(),
     /** The why being typed for the card shown (phone, desktop): it goes with the like or dislike. */
     val draft: String = "",
+    val theme: TasteTheme? = null,
+    val steer: TasteSteer = TasteSteer(),
 ) {
     /** The card to vote on (null while loading, on an error and once the round is done). */
     val card: TasteCard? get() = if (loading || error != null || !available) null else cards.getOrNull(i)
@@ -53,7 +55,7 @@ data class PicksState(
     }
 
     /** The why that goes with the vote on the card shown (null: none). */
-    fun noteFor(v: PickVote): String? = draft.trim().takeIf { v != PickVote.UNKNOWN && it.isNotEmpty() }
+    fun noteFor(v: PickVote): String? = draft.trim().takeIf { v != PickVote.UNKNOWN && it.isNotEmpty() && card?.ask.isNullOrEmpty() }
 
     /** The last vote taken back: its card shows again, with its why back in the field. */
     fun undo(): PicksState {
@@ -66,7 +68,7 @@ data class PicksState(
 
     companion object {
         fun of(p: TastePage) = PicksState(loading = false, cards = p.cards, counts = p.counts, taste = p.taste,
-            available = p.available, readyAt = p.readyAt)
+            available = p.available, readyAt = p.readyAt, theme = p.theme, steer = p.steer)
     }
 }
 
@@ -76,6 +78,26 @@ object Picks {
 
     /** The longest why (the server keeps 500 characters). */
     const val NOTE_MAX = 500
+
+    /** The title of a question round, "Which actors do you like?" (null: a film round). */
+    fun themeTitle(t: TasteTheme?): String? = t?.label?.ifBlank { null }
+
+    /** "You told Berrie: more Comedy · less Horror · 1990– · Jim Carrey" (null: nothing told). */
+    fun steerLine(s: TasteSteer): String? {
+        if (!s.on) return null
+        val parts = listOfNotNull(
+            s.more.takeIf { it.isNotEmpty() }?.let { T("more ") + it.joinToString(", ") },
+            s.less.takeIf { it.isNotEmpty() }?.let { T("less ") + it.joinToString(", ") },
+            s.years.ifBlank { null },
+            s.people.takeIf { it.isNotEmpty() }?.let { p -> if (p.size > 4) p.take(4).joinToString(", ") + " +" + (p.size - 4) else p.joinToString(", ") },
+            s.languages.takeIf { it.isNotEmpty() }?.joinToString(", "),
+            s.decades.takeIf { it.isNotEmpty() }?.joinToString(", "),
+        )
+        return T("You told Berrie: ") + parts.joinToString(" · ")
+    }
+
+    /** One line per film Berrie added from the talk: "👍 The Mask (1994)". */
+    fun addedLine(a: TasteAdded): String = (if (a.vote == "like") "👍 " else "👎 ") + a.title + if (a.year.isNotBlank()) " (${a.year})" else ""
 
     /** The hint in the why field on the card. */
     fun noteHint(): String = T("Why do you like it or not? (optional)")
@@ -130,10 +152,10 @@ object Picks {
     fun dislikesLine(t: TasteSummary): String? = t.dislikes.takeIf { it.isNotEmpty() }?.let { T("…and not so much: ") + it.joinToString(", ") }
 
     /** The button text of a vote. */
-    fun label(v: PickVote): String = v.emoji + " " + when (v) {
-        PickVote.LIKE -> T("Like it")
-        PickVote.UNKNOWN -> T("Don't know it")
-        PickVote.DISLIKE -> T("Don't like it")
+    fun label(v: PickVote, question: Boolean = false): String = v.emoji + " " + when (v) {
+        PickVote.LIKE -> if (question) T("Yes, more of this") else T("Like it")
+        PickVote.UNKNOWN -> if (question) T("No opinion") else T("Don't know it")
+        PickVote.DISLIKE -> if (question) T("Less of this") else T("Don't like it")
     }
 
     /** A card in the catalogue, playable like a provider film. */
@@ -182,6 +204,15 @@ class PicksModel(
         val c = s.card ?: return
         val why = s.noteFor(v)
         _state.value = s.vote(v)
+        if (c.ask.isNotEmpty()) {                       // a question card: into the steering
+            scope.launch {
+                runCatching { api()?.tasteAsk(c.ask, c.key, v.key, c.title) }.fold(
+                    { r -> if (r != null) _state.value = _state.value?.copy(steer = r.steer) },
+                    { toast(it.message ?: it.toString()) },
+                )
+            }
+            return
+        }
         scope.launch {
             runCatching { api()?.tasteVote(c.id, v.key, why) }.fold(
                 { r -> if (r != null) _state.value = _state.value?.copy(counts = r.counts) },
@@ -196,9 +227,47 @@ class PicksModel(
     fun undo() {
         val s = _state.value ?: return
         val last = s.done.lastOrNull() ?: return
+        val card = s.cards.firstOrNull { it.id == last.first }
         _state.value = s.undo()
         scope.launch {
-            runCatching { api()?.tasteUndo(last.first) }.getOrNull()?.let { r -> _state.value = _state.value?.copy(counts = r.counts) }
+            if (card != null && card.ask.isNotEmpty())
+                runCatching { api()?.tasteAskUndo(card.ask, card.key) }.getOrNull()?.let { r -> _state.value = _state.value?.copy(steer = r.steer) }
+            else runCatching { api()?.tasteUndo(last.first) }.getOrNull()?.let { r -> _state.value = _state.value?.copy(counts = r.counts) }
+        }
+    }
+
+    /** The talk with Berrie in this screen: (who, text), "me" or "berrie". */
+    private val _talk = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    val talk: StateFlow<List<Pair<String, String>>> = _talk.asStateFlow()
+    private val _talking = MutableStateFlow(false)
+    val talking: StateFlow<Boolean> = _talking.asStateFlow()
+
+    /** Tell Berrie what you want: the answer joins the talk, the steering is kept for the next rounds. */
+    fun say(message: String) {
+        val m = message.trim().take(800)
+        if (m.isEmpty() || _talking.value) return
+        _talk.value = _talk.value + ("me" to m)
+        _talking.value = true
+        scope.launch {
+            runCatching { api()?.tasteTalk(m, lang()) ?: throw IllegalStateException(T("Not signed in")) }.fold(
+                { r ->
+                    val extra = r.added.joinToString("\n") { Picks.addedLine(it) }
+                    _talk.value = _talk.value + ("berrie" to (r.reply + if (extra.isNotEmpty()) "\n\n$extra" else ""))
+                    _state.value = _state.value?.copy(steer = r.steer, counts = r.counts)
+                },
+                { _talk.value = _talk.value + ("berrie" to (it.message ?: it.toString())) },
+            )
+            _talking.value = false
+        }
+    }
+
+    /** Forget what was told to Berrie (the answers on films stay). */
+    fun forgetSteer() {
+        scope.launch {
+            runCatching { api()?.tasteSteerClear(lang()) }.fold(
+                { r -> if (r != null) _state.value = _state.value?.copy(steer = r.steer); _talk.value = emptyList() },
+                { toast(it.message ?: it.toString()) },
+            )
         }
     }
 
@@ -213,5 +282,6 @@ class PicksModel(
     fun clear() {
         job?.cancel()
         _state.value = null
+        _talk.value = emptyList()
     }
 }

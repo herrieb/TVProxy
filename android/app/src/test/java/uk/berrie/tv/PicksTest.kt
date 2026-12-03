@@ -93,6 +93,20 @@ class PicksTest {
         assertEquals("""{"vote":"like"}""", json.encodeToString(TasteVote.serializer(), TasteVote("like")))
     }
 
+    @Test fun questionRounds() {
+        val q = """{"cards": [{"id": -1, "ask": "actor", "key": "31", "title": "Tom Hanks", "overview": "Known for: Big", "poster": ""}],
+            "theme": {"kind": "ask", "ask": "actor", "name": "actor", "label": "Which actors do you like?"},
+            "steer": {"more": ["Comedy"], "people": ["A", "B", "C", "D", "E"], "languages": ["Korean"], "decades": ["1990s"], "on": true},
+            "available": true}"""
+        var s = PicksState.of(json.decodeFromString(TastePage.serializer(), q))
+        assertEquals("Which actors do you like?", Picks.themeTitle(s.theme))
+        assertEquals("actor", s.card?.ask)
+        assertNull(s.type("because").noteFor(PickVote.LIKE))                // no why for a question card
+        assertEquals("You told Berrie: more Comedy · A, B, C, D +1 · Korean · 1990s", Picks.steerLine(s.steer))
+        assertEquals("👍 Yes, more of this", Picks.label(PickVote.LIKE, question = true))
+        assertNull(Picks.themeTitle(null))
+    }
+
     @Test fun texts() {
         val p = json.decodeFromString(TastePage.serializer(), page)
         assertEquals("1999 · 2 h 16 min · ★ 8.2 · 16+ · Action, Science Fiction", Picks.facts(p.cards[0]))

@@ -213,15 +213,46 @@ def _rec_boost(db, vs: list[dict]) -> dict[int, float]:
     return boost
 
 
+def steered(taste_: dict[int, float], vs: list[dict], steer: dict | None) -> dict[int, float]:
+    """The genre scores with what the person said (Talk to Berrie, app/taste_talk.py) on top: "more of this" counts
+    1.5x; and a genre the person liked films of is never pushed far away by a few dislikes (-0.2 at most), unless
+    they said "less"."""
+    out = dict(taste_)
+    said = {int(g): float(w) for g, w in ((steer or {}).get("genres") or {}).items()}
+    liked_g = {g for v in vs if v["vote"] == 1 for g in v["genres"]}
+    for g in liked_g:
+        if g in out and said.get(g, 0) >= 0:
+            out[g] = max(out[g], -0.2)
+    for g, w in said.items():
+        out[g] = out.get(g, 0.0) + 1.5 * w
+    return out
+
+
+def year_fit(c: dict, steer: dict | None) -> float:
+    """-1 for a film outside the years the person asked for, else 0."""
+    y = (steer or {}).get("years") or {}
+    try:
+        year = int(c.get("year") or 0)
+    except ValueError:
+        return 0.0
+    if not year:
+        return 0.0
+    if (y.get("from") and year < int(y["from"])) or (y.get("to") and year > int(y["to"])):
+        return -1.0
+    return 0.0
+
+
 def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | None = None, n: int = ROUND,
-           seed: int = 0) -> list[dict]:
-    """The next n films (see the module text). candidates: pool films not judged or watched, best known first."""
+           seed: int = 0, steer: dict | None = None) -> list[dict]:
+    """The next n films (see the module text). candidates: pool films not judged or watched, best known first.
+    steer: what the person said (genres, years; people are in boost)."""
     rnd = random.Random(seed)
     boost = boost or {}
+    said = {int(g): float(w) for g, w in ((steer or {}).get("genres") or {}).items()}
     decided = [v for v in vs if v["vote"] != 0]
     unknown_share = (len(vs) - len(decided)) / len(vs) if vs else 0.0
     fame_cap = 150 if unknown_share > 0.4 else 400           # many "don't know": stay with famous films
-    if len(decided) < 5:
+    if len(decided) < 5 and not said and not boost:
         picked, genres = [], set()
         famous = [c for c in candidates if c["fame"] < fame_cap] or candidates
         top = famous[:120]
@@ -239,13 +270,13 @@ def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | Non
             if len(picked) == n:
                 break
         return picked
-    taste = profile(vs)
+    taste = steered(profile(vs), vs, steer)
 
     def fit(c):
         gs = c.get("genres") or []
         g = sum(taste.get(x, 0.0) for x in gs) / max(1, len(gs))
-        return 2 * g + boost.get(c["id"], 0.0) + 0.05 * float(c.get("rating") or 0) - c["fame"] / 1000 \
-            + rnd.random() * 0.15
+        return 2 * g + boost.get(c["id"], 0.0) + year_fit(c, steer) + 0.05 * float(c.get("rating") or 0) \
+            - c["fame"] / 1000 + rnd.random() * 0.15
     best = sorted(candidates, key=fit, reverse=True)
     picked, per = [], {}
     exploit = n - n * 3 // 10
@@ -261,7 +292,9 @@ def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | Non
     for v in decided:
         for g in v["genres"]:
             seen_g[g] = seen_g.get(g, 0) + 1
-    rest = [c for c in candidates if c not in picked and c["fame"] < fame_cap]
+    rest = [c for c in candidates if c not in picked and c["fame"] < fame_cap
+            and not any(said.get(g, 0) <= -0.25 for g in (c.get("genres") or []))   # "less of this": not to explore
+            and year_fit(c, steer) == 0]
     rest.sort(key=lambda c: (min((seen_g.get(g, 0) for g in (c.get("genres") or [0])), default=0), c["fame"]))
     for c in rest:
         if len(picked) >= n:
@@ -278,7 +311,9 @@ def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | Non
 
 def ranked_next(db, who: int, allowed_age: int | None, n: int) -> list[dict]:
     """The films to show next for this person (judged and watched ones left out)."""
+    from . import taste_talk
     vs = votes(db, who)
+    steer = taste_talk.load(db, who)[0]
     gone = {v["id"] for v in vs} | watched_ids(db, who)
     cands = [c for c in pool(db) if c["id"] not in gone]
     if allowed_age is not None:
@@ -291,7 +326,10 @@ def ranked_next(db, who: int, allowed_age: int | None, n: int) -> list[dict]:
                 a = (dets.get((str(c["id"]), "en")) or {}).get("age")
             return a
         cands = [c for c in cands if age(c) is not None and age(c) <= allowed_age]
-    return choose(cands, vs, _rec_boost(db, vs), n, seed=who * 7919 + len(vs))
+    boost = _rec_boost(db, vs)
+    for i, b in taste_talk.steer_boost(db, steer, cands).items():
+        boost[i] = boost.get(i, 0.0) + b
+    return choose(cands, vs, boost, n, seed=who * 7919 + len(vs), steer=steer)
 
 
 # ---- the details of one film (TMDB, cached) ----------------------------------------------------------------------
@@ -326,6 +364,7 @@ async def fetch_details(client: tmdb.Client, tmdb_id: int, lang: str) -> tuple[d
         "cast": [c.get("name") for c in ((data.get("credits") or {}).get("cast") or [])[:6] if c.get("name")],
         "trailer": _trailer((data.get("videos") or {}).get("results") or [], lang),
         "age": family.movie_age(data.get("release_dates") or {}),
+        "language": data.get("original_language") or "",
     }
     recs = {"results": [tmdb.movie_json(r) for r in (data.get("recommendations") or {}).get("results") or []]}
     return det, recs
@@ -454,12 +493,23 @@ async def app_taste(request: web.Request) -> web.Response:
         db.row_factory = sqlite3.Row
         nxt = ranked_next(db, who, max_age, ROUND * 3)
         return nxt, bool(tmdb.tmdb_key(db))
+    from . import taste_ask, taste_talk
+    public = await _public_url(request)
+    ask = await taste_ask.round_for(db_path, who, lang, lambda u: _img_url(public, db_path, u) if u else "")
+    if ask:                                         # a question round: actors, genres, languages or decades
+
+        def asked(db):
+            db.row_factory = sqlite3.Row
+            vs = votes(db, who)
+            return {"cards": ask[1], "counts": counts(vs), "taste": summary(db, vs, lang), "round": ROUND,
+                    "ready_at": READY, "available": True, "theme": ask[0],
+                    "steer": taste_talk.summary(db, taste_talk.load(db, who)[0], lang)}
+        return web.json_response(await _run(db_path, asked))
     nxt, has_key = await _run(db_path, pick)
     now, later = nxt[:ROUND], nxt[ROUND:]
     await ensure_details(db_path, [c["id"] for c in now], lang)
     if later:                                       # the likely next round, in the background
         asyncio.get_running_loop().create_task(ensure_details(db_path, [c["id"] for c in later], lang, budget=60))
-    public = await _public_url(request)
 
     def build(db):
         db.row_factory = sqlite3.Row
@@ -474,7 +524,8 @@ async def app_taste(request: web.Request) -> web.Response:
             cards.append(card(c, det, en, vod, img))
         vs = votes(db, who)
         return {"cards": cards, "counts": counts(vs), "taste": summary(db, vs, lang), "round": ROUND,
-                "ready_at": READY, "available": has_key and bool(cards)}
+                "ready_at": READY, "available": has_key and bool(cards), "theme": None,
+                "steer": taste_talk.summary(db, taste_talk.load(db, who)[0], lang)}
     return web.json_response(await _run(db_path, build))
 
 

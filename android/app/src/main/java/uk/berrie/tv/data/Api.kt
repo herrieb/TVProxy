@@ -302,6 +302,14 @@ class Api(
     suspend fun tasteVote(id: Long, vote: String, note: String? = null): TasteAnswer = send("PUT", "/taste/$id", TasteVote(vote, note))
     /** Takes the vote on film [id] back (undo). */
     suspend fun tasteUndo(id: Long): TasteAnswer = call(request("/taste/$id").delete().build(), serializer())
+    /** Talk to Berrie: what the person wants, in their own words; Berrie answers and steers the next rounds. */
+    suspend fun tasteTalk(message: String, lang: String): TasteTalkAnswer = send("POST", "/taste/talk", TasteTalkBody(message, lang))
+    /** A question card answered (app/taste_ask.py): [kind] actor / genre / language / decade. */
+    suspend fun tasteAsk(kind: String, key: String, vote: String, title: String): TasteAskAnswer =
+        send("PUT", "/taste/ask/$kind/" + enc(key), TasteAskVote(vote, title))
+    suspend fun tasteAskUndo(kind: String, key: String): TasteAskAnswer = call(request("/taste/ask/$kind/" + enc(key)).delete().build(), serializer())
+    /** Forgets what was told to Berrie (the votes stay). */
+    suspend fun tasteSteerClear(lang: String): TasteSteerAnswer = call(request("/taste/steer?lang=" + enc(lang)).delete().build(), serializer())
     /** Forgets every vote: start again. */
     suspend fun tasteReset(): TasteAnswer = call(request("/taste").delete().build(), serializer())
 

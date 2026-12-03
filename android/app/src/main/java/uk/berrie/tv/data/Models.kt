@@ -938,6 +938,9 @@ data class TasteCard(
     val trailer: String = "",                    // YouTube key
     @SerialName("trailer_url") val trailerUrl: String = "",
     val vod: Long? = null,
+    /** A question card (app/taste_ask.py): "actor", "genre", "language" or "decade", and what it asks about. */
+    val ask: String = "",
+    val key: String = "",
 )
 
 @Serializable
@@ -962,7 +965,51 @@ data class TastePage(
     val round: Int = 10,
     @SerialName("ready_at") val readyAt: Int = 20,
     val available: Boolean = false,
+    /** A question round (app/taste_ask.py): actors, genres, languages or decades; [TasteTheme.label] its title. */
+    val theme: TasteTheme? = null,
+    /** What the person told Berrie (Talk to Berrie, app/taste_talk.py). */
+    val steer: TasteSteer = TasteSteer(),
 )
+
+@Serializable
+data class TasteTheme(val kind: String = "", val name: String = "", val photo: String = "", val ask: String = "", val label: String = "")
+
+/** The steering in short: genres "more" / "less", years "1990–2010", people, the wishes in one line each. */
+@Serializable
+data class TasteSteer(
+    val more: List<String> = emptyList(),
+    val less: List<String> = emptyList(),
+    val years: String = "",
+    val people: List<String> = emptyList(),
+    val notes: List<String> = emptyList(),
+    val languages: List<String> = emptyList(),
+    val decades: List<String> = emptyList(),
+    val on: Boolean = false,
+)
+
+@Serializable
+data class TasteAskVote(val vote: String, val title: String = "")
+
+@Serializable
+data class TasteAskAnswer(val steer: TasteSteer = TasteSteer(), val counts: TasteCounts = TasteCounts())
+
+@Serializable
+data class TasteTalkBody(val message: String, val lang: String)
+
+@Serializable
+data class TasteAdded(val id: Long, val title: String = "", val year: String = "", val vote: String = "")
+
+/** POST /taste/talk: Berrie's answer and the steering now. */
+@Serializable
+data class TasteTalkAnswer(
+    val reply: String = "",
+    val steer: TasteSteer = TasteSteer(),
+    val added: List<TasteAdded> = emptyList(),
+    val counts: TasteCounts = TasteCounts(),
+)
+
+@Serializable
+data class TasteSteerAnswer(val steer: TasteSteer = TasteSteer())
 
 /** [note]: why, in the person's own words (phone and desktop); null leaves the note there is. */
 @Serializable

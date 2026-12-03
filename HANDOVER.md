@@ -1,309 +1,274 @@
-# TVProxy — handover
+# TVProxy ("Berrie TV"): handover for the next AI
 
-Written on 2026-11-30 by Claude (continuing the session that ran out of its
-5-hour limit). Read this first if you are picking the work up.
+Updated 2026-12-03 by Claude. **Read this whole file first**, then
+`docs/STATUS.md` (what runs where, open item list, test counts), then the part
+of the code you will touch. `API.md` and `docs/APP_API.md` describe the HTTP
+API; `webos/README.md` describes the TV app.
 
-## Where everything is
+---
+
+## 1. What this project is
+
+A home IPTV system for one family, branded **Berrie** (public names
+`tv.berrie.uk`, `tv2.berrie.uk`):
+
+- a **server** (Python, aiohttp, SQLite) that proxies an IPTV provider's
+  channels, builds a guide (EPG), records programmes, serves recordings and
+  offers an App API with family profiles, an assistant ("Ask Berrie"),
+  personal suggestions ("Today", "Berrie picks") and more;
+- **four client apps** on the same API (`/api/app/v1`):
+  | App | Folder | Tech | Version now |
+  |---|---|---|---|
+  | LG webOS TV | `webos/` | plain JS/HTML/CSS (Chrome 79 engine), `.ipk` | 1.23.0 on the TV |
+  | Android phone + Android TV (Mi Box) | `android/` | Kotlin, Jetpack Compose, Media3 | 2026.12.24 (code 24) |
+  | Windows + Ubuntu | `desktop/` | Kotlin Compose Desktop, mpv in the window | 2026.12.24 |
+
+The user (Dutch, also uses Turkish channels; UI languages en/nl/tr) talks
+to you in short English messages. They test on their own devices, not on
+the servers.
+
+## 2. Where everything is
 
 | What | Where |
 |---|---|
-| Source (git, full history) | `/home/twan/tvproxy-work` — a copy of the previous session's scratchpad work tree, which lived under `/tmp` and would have been wiped. **Work here from now on.** |
-| Server | `twan@raspberrypi`, service `tv-proxy` (aiohttp on `:8081`, behind nginx + a cloudflared tunnel; public name `tv.berrie.uk`) |
-| Home/"srv01" server | **this machine** (`192.168.1.35`): `app.media` on `:8090` (the media files), `app.main` on `:8081`, `app.recorder` |
-| Recordings (home) | `/mnt/data/tv/rec/*.ts` (the `thuis` source of the media service) |
-| Recordings (pi) | `/var/lib/tv-proxy/recordings/*.ts` |
-| Android SDK / JDK | `~/Android/sdk`, `~/Android/jdk17` (JAVA_HOME for every gradle build) |
-| Desktop build tools | `~/Android/desktop-tools` (Windows JDK 17.0.21.1), `7z`, `makensis`, `fakeroot` |
-| The pi's sudo password | the one the previous session used in its commands: `spareribszijnlekker` (used as `echo '…' | sudo -S -p "" …`) |
-| The user's timezone | this machine and the pi are **UTC vs CET** — the pi's clock is one hour ahead. Say "pi 15:10" = "UTC 14:10". |
+| Source (git) | **`/home/twan/tvproxy-work`** on srv01, branch `feature/media-relay-autorecord`. Work only here. |
+| srv01 (this machine, 192.168.1.35) | builds everything; also runs a second tv-proxy (`tv2.berrie.uk`), the media service `app.media` on :8090 and the recorder. Recordings in `/mnt/data/tv/rec`. Update script: `deploy/update-srv01.sh` (srv01 is behind the Pi; see STATUS). |
+| The Pi (`twan@raspberrypi`) | the main server `tv.berrie.uk`: code in `/opt/tv-proxy` (owned by user `tvproxy`), service `tv-proxy` (aiohttp :8080 behind nginx and a cloudflared tunnel), DB `/var/lib/tv-proxy/mappings.db`, recordings `/var/lib/tv-proxy/recordings`, published apps `/var/lib/tv-proxy/app` (+ `/desktop`). |
+| Pi sudo | `S(){ echo '<pw>' \| sudo -S -p "" "$@"; }`. **Ask the user for the password** (it is not written in this file on purpose; older versions of this file in git history contained it). |
+| LG TV | 192.168.1.34, developer mode, ares device name `tv`. LG developer account `meyer@live.nl` (password: the user types it; never store it). Dev mode expires after 50 h unless extended in the Developer Mode app. |
+| Mi Box 4 (Android TV) | 192.168.1.28, Wi-Fi is bad (packet loss), not reachable by adb from here. |
+| Android SDK / JDK | `~/Android/sdk`, `~/Android/jdk17`; signing key `~/Android/keys/keystore.properties`; release APKs `~/Android/releases/` |
+| Desktop tools | `~/Android/desktop-tools` (Windows JDK), `7z`, `makensis`, `fakeroot` |
+| Upload progress tool | `~/bin/upload-progress <files>` (live bar of a transfer to the Pi) |
+| Clocks | srv01 is UTC, the Pi and the user are CET (one hour ahead). |
 
-## What is live right now
+## 3. Git state right now (3 Dec 2026)
 
-| Release | Version | Where |
-|---|---|---|
-| Android | **2026.12.10** (code 10) | building now — publish it (see below) |
-| Android (previous) | 2026.12.9 | `tv.berrie.uk/dl`, `/var/lib/tv-proxy/app/tvproxy-2026.12.9.apk` |
-| Windows | 2026.12.8 | `TVProxy-Setup-2026.12.8.exe` (139 MB), in `/var/lib/tv-proxy/app/desktop/` |
-| Ubuntu | 2026.12.8 | `tvproxy_2026.12.8_amd64.deb` (92 MB), same folder |
+- `origin` points to `/tmp/full-history.bundle`, **which no longer exists**:
+  nothing can be pushed. The branch is "ahead 142". The user still has to
+  give a real remote URL; then `git remote set-url origin <url>` and push.
+- The Pi runs commit **`90650ea`** (TV 1.23.0 / Berrie picks server). Not
+  deployed to the Pi yet: everything after it (Android/desktop picks commits
+  are app-only, but `48b512f` ratings, `8cd27d2` recording tips, `8384250`
+  why-notes **and** the uncommitted work below are server changes).
+- Last commit `baf8efc`: Talk to Berrie (`app/taste_talk.py`), question
+  rounds (`app/taste_ask.py`), steering in `app/taste.py`, the UI on all
+  apps, this file. All tests were green (server, webOS, Android, desktop).
+- No app build has been made of anything since 1.23.0 / 2026.12.24.
 
-`/dl` serves the Android APK (no sign-in, the download page for the app).
-The desktop installers are **behind the sign-in**: `/api/app/v1/desktop/latest?platform=windows|linux`
-and `/api/app/v1/desktop/download/<file>`; the download page behind the login
-(`/admin/app`) offers all three.
+Commit messages: one line in the project's style ("Area: what, in user
+terms"), ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
-The guide lives at `https://tv.berrie.uk/epg/guide.xml` (2.4 MB, rebuilt every
-6 hours by `app.epg.run_daily`).
+## 4. How the user wants you to work (important)
 
-## How to publish an Android build
+These are standing rules from the user, also kept in Claude's memory
+(`~/.claude/projects/-home-twan/memory/`):
+
+1. **Every change goes into all three apps** (webOS, Android, desktop) plus
+   the server, with tests. Then **ask which to build**: "webOS / Android /
+   Windows+Ubuntu?". Not every change needs every build.
+2. **webOS builds: install and launch on the TV right away** (standing OK
+   since 1 Dec): `npm run package && npm run install-tv && npm run launch-tv`.
+   If the user says they are watching or says stop, ask first again.
+3. **Short status updates**: a small table of platform, step, done/⏳ with an
+   ETA in local time (CET). No long explanations unless asked.
+4. **Never run GUI apps, mpv or screenshot tests on srv01 or the Pi** (not
+   even Xvfb). Servers only compile, unit-test and package.
+5. **Show uploads to the Pi live**: run `~/bin/upload-progress <file>` in the
+   background next to `rsync -q --partial --timeout=60 <file> twan@raspberrypi:/tmp/`.
+6. Restart `tv-proxy` only when nothing plays or records, unless the user
+   says otherwise (the LG's SS IPTV does not reconnect by itself).
+7. Builds on srv01 at low priority; it also serves TV.
+8. Answer in plain, short English; the user asks "eta?" often.
+
+## 5. Architecture
+
+### Server (`app/`, Python 3, aiohttp, SQLite)
+
+- `main.py`: the aiohttp app, the IPTV playlist/stream proxy, startup of
+  background tasks (EPG import, recorder hooks, `rec_tips.run_daily`, TMDB
+  warm-up …); background tasks are cancelled on shutdown.
+- `app_api.py`: the App API under `/api/app/v1`; modules register their
+  routes here (`ratings`, `taste`, `taste_talk`, `taste_ask`, …).
+  Patterns used everywhere:
+  - `_who(request)`: the viewer id, or `-profile_id` for a family profile;
+    per-person data is keyed by it.
+  - `_run(db_path, fn, *args)`: runs DB work in a thread (row factory set).
+  - error answers are JSON `{"error": "CODE"}`.
+- `stores.py` (viewers, allowed channels), `epg.py` (+ `epg_auto.py`, the
+  Turkish sources), `recorder.py`, `autorecord.py`, `streaming.py`,
+  `sharing.py` (one provider stream shared), `media.py` (srv01 media
+  service), `errors.py` (app error reports), `family.py` (profiles, PIN),
+  `admin*.py` (the web admin).
+- `today.py`: the Today screen (greeting, usually on now, new episodes,
+  films tonight, best film of the day, **record_tips**).
+- `tmdb.py`: TMDB lookups with a cache table: `known()`, `fresh()`,
+  `store()`, `bulk()`, a warm-up `todo()` loop (now also
+  `rec_tips.todo_items`). `movie_json` gives poster, year, genres,
+  `language` (original_language) …
+- `assistant.py`: Ask Berrie, an Ollama Cloud chat model (`/api/chat`, key
+  and model per viewer from `assistant.get_config`) with tools (guide,
+  record, play, web search); it gets liked/disliked films with their
+  " - why: …" notes and `rated_after_watching`.
+- `recommend.py`: "Because you watched" from watch history.
+
+**Berrie picks / taste (the feature worked on most recently):**
+
+| File | What |
+|---|---|
+| `taste.py` | table `taste_votes` (who, tmdb_id, vote, note, at). `GET /taste` gives a round of 10 cards; `PUT /taste/{id}` `{vote, note?}`; undo. `choose()` picks films from a pool scored by genre taste (`steered()`), year fit, the Talk steering, exploration. A liked genre is never pushed below -0.2 by a few dislikes. Every 3rd round is a question round from `taste_ask` instead. The response has `cards`, `theme` (null or the question round), `steer` (summary for "You told Berrie: …"). |
+| `taste_talk.py` | **Talk to Berrie**: `POST /taste/talk {text}` → the model (format json) returns a steer patch; `merge()` keeps per person: genres more/less, years, people/avoid_people, languages/avoid_languages, notes, decades; films the person names are looked up on TMDB and stored as votes. Table `taste_steer`. `DELETE /taste/steer` forgets. `steer_boost()` adds actor ±1, language +0.6/-0.8, decade +0.5/-0.7 to the film scores. 503 `ASSISTANT_OFF` without an Ollama key. |
+| `taste_ask.py` | **Question rounds**: kinds actor, genre, language, decade in turn (`kind_for`). Cards look like film cards with `ask`, `key` and a negative `id`. Actors from TMDB `/person/popular`, language cards from discover. `PUT/DELETE /taste/ask/{kind}/{key}` → `apply()` changes the steering. Texts in `TEXT`/`LANG_NAMES` (nl/en/tr). |
+| `ratings.py` | **Rate after watching**: table `watch_ratings`; `GET /ratings`, `PUT/DELETE /ratings/{film\|recording}/{id}` `{vote: like\|dislike\|skip, note?, title, year, tmdb_id}`; a known film also becomes a taste vote. |
+| `rec_tips.py` | **Recording tips**: every day 05:00 local, per viewer, programmes in the coming 7 days' guide that match earlier recordings ("again") or are TMDB recommendations of them ("alike"). Table `rec_tips`; served in Today as `record_tips`. |
+
+### Android (`android/app/src/main/java/uk/berrie/tv/`)
+
+- `data/`: models (`Models.kt`, kotlinx.serialization, snake_case names),
+  `Api.kt` (OkHttp; **the whole exchange runs on Dispatchers.IO**, see the
+  Mi Box crash history in STATUS), `AppState.kt` (app-wide state),
+  `Picks.kt` (Berrie picks state and logic, UI-free and unit-tested),
+  `Rate.kt`, `TvLogic.kt`, `Assistant.kt`, `Family.kt`, `I18n.kt` +
+  generated `I18nRows.kt`.
+- `ui/phone/` (phone screens, e.g. `PicksScreen.kt` with the Why and Talk
+  dialogs), `ui/tv/` (Android TV screens, D-pad), `ui/common/`.
+- `player/PlayerActivity.kt`: the Media3 player, rate-after-watching dialog,
+  the on-screen TV buttons (▲ shows them, hidden after 10 s).
+
+### Desktop (`desktop/`)
+
+- **Shares the Android data code**: `desktop/build.gradle.kts` task
+  `syncShared` copies a list of files (`Models.kt`, `Api.kt`, `Picks.kt`,
+  `Rate.kt`, `I18nRows.kt`, …) from `android/` at build time. **A new shared
+  data file must be added to that include list**, or the desktop build
+  fails with "unresolved reference".
+- Its own UI in `desktop/src/main/kotlin/uk/berrie/tv/desktop/`
+  (`Main.kt`, `DesktopState.kt`, `PicksScreen.kt`, `TodayScreen.kt` …).
+- mpv plays inside the window (`Mpv.kt`, `--wid`). **Compose cannot draw on
+  top of mpv**, so player overlays are bars below the picture (e.g. the
+  RateBar).
+
+### webOS (`webos/app/`)
+
+- `js/app.js` (all screens, the player, OSD, picks), `js/logic.js` (pure
+  logic), `js/nav.js` (remote focus), `js/i18n.js` (the **master**
+  translation table), `css/app.css`, `appinfo.json` (version).
+- Must run on Chrome 79: no `?.`, `??`, flex `gap` … (`npm run check`).
+- No text input UX on the TV, so Why/Talk exist only on phone and desktop;
+  the TV shows the steering line read-only.
+
+### Translations (en / nl / tr)
+
+`webos/app/js/i18n.js` is the source; Android/desktop rows that the webOS
+app does not have live in `android/scripts/i18n/*.tsv` (`android-*.tsv`,
+`desktop-ui.tsv`). Generate and check:
+```bash
+python3 android/scripts/i18n/gen.py          # writes data/I18nRows.kt
+python3 android/scripts/i18n/gen.py --check  # fails if out of date
+```
+A webOS row wins over a TSV row with the same English text. In Kotlin use
+`t("English text")`; server texts are localised in Python (e.g.
+`taste_ask.TEXT`).
+
+## 6. Build and test
 
 ```bash
-cd /home/twan/tvproxy-work/android
+cd /home/twan/tvproxy-work
 export JAVA_HOME=~/Android/jdk17 ANDROID_HOME=~/Android/sdk
-./gradlew --no-daemon -q testReleaseUnitTest assembleRelease      # ~13 min
-# then: copy the apk to ~/Android/releases/tvproxy-<version>.apk, write
-# latest.json {version, code, file, sha256, min_code, notes} next to it,
-# scp both to the pi and:
-ssh twan@raspberrypi 'S(){ echo spareribszijnlekker | sudo -S -p "" "$@"; };
-  S install -o tvproxy -g tvproxy -m 644 /tmp/tvproxy-<version>.apk /tmp/latest.json \
-     /var/lib/tv-proxy/app/ && rm -f /tmp/tvproxy-<version>.apk /tmp/latest.json'
+
+python3 -m pytest -q -p no:warnings                       # server (~460 tests)
+(cd webos && npm test)                                    # webOS (node + jsdom)
+(cd android && ./gradlew -q testDebugUnitTest compileDebugKotlin)
+(cd desktop && ./gradlew -q test)
 ```
-The APK is signed with the release key from `~/Android/keys/keystore.properties`
-(cert SHA-256 `d424fa0b…`, CN=TVProxy) — always check the signer matches the
-previous release, or the devices will refuse the upgrade.
+Use `python3`, not `python`. webOS tests: `test/helpers.js` gives `boot`,
+`settle`, `key`, `button`; the fake server records `calls` (method, url,
+parsed body). In jsdom `video.paused` is always true.
 
-Deploying the *server* code to the pi: make a git bundle, scp it, and
-`git -c safe.directory=/opt/tv-proxy fetch … && merge --ff-only` as the
-`tvproxy` user (via sudo), then `systemctl restart tv-proxy`.
+## 7. Release recipes
 
-## What I changed, and why
+Version scheme: Android/desktop `2026.12.N` (Android `versionCode` = N) in
+`android/app/build.gradle.kts` and `desktop/build.gradle.kts`; webOS
+`1.N.x` in `webos/app/appinfo.json`. Raise the version for every build.
 
-### 1. The server (deployed on the pi)
-
-**Error reports, opt-in.** The server side of the feature the previous session
-was halfway through: `app/errors.py` (new) stores the reports the apps send,
-groups identical ones by fingerprint and lists them with how often, when first
-and last, on which devices and app versions. New endpoints: `POST
-/api/app/v1/errors` (a batch) and the old `POST /api/app/v1/crash` now lands in
-the same list. Admin → **Errors**: the grouped list, a "Solved" button per
-group, and one to clear the list. Nothing personal beyond the account e-mail
-and the device name.
-
-**The CSRF bug that stopped the previous session** (`app/admin.py`,
-`check_csrf`): the CSRF middleware checks the form post *and* the handler
-checked again, but the form body can only be read once — the second check saw
-no token and every form post got a 403. `check_csrf` now remembers its verdict
-on the request. This was the exact point where the previous session ran out of
-its limit.
-
-**The Turkish guide** (`app/epg.py`): the Turkish channels had almost no guide
-(9 mapped, all from dSmart). Now four public guides are used:
-
-| Source | How | Channels |
-|---|---|---|
-| `digiturk.com.tr` | the guide page, **now with the channel names** (the catalog only had ids before, so nothing matched) | beIN Sports 1-5, Max 1-2, TRT Spor, A Spor, HT Spor, Eurosport |
-| `tvplus.com.tr` (TRT TV) | a session (`Authenticate`) + `ChannelList` + `PlayBillList` | **tabii spor** (the channel of TRT TabiiSpor 1-6), S SPORT, S SPORT 2, TRT Spor, TRT Spor Yildiz, A Spor, HT Spor, Eurosport, Sports TV |
-| `turksatkablo.com.tr` | a public JSON per day | S Sport, S Sport 2, TRT Spor, A Spor, HT Spor, … |
-| `tivibu.com.tr` | the programme list on the channel page | TiviBu Sport 1-4, TiviBu Sport |
-
-Two normalisations made the matching work: the Turkish letters are folded in
-first (`İ`→`i`, `Ş`→`s`, …, otherwise the dotted I splits the word in two), and
-"SPOR"/"SPORTS"/"Sport" are treated as the same word, also inside a word
-("TabiiSpor" vs "tabii spor").
-
-**The guide fetch needs a browser User-Agent**: Digiturk answers 403 to
-`TVProxy/1.0 EPG importer` and 200 to a browser UA. Without it the pi mapped
-53 channels instead of 88.
-
-### 2. The apps
-
-**Error reports, opt-in (all three apps).** Every app asks once, after the
-first sign-in: "Send error reports automatically?" (the answer is in the
-settings). Only with the consent: the kind of error, the message with its
-stack trace, the app version, the device model and the Android version /
-computer and operating system. No passwords, no tokens, no viewing history.
-What counts as an error: a crash, a channel or recording that will not play,
-and an unexpected answer from the server. A report is written to the device
-first (a crash happens before the app can send anything) and the pending ones
-go to the server in one batch.
-
-Files: `android/…/data/Reports.kt` (new), `desktop/…/Reports.kt` (new),
-`Api.kt` (`reportErrors`), `Models.kt` (`ErrorReport`), `Session.kt`
-(`errorReports` setting), `AppState.kt`/`DesktopState.kt` (the consent, the
-collector), `ui/common/Reports.kt` (new, the dialog), `MoreScreen.kt` and
-`TvActivity.kt` (the settings row), `PlayerActivity.kt` (the player errors).
-
-**The Mi Box crash** (`PhoneActivity.onCreate`): on a TV the phone entry point
-handed over to the TV interface and returned **without calling
-`super.onCreate()`**, which Android does not allow — the app died with
-`SuperNotCalledException` straight after signing in, so there were no channels
-and no recordings. `super.onCreate()` now runs first. (2026.12.9)
-
-**The "no playlist after choosing the user" bug** (fixed in 2026.12.10, in
-`Api.kt` and `AppState.kt`): the app closed its OkHttp response **on the main
-thread**, and the moment you pick a viewer the sign-in screen leaves the
-composition, which cancels the coroutine that was doing the sign-in — so the
-socket close happened on the main thread, Android threw
-`NetworkOnMainThreadException`, and the work after the sign-in (loading the
-channels, the guide and the library) never ran. Two changes: the whole
-exchange (request, answer, closing it) now runs in `Dispatchers.IO`, and the
-work after the sign-in runs in a `NonCancellable` block. The desktop app had
-the same shape and got the same fix.
-
-**The desktop app for Windows and Ubuntu** (new, 2026.12.8): a Kotlin Compose
-app with the same Material 3 design as the Android app, the player (mpv) built
-into the window, a `.deb` for Ubuntu 22.04+ (with its own Java runtime, mpv as
-a dependency) and an NSIS installer for Windows (per-user, no administrator,
-shortcuts, uninstall entry, mpv included). It has the same update function as
-the Android app: it checks `/api/app/v1/desktop/latest` 8 seconds after
-start, shows the notes, downloads the installer, **verifies the sha256** and
-then runs it (Windows) or opens the `.deb` in the software installer (Ubuntu).
-
-### 3. The guide on the Mi Box — *not* an app problem
-
-The Mi Box plays a recording and it keeps loading. The app was right: it asked
-the home server for the file and the server was sending it. The problem is the
-link: **~95-100 % packet loss between the Mi Box (192.168.1.28) and the home
-server (192.168.1.35)** — the gateway in between has 0 % loss and 0.5 ms RTT,
-the box has 21 ms RTT and a 36 s retransmit timeout. The stream trickles at
-~50 KB/s while the recording needs 1.1 MB/s (8.9 Mbps) to play in real time,
-so the player never buffers enough. That is a Wi-Fi problem on the box
-(reboot it, move it, or try 5 GHz; a Mi Box 4 has no Ethernet, but a USB
-Ethernet adapter works).
-
-## The Android build that was running when this session ended
-
-`./gradlew -q testReleaseUnitTest assembleRelease` for **2026.12.10** was still
-running (it takes 13-45 min on this machine; it was in the `lintVital` step).
-It was started from the old scratchpad work tree:
-
+### webOS (to the TV)
+```bash
+cd webos && npm run package && npm run install-tv && npm run launch-tv
 ```
-/tmp/claude-1000/-home-twan/205278f3-9d32-4e0e-9c13-1483d5a10506/scratchpad/work/android
-```
-with `JAVA_HOME=~/Android/jdk17 ANDROID_HOME=~/Android/sdk`, log in
-`../build12.log`. **If it is still running, let it finish** and publish the
-result (the recipe is above); if the scratchpad is gone, build it again in
-`/home/twan/tvproxy-work/android` — same commands, and the sources there are
-the same (the commit `7f33a32`).
+If install fails: the TV is off, or developer mode expired (user extends it
+in the Developer Mode app), or the key changed (`npx ares-novacom --device tv --getkey`).
 
-Before publishing, check:
-- `aapt2 dump badging app-release.apk` → `versionName='2026.12.10'`, `versionCode='10'`, `minSdkVersion:'28'`
-- `apksigner verify --print-certs` → the certificate digest must still be
+### Android
+```bash
+cd android && ./gradlew --no-daemon -q testReleaseUnitTest assembleRelease   # 13-45 min
+```
+Check before publishing:
+- `aapt2 dump badging app-release.apk` → right versionName/versionCode, minSdk 28
+- `apksigner verify --print-certs` → digest must be
   `d424fa0b52970c872fed452541a93e4de12d9fed3aa212f0cfcd321a371d70b6`
-- `sha256sum` → put it in `latest.json` and verify the download afterwards with
-  `curl -s https://tv.berrie.uk/dl | sha256sum`
+  (otherwise devices refuse the update)
+- copy to `~/Android/releases/tvproxy-<v>.apk`, write `latest.json`
+  `{version, code, file, sha256, min_code, notes}`, upload both (with
+  upload-progress), then on the Pi:
+  `S install -o tvproxy -g tvproxy -m 644 /tmp/tvproxy-<v>.apk /tmp/latest.json /var/lib/tv-proxy/app/`
+- verify: `curl -s https://tv.berrie.uk/dl | sha256sum`.
 
-## The Windows and Ubuntu build, after the Android one
-
-The installers on the pi are **2026.12.8 and they are stale**: the sign-in fix
-(the shared `Api.kt` and `DesktopState.kt`) came after them, and the desktop app
-uses the same `Api.kt` as the Android app. So they have to be rebuilt and
-republished, otherwise the desktop apps keep the bug that broke the Android app
-after choosing a viewer.
-
+### Desktop (Windows + Ubuntu)
 ```bash
-cd /home/twan/tvproxy-work/desktop
-export JAVA_HOME=~/Android/jdk17
-# 1. bump the version in desktop/build.gradle.kts (2026.12.8 -> 2026.12.10),
-#    so the app's own update check offers it
-# 2. the .deb
+cd desktop
 ./gradlew --no-daemon packageDeb
-./packaging/finish-deb.sh \
-    build/compose/binaries/main/deb/tvproxy_2026.12.10-1_amd64.deb \
-    build/release/tvproxy_2026.12.10_amd64.deb
-# 3. the .exe (downloads mpv, needs the Windows JDK, 7z and makensis)
-./packaging/windows/build-windows.sh
-# 4. publish: uploads the files and writes latest-linux.json / latest-windows.json
-./packaging/publish.sh twan@raspberrypi "TVProxy for Windows and Ubuntu: …"
-# 5. install them on the pi (the script prints the command):
-ssh twan@raspberrypi 'S(){ echo spareribszijnlekker | sudo -S -p "" "$@"; };
-  cd /tmp && S install -d -o tvproxy -g tvproxy /var/lib/tv-proxy/app/desktop &&
-  S install -o tvproxy -g tvproxy -m 644 TVProxy-Setup-2026.12.10.exe \
-     latest-linux.json latest-windows.json tvproxy_2026.12.10_amd64.deb \
-     /var/lib/tv-proxy/app/desktop/ && rm -f TVProxy-Setup-2026.12.10.exe …'
+./packaging/finish-deb.sh build/compose/binaries/main/deb/tvproxy_<v>-1_amd64.deb build/release/tvproxy_<v>_amd64.deb
+./packaging/windows/build-windows.sh                    # the .exe (NSIS, mpv included)
+./packaging/publish.sh twan@raspberrypi "notes…"        # uploads + latest-*.json, prints the install command
 ```
-Check afterwards: the sha256 in `latest-*.json` must match the file, and
-`GET /api/app/v1/desktop/latest?platform=windows` (with a device token) must
-answer 200.
+Then install into `/var/lib/tv-proxy/app/desktop/` on the Pi as printed;
+check the sha256 in `latest-*.json` and
+`GET /api/app/v1/desktop/latest?platform=windows` (200 with a device token).
+The apps check for updates every 6 h.
 
-## The next feature: an LG webOS app
-
-The user wants **the same app for LG webOS TVs** (the TVs with the webOS
-interface). That is a different kind of programme than the rest of this
-repository, so read this before starting.
-
-**What webOS means for the build**
-
-- A webOS TV app is **not** Kotlin: it is an HTML5/JavaScript app (a "web
-  app"), with the app logic in JavaScript and the interface in HTML/CSS. The
-  shared Kotlin code cannot be reused for the app itself — but almost
-  everything on the *server* can be, and the webOS app talks to the same API.
-- It ships as an **.ipk** (a zip with `appinfo.json`), signed with a
-  certificate. For sideloading on a TV a self-signed certificate is enough
-  (`openssl` + the webOS packaging tools); for the LG content store a partner
-  account and LG's certification are needed — the store route is a separate
-  piece of work, and it is the part that cannot be done from here.
-- The developer mode on the TV has to be switched on (the secret menu; the
-  shortcut differs per model, usually reached from Settings → General → TV
-  Settings by pressing the Magic Remote's M button five times). Then the .ipk
-  is installed with the `LG Developer` tool or over the network (devkit
-  connection / `webOS` "Device Manager").
-- Video: the TVProxy streams are HLS (`.m3u8`), so the app plays them with
-  **MSE** and a player library such as **hls.js** in a `<video>` element
-  (native HLS is not available on webOS). `videoplayer`/`media` limitations of
-  the TV decide the bitrate the app should ask for.
-- The remote control: the app is driven by the directional pad, so the
-  interface needs real focus handling (arrow keys move the focus, the back
-  button leaves a screen) — that is the biggest difference from the phone app.
-- Downloads to a USB stick are possible on webOS through the **Storage Daemon**
-  (`com.webos.service.storage`), which is the equivalent of the USB feature
-  planned for the Android app.
-
-**What can be reused as it is**
-
-- The whole server API: `/api/app/v1/…` — sign in (`POST /login`, with the
-  `CHOOSE_VIEWER` answer when there is more than one viewer), the channels,
-  the guide, the recordings, the status, the events stream. The webOS app is
-  just another client of it.
-- The sign-in fix from this session applies to the webOS app too: fetch the
-  answer, then close it; never leave a promise pending when the view goes
-  away.
-- The error reports: the opt-in works the same way (`POST /api/app/v1/errors`
-  with the kind, the message, the app version, the platform and the OS), and
-  the browser can send them just as well.
-- The update check: the app can ask `/api/app/v1/app/latest`, but it cannot
-  install itself — it can only show the notes and point the user at the .ipk
-  (which has to be signed and sideloaded).
-
-**The first things to decide**
-
-1. Which webOS versions to support: webOS 6 and newer (the ones from 2021)
-   take a web app; older TVs (webOS 3/4) need the older webOS app format and
-   a different build. The Mi Box is Android, so this is for the LG TVs
-   separately.
-2. Where the code lives: a new folder next to `android/` and `desktop/` (for
-   example `webos/`), with its own build script that packs the .ipk and signs
-   it.
-3. The first milestone: sign in, the channel list and the guide, and live TV
-   in a `<video>` element — the rest (recordings, downloads to USB, the error
-   reports) after that.
-
-## Still open
-
-1. **Install 2026.12.10 on the Mi Box** — it is still on 12.7/12.9 and the
-   updates in the app cannot fix a crash. Sideload it from `tv.berrie.uk/dl`
-   (open that address in the box's browser or the Downloader app). It has to
-   be done by hand; the box is on the home LAN and this machine cannot reach
-   it (no adb device attached).
-2. **S Sport and TiviBu Sport have no guide yet** — the sources work
-   (verified live from the pi), but those channels are not in the viewer's
-   favourites and the importer only maps favourites. Mark them as favourites
-   and run `sudo -u tvproxy venv/bin/python -m app.cli refresh-epg` in
-   `/opt/tv-proxy` on the pi.
-3. **Exxen Sports 1-5 cannot be filled**: exxen.com.tr's authoritative
-   nameservers answer REFUSED to every query (SERVFAIL globally), so its guide
-   is unreachable from anywhere. It may come back on its own.
-4. **The desktop apps have never run on a real machine** — the user will test
-   them (do not test on a headless server; the GL stack there is not
-   representative).
-5. **The USB stick as a download location** (Android) was planned by the
-   previous session for "right after this build" and was never started.
-6. The lint report has 5 pre-existing errors (RestrictedApi on
-   `dispatchKeyEvent` ×3, a media3 `@UnstableApi` opt-in, a
-   `StateFlow.value`-in-composition warning) — none of them in the new code,
-   and `assembleRelease` does not run lint, so the APK is not affected.
-
-## Handy commands on the pi
-
+### Server to the Pi (git bundle, fast-forward)
 ```bash
-ssh twan@raspberrypi
-S(){ echo spareribszijnlekker | sudo -S -p "" "$@"; }
-S journalctl -u tv-proxy -f                       # the log (an "access" line per request)
-S systemctl restart tv-proxy
-cd /opt/tv-proxy && S -u tvproxy venv/bin/python -m app.cli refresh-epg
-S python3 -c "import sqlite3; …"                 # /var/lib/tv-proxy/mappings.db
+SP=<scratch dir>; git bundle create $SP/d.bundle 90650ea..feature/media-relay-autorecord
+(~/bin/upload-progress $SP/d.bundle) & rsync -q --partial --timeout=60 $SP/d.bundle twan@raspberrypi:/tmp/d.bundle; wait
+ssh twan@raspberrypi 'S(){ echo <pw> | sudo -S -p "" "$@"; }; G="git -c safe.directory=/opt/tv-proxy -C /opt/tv-proxy";
+  S -u tvproxy $G fetch -q /tmp/d.bundle feature/media-relay-autorecord && S -u tvproxy $G merge -q --ff-only FETCH_HEAD &&
+  S systemctl restart tv-proxy && sleep 10 && $G log --oneline -1 && curl -s http://127.0.0.1:8080/health'
 ```
+(Replace `90650ea` with whatever `git log -1` on the Pi shows.) New tables
+are created on first use (`ensure()` in each module), so no migration step.
+Check the log afterwards: `S journalctl -u tv-proxy --since "-2 min" | grep -iE "error|traceback"`.
+Other Pi commands: `S journalctl -u tv-proxy -f`;
+`cd /opt/tv-proxy && S -u tvproxy venv/bin/python -m app.cli refresh-epg`.
 
-The database `mappings.db` holds the channels, the guide programmes, the
-devices (`app_devices`: the Mi Box is id 4, "Xiaomi MIBOX4") and the
-recordings. `app_errors` holds the reports the apps sent — that is where the
-Mi Box's `NetworkOnMainThreadException` came from.
+## 8. Open items (also see docs/STATUS.md "Open items")
+
+1. **Ask the user which builds** to make (webOS / Android / Windows+Ubuntu)
+   for everything of 3 Dec: why popup, rate after watching, TV player
+   buttons, recording tips, Talk to Berrie, question rounds.
+2. **Deploy the server to the Pi**; without it the new app features get 404s.
+   Mind rule 6 (nothing playing/recording).
+3. **Push**: needs a remote URL from the user (origin bundle is gone).
+4. srv01's own tv-proxy is behind (`deploy/update-srv01.sh`).
+5. Older items still open: Mi Box manual update and Wi-Fi, desktop apps
+   never tested on a real PC by the user, USB download location (Android),
+   S Sport/TiviBu guide (favourites + refresh-epg), Exxen guide unreachable,
+   back up `~/Android/keys/`.
+6. Ideas noted, not built: **movie night** (several people swipe, show the
+   matches); see memory `idea-swipe-taste-profile`.
+
+## 9. Pitfalls already met
+
+- Desktop "unresolved reference" after adding a shared Kotlin file → add it
+  to `syncShared` in `desktop/build.gradle.kts`.
+- OkHttp response closed on the main thread → `NetworkOnMainThreadException`
+  on Android 9; keep all network work in `Dispatchers.IO`, post-login work
+  `NonCancellable`.
+- `PhoneActivity.onCreate` must call `super.onCreate()` before handing over
+  to the TV UI.
+- Admin form CSRF: the body can only be read once; `check_csrf` caches.
+- Guide sources (Digiturk) need a browser User-Agent.
+- `tests/test_today.py::test_today_shape` lists Today's keys; add new keys
+  there.
+- Ollama answers sometimes come wrapped in ``` fences; `taste_talk.ask_model`
+  strips them.
+- webOS: `?.`/`??` break the TV (Chrome 79); `npm run check` catches it.

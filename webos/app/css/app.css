@@ -353,3 +353,4 @@ body.radio-lyrics .radio-history { display: none; }
 .pk-known { color: var(--primary) !important; margin: 20px 0 36px !important; }
 .pk-entry { width: 560px; padding: 24px 28px; }
 .pk-entry-ic { font-size: 40px; margin-bottom: 10px; }
+.pk-theme { font-size: 30px; font-weight: 700; color: var(--primary, #4fd8eb); margin: 0 0 8px; }

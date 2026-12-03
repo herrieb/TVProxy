@@ -253,7 +253,8 @@ def movie_json(hit: dict) -> dict:
     return {"id": hit.get("id"), "title": hit.get("title") or "", "original_title": hit.get("original_title") or "",
             "year": _year(hit.get("release_date")), "poster": _poster(hit.get("poster_path")),
             "overview": hit.get("overview") or "", "rating": round(float(hit.get("vote_average") or 0), 1),
-            "genres": list(hit.get("genre_ids") or [g.get("id") for g in hit.get("genres") or [] if g.get("id")])}
+            "genres": list(hit.get("genre_ids") or [g.get("id") for g in hit.get("genres") or [] if g.get("id")]),
+            "language": hit.get("original_language") or ""}
 
 
 async def lookup_season(client: Client, tv_id: int, season: int) -> dict | None:
