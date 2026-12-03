@@ -1486,19 +1486,30 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
             _HIGHLIGHTS.clear()
         _HIGHLIGHTS[key] = (time.time(), best)
     highlight = pick_highlight(best, day)
+    t4 = time.time()
+    leagues = leagues_json(db, who if who is not None else viewer_id)
+    t5 = time.time()
+    recs2 = new_recordings(db, viewer_id, now, allowed)
+    eps = _new_episodes(db, who, allowed, img)
+    t6 = time.time()
+    sugg = _suggestions(db, who, allowed, img, now)
+    t7 = time.time()
+    tips = _record_tips(db, viewer_id, allowed, who, recs, now, img)
+    t8 = time.time()
     took = time.time() - t0
     if took > 3:
-        logger.info("today-warm scope=%s took %.1f s (matches %.1f, highlights %.1f, films %.1f, the rest %.1f)",
-                    scope, took, t1 - t0, t2 - t1, t3 - t2, time.time() - t3)
+        logger.info("today-warm scope=%s took %.1f s (matches %.1f, highlights %.1f, films %.1f, best %.1f, "
+                    "leagues %.1f, episodes %.1f, suggestions %.1f, tips %.1f)",
+                    scope, took, t1 - t0, t2 - t1, t3 - t2, t4 - t3, t5 - t4, t6 - t5, t7 - t6, t8 - t7)
     return {"date": day.isoformat(), "generated_at": int(now), "weather": None,
             "tip": choose_tip(matches, films, highlight, now), "matches": matches, "films": films,
             "highlight": highlight, "highlights": coming_highlights(best, day),
             "national_highlights": nat_highlights,
-            "leagues": leagues_json(db, who if who is not None else viewer_id),
-            "new_recordings": new_recordings(db, viewer_id, now, allowed),
-            "new_episodes": _new_episodes(db, who, allowed, img),
-            "suggestions": _suggestions(db, who, allowed, img, now),
-            "record_tips": _record_tips(db, viewer_id, allowed, who, recs, now, img)}
+            "leagues": leagues,
+            "new_recordings": recs2,
+            "new_episodes": eps,
+            "suggestions": sugg,
+            "record_tips": tips}
 
 
 def routes(r) -> None:
