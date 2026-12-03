@@ -1569,13 +1569,16 @@ async def warm_today(db_path: str, settings) -> None:
                 except (TypeError, ValueError):
                     viewer["allowed_channel_ids"] = []
                 allowed = _allowed_ids(viewer)
-                scope = "%s|%s" % (viewer.get("id", ""), viewer.get("account_id", ""))
-                people = [None] + [dict(p)["id"] for p in db.execute(
-                    "SELECT id FROM app_profiles WHERE account_id=?", (viewer.get("account_id"),))]
-                for who in people:
+                account_id = viewer.get("account_id")
+                scope = "%s|%s" % (viewer.get("id", ""), account_id)
+                # the person is the account, or a family profile (-its id): the same keys
+                # as the request uses (app_api._who)
+                people = [(account_id, scope)]
+                for pr in db.execute("SELECT id FROM app_profiles WHERE account_id=?", (account_id,)):
+                    people.append((-int(pr["id"]), f"{scope}|p{pr['id']}"))
+                for who, sc in people:
                     build_today(db, viewer["id"], allowed, now,
-                                lambda u: _img_url(public, db_path, u),
-                                scope if who is None else f"{scope}|p{who}", who)
+                                lambda u: _img_url(public, db_path, u), sc, who)
             db.close()
         except Exception:
             logger.exception("today-warm-failed")
