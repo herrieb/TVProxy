@@ -1600,16 +1600,22 @@ def _warm_round(db_path: str, public: str) -> None:
             except (TypeError, ValueError):
                 viewer["allowed_channel_ids"] = []
             allowed = _allowed_ids(viewer)
-            account_id = viewer.get("account_id")
-            scope = "%s|%s" % (viewer.get("id", ""), account_id)
-            # the person is the account, or a family profile (-its id): the same keys
-            # as the request uses (app_api._who)
-            people = [(account_id, scope)]
-            for pr in db.execute("SELECT id FROM app_profiles WHERE account_id=?", (account_id,)):
-                people.append((-int(pr["id"]), f"{scope}|p{pr['id']}"))
-            for who, sc in people:
-                build_today(db, viewer["id"], allowed, now,
-                            lambda u: _img_url(public, db_path, u), sc, who)
+            # the account of this viewer (the same one the request uses, app_api._who)
+            accounts = [r[0] for r in db.execute(
+                "SELECT DISTINCT account_id FROM app_devices WHERE viewer_id=? AND account_id IS NOT NULL",
+                (viewer["id"],))]
+            if not accounts and viewer.get("account_id"):
+                accounts = [viewer["account_id"]]
+            for account_id in accounts:
+                scope = "%s|%s" % (viewer.get("id", ""), account_id)
+                # the person is the account, or a family profile (-its id): the same keys
+                # as the request uses (app_api._who)
+                people = [(account_id, scope)]
+                for pr in db.execute("SELECT id FROM app_profiles WHERE account_id=?", (account_id,)):
+                    people.append((-int(pr["id"]), f"{scope}|p{pr['id']}"))
+                for who, sc in people:
+                    build_today(db, viewer["id"], allowed, now,
+                                lambda u: _img_url(public, db_path, u), sc, who)
     finally:
         db.close()
 
