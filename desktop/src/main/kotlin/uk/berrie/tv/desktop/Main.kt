@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -512,6 +513,12 @@ private fun RateBar(state: DesktopState, item: uk.berrie.tv.data.RateAsk) {
     val look = LocalLook.current
     var why by remember(item.key) { mutableStateOf("") }
     var like by remember(item.key) { mutableStateOf<Boolean?>(null) }
+    var sug by remember(item.key) { mutableStateOf<List<uk.berrie.tv.data.Suggestion>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(item.key) {                           // "maybe you like these"
+        val api = state.api ?: return@LaunchedEffect
+        sug = runCatching { api.suggestions(item.title, item.year).items }.getOrElse { emptyList() }
+    }
     Surface(color = look.panel, contentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -528,6 +535,20 @@ private fun RateBar(state: DesktopState, item: uk.berrie.tv.data.RateAsk) {
                     placeholder = { Text(R.hint(like)) }, singleLine = true, modifier = Modifier.weight(1f))
                 Button(enabled = like != null, onClick = { state.answerRate(if (like == true) "like" else "dislike", why) }) { Text(T("Save")) }
                 TextButton(onClick = { state.answerRate("skip") }) { Text(R.notNow()) }
+            }
+            if (sug.isNotEmpty()) {
+                Text(T("Maybe you like these:"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    sug.take(4).forEach { s ->
+                        val f = uk.berrie.tv.data.TodayFor.suggestionFilm(s, state.films?.items ?: emptyList())
+                        Column(Modifier.width(84.dp).clickable {
+                            if (f.vod == null) state.say(T("\u201c%s\u201d cannot be played", s.title)) else state.playFilm(f)
+                        }) {
+                            FilmPoster(f, s.poster.ifBlank { null }, Modifier.fillMaxWidth(), badges = false)
+                            Text(s.title, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
             }
             Text(R.note(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

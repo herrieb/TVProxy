@@ -7,6 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uk.berrie.tv.data.HourWatch
 import uk.berrie.tv.data.Match
+import uk.berrie.tv.data.MatchChannel
+import uk.berrie.tv.data.TodayLogic
 import uk.berrie.tv.data.NewEpisodeRef
 import uk.berrie.tv.data.NewEpisodes
 import uk.berrie.tv.data.NewRecording
@@ -175,5 +177,17 @@ class TodayForTest {
         assertEquals("Tomorrow", TodayFor.highlightDay("2026-12-04", now, zone))
         assertTrue(TodayFor.highlightDay("2026-12-05", now, zone).startsWith("Sat"))
         assertEquals("", TodayFor.highlightDay("", now, zone))
+    }
+
+    @Test fun theChannelsOfAMatch() {
+        val start = at(3, 20)
+        val one = Match(title = "Ajax - PSV", start = start, end = start + 7200,
+            channels = listOf(MatchChannel(channelId = 1, name = "NL: ESPN 1 4K", start = start, end = start + 7200)))
+        assertEquals("NL: ESPN 1 4K", TodayLogic.matchChannels(one))
+        val two = one.copy(channels = one.channels + MatchChannel(channelId = 9, name = "NL: ESPN 3 4K", start = start + 3600, end = start + 10800))
+        assertEquals("NL: ESPN 1 4K +1", TodayLogic.matchChannels(two))
+        assertEquals("", TodayLogic.matchChannels(Match(title = "x")))
+        assertTrue(TodayLogic.matchChannelsWithTime(two).contains("NL: ESPN 1 4K "))
+        assertTrue(TodayLogic.matchChannelsWithTime(two).contains("NL: ESPN 3 4K "))
     }
 }

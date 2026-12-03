@@ -192,7 +192,7 @@ fun TodayScreen(state: DesktopState, openPicks: () -> Unit = {}, openRecordings:
             }
             val matches = TodayFor.matches(t, now)
             if (matches.isNotEmpty()) {
-                item(key = "t:matches") { SectionTitle(T("Matches: now and the next 24 hours"), "${matches.size}") }
+                item(key = "t:matches") { SectionTitle(T("Matches today"), "${matches.size}") }
                 itemsIndexed(matches, key = { i, m -> "m:${m.programId ?: "i$i"}" }) { _, m ->
                     MatchRow(m, Modifier.padding(vertical = 4.dp)) { if (m.live) state.watchChannels(m.channelIds) else pick = TodayPick.M(m) }
                 }
@@ -461,7 +461,7 @@ private fun MatchRow(m: Match, modifier: Modifier, onClick: () -> Unit) {
             Text(m.teams, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         m.channels.firstOrNull()?.let {
-            Text(TodayLogic.channelLabel(it.name), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(TodayLogic.channelLabel(TodayLogic.matchChannels(m)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp).padding(start = 12.dp))
         }
         TodayLogic.recordMark(m.recording)?.let { Text(it, color = Tone.live, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 12.dp)) }
@@ -504,7 +504,7 @@ private fun PickDialog(state: DesktopState, pick: TodayPick, onDismiss: () -> Un
     val p = when (pick) {
         is TodayPick.M -> {
             val m = t?.matches?.firstOrNull { it.programId != null && it.programId == pick.m.programId } ?: pick.m
-            P(listOf(m.competition, Fmt.dayTime(m.start) + "–" + Fmt.time(m.end), m.channels.joinToString(", ") { it.name })
+            P(listOf(m.competition, Fmt.dayTime(m.start) + "–" + Fmt.time(m.end), TodayLogic.matchChannelsWithTime(m))
                 .filter { it.isNotBlank() }.joinToString(" · "), "", "",
                 ProgrammeActions(m.teams, m.channelIds, m.live || TodayLogic.isOn(m.start, m.end, now), m.programId, m.end, m.recording, m.start))
         }

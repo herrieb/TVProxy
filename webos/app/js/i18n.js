@@ -38,6 +38,8 @@
     ['Continue watching', 'Verder kijken', 'İzlemeye devam et'],
     ['Live now', 'Nu live', 'Şimdi canlı'],
     ['Matches today', 'Wedstrijden vandaag', 'Bugünkü maçlar'],
+    ['Berrie advises to watch this', 'Berrie raadt aan om dit te kijken', 'Berrie bunu izlemenizi önerir'],
+    ['Maybe you like these:', 'Misschien vind je deze leuk:', 'Bunları sevebilirsiniz:'],
     ['Films tonight', 'Films vanavond', 'Bu akşamki filmler'],
     ['Best film of the day', 'Beste film van de dag', 'Günün en iyi filmi'],
     ['New recordings', 'Nieuwe opnames', 'Yeni kayıtlar'],
@@ -405,7 +407,6 @@
     ['Clear', 'Wissen', 'Temizle'],
     ['Last watched is cleared', 'Laatst bekeken is gewist', 'Son izlenenler temizlendi'],
     ['Recorded today and yesterday', 'Vandaag en gisteren opgenomen', 'Bugün ve dün kaydedilenler'],
-    ['Matches: now and the next 24 hours', 'Wedstrijden: nu en komende 24 uur', 'Maçlar: şimdi ve önümüzdeki 24 saat'],
     ['Best film of the day: today and the next 2 days', 'Beste film van de dag: vandaag en de komende 2 dagen', 'Günün en iyi filmi: bugün ve önümüzdeki 2 gün'],
     // ---- Berrie picks (taste: 10 films a round)
     ['Berrie picks', 'Berrie kiest', 'Berrie seçiyor'],

@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 import time
 
+from aiohttp import web
+
 from . import tmdb
 from .tmdb import norm_title
 
@@ -136,4 +138,64 @@ def build(db, who: int, allowed: list[int], img, now: float | None = None) -> li
         if len(items) >= 2:
             rows.append({"because": (src["tmdb"].get("title") or src["tmdb"].get("name") or src["title"]),
                          "liked": bool(src.get("liked")), "items": items})
-    return rows
+    if not rows:
+        return []
+    # one row: Berrie's advice (the films come from the ones liked and the ones watched)
+    items = [it for row in rows for it in row["items"]][:PER_ROW]
+    return [{"because": "", "liked": False, "items": items}]
+
+
+def similar(db, who: int, allowed: list[int], img, title: str, year: str, limit: int = 6) -> list[dict]:
+    """The films that go with this one (shown when a film ends): TMDB says they are like it and they are in
+    our list. Without a known film: the person's own suggestions."""
+    from . import ratings, taste
+    from .app_api import provider_films
+    tid = ratings.film_id(db, title, year)
+    disliked = taste.disliked_ids(db, who)
+    mine = {r["film_id"] for r in db.execute("SELECT film_id FROM app_film_progress WHERE account_id=?", (who,))}
+    films: dict[tuple[str, str], dict] = {}
+    for f in provider_films(db, allowed, {}, img):
+        if f["year"] and f["id"] not in mine:
+            films.setdefault((norm_title(f["title"]), f["year"]), f)
+    out: list[dict] = []
+    if tid:
+        recs = tmdb.known(db, "recs", str(tid)) or {}
+        for t in recs.get("results") or []:
+            if t.get("id") in disliked:
+                continue
+            f = films.get((norm_title(t.get("title") or ""), t.get("year") or "")) or \
+                films.get((norm_title(t.get("original_title") or ""), t.get("year") or ""))
+            if f:
+                out.append({"type": "film", "id": f["id"], "vod": f["vod"], "title": t.get("title") or f["title"],
+                            "year": f["year"], "poster": f["poster"] or (img(t["poster"]) if t.get("poster") else ""),
+                            "rating": t.get("rating"), "overview": t.get("overview") or ""})
+            if len(out) >= limit:
+                break
+    if not out:                                  # nothing known: the person's own suggestions
+        for row in build(db, who, allowed, img)[:2]:
+            out.extend(row["items"])
+            if len(out) >= limit:
+                break
+        out = out[:limit]
+    return out
+
+
+# ---- the App API ----------------------------------------------------------------------------------------------------
+
+async def app_suggestions(request: web.Request) -> web.Response:
+    """GET /suggestions?title=...&year=... -> the films that fit with this one (at the end of a film)."""
+    from .app_api import _allowed_ids, _db_path, _img_url, _public_url, _run, _who
+    db_path = _db_path(request)
+    title = str(request.query.get("title") or "")[:200]
+    year = str(request.query.get("year") or "")[:4]
+    who = _who(request)
+    public = await _public_url(request)
+    img = lambda u: _img_url(public, db_path, u) if u else ""      # noqa: E731
+
+    def go(db):
+        return similar(db, who, _allowed_ids(request["viewer"]), img, title, year)
+    return web.json_response({"items": await _run(db_path, go)})
+
+
+def routes(r) -> None:
+    r.add_get("/suggestions", app_suggestions)

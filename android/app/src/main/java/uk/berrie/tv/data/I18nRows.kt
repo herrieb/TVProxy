@@ -37,6 +37,8 @@ internal object I18nRows {
         arrayOf("Continue watching", "Verder kijken", "İzlemeye devam et"),
         arrayOf("Live now", "Nu live", "Şimdi canlı"),
         arrayOf("Matches today", "Wedstrijden vandaag", "Bugünkü maçlar"),
+        arrayOf("Berrie advises to watch this", "Berrie raadt aan om dit te kijken", "Berrie bunu izlemenizi önerir"),
+        arrayOf("Maybe you like these:", "Misschien vind je deze leuk:", "Bunları sevebilirsiniz:"),
         arrayOf("Films tonight", "Films vanavond", "Bu akşamki filmler"),
         arrayOf("Best film of the day", "Beste film van de dag", "Günün en iyi filmi"),
         arrayOf("New recordings", "Nieuwe opnames", "Yeni kayıtlar"),
@@ -155,11 +157,11 @@ internal object I18nRows {
         arrayOf("  ·  tuning in…", "  ·  afstemmen…", "  ·  bağlanıyor…"),
         arrayOf("  ·  ⏸ paused", "  ·  ⏸ gepauzeerd", "  ·  ⏸ duraklatıldı"),
         arrayOf("No stations. Add them on the website: Admin → Radio.", "Geen zenders. Voeg ze toe op de website: Admin → Radio.", "İstasyon yok. Web sitesinden ekle: Admin → Radio."),
-        arrayOf("This station is not in the list", "Deze zender staat niet in de lijst", "Bu istasyon listede yok"),
-        arrayOf("Artist", "Artiest", "Sanatçı"),
     )
 
     private fun part1(): List<Array<String>> = listOf(
+        arrayOf("This station is not in the list", "Deze zender staat niet in de lijst", "Bu istasyon listede yok"),
+        arrayOf("Artist", "Artiest", "Sanatçı"),
         arrayOf("Title", "Titel", "Başlık"),
         arrayOf("Looking for the song…", "Het nummer zoeken…", "Şarkı aranıyor…"),
         arrayOf("Looking up the lyrics of ", "De songtekst opzoeken van ", "Şarkı sözleri aranıyor: "),
@@ -308,11 +310,11 @@ internal object I18nRows {
         arrayOf("The PIN opens this section.", "De pincode opent deze sectie.", "PIN bu bölümü açar."),
         arrayOf("The PIN opens this section. It is asked for every time the app starts.", "De pincode opent deze sectie. Hij wordt elke keer gevraagd als de app start.", "PIN bu bölümü açar. Uygulama her açıldığında sorulur."),
         arrayOf("That PIN is not right", "Die pincode klopt niet", "Bu PIN yanlış"),
-        arrayOf("Change PIN", "Pincode wijzigen", "PIN’i değiştir"),
-        arrayOf("The current PIN.", "De huidige pincode.", "Şu anki PIN."),
     )
 
     private fun part2(): List<Array<String>> = listOf(
+        arrayOf("Change PIN", "Pincode wijzigen", "PIN’i değiştir"),
+        arrayOf("The current PIN.", "De huidige pincode.", "Şu anki PIN."),
         arrayOf("The new PIN.", "De nieuwe pincode.", "Yeni PIN."),
         arrayOf("The new PIN (4 digits).", "De nieuwe pincode (4 cijfers).", "Yeni PIN (4 rakam)."),
         arrayOf("The new PIN once more.", "De nieuwe pincode nog een keer.", "Yeni PIN bir kez daha."),
@@ -417,7 +419,6 @@ internal object I18nRows {
         arrayOf("Clear", "Wissen", "Temizle"),
         arrayOf("Last watched is cleared", "Laatst bekeken is gewist", "Son izlenenler temizlendi"),
         arrayOf("Recorded today and yesterday", "Vandaag en gisteren opgenomen", "Bugün ve dün kaydedilenler"),
-        arrayOf("Matches: now and the next 24 hours", "Wedstrijden: nu en komende 24 uur", "Maçlar: şimdi ve önümüzdeki 24 saat"),
         arrayOf("Best film of the day: today and the next 2 days", "Beste film van de dag: vandaag en de komende 2 dagen", "Günün en iyi filmi: bugün ve önümüzdeki 2 gün"),
         arrayOf("Berrie picks", "Berrie kiest", "Berrie seçiyor"),
         arrayOf("Because you liked ", "Omdat je dit leuk vond: ", "Beğendiğin için: "),
@@ -462,10 +463,10 @@ internal object I18nRows {
         arrayOf("%s min", "%s min", "%s dk"),
         arrayOf("Ask TV", "Vraag tv", "TV’ye sor"),
         arrayOf("Say what to watch", "Zeg wat je wilt kijken", "Ne izlemek istediğini söyle"),
-        arrayOf("Not signed in", "Niet ingelogd", "Oturum açık değil"),
     )
 
     private fun part3(): List<Array<String>> = listOf(
+        arrayOf("Not signed in", "Niet ingelogd", "Oturum açık değil"),
         arrayOf("%s until %s", "%s tot %s", "%s, %s saatine kadar"),
         arrayOf("Stream in use", "Stream in gebruik", "Yayın kullanımda"),
         arrayOf("Recording started, finished, failed or in conflict", "Opname begonnen, klaar, mislukt of in conflict", "Kayıt başladı, bitti, başarısız oldu veya çakıştı"),
@@ -615,10 +616,10 @@ internal object I18nRows {
         arrayOf("Wallpaper colours", "Achtergrondkleuren", "Duvar kâğıdı renkleri"),
         arrayOf("Material You colours from your wallpaper", "Material You-kleuren uit je achtergrond", "Duvar kâğıdından Material You renkleri"),
         arrayOf("Playback", "Afspelen", "Oynatma"),
-        arrayOf("Auto picks HD on mobile data", "Auto kiest HD op mobiele data", "Otomatik, mobil veride HD seçer"),
     )
 
     private fun part4(): List<Array<String>> = listOf(
+        arrayOf("Auto picks HD on mobile data", "Auto kiest HD op mobiele data", "Otomatik, mobil veride HD seçer"),
         arrayOf("Seconds collected before playing and after a stall. More: starts later and runs further behind live, but survives longer hiccups.", "Seconden die verzameld worden voor het afspelen en na een hapering. Meer: start later en loopt verder achter op live, maar overleeft langere haperingen.", "Oynatmadan önce ve takılmadan sonra toplanan saniyeler. Daha fazla: daha geç başlar ve canlının daha gerisinde kalır ama daha uzun takılmalara dayanır."),
         arrayOf("srv01 at home is faster; the server works everywhere", "srv01 thuis is sneller; de server werkt overal", "Evdeki srv01 daha hızlı; sunucu her yerde çalışır"),
         arrayOf("Also show %s time", "Ook de tijd van %s tonen", "%s saatini de göster"),
@@ -768,10 +769,10 @@ internal object I18nRows {
         arrayOf("The stream is in use", "De stream is in gebruik", "Yayın kullanımda"),
         arrayOf("%s on %s", "%s op %s", "%2\$s üzerinde %1\$s"),
         arrayOf("This channel is not available", "Deze zender is niet beschikbaar", "Bu kanal kullanılamıyor"),
-        arrayOf("Cannot play this channel (%s)", "Kan deze zender niet afspelen (%s)", "Bu kanal oynatılamıyor (%s)"),
     )
 
     private fun part5(): List<Array<String>> = listOf(
+        arrayOf("Cannot play this channel (%s)", "Kan deze zender niet afspelen (%s)", "Bu kanal oynatılamıyor (%s)"),
         arrayOf("Cannot play this film (%s)", "Kan deze film niet afspelen (%s)", "Bu film oynatılamıyor (%s)"),
         arrayOf("Cannot play this video (%s)", "Kan deze video niet afspelen (%s)", "Bu video oynatılamıyor (%s)"),
         arrayOf("Cannot play this recording (%s)", "Kan deze opname niet afspelen (%s)", "Bu kayıt oynatılamıyor (%s)"),
@@ -921,10 +922,10 @@ internal object I18nRows {
         arrayOf("Download failed (%s)", "Download mislukt (%s)", "İndirme başarısız (%s)"),
         arrayOf("The download was damaged (checksum mismatch); not installed", "De download was beschadigd (controlesom klopt niet); niet geïnstalleerd", "İndirilen dosya bozuk (sağlama toplamı uyuşmuyor); yüklenmedi"),
         arrayOf("Opening the installer for %s", "Het installatieprogramma voor %s wordt geopend", "%s için yükleyici açılıyor"),
-        arrayOf("%s videos", "%s video’s", "%s video"),
     )
 
     private fun part6(): List<Array<String>> = listOf(
+        arrayOf("%s videos", "%s video’s", "%s video"),
         arrayOf(" · failed: %s", " · mislukt: %s", " · başarısız: %s"),
         arrayOf("🔒 Adult · enter the PIN", "🔒 Volwassenen · voer de pincode in", "🔒 Yetişkin · PIN’i gir"),
         arrayOf("Current PIN", "Huidige pincode", "Şu anki PIN"),

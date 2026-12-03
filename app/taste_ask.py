@@ -25,7 +25,7 @@ import sqlite3
 import aiohttp
 from aiohttp import web
 
-from . import taste, tmdb
+from . import taste, taste_note, tmdb
 
 logger = logging.getLogger("tvproxy.taste_ask")
 
@@ -281,7 +281,8 @@ async def app_ask_vote(request: web.Request) -> web.Response:
         steer, talk = taste_talk.load(db, who)
         steer = apply(steer, kind, key, vote, name)
         taste_talk.save(db, who, steer, talk)
-        return {"steer": taste_talk.summary(db, steer, lang), "counts": taste.counts(taste.votes(db, who))}
+        return {"steer": taste_talk.summary(db, taste_note.effective(db, who), lang),
+                "counts": taste.counts(taste.votes(db, who))}
     return web.json_response(await _run(_db_path(request), go))
 
 

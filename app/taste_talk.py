@@ -27,7 +27,7 @@ import time
 import aiohttp
 from aiohttp import web
 
-from . import taste, tmdb
+from . import taste, taste_note, tmdb
 
 logger = logging.getLogger("tvproxy.taste_talk")
 
@@ -126,9 +126,20 @@ def merge(steer: dict, out: dict, known_genres: set[int]) -> dict:
     return s
 
 
+def _length(steer: dict) -> str:
+    """The length the person asked for: "\u2264 120 min" or "\u2265 90 min"."""
+    r = (steer or {}).get("runtime") or {}
+    lo, hi = r.get("min"), r.get("max")
+    if hi:
+        return f"\u2264 {int(hi)} min"
+    if lo:
+        return f"\u2265 {int(lo)} min"
+    return ""
+
+
 def summary(db, steer: dict, lang: str) -> dict:
     """For the apps: {"more": [genre names], "less": [...], "years": "1990–2010" | "", "people": [...], "notes": [...],
-    "on": bool}."""
+    "topics": [...], "on": bool}."""
     names = taste.genre_names(db, lang)
     more = [names.get(int(g), "") for g, w in sorted(steer["genres"].items(), key=lambda x: -x[1]) if w >= 0.25]
     less = [names.get(int(g), "") for g, w in sorted(steer["genres"].items(), key=lambda x: x[1]) if w <= -0.25]
@@ -138,10 +149,14 @@ def summary(db, steer: dict, lang: str) -> dict:
     lnames = LANG_NAMES.get(lang, LANG_NAMES["en"])
     out = {"more": [x for x in more if x], "less": [x for x in less if x], "years": years,
            "people": list(steer.get("people") or []), "notes": list(steer.get("notes") or []),
-           "languages": [lnames.get(c, c) for c in steer.get("languages") or []]}
+           "languages": [lnames.get(c, c) for c in steer.get("languages") or []],
+           "topics": list(steer.get("topics") or [])[:4],
+           "avoid_topics": list(steer.get("avoid_topics") or [])[:3],
+           "length": _length(steer)}
     dec = steer.get("decades") or {}
     out["decades"] = [f"{k}s" for k, v in sorted(dec.items()) if v == 1]
-    out["on"] = bool(out["more"] or out["less"] or years or out["people"] or out["languages"] or out["decades"])
+    out["on"] = bool(out["more"] or out["less"] or years or out["people"] or out["languages"] or out["decades"]
+                     or out["topics"] or out["avoid_topics"] or out["length"])
     return out
 
 
@@ -294,7 +309,7 @@ async def app_talk(request: web.Request) -> web.Response:
         for f, v in [(f, 1) for f in liked] + [(f, -1) for f in disliked]:
             taste.set_vote(db, who, f["id"], v, note=taste.clean_note(message))
             added.append(dict(f, vote="like" if v == 1 else "dislike"))
-        return {"reply": reply, "steer": summary(db, new, lang), "added": added,
+        return {"reply": reply, "steer": summary(db, taste_note.effective(db, who), lang), "added": added,
                 "counts": taste.counts(taste.votes(db, who))}
     return web.json_response(await _run(db_path, after))
 
@@ -307,7 +322,8 @@ async def app_steer_clear(request: web.Request) -> web.Response:
     def go(db):
         db.row_factory = sqlite3.Row
         clear(db, who)
-        return {"steer": summary(db, load(db, who)[0], lang)}
+        taste_note.drop_all(db, who)             # the notes steer no longer either
+        return {"steer": summary(db, taste_note.effective(db, who), lang)}
     return web.json_response(await _run(_db_path(request), go))
 
 

@@ -1703,6 +1703,11 @@ class PlayerActivity : ComponentActivity() {
         var why by remember(item.key) { mutableStateOf("") }
         var like by remember(item.key) { mutableStateOf<Boolean?>(null) }
         val focus = remember { FocusRequester() }
+        var sug by remember(item.key) { mutableStateOf<List<uk.berrie.tv.data.Suggestion>>(emptyList()) }
+        LaunchedEffect(item.key) {                       // "maybe you like these"
+            val api = app.api ?: return@LaunchedEffect
+            sug = runCatching { api.suggestions(item.title, item.year).items }.getOrElse { emptyList() }
+        }
         fun send(vote: String) { app.ratings.answer(item, vote, if (vote == "skip") "" else why); rateDone() }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { send("skip") },
@@ -1724,6 +1729,22 @@ class PlayerActivity : ComponentActivity() {
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                 capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
                         )
+                    }
+                    if (sug.isNotEmpty()) {
+                        Text(T("Maybe you like these:"), color = Palette.muted, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            sug.take(4).forEach { s ->
+                                val f = uk.berrie.tv.data.TodayFor.suggestionFilm(s, app.films.value?.items ?: emptyList())
+                                Column(Modifier.width(84.dp).clickable {
+                                    if (f.vod == null) app.say(T("\u201c%s\u201d cannot be played", s.title))
+                                    else PlayerActivity.provider(this@PlayerActivity, f, 0.0)
+                                }) {
+                                    uk.berrie.tv.ui.common.FilmPoster(f, s.poster.ifBlank { null }, Modifier.fillMaxWidth(),
+                                        corner = 8.dp, titleSize = 11.sp, badges = false)
+                                    Text(s.title, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
                     }
                     Text(R.note(), color = Palette.muted, fontSize = 13.sp)
                 }

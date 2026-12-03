@@ -571,12 +571,60 @@ def recording_for(recs: list[dict], channel_ids, start: float, end: float) -> di
     return None
 
 
+def _channel_base(name: str) -> str:
+    """The channel without its country, quality and note: 'TR: Bein Sports 1 4K' and
+    'TR: Bein Sport 1HD' are the same channel ('beinsport1')."""
+    from .recorder import _NOTE, _QUALITY
+    t = _NOTE.sub(" ", _PREFIX.sub("", name or ""))
+    t = _QUALITY.sub(" ", t)
+    t = re.sub(r"(?<=\d)\s*(fhd|uhd|hd|sd|4k|hevc|h265|p50|p60)", " ", t, flags=re.I)   # "Bein Sport 1HD"
+    t = re.sub(r"(fhd|uhd|hd|sd|4k|hevc|h265|p50|p60)\s*(?=\d)", " ", t, flags=re.I)   # "Bein Sports FHD1"
+    t = re.sub(r"\b(1080|720|576)p\b", " ", t, flags=re.I)
+    t = t.replace("+", " plus ")
+    t = re.sub(r"[^a-z0-9]+", "", t.casefold())
+    return re.sub(r"sports", "sport", t)
+
+
+def _match_channels(progs: list[dict], channels: dict[int, dict]) -> list[dict]:
+    """One entry per channel for a match (the quality variants of one channel together), with the
+    time it is on there: the match is on ESPN 1 at 20:00 and a rerun on ESPN 3 at 22:30."""
+    from .recorder import _quality_rank
+    by_base: dict[str, dict] = {}
+    for p in progs:
+        name = channels[p["channel_id"]]["display_name"]
+        base = _channel_base(name)
+        rank = _quality_rank(name)
+        cur = by_base.get(base)
+        if cur is None:
+            by_base[base] = {"channel_id": p["channel_id"], "name": name, "start": p["start_at"],
+                             "end": p["end_at"], "rank": rank}
+        else:
+            cur["start"] = min(cur["start"], p["start_at"])
+            cur["end"] = max(cur["end"], p["end_at"])
+            if rank < cur["rank"]:                 # a better stream of the same channel
+                cur["rank"], cur["channel_id"], cur["name"] = rank, p["channel_id"], name
+    for base in list(by_base):                     # 'Bein Sports' and 'Bein Sports 1' are one channel
+        if any(c.isdigit() for c in base):
+            continue
+        for other in list(by_base):
+            if other != base and re.fullmatch(re.escape(base) + r"\d+", other):
+                cur, other_c = by_base[base], by_base[other]
+                if cur["rank"] < other_c["rank"]:
+                    other_c["rank"], other_c["channel_id"], other_c["name"] = cur["rank"], cur["channel_id"], cur["name"]
+                other_c["start"] = min(other_c["start"], cur["start"])
+                other_c["end"] = max(other_c["end"], cur["end"])
+                del by_base[base]
+                break
+    return [{"channel_id": c["channel_id"], "name": c["name"], "start": c["start"], "end": c["end"]}
+            for c in sorted(by_base.values(), key=lambda c: (c["start"], c["rank"], c["name"]))]
+
+
 def build_matches(db, allowed: list[int], recs: list[dict], now: float) -> list[dict]:
     from .recorder import _quality_rank
     channels = _viewer_channels(db, allowed)
     if not channels:
         return []
-    window_end = now + 24 * 3600                   # live now, or starting in the coming 24 hours
+    day_end = at_local(local_now(now).date() + dt.timedelta(days=1), 0)    # today only, up to midnight
     try:
         rows = [dict(r) for r in db.execute(
             "SELECT id, channel_id, start_at, end_at, title FROM epg_programs "
@@ -584,41 +632,42 @@ def build_matches(db, allowed: list[int], recs: list[dict], now: float) -> list[
             "AND start_at < ? AND end_at > ? "
             "AND (title LIKE '% - %' OR title LIKE '% – %' OR title LIKE '% — %' OR title LIKE '% vs%' "
             "OR title LIKE '% v %' OR title LIKE '%F1%' OR title LIKE '%formul%') ORDER BY start_at",
-            (json.dumps(sorted(channels)), MIN_MATCH, window_end, now))]
+            (json.dumps(sorted(channels)), MIN_MATCH, day_end, now))]
     except sqlite3.OperationalError:
         return []
-    groups: list[dict] = []
+    groups: dict[tuple, dict] = {}
     for r in rows:
         m = parse_match(r["title"])
         if not m:
             continue
         key = ("f1", norm_title(r["title"])) if m.get("f1") else ("fb", m["home"], m["away"])
-        g = next((g for g in groups if g["key"] == key and abs(g["start"] - r["start_at"]) <= 20 * 60), None)
+        g = groups.get(key)
         if g is None:
-            g = {"key": key, "start": r["start_at"], "match": m, "progs": []}
-            groups.append(g)
+            g = {"key": key, "match": m, "progs": []}
+            groups[key] = g
         elif g["match"]["competition"] == "Football" and m["competition"] != "Football":
             g["match"] = m
         g["progs"].append(r)
     out = []
-    for g in groups:
-        progs = sorted(g["progs"], key=lambda p: (_quality_rank(channels[p["channel_id"]]["display_name"]),
+    for g in groups.values():
+        progs = sorted(g["progs"], key=lambda p: (p["start_at"],
+                                                  _quality_rank(channels[p["channel_id"]]["display_name"]),
                                                   channels[p["channel_id"]]["display_name"], p["id"]))
-        best = progs[0]
+        first = progs[0]                           # the first airing today is the match itself
+        same = [p for p in progs if p["start_at"] <= first["start_at"] + 20 * 60]   # the same match, minutes later
         m = g["match"]
-        seen, chans = set(), []
-        for p in progs:
-            if p["channel_id"] not in seen:
-                seen.add(p["channel_id"])
-                chans.append({"channel_id": p["channel_id"], "name": channels[p["channel_id"]]["display_name"]})
+        chans = _match_channels(progs, channels)
+        best = min(same, key=lambda p: (_quality_rank(channels[p["channel_id"]]["display_name"]),
+                                         channels[p["channel_id"]]["display_name"], p["id"])) if same else first
         if m.get("f1"):
             title, home, away = re.sub(r"\s+", " ", best["title"]).strip(), "", ""
         else:
             title, home, away = f"{m['home']} – {m['away']}", m["home"], m["away"]
+        seen = {c["channel_id"] for c in chans}
         out.append({"competition": m["competition"], "title": title, "home": home, "away": away,
-                    "start": best["start_at"], "end": best["end_at"],
-                    "live": best["start_at"] <= now < best["end_at"], "channels": chans, "program_id": best["id"],
-                    "recording": recording_for(recs, seen, best["start_at"], best["end_at"])})
+                    "start": first["start_at"], "end": first["end_at"],
+                    "live": first["start_at"] <= now < first["end_at"], "channels": chans, "program_id": best["id"],
+                    "recording": recording_for(recs, seen, first["start_at"], first["end_at"])})
     out.sort(key=lambda x: (x["start"], x["title"]))
     return out
 

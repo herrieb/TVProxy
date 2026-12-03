@@ -434,8 +434,10 @@ data class Tip(
     val ref: TipRef = TipRef(),
 )
 
+/** A channel a match is on: the name and the time it is on there (a rerun is on another channel later). */
 @Serializable
-data class MatchChannel(@SerialName("channel_id") val channelId: Long, val name: String = "")
+data class MatchChannel(@SerialName("channel_id") val channelId: Long, val name: String = "",
+                         val start: Double = 0.0, val end: Double = 0.0)
 
 /** A planned/running/finished recording of a programme on the Today page. */
 @Serializable
@@ -537,6 +539,10 @@ data class Suggestion(
 /** [liked]: the row comes from a film liked in Berrie picks ("Because you liked X"), else one watched. */
 @Serializable
 data class SuggestionRow(val because: String = "", val items: List<Suggestion> = emptyList(), val liked: Boolean = false)
+
+/** GET /suggestions: the films that fit with the one that just ended (app/recommend.py). */
+@Serializable
+data class SuggestionList(val items: List<Suggestion> = emptyList())
 
 @Serializable
 data class Today(

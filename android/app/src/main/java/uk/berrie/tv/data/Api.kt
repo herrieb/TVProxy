@@ -283,6 +283,10 @@ class Api(
     suspend fun system(): SystemInfo = get("/system")
     suspend fun latestApp(): AppRelease = get("/app/latest")
 
+    /** The films that fit with this one (shown when a film ends): GET /suggestions?title=&year=. */
+    suspend fun suggestions(title: String, year: String): SuggestionList =
+        get("/suggestions?title=" + enc(title) + "&year=" + enc(year))
+
     // --- Today, Series, Continue watching (docs/TODAY-SERIES.md) ---
     /** The Today page (no delta): ask when Today opens and every 5 minutes while it is open. */
     suspend fun today(): Today = get("/today")

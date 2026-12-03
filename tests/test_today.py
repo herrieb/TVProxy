@@ -363,12 +363,12 @@ def test_match_titles():
     assert today.parse_match("Journaal") is None
 
 
-def test_matches_merge_variants_and_leave_reruns_out(tmp_path):
+def test_matches_of_today_merge_the_variants_and_the_reruns(tmp_path):
     d = _films_db(tmp_path)
     day = dt.date(2026, 12, 1)
     now = local(day, 20, 30)
     ch = {n: add_channel(d, n) for n in ("NL: ESPN 1", "NL: ESPN 1 FHD", "NL: ESPN 1 4K", "TR: TRT TabiiSpor FHD",
-                                         "TR: beIN Sports 1 HD", "NL: Ziggo Sport")}
+                                         "TR: beIN Sports 1 HD", "NL: Ziggo Sport", "NL: ESPN 3")}
     p_hd = add_prog(d, ch["NL: ESPN 1"], local(day, 20), local(day, 22), "Eredivisie: Ajax - PSV")
     p_fhd = add_prog(d, ch["NL: ESPN 1 FHD"], local(day, 20), local(day, 22), "Eredivisie: Ajax - PSV")
     p_4k = add_prog(d, ch["NL: ESPN 1 4K"], local(day, 20, 5), local(day, 22), "Ajax - PSV")     # 5 min apart
@@ -379,32 +379,63 @@ def test_matches_merge_variants_and_leave_reruns_out(tmp_path):
     add_prog(d, ch["NL: Ziggo Sport"], local(day, 22), local(day, 23), "Eredivisie samenvatting Feyenoord - Ajax (samenvatting)")
     add_prog(d, ch["NL: Ziggo Sport"], local(day, 23), local(day, 23, 30), "Feyenoord - AZ")          # < 45 min
     add_prog(d, ch["NL: Ziggo Sport"], local(day, 15), local(day, 17), "PSV - AZ")                    # > 2 h ago
+    add_prog(d, ch["NL: ESPN 3"], local(day, 21), local(day, 23), "Ajax - PSV")                     # the same match, later
     add_prog(d, ch["NL: Ziggo Sport"], local(day + dt.timedelta(days=1), 1), local(day + dt.timedelta(days=1), 3),
              "Formule 1: Grand Prix van Las Vegas")                                                   # tomorrow 01:00
     add_prog(d, ch["NL: Ziggo Sport"], local(day + dt.timedelta(days=1), 3), local(day + dt.timedelta(days=1), 5),
-             "Twente - Utrecht")                                                                      # within 24 hours
+             "Twente - Utrecht")                                                                      # tomorrow
     add_prog(d, ch["NL: Ziggo Sport"], local(day + dt.timedelta(days=1), 21), local(day + dt.timedelta(days=1), 23),
-             "Ajax - Twente")                                                                         # > 24 h: too late
+             "Ajax - Twente")                                                                         # tomorrow
     add_prog(d, ch["NL: Ziggo Sport"], local(day, 18, 45), local(day, 20, 25), "Heracles - NEC")      # just ended
     recs = [{"id": 5, "channel_id": ch["NL: ESPN 1 4K"], "start_at": local(day, 19, 55), "end_at": local(day, 22, 5),
              "status": "scheduled"}]
     out = today.build_matches(d, [], recs, now)
-    assert [m["title"] for m in out] == ["Ajax – PSV", "Galatasaray – Aston Villa", "Formule 1: Grand Prix van Las Vegas",
-                                         "FC Twente – FC Utrecht"]
+    # only today, and one entry per match: no tomorrow, and no second entry for the rerun
+    assert [m["title"] for m in out] == ["Ajax – PSV", "Galatasaray – Aston Villa"]
     ajax = out[0]
     assert ajax["competition"] == "Eredivisie" and (ajax["home"], ajax["away"]) == ("Ajax", "PSV")
-    assert [c["name"] for c in ajax["channels"]] == ["NL: ESPN 1 4K", "NL: ESPN 1 FHD", "NL: ESPN 1"]
+    assert [c["name"] for c in ajax["channels"]] == ["NL: ESPN 1 4K", "NL: ESPN 3"]     # the variants of one channel together
+    assert [c["start"] for c in ajax["channels"]] == [local(day, 20), local(day, 21)]  # and when it is on there
     assert ajax["program_id"] == p_4k and ajax["live"] is True
     assert ajax["recording"] == {"id": 5, "state": "planned"}
     assert set(ajax) == {"competition", "title", "home", "away", "start", "end", "live", "channels", "program_id",
                          "recording"}
     gs = out[1]
     assert gs["competition"] == "Football" and gs["live"] is False and gs["recording"] is None
-    assert gs["channels"] == [{"channel_id": ch["TR: TRT TabiiSpor FHD"], "name": "TR: TRT TabiiSpor FHD"}]
-    assert out[2]["competition"] == "F1" and (out[2]["home"], out[2]["away"]) == ("", "")
+    assert gs["channels"] == [{"channel_id": ch["TR: TRT TabiiSpor FHD"], "name": "TR: TRT TabiiSpor FHD",
+                               "start": local(day, 21), "end": local(day, 23)}]
     assert p_hd and p_fhd
     # only the viewer's channels
     assert [m["title"] for m in today.build_matches(d, [ch["TR: TRT TabiiSpor FHD"]], [], now)] == ["Galatasaray – Aston Villa"]
+
+
+async def test_the_films_that_go_with_the_one_that_just_ended(app):
+    client, stores, data, token = app
+    d = db(stores)
+    await stores["settings"].set("tmdb_key", "abc123")
+    c1 = add_channel(d, "Collateral (2004)", "Movies: NL", "http://prov.example/movie/u/p/901.mkv")
+    add_channel(d, "The Insider (1999)", "Movies: NL", "http://prov.example/movie/u/p/902.mkv")
+    tmdb.store(d, "movie", tmdb.norm_title("Heat"), "1995", {"id": 949, "title": "Heat", "year": "1995"})
+    tmdb.store(d, "recs", "949", "", {"results": [
+        tmdb.movie_json({"id": 950, "title": "Collateral", "release_date": "2004-01-01"}),
+        tmdb.movie_json({"id": 951, "title": "The Insider", "release_date": "1999-01-01"})]})
+    r = await client.get(f"{API}/suggestions?title=Heat&year=1995", headers=H(token))
+    assert r.status == 200, await r.text()
+    out = await r.json()
+    assert [i["title"] for i in out["items"]] == ["Collateral", "The Insider"]
+    assert out["items"][0]["id"] == f"p{c1}" and out["items"][0]["vod"] == c1
+    assert out["items"][0]["type"] == "film"
+    # an unknown film: the person's own suggestions (none here)
+    out = await (await client.get(f"{API}/suggestions?title=Nothing&year=2000", headers=H(token))).json()
+    assert out["items"] == []
+
+
+def test_the_channel_of_a_match_is_one_name_and_not_its_qualities():
+    assert today._channel_base("TR: Bein Sports 1 4K") == today._channel_base("TR: Bein Sports 1 FHD P50")
+    assert today._channel_base("TR: Bein Sport 1HD") == today._channel_base("TR: Bein Sports 1 SD")
+    assert today._channel_base("TR: Bein Sports UHD 4K (Only During Games)") == "beinsport"
+    assert today._channel_base("NL: ESPN 2") == today._channel_base("NL: ESPN 2 4K")
+    assert today._channel_base("NL: Viaplay TV") != today._channel_base("NL: Viaplay +TV")
 
 
 # ---- 3. films tonight, highlight, tip ---------------------------------------------------------
@@ -700,9 +731,11 @@ async def test_because_you_watched_films_and_series_in_the_catalogue(app, monkey
         await tmdb.run_once(stores["recordings"].path)
         assert ("search", "Heat", "1995") in asked and ("recs", "949") in asked and ("tv_recs", "456") in asked
         rows = (await (await client.get(f"{API}/today", headers=H(token))).json())["suggestions"]
-        assert [r["because"] for r in rows] == ["The Simpsons", "Heat"], rows        # newest watched first
-        assert [(i["type"], i["title"]) for i in rows[0]["items"]] == [("series", "American Dad!"), ("series", "Family Guy")]
-        films = rows[1]["items"]
+        assert len(rows) == 1, rows                                  # one row: Berrie's advice
+        assert rows[0]["because"] == "" and rows[0]["liked"] is False
+        items = rows[0]["items"]
+        assert [(i["type"], i["title"]) for i in items[:2]] == [("series", "American Dad!"), ("series", "Family Guy")]
+        films = items[2:]
         assert [(i["type"], i["title"], i["year"]) for i in films] == [("film", "Collateral", "2004"), ("film", "The Insider", "1999")]
         assert films[0]["vod"] and films[0]["id"].startswith("p")
         asked.clear()

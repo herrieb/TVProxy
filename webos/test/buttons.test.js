@@ -36,7 +36,8 @@ test('live TV: ▲ shows the buttons; ⏪, Pause, CH+ work by OK; Back hides the
 
 test('a recording: ⏪ ⏩ by button add up like the keys; Stop; then "did you like it?" once', async () => {
   const lib = fixture('library');
-  const { d, w, app, calls } = boot({ routes: { '/library': () => lib, '/ratings': () => ({ items: [], ok: true }) } });
+  const { d, w, app, calls } = boot({ routes: { '/library': () => lib, '/ratings': () => ({ items: [], ok: true }),
+    '/suggestions': () => ({ items: [{ type: 'film', id: 'p901', vod: 901, title: 'Collateral', year: '2004', poster: '', rating: 7.5, overview: 'A cab.' }] }) } });
   await settle(); await settle();
   d.querySelector('[data-id="menu-recordings"]').click(); await settle();
   d.querySelector('[data-id^="r-"]').click();
@@ -53,6 +54,9 @@ test('a recording: ⏪ ⏩ by button add up like the keys; Stop; then "did you l
   d.querySelector('[data-id="ctl-stop"]').click(); await settle();
   assert.ok(!app.state.playing);
   assert.match(overlayText(d), /Did you like it\?/);
+  await settle(); await settle();
+  assert.match(overlayText(d), /Maybe you like these:/, 'the films that go with it');
+  assert.ok(d.querySelector('#overlay [data-id="sg-p901"]'), 'and the film itself');
   button(d, /Like it/).click(); await settle();
   const put = calls.filter((c) => c.method === 'PUT' && /\/ratings\/recording\/\d+$/.test(c.url));
   assert.strictEqual(put.length, 1);

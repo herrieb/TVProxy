@@ -194,7 +194,7 @@ internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
         }
         todayRow("continue", T("Continue watching"), cont.orEmpty(), { _, c -> "c-${c.kind}-${c.id}" }) { c -> ContinueTile(c) { TodayActions.playContinue(ctx, state, c) } }
         if (TodayFor.tip(t, now) != null) item(key = "tip") { Tip(state, t, open) }
-        todayRow("matches", T("Matches: now and the next 24 hours"), TodayFor.matches(t, now), { i, m -> "m-${m.programId ?: i}" }) { m ->
+        todayRow("matches", T("Matches today"), TodayFor.matches(t, now), { i, m -> "m-${m.programId ?: i}" }) { m ->
             MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else open(TvPage.MatchP(m)) }
         }
         todayRow("live", T("Live now"), live, { _, g -> g.key }) { g -> ChannelCard(state, g) }
@@ -346,7 +346,7 @@ private fun MatchCard(m: Match, onClick: () -> Unit) {
             }
             Text(m.competition, color = Palette.cyan, fontSize = 12.sp, maxLines = 1)
             Text(m.teams, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            m.channels.firstOrNull()?.let { Text(it.name, color = Palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            m.channels.firstOrNull()?.let { Text(TodayLogic.matchChannels(m), color = Palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
@@ -372,7 +372,7 @@ internal fun MatchPage(state: AppState, match: Match, back: () -> Unit) {
     val ctx = LocalContext.current
     val today by state.today.collectAsState()
     val m = today?.matches?.firstOrNull { it.programId != null && it.programId == match.programId } ?: match
-    DetailFrame(m.title, listOf(m.competition, Fmt.dayTime(m.start) + "–" + Fmt.time(m.end), m.channels.joinToString(", ") { it.name })
+    DetailFrame(m.title, listOf(m.competition, Fmt.dayTime(m.start) + "–" + Fmt.time(m.end), TodayLogic.matchChannelsWithTime(m))
         .filter { it.isNotBlank() }.joinToString(" · "), TodayLogic.recordMark(m.recording) ?: "") {
         TvButton(TvStyle.Primary, onClick = { TodayActions.watch(ctx, state, m.channelIds) }) { Text(T("▶ Watch")) }
         RecordButtons(state, m.programId, m.end, m.recording, m.title, primary = false)

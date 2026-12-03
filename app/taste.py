@@ -29,6 +29,7 @@ import asyncio
 import json
 import logging
 import random
+import re
 import sqlite3
 import time
 
@@ -242,10 +243,59 @@ def year_fit(c: dict, steer: dict | None) -> float:
     return 0.0
 
 
+def _has_topic(text: str, topic: str) -> bool:
+    """Is the topic in the text? ('heist' in "a heist in Paris", not in "heisting")."""
+    t = (topic or "").strip().lower()
+    if not t:
+        return False
+    if " " in t or "-" in t:
+        return t in text
+    return re.search(r"\b" + re.escape(t) + r"(s|en)?\b", text) is not None
+
+
+def topic_fit(c: dict, steer: dict | None) -> float:
+    """The topics the person named in their notes: a film whose description has one of them counts."""
+    steer = steer or {}
+    want = [t for t in (steer.get("topics") or []) if t]
+    avoid = [t for t in (steer.get("avoid_topics") or []) if t]
+    if not (want or avoid):
+        return 0.0
+    text = " ".join(str(c.get(k) or "") for k in ("overview", "title")).lower()
+    if not text:
+        return 0.0
+    score = 0.0
+    for t in want:
+        if _has_topic(text, t):
+            score += 0.5
+    for t in avoid:
+        if _has_topic(text, t):
+            score -= 0.7
+    return max(-1.0, min(1.0, score))
+
+
+def runtime_fit(c: dict, steer: dict | None) -> float:
+    """The length the person asked for (from a note): a film outside it counts less."""
+    r = (steer or {}).get("runtime") or {}
+    lo, hi = r.get("min"), r.get("max")
+    if not lo and not hi:
+        return 0.0
+    try:
+        m = int(c.get("runtime") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not m:
+        return 0.0
+    if lo and m < int(lo):
+        return -0.8
+    if hi and m > int(hi):
+        return -0.8
+    return 0.3
+
+
 def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | None = None, n: int = ROUND,
            seed: int = 0, steer: dict | None = None) -> list[dict]:
     """The next n films (see the module text). candidates: pool films not judged or watched, best known first.
-    steer: what the person said (genres, years; people are in boost)."""
+    steer: what the person said (genres, years; people are in boost) and what their notes said (topics, length)."""
     rnd = random.Random(seed)
     boost = boost or {}
     said = {int(g): float(w) for g, w in ((steer or {}).get("genres") or {}).items()}
@@ -275,8 +325,8 @@ def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | Non
     def fit(c):
         gs = c.get("genres") or []
         g = sum(taste.get(x, 0.0) for x in gs) / max(1, len(gs))
-        return 2 * g + boost.get(c["id"], 0.0) + year_fit(c, steer) + 0.05 * float(c.get("rating") or 0) \
-            - c["fame"] / 1000 + rnd.random() * 0.15
+        return 2 * g + boost.get(c["id"], 0.0) + year_fit(c, steer) + topic_fit(c, steer) + runtime_fit(c, steer) \
+            + 0.05 * float(c.get("rating") or 0) - c["fame"] / 1000 + rnd.random() * 0.15
     best = sorted(candidates, key=fit, reverse=True)
     picked, per = [], {}
     exploit = n - n * 3 // 10
@@ -311,9 +361,9 @@ def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | Non
 
 def ranked_next(db, who: int, allowed_age: int | None, n: int) -> list[dict]:
     """The films to show next for this person (judged and watched ones left out)."""
-    from . import taste_talk
+    from . import taste_note, taste_talk
     vs = votes(db, who)
-    steer = taste_talk.load(db, who)[0]
+    steer = taste_note.effective(db, who)          # what they said + what their notes said
     gone = {v["id"] for v in vs} | watched_ids(db, who)
     cands = [c for c in pool(db) if c["id"] not in gone]
     if allowed_age is not None:
@@ -326,6 +376,12 @@ def ranked_next(db, who: int, allowed_age: int | None, n: int) -> list[dict]:
                 a = (dets.get((str(c["id"]), "en")) or {}).get("age")
             return a
         cands = [c for c in cands if age(c) is not None and age(c) <= allowed_age]
+    if steer.get("runtime"):                       # the length they asked for: the runtime of the films
+        dets = tmdb.bulk(db, "details")
+        for c in cands:
+            d = dets.get((str(c["id"]), "en")) or {}
+            if d.get("runtime"):
+                c["runtime"] = d["runtime"]
     boost = _rec_boost(db, vs)
     for i, b in taste_talk.steer_boost(db, steer, cands).items():
         boost[i] = boost.get(i, 0.0) + b
@@ -493,7 +549,7 @@ async def app_taste(request: web.Request) -> web.Response:
         db.row_factory = sqlite3.Row
         nxt = ranked_next(db, who, max_age, ROUND * 3)
         return nxt, bool(tmdb.tmdb_key(db))
-    from . import taste_ask, taste_talk
+    from . import taste_ask, taste_note, taste_talk
     public = await _public_url(request)
     ask = await taste_ask.round_for(db_path, who, lang, lambda u: _img_url(public, db_path, u) if u else "")
     if ask:                                         # a question round: actors, genres, languages or decades
@@ -503,7 +559,7 @@ async def app_taste(request: web.Request) -> web.Response:
             vs = votes(db, who)
             return {"cards": ask[1], "counts": counts(vs), "taste": summary(db, vs, lang), "round": ROUND,
                     "ready_at": READY, "available": True, "theme": ask[0],
-                    "steer": taste_talk.summary(db, taste_talk.load(db, who)[0], lang)}
+                    "steer": taste_talk.summary(db, taste_note.effective(db, who), lang)}
         return web.json_response(await _run(db_path, asked))
     nxt, has_key = await _run(db_path, pick)
     now, later = nxt[:ROUND], nxt[ROUND:]
@@ -525,7 +581,7 @@ async def app_taste(request: web.Request) -> web.Response:
         vs = votes(db, who)
         return {"cards": cards, "counts": counts(vs), "taste": summary(db, vs, lang), "round": ROUND,
                 "ready_at": READY, "available": has_key and bool(cards), "theme": None,
-                "steer": taste_talk.summary(db, taste_talk.load(db, who)[0], lang)}
+                "steer": taste_talk.summary(db, taste_note.effective(db, who), lang)}
     return web.json_response(await _run(db_path, build))
 
 
@@ -537,6 +593,7 @@ async def app_taste_vote(request: web.Request) -> web.Response:
     if tid <= 0:
         return _error("BAD_REQUEST", "Unknown film", 400)
     who = _who(request)
+    note = None
     if request.method == "DELETE":
         vote = None
     else:
@@ -550,6 +607,8 @@ async def app_taste_vote(request: web.Request) -> web.Response:
             return _error("BAD_REQUEST", "vote must be like, dislike or unknown", 400)
         note = clean_note(body["note"]) if "note" in body else None
 
+    db_path = _db_path(request)
+
     def go(db):
         db.row_factory = sqlite3.Row
         if vote is None:
@@ -557,7 +616,17 @@ async def app_taste_vote(request: web.Request) -> web.Response:
         else:
             set_vote(db, who, tid, vote, note=note)
         return {"counts": counts(votes(db, who))}
-    return web.json_response(await _run(_db_path(request), go))
+    out = await _run(db_path, go)
+    from . import taste_note
+    if note:
+        # the note steers the next rounds: Berrie's model reads it (in the background, the vote is not held up)
+        asyncio.get_running_loop().create_task(taste_note.apply_note(
+            db_path, who, int(request["viewer"]["id"]), tid, vote, note,
+            lang_of(request.query.get("lang") or (request.get("profile") or {}).get("lang"))))
+    elif vote is None:
+        # the vote is taken back: the steering that came with it goes too
+        await _run(db_path, lambda db: taste_note.drop(db, who, tid))
+    return web.json_response(out)
 
 
 async def app_taste_reset(request: web.Request) -> web.Response:

@@ -123,14 +123,14 @@ class PicksTest {
         assertNull(Picks.film(p.cards[1]))
     }
 
-    @Test fun likedRowTitle() {
+    @Test fun theRowOfAdviceHasOneTitle() {
         val t = json.decodeFromString(Today.serializer(),
             """{"suggestions": [{"because": "Dune", "items": []}, {"because": "Arrival", "liked": true, "items": []}]}""")
         assertFalse(t.suggestions[0].liked)
-        assertEquals("Because you watched Dune", Picks.rowTitle(t.suggestions[0]))
-        assertEquals("Because you liked Arrival", Picks.rowTitle(t.suggestions[1]))
+        assertEquals("Berrie advises to watch this", Picks.rowTitle(t.suggestions[0]))
+        assertEquals("Berrie advises to watch this", Picks.rowTitle(t.suggestions[1]))
         I18n.lang = "nl"
-        assertEquals("Omdat je dit leuk vond: Arrival", Picks.rowTitle(SuggestionRow("Arrival", liked = true)))
+        assertEquals("Berrie raadt aan om dit te kijken", Picks.rowTitle(SuggestionRow("Arrival", liked = true)))
     }
 
     @Test fun updateNoticeOncePerVersion() {

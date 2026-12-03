@@ -1302,13 +1302,21 @@
   }
   function matchIds(m) { return (m.channels || []).map(function (c) { return c.channel_id; }); }
 
+  function matchChannels(m) {
+    var cs = m.channels || [];
+    if (!cs.length) return '';
+    return cs.length > 1 ? cs[0].name + ' +' + (cs.length - 1) : cs[0].name;
+  }
+  function matchChannelsWithTime(m) {
+    return (m.channels || []).map(function (c) { return c.start ? c.name + ' ' + fmtTime(c.start) : c.name; }).join(', ');
+  }
   function matchCard(m, i) {
     return h('div', { class: 'tcard match f' + (m.live ? ' live' : ''), 'data-id': 'm-' + (m.program_id || i), onclick: function () { matchOk(m); } },
       h('div', { class: 'row' }, h('div', { class: 'm-time', text: fmtTime(m.start) }),
         m.live ? h('span', { class: 'live-dot', text: T('● LIVE') }) : null, h('div', { class: 'grow' }), recMark(m)),
       h('div', { class: 'm-comp ellipsis', text: m.competition || '' }),
       h('div', { class: 'm-title', text: m.home && m.away ? m.home + ' – ' + m.away : m.title }),
-      h('div', { class: 'sub ellipsis', text: m.channels && m.channels[0] ? m.channels[0].name : '' }));
+      h('div', { class: 'sub ellipsis', text: matchChannels(m) }));
   }
   function matchOk(m) {
     if (m.live) { watchChannel(matchIds(m)); return; }
@@ -1317,7 +1325,7 @@
     var mr = reminderButton(m); if (mr) actions.push(mr);
     actions.push(btn(T('Close'), closeDialog, null, null, actions.length === 1));
     dialog(m.title, [h('div', { class: 'sub', text: [m.competition, fmtDay(m.start) + ' ' + fmtTime(m.start) + '–' + fmtTime(m.end),
-      (m.channels || []).map(function (c) { return c.name; }).join(', ')].filter(Boolean).join(' · ') }),
+      matchChannelsWithTime(m)].filter(Boolean).join(' · ') }),
       m.recording ? h('p', { class: 'sub', text: recMark(m).textContent }) : null], actions);
   }
 
@@ -1513,7 +1521,7 @@
     });
     todayRow(list, 'continue', T('Continue watching'), S.cont, contCard);
     var tip = tipCard(TD); if (tip) list.appendChild(tip);
-    todayRow(list, 'matches', T('Matches: now and the next 24 hours'), notOver(TD.matches), matchCard);
+    todayRow(list, 'matches', T('Matches today'), notOver(TD.matches), matchCard);
     var favs = S.groups.filter(function (g) { return g.favorite; }), live = [];
     Logic.orderFavourites(favs, S.watch, now()).forEach(function (p) { live = live.concat(p.items); });
     todayRow(list, 'live', T('Live now'), live.slice(0, 24), liveCard);
@@ -1527,7 +1535,7 @@
       TD.highlights && TD.highlights.length ? TD.highlights : TD.highlight ? [TD.highlight] : null, highlightCard);
     todayRow(list, 'recs', T('Recorded today and yesterday'), TD.new_recordings, newRecCard);
     todayRow(list, 'neweps', T('New episodes'), TD.new_episodes, newEpCard);
-    (TD.suggestions || []).forEach(function (row, i) { todayRow(list, 'sug' + i, (row.liked ? T('Because you liked ') : T('Because you watched ')) + row.because, row.items, suggestCard); });
+    (TD.suggestions || []).forEach(function (row, i) { todayRow(list, 'sug' + i, T('Berrie advises to watch this'), row.items, suggestCard); });
     todayRow(list, 'picks', T('Berrie picks'), [1], function () {
       return h('div', { class: 'card f pk-entry', 'data-id': 'pk-entry', onclick: openPicks },
         h('div', { class: 'pk-entry-ic', text: '👍 🤷 👎' }),
@@ -2516,12 +2524,21 @@
         if (vote !== 'skip') toast(T('Thanks! Berrie will remember that.'));
       }, function () { delete S.rated[it.kind + ':' + it.item]; });
     };
+    var more = h('div', { class: 'trow', 'data-scroll': true, 'data-row': 'rate-sug' });   // "maybe you like these"
     dialog(T('Did you like it?'), h('div', null,
       h('p', { text: it.title + (it.year ? ' (' + it.year + ')' : '') }),
-      h('p', { class: 'sub', text: T('Berrie uses this for your suggestions and in Ask Berrie.') })),
+      h('p', { class: 'sub', text: T('Berrie uses this for your suggestions and in Ask Berrie.') }),
+      more),
       [btn('\uD83D\uDC4D ' + T('Like it'), function () { send('like'); }, 'primary', null, true),
        btn('\uD83D\uDC4E ' + T('Don\'t like it'), function () { send('dislike'); }),
        btn(T('Not now'), function () { send('skip'); })]);
+    api('GET', '/suggestions?title=' + encodeURIComponent(it.title) + '&year=' + encodeURIComponent(it.year)).then(function (r) {
+      var items = (r && r.items) || [];
+      if (!items.length) return;
+      more.appendChild(h('div', { class: 'sub', text: T('Maybe you like these:') }));
+      items.slice(0, 4).forEach(function (x) { more.appendChild(suggestCard(x)); });
+      Nav.refresh();
+    }, function () { });
   }
 
   function stopVideo(ended) {

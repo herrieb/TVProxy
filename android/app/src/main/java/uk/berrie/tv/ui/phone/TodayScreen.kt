@@ -182,7 +182,7 @@ fun TodayScreen(state: AppState, openPicks: () -> Unit = {}, openRecordings: () 
             if (TodayFor.tip(t, now) != null) item(key = "tip") { TipCard(state, t, record) }
             val matches = TodayFor.matches(t, now)
             if (matches.isNotEmpty()) {
-                item(key = "t_matches") { SectionTitle(T("Matches: now and the next 24 hours")) }
+                item(key = "t_matches") { SectionTitle(T("Matches today")) }
                 itemsIndexed(matches, key = { i, m -> "m-${m.programId ?: i}" }) { _, m ->
                     MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else pick = TodayPick.M(m) }
                 }
@@ -436,7 +436,7 @@ private fun MatchCard(m: Match, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(m.competition, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
             Text(m.teams, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            m.channels.firstOrNull()?.let { Text(it.name, style = MaterialTheme.typography.bodySmall, color = Tone.muted, maxLines = 1) }
+            m.channels.firstOrNull()?.let { Text(TodayLogic.matchChannels(m), style = MaterialTheme.typography.bodySmall, color = Tone.muted, maxLines = 1) }
         }
         TodayLogic.recordMark(m.recording)?.let { Text("⏺", color = Tone.live, modifier = Modifier.padding(start = 8.dp)) }
     }

@@ -116,8 +116,8 @@ object Picks {
     /** The turn of a card while it is dragged (degrees): a little, with the finger. */
     fun tilt(dx: Float): Float = (dx / 20f).coerceIn(-15f, 15f)
 
-    /** The Today row of suggestions: "Because you liked X" (a Berrie picks like) or "Because you watched X". */
-    fun rowTitle(row: SuggestionRow): String = (if (row.liked) T("Because you liked ") else T("Because you watched ")) + row.because
+    /** The Today row of suggestions: Berrie's advice. */
+    fun rowTitle(row: SuggestionRow): String = T("Berrie advises to watch this")
 
     /** "1999 · 2 h 16 min · ★ 8.7 · 16+ · Action, Science Fiction". */
     fun facts(c: TasteCard): String = listOf(

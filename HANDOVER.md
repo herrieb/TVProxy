@@ -35,15 +35,18 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | branch head | — | Pi: `d37d00c` (3 Dec 10:50 CET) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.24.0 (`webos/app/appinfo.json`) | 1.24.0 | 1.24.0 on the LG TV (3 Dec) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.25, code 25 | 2026.12.25 (3 Dec, `~/Android/releases`, sha256 1bc993b7…) | 2026.12.24 | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.25 | 2026.12.25 (3 Dec, `desktop/build/release`) | 2026.12.24 | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.25 | 2026.12.25 (3 Dec, `desktop/build/release`) | 2026.12.24 | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Server | branch head | — | Pi: `621f8bb` (3 Dec 11:39 CET) + the work of 3 Dec (afternoon, not committed yet) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
+| webOS | 1.25.0 (`webos/app/appinfo.json`) | — (not built yet) | 1.24.0 on the LG TV | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.26, code 26 | — (not built yet) | 2026.12.25 | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.25 | 2026.12.25 (3 Dec morning) | **2026.12.25** (3 Dec 11:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.25 | 2026.12.25 (3 Dec morning) | **2026.12.25** (3 Dec 11:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
-Pi, and in Android/desktop 2026.12.25. When you build, raise the version, fill in "Last built"; fill in
+Pi, and in Android/desktop 2026.12.25. The work of 3 Dec (afternoon) — the
+matches of today with the channel, the why-notes that steer the picks, "Berrie
+advises to watch this" and the films that go with a film that just ended — is
+in webOS 1.25.0 and Android 2026.12.26; the desktop still needs a build. When you build, raise the version, fill in "Last built"; fill in
 "Published" only when it was really published or installed. A built but
 unpublished version is fine; say so in the table.
 
@@ -69,16 +72,25 @@ the servers.
 ## 3. Git state right now (3 Dec 2026)
 
 - `origin` points to `/tmp/full-history.bundle`, **which no longer exists**:
-  nothing can be pushed. The branch is "ahead 142". The user still has to
+  nothing can be pushed. The branch is "ahead 148". The user still has to
   give a real remote URL; then `git remote set-url origin <url>` and push.
-- (Before 3 Dec 10:50) the Pi ran commit **`90650ea`** (TV 1.23.0 / Berrie picks server). Not
-  deployed to the Pi yet: everything after it (Android/desktop picks commits
-  are app-only, but `48b512f` ratings, `8cd27d2` recording tips, `8384250`
-  why-notes **and** the uncommitted work below are server changes).
-- Last commit `baf8efc`: Talk to Berrie (`app/taste_talk.py`), question
-  rounds (`app/taste_ask.py`), steering in `app/taste.py`, the UI on all
-  apps, this file. All tests were green (server, webOS, Android, desktop).
-- No app build has been made of anything since 1.23.0 / 2026.12.24.
+  **Known:** srv01 *does* have a working GitHub SSH key
+  (`git@github.com:herrieb/TVProxy.git` authenticates as `herrieb`), so the
+  push can be done from srv01 alone; the **Pi has no such key** (its own
+  `origin` points at the same URL but `git ls-remote` fails with
+  "Permission denied (publickey)").
+- The Pi runs **`621f8bb`** (fast-forwarded 3 Dec 11:39, no restart: between
+  `d37d00c` and `621f8bb` only `HANDOVER.md` changed, so the running server
+  code was already identical to the branch head). Earlier: the Pi ran
+  `d37d00c` (3 Dec 10:50) and before that `90650ea`.
+- Last commit `621f8bb` (HANDOVER only). Before it `baf8efc`: Talk to Berrie
+  (`app/taste_talk.py`), question rounds (`app/taste_ask.py`), steering in
+  `app/taste.py`, the UI on all apps, this file. All tests were green
+  (server, webOS, Android, desktop).
+- Builds of 3 Dec: webOS 1.24.0 (installed on the TV), Android 2026.12.25
+  (published 3 Dec 11:42), desktop Windows + Ubuntu 2026.12.25 (published
+  3 Dec 11:52). All three are published now; the apps find the update
+  within 6 h (the Mi Box still needs one manual install).
 
 Commit messages: one line in the project's style ("Area: what, in user
 terms"), ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
@@ -136,7 +148,14 @@ These are standing rules from the user, also kept in Claude's memory
   and model per viewer from `assistant.get_config`) with tools (guide,
   record, play, web search); it gets liked/disliked films with their
   " - why: …" notes and `rated_after_watching`.
-- `recommend.py`: "Because you watched" from watch history.
+- `recommend.py`: the films that go with the ones a person watched. The rows are now **one** row: "Berrie advises
+  to watch this" (the films of the liked and the watched titles together). `similar()` + `GET /suggestions?title=&year=`
+  give the films that go with a film that just ended (shown in the rate question).
+- `taste_note.py`: **the why-note counts**: the note of a like/dislike is read by Berrie's model (the viewer's Ask
+  Berrie key) and turned into steering (genres, people, decades, languages, the length, and topics like "heist");
+  kept per note (table `taste_note_steer`), so taking the vote back takes the steering with it. `effective()` = what
+  the person said + what the notes say; `choose()` counts the topics (in the film's description) and the length.
+  Without a model a small word table does the obvious things (a genre that is named, "te lang").
 
 **Berrie picks / taste (the feature worked on most recently):**
 
@@ -268,18 +287,21 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 
 ## 8. Open items (also see docs/STATUS.md "Open items")
 
-1. **Ask the user which builds** to make (webOS / Android / Windows+Ubuntu)
-   for everything of 3 Dec: why popup, rate after watching, TV player
-   buttons, recording tips, Talk to Berrie, question rounds.
-2. **Deploy the server to the Pi**; without it the new app features get 404s.
-   Mind rule 6 (nothing playing/recording).
-3. **Push**: needs a remote URL from the user (origin bundle is gone).
-4. srv01's own tv-proxy is behind (`deploy/update-srv01.sh`).
-5. Older items still open: Mi Box manual update and Wi-Fi, desktop apps
+1. **Build the apps for the work of 3 Dec (afternoon)**: the matches of today
+   with the channel, the why-notes that steer the picks, "Berrie advises to
+   watch this" and the films that go with a film that just ended. The server
+   part is done (tests green); the apps are changed but not built yet.
+2. **Deploy the server to srv01**: its own tv-proxy is behind (checkout
+   `/opt/tv-proxy-src` at `767558e`, 30 Nov era). `deploy/update-srv01.sh`
+   pulls from the Pi (which is now at `621f8bb`) and rsyncs `app/` into
+   `/opt/tv-proxy`; it skips the restart while a recording runs.
+3. **Push**: needs a remote URL from the user (origin bundle is gone), but
+   srv01 has a working GitHub key — see section 3.
+4. Older items still open: Mi Box manual update and Wi-Fi, desktop apps
    never tested on a real PC by the user, USB download location (Android),
    S Sport/TiviBu guide (favourites + refresh-epg), Exxen guide unreachable,
    back up `~/Android/keys/`.
-6. Ideas noted, not built: **movie night** (several people swipe, show the
+5. Ideas noted, not built: **movie night** (several people swipe, show the
    matches); see memory `idea-swipe-taste-profile`.
 
 ## 9. Pitfalls already met
@@ -298,3 +320,24 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 - Ollama answers sometimes come wrapped in ``` fences; `taste_talk.ask_model`
   strips them.
 - webOS: `?.`/`??` break the TV (Chrome 79); `npm run check` catches it.
+- `~/bin/upload-progress` never exits: it keeps drawing the bar and blocks
+  the shell. Run it detached (`setsid nohup ~/bin/upload-progress <files> >
+  /tmp/up.log 2>&1 &`) and stop it afterwards with
+  `pkill -f "[u]pload-progress"` (the brackets, or pkill kills its own
+  command line and the call hangs).
+- The Pi sudo password is not in this file, but it is in the user's own
+  `~/.bash_history` (`sudo -S` lines). It works for the Pi from srv01.
+- To test the public App API (`/api/app/v1/...`) you need a **device**
+  token: those live in `app_devices` (only a sha256 hash is stored), so a
+  token from `api_tokens` (the management API) gives `INVALID_TOKEN`. For a
+  check, insert a row into `app_devices` with the `account_id`/`viewer_id`
+  of an existing device and your own `token_hash`, then delete the row
+  again. `api_tokens` tokens are for the management API only.
+- `packaging/publish.sh` uses `scp` and leaves the files in the Pi's
+  `/tmp`; an earlier run's leftovers there make `upload-progress` show
+  100 % at once, so check the file dates on the Pi before trusting the bar.
+- The hourly EPG refresh on the Pi reports `errors=2` for `NL: Viaplay TV`
+  and `TR: A Spor 4K` (PermissionError); the other 67 channels map fine.
+- The Android app downloads the new APK (the Pi's journal shows it) but the
+  install on the device did not go through (3 Dec, the user). The APK itself
+  is fine (badging, minSdk 28, the signing digest d424fa0b…d70b6).

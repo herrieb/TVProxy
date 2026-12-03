@@ -40,9 +40,9 @@ class PicksDesktopTest {
     }
 
     @Test
-    fun `liked rows say so`() {
+    fun `the row of advice has one title`() {
         val t = json.decodeFromString(Today.serializer(), """{"suggestions": [{"because": "Up", "liked": true, "items": []}]}""")
-        assertEquals("Because you liked Up", Picks.rowTitle(t.suggestions[0]))
+        assertEquals("Berrie advises to watch this", Picks.rowTitle(t.suggestions[0]))
     }
 
     @Test

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import uk.berrie.tv.ui.common.Fmt
 import kotlin.math.max
 import kotlin.math.pow
 
@@ -341,6 +342,17 @@ object TodayLogic {
 
     /** "NL: Veronica HD" -> "Veronica HD" (the country prefix off). */
     fun channelLabel(name: String) = name.replace(Regex("^[A-Z]{2}:\\s*"), "")
+
+    /** The channel line of a match: the first channel and how many others there are. */
+    fun matchChannels(m: Match): String {
+        val cs = m.channels
+        if (cs.isEmpty()) return ""
+        return if (cs.size > 1) "${cs.first().name} +${cs.size - 1}" else cs.first().name
+    }
+
+    /** The channels of a match with the time they are on: "ESPN 1 20:00, ESPN 3 21:00". */
+    fun matchChannelsWithTime(m: Match): String =
+        m.channels.joinToString(", ") { c -> if (c.start > 0) "${c.name} ${Fmt.time(c.start)}" else c.name }
 
     /** "6°" (rounded), "" without a value. */
     fun degrees(c: Double?): String = c?.let { "${Math.round(it)}°" } ?: ""

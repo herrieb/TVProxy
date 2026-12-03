@@ -18,7 +18,7 @@ function today() {
     tip: { kind: 'film', title: 'Meg 2: The Trench', subtitle: 'RTL 7 · 20:30', reason: 'Best-rated film tonight', poster: '', ref: { film: 0 } },
     matches: [
       { competition: 'Eredivisie', title: 'Ajax – PSV', home: 'Ajax', away: 'PSV', start: t - 1800, end: t + 5400, live: true,
-        channels: [{ channel_id: 1, name: 'NL: ESPN 1 FHD' }], program_id: 99881, recording: null },
+        channels: [{ channel_id: 1, name: 'NL: ESPN 1 FHD', start: t - 1800, end: t + 5400 }], program_id: 99881, recording: null },
       { competition: 'Süper Lig', title: 'Fenerbahçe – Galatasaray', home: 'Fenerbahçe', away: 'Galatasaray', start: t + 7200, end: t + 14400, live: false,
         channels: [{ channel_id: 3, name: 'NL: NPO 1' }], program_id: 99882, recording: { id: 5, state: 'planned' } },
       { competition: 'F1', title: 'Formule 1: GP Qatar', start: t + 9000, end: t + 16200, live: false,
@@ -72,7 +72,7 @@ test('the app opens on Today, with all its rows from /today and /continue', asyn
   assert.ok(d.querySelector('[data-id="menu-today"].active'), 'Today is the first menu item, chosen');
   assert.strictEqual(d.querySelector('#app .menu .item').getAttribute('data-id'), 'menu-today');
   assert.ok(calls.some((c) => c.url.endsWith('/today')) && calls.some((c) => c.url.endsWith('/continue')));
-  assert.deepStrictEqual(sections(d), ['Continue watching', 'Matches: now and the next 24 hours', 'Live now', 'Films tonight', 'Best film of the day: today and the next 2 days', 'Recorded today and yesterday', 'Berrie picks', 'Radio']);
+  assert.deepStrictEqual(sections(d), ['Continue watching', 'Matches today', 'Live now', 'Films tonight', 'Best film of the day: today and the next 2 days', 'Recorded today and yesterday', 'Berrie picks', 'Radio']);
   const text = d.getElementById('app').textContent;
   assert.match(text, /Weert · Light rain/);
   assert.match(text, /6°/);
@@ -114,6 +114,20 @@ test('OK on a live match plays its channel; a later match offers Watch / Cancel 
   inDialog(d, /Cancel recording/).click(); await settle();
   assert.ok(calls.some((c) => c.method === 'POST' && c.url.endsWith('/recordings/5/cancel')));
   assert.doesNotMatch(d.querySelector('[data-id="m-99882"]').textContent, /⏺/);
+});
+
+test('the card of a match names the channel and the dialog says when it is on there', async () => {
+  const T = today();
+  const m = T.matches[1];
+  m.channels = [{ channel_id: 3, name: 'TR: Bein Sports 1 4K', start: m.start, end: m.end },
+                 { channel_id: 9, name: 'NL: ESPN 3 4K', start: m.start + 3600, end: m.end + 3600 }];
+  const { d } = bootToday({ routes: { '/today': () => T } });
+  await settle(); await settle(); await settle();
+  const card = d.querySelector('[data-id="m-99882"]').textContent;
+  assert.match(card, /Bein Sports 1 4K \+1/, 'the first channel and how many others there are');
+  d.querySelector('[data-id="m-99882"]').click();
+  assert.match(overlayText(d), /Bein Sports 1 4K \d\d:\d\d/, 'the time it is on there');
+  assert.match(overlayText(d), /ESPN 3 4K \d\d:\d\d/, 'and the rerun on the other channel');
 });
 
 test('Record on a match and on a film tonight posts /recordings with the program_id; the marker updates', async () => {
@@ -300,7 +314,7 @@ test('Because you watched: rows from /today; a film opens its details, a series 
   const { d, app } = bootToday({ routes: { '/today': () => T, '/continue': CONTINUE, '/series': SERIES, '/radio': RADIO, '/channels': channels,
     '/films': () => ({ available: false, items: [] }), '/details': () => ({ title: 'Collateral', overview: 'A cab.' }) } });
   await settle(); await settle(); await settle();
-  assert.ok(sections(d).includes('Because you watched Heat'), sections(d).join(', '));
+  assert.ok(sections(d).includes('Berrie advises to watch this'), sections(d).join(', '));
   d.querySelector('[data-id="sg-s2"]').click(); await settle();
   assert.strictEqual(app.state.seriesShow, 's2');
   d.querySelector('[data-id="menu-today"]').click(); await settle(); await settle();

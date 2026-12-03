@@ -182,7 +182,7 @@ async def test_liked_films_give_suggestions_and_go_to_ask_berrie(app, fake_tmdb)
     await client.put(f"{API}/taste/1", headers=H(token), json={"vote": "like"})
     await client.put(f"{API}/taste/2", headers=H(token), json={"vote": "dislike"})
     rows = (await (await client.get(f"{API}/today", headers=H(token))).json())["suggestions"]
-    assert rows and rows[0]["liked"] is True and rows[0]["because"] == "Film 1"
+    assert rows and rows[0]["because"] == ""            # one row: Berrie's advice
     assert [i["title"] for i in rows[0]["items"]] == ["Like 1", "Like 4"]
     me = (await (await client.get(f"{API}/me", headers=H(token))).json())
     hist = assistant.watch_history(stores["recordings"].path, me["account"]["id"] if "account" in me else me["id"])
