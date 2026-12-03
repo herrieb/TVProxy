@@ -556,8 +556,9 @@ internal object I18nRows {
         arrayOf("Berrie TV %s is ready to install. Tap to update.", "Berrie TV %s staat klaar om te installeren. Tik om bij te werken.", "Berrie TV %s kurulmaya hazır. Güncellemek için dokun."),
         arrayOf("Why do you like it? (optional)", "Waarom vind je hem goed? (mag leeg)", "Neden beğendin? (isteğe bağlı)"),
         arrayOf("Why don't you like it? (optional)", "Waarom vind je hem niet goed? (mag leeg)", "Neden beğenmedin? (isteğe bağlı)"),
-        arrayOf("Why? Tell Berrie in your own words", "Waarom? Vertel het Berrie in je eigen woorden", "Neden? Berrie'ye kendi sözlerinle anlat"),
         arrayOf("Why? (optional)", "Waarom? (mag leeg)", "Neden? (isteğe bağlı)"),
+        arrayOf("Why do you like it or not? (optional)", "Waarom vind je hem wel of niet goed? (mag leeg)", "Neden beğendin ya da beğenmedin? (isteğe bağlı)"),
+        arrayOf("Why?", "Waarom?", "Neden?"),
         arrayOf("“%s” is not on one of your channels; open it under Upcoming once it records", "“%s” is niet op een van je zenders; open hem bij Gepland zodra hij opneemt", "“%s” kanallarından birinde değil; kaydedilmeye başlayınca Planlanan’dan aç"),
         arrayOf("Offline – showing the last known data", "Offline – de laatst bekende gegevens worden getoond", "Çevrimdışı – bilinen son veriler gösteriliyor"),
         arrayOf("Update %s", "Update %s", "Güncelleme %s"),
@@ -615,10 +616,10 @@ internal object I18nRows {
         arrayOf("Audio choices forgotten", "Geluidskeuzes vergeten", "Ses seçimleri unutuldu"),
         arrayOf("Films and series; kept on this phone", "Films en series; bewaard op deze telefoon", "Filmler ve diziler; bu telefonda saklanır"),
         arrayOf("Notifications", "Meldingen", "Bildirimler"),
-        arrayOf("Notifications are off", "Meldingen staan uit", "Bildirimler kapalı"),
     )
 
     private fun part4(): List<Array<String>> = listOf(
+        arrayOf("Notifications are off", "Meldingen staan uit", "Bildirimler kapalı"),
         arrayOf("Tap to allow them for Berrie TV", "Tik om ze toe te staan voor Berrie TV", "Berrie TV için izin vermek üzere dokun"),
         arrayOf("Started, finished, partly recorded, conflicts", "Begonnen, klaar, deels opgenomen, conflicten", "Başladı, bitti, kısmen kaydedildi, çakışmalar"),
         arrayOf("5 minutes before a recording", "5 minuten voor een opname", "Bir kayıttan 5 dakika önce"),
@@ -768,10 +769,10 @@ internal object I18nRows {
         arrayOf("Next %s", "Hierna %s", "Sonra %s"),
         arrayOf("A few seconds behind live · no extra provider stream", "Een paar seconden achter live · geen extra providerstream", "Canlı yayının birkaç saniye gerisinde · ek sağlayıcı yayını yok"),
         arrayOf("● Live", "● Live", "● Canlı"),
-        arrayOf("Paused", "Gepauzeerd", "Duraklatıldı"),
     )
 
     private fun part5(): List<Array<String>> = listOf(
+        arrayOf("Paused", "Gepauzeerd", "Duraklatıldı"),
         arrayOf("Back to the picture", "Terug naar het beeld", "Görüntüye dön"),
         arrayOf("Ears only", "Alleen geluid", "Sadece ses"),
         arrayOf("Picture-in-picture", "Beeld-in-beeld", "Pencere içinde pencere"),
@@ -921,10 +922,10 @@ internal object I18nRows {
         arrayOf("If something goes wrong, Berrie TV can send the error to your server, so we can see a clear list of what is going wrong. It sends the kind of error, the message with its stack trace, the app version, the device model and the Android version. Nothing else: no passwords, no tokens, no viewing history. You can change this in the settings.", "Als er iets misgaat, kan Berrie TV de fout naar je server sturen, zodat we een duidelijk overzicht hebben van wat er misgaat. Hij stuurt het soort fout, de melding met de stacktrace, de app-versie, het apparaatmodel en de Android-versie. Verder niets: geen wachtwoorden, geen tokens, geen kijkgeschiedenis. Je kunt dit wijzigen in de instellingen.", "Bir şey ters giderse Berrie TV hatayı sunucuna gönderebilir, böylece neyin ters gittiğini net bir listede görürüz. Hata türünü, yığın izli mesajı, uygulama sürümünü, cihaz modelini ve Android sürümünü gönderir. Başka hiçbir şey: şifre yok, token yok, izleme geçmişi yok. Bunu ayarlardan değiştirebilirsin."),
         arrayOf("Yes, send them", "Ja, stuur ze", "Evet, gönder"),
         arrayOf("No thanks", "Nee, bedankt", "Hayır, teşekkürler"),
-        arrayOf("“%s” cannot be played here", "“%s” kan hier niet afgespeeld worden", "“%s” burada oynatılamıyor"),
     )
 
     private fun part6(): List<Array<String>> = listOf(
+        arrayOf("“%s” cannot be played here", "“%s” kan hier niet afgespeeld worden", "“%s” burada oynatılamıyor"),
         arrayOf("· failed: %s", "· mislukt: %s", "· başarısız: %s"),
         arrayOf("Refresh this category", "Deze categorie vernieuwen", "Bu kategoriyi yenile"),
         arrayOf("No categories", "Geen categorieën", "Kategori yok"),
@@ -1029,6 +1030,6 @@ internal object I18nRows {
         arrayOf("Opened the package: install it there, then restart Berrie TV", "Het pakket is geopend: installeer het daar en start Berrie TV daarna opnieuw", "Paket açıldı: oradan kur, ardından Berrie TV’yi yeniden başlat"),
         arrayOf("Berrie TV %s is ready to install.", "Berrie TV %s staat klaar om te installeren.", "Berrie TV %s kurulmaya hazır."),
         arrayOf("Update", "Bijwerken", "Güncelle"),
-        arrayOf("Keys: → like · ↑ don't know · ← don't like · Backspace back", "Toetsen: → leuk · ↑ ken ik niet · ← niet leuk · Backspace terug", "Tuşlar: → beğendim · ↑ bilmiyorum · ← beğenmedim · Backspace geri"),
+        arrayOf("Keys: → like · ↑ don't know · ← don't like · W why · Backspace back", "Toetsen: → leuk · ↑ ken ik niet · ← niet leuk · W waarom · Backspace terug", "Tuşlar: → beğendim · ↑ bilmiyorum · ← beğenmedim · W neden · Backspace geri"),
     )
 }

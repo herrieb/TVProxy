@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -71,8 +69,8 @@ import uk.berrie.tv.ui.common.glass
 /**
  * Berrie picks on the phone (webOS picksView): one big card at a time. Swipe right = like, left = don't like,
  * up = don't know (the card follows the finger, turns a little and flies off past the threshold), or the
- * three buttons; Trailer, Watch (in the catalogue) and undo. After 10: the round's score, what Berrie thinks, and
- * per like or dislike a field for why (saved while typing; Ask Berrie reads it).
+ * three buttons; Trailer, Watch (in the catalogue) and undo; "✎ Why?" opens a popup to say why, then like or
+ * don't like (Ask Berrie reads it). After 10: the round's score and what Berrie thinks.
  */
 @Composable
 fun PicksScreen(state: AppState, back: () -> Unit, openToday: () -> Unit) {
@@ -118,6 +116,7 @@ private fun CardView(state: AppState, p: PicksState, c: TasteCard, trailer: (Tas
     val dx = remember(c.id) { Animatable(0f) }
     val dy = remember(c.id) { Animatable(0f) }
     var flying by remember(c.id) { mutableStateOf(false) }
+    var askWhy by remember(c.id) { mutableStateOf(false) }
     fun fly(v: PickVote) {
         if (flying) return
         flying = true
@@ -186,12 +185,34 @@ private fun CardView(state: AppState, p: PicksState, c: TasteCard, trailer: (Tas
                 verticalAlignment = Alignment.CenterVertically) {
                 if (c.trailer.isNotBlank() || c.trailerUrl.isNotBlank()) OutlinedButton(onClick = { trailer(c) }) { Text("▶ " + T("Trailer")) }
                 if (c.vod != null) OutlinedButton(onClick = { PicksActions.watch(ctx, state, c) }) { Text("▶ " + T("Watch")) }
+                OutlinedButton(onClick = { askWhy = true }) { Text("✎ " + T("Why?")) }
                 if (p.done.isNotEmpty()) OutlinedButton(onClick = { state.picks.undo() }) { Text("↶") }
             }
+            if (askWhy) WhyDialog(p.draft, c.title, { state.picks.type(it) }, { askWhy = false }) { v -> askWhy = false; fly(v) }
             Text(T("Swipe: right like · up don't know · left don't like"), style = MaterialTheme.typography.labelSmall, color = Tone.muted,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
         }
     }
+}
+
+/** "Why?": the reason in your own words, then like or don't like (Cancel keeps the text for the card). */
+@Composable
+private fun WhyDialog(text: String, title: String, type: (String) -> Unit, close: () -> Unit, vote: (PickVote) -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            OutlinedTextField(text, type, placeholder = { Text(Picks.noteHint()) }, minLines = 3, maxLines = 6,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences), modifier = Modifier.fillMaxWidth())
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = close) { Text(T("Cancel")) }
+                FilledTonalButton(onClick = { vote(PickVote.DISLIKE) }) { Text(Picks.label(PickVote.DISLIKE), maxLines = 1) }
+                Button(onClick = { vote(PickVote.LIKE) }) { Text(Picks.label(PickVote.LIKE), maxLines = 1) }
+            }
+        },
+    )
 }
 
 @Composable
@@ -203,21 +224,6 @@ private fun RoundDone(state: AppState, p: PicksState, openToday: () -> Unit, res
         Picks.dislikesLine(p.taste)?.let { Text(it) }
         Text(Picks.known(p.counts, p.readyAt), color = Tone.muted)
         Button(onClick = { state.picks.load() }, modifier = Modifier.fillMaxWidth()) { Text(T("▶ Next 10")) }
-        if (p.judged.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
-            Text(T("Why? Tell Berrie in your own words"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            p.judged.forEach { (c, v) ->
-                OutlinedTextField(
-                    value = p.notes[c.id] ?: "",
-                    onValueChange = { state.picks.note(c.id, it) },
-                    label = { Text(v.emoji + " " + c.title + (if (c.year.isNotBlank()) " (${c.year})" else ""), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    placeholder = { Text(Picks.noteHint(v)) },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
         if (p.done.isNotEmpty()) OutlinedButton(onClick = { state.picks.undo() }, modifier = Modifier.fillMaxWidth()) { Text(T("↶ Back")) }
         OutlinedButton(onClick = openToday, modifier = Modifier.fillMaxWidth()) { Text(T("Today")) }
         OutlinedButton(onClick = reset, modifier = Modifier.fillMaxWidth()) { Text(T("Start again"), color = MaterialTheme.colorScheme.error) }

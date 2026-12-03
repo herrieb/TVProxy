@@ -78,14 +78,17 @@ class PicksTest {
         assertNull(PicksState(loading = false, available = false).card)
     }
 
-    @Test fun whyNotes() {
+    @Test fun whyGoesWithTheVote() {
         var s = PicksState.of(json.decodeFromString(TastePage.serializer(), page))
-        s = s.vote(PickVote.UNKNOWN).vote(PickVote.DISLIKE)
-        assertEquals(listOf(13L), s.judged.map { it.first.id })            // no why for "don't know"
-        s = s.note(13, "Too long")
-        assertEquals("Too long", s.notes[13])
-        assertEquals(Picks.NOTE_MAX, s.note(13, "x".repeat(900)).notes[13]!!.length)
-        assertNull(s.undo().notes[13])                                      // undo takes the why with it
+        s = s.type("  Great cast ")
+        assertEquals("Great cast", s.noteFor(PickVote.LIKE))
+        assertNull(s.noteFor(PickVote.UNKNOWN))                           // no why for "don't know"
+        s = s.vote(PickVote.LIKE)
+        assertEquals("Great cast", s.notes[603]); assertEquals("", s.draft)  // the next card: an empty field
+        assertEquals(Picks.NOTE_MAX, s.type("x".repeat(900)).draft.length)
+        s = s.undo()
+        assertEquals("Great cast", s.draft); assertNull(s.notes[603])     // undo: the why back in the field
+        assertNull(s.type("   ").noteFor(PickVote.DISLIKE))
         assertEquals("""{"vote":"like","note":"Great cast"}""", json.encodeToString(TasteVote.serializer(), TasteVote("like", "Great cast")))
         assertEquals("""{"vote":"like"}""", json.encodeToString(TasteVote.serializer(), TasteVote("like")))
     }

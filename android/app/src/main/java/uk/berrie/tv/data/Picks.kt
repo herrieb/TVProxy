@@ -2,7 +2,6 @@ package uk.berrie.tv.data
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +33,8 @@ data class PicksState(
     val available: Boolean = true,
     val readyAt: Int = 20,
     val notes: Map<Long, String> = emptyMap(),
+    /** The why being typed for the card shown (phone, desktop): it goes with the like or dislike. */
+    val draft: String = "",
 ) {
     /** The card to vote on (null while loading, on an error and once the round is done). */
     val card: TasteCard? get() = if (loading || error != null || !available) null else cards.getOrNull(i)
@@ -44,23 +45,24 @@ data class PicksState(
     /** How many of this round got [v]. */
     fun score(v: PickVote): Int = done.count { it.second == v }
 
-    /** [v] for the card shown: the next card comes. Nothing when there is no card. */
+    /** [v] for the card shown, with the why typed (not for "don't know"): the next card comes, with an empty field. */
     fun vote(v: PickVote): PicksState {
         val c = card ?: return this
-        return copy(i = i + 1, done = done + (c.id to v))
+        val why = draft.trim().takeIf { v != PickVote.UNKNOWN && it.isNotEmpty() }
+        return copy(i = i + 1, done = done + (c.id to v), notes = if (why != null) notes + (c.id to why) else notes, draft = "")
     }
 
-    /** The last vote taken back: its card shows again (and its why goes). */
-    fun undo(): PicksState = if (done.isEmpty()) this
-        else copy(i = (i - 1).coerceAtLeast(0), done = done.dropLast(1), notes = notes - done.last().first)
+    /** The why that goes with the vote on the card shown (null: none). */
+    fun noteFor(v: PickVote): String? = draft.trim().takeIf { v != PickVote.UNKNOWN && it.isNotEmpty() }
 
-    /** The films of this round with a like or a dislike, in the order voted: where a why can be written. */
-    val judged: List<Pair<TasteCard, PickVote>> get() = done.mapNotNull { (id, v) ->
-        if (v == PickVote.UNKNOWN) null else cards.firstOrNull { it.id == id }?.let { it to v }
+    /** The last vote taken back: its card shows again, with its why back in the field. */
+    fun undo(): PicksState {
+        val last = done.lastOrNull() ?: return this
+        return copy(i = (i - 1).coerceAtLeast(0), done = done.dropLast(1), notes = notes - last.first, draft = notes[last.first] ?: "")
     }
 
-    /** The why of film [id] as typed. */
-    fun note(id: Long, text: String): PicksState = copy(notes = notes + (id to text.take(Picks.NOTE_MAX)))
+    /** The why typed so far. */
+    fun type(text: String): PicksState = copy(draft = text.take(Picks.NOTE_MAX))
 
     companion object {
         fun of(p: TastePage) = PicksState(loading = false, cards = p.cards, counts = p.counts, taste = p.taste,
@@ -75,11 +77,8 @@ object Picks {
     /** The longest why (the server keeps 500 characters). */
     const val NOTE_MAX = 500
 
-    /** How long after the last key a why is saved (ms). */
-    const val NOTE_SAVE_MS = 800L
-
-    /** The hint in the why field of a like or a dislike. */
-    fun noteHint(v: PickVote): String = if (v == PickVote.LIKE) T("Why do you like it? (optional)") else T("Why don't you like it? (optional)")
+    /** The hint in the why field on the card. */
+    fun noteHint(): String = T("Why do you like it or not? (optional)")
 
     /**
      * The vote of a swipe that ended [dx], [dy] (dp) from where it began: right = like, left = don't like,
@@ -157,7 +156,6 @@ class PicksModel(
     private val _state = MutableStateFlow<PicksState?>(null)
     val state: StateFlow<PicksState?> = _state.asStateFlow()
     private var job: Job? = null
-    private val saving = mutableMapOf<Long, Job>()          // a why waiting to be saved, per film
 
     /** The screen opens: a round when there is none yet (or the last one failed). */
     fun open() {
@@ -182,34 +180,22 @@ class PicksModel(
     fun vote(v: PickVote) {
         val s = _state.value ?: return
         val c = s.card ?: return
+        val why = s.noteFor(v)
         _state.value = s.vote(v)
         scope.launch {
-            runCatching { api()?.tasteVote(c.id, v.key) }.fold(
+            runCatching { api()?.tasteVote(c.id, v.key, why) }.fold(
                 { r -> if (r != null) _state.value = _state.value?.copy(counts = r.counts) },
                 { toast(it.message ?: it.toString()) },
             )
         }
     }
 
-    /** The why of film [id] typed: saved [Picks.NOTE_SAVE_MS] after the last key, with the vote it has. */
-    fun note(id: Long, text: String) {
-        val s = _state.value ?: return
-        val v = s.done.lastOrNull { it.first == id }?.second ?: return
-        if (v == PickVote.UNKNOWN) return
-        _state.value = s.note(id, text)
-        val a = api() ?: return                               // this profile's, also when another one comes meanwhile
-        saving.remove(id)?.cancel()
-        saving[id] = scope.launch {
-            delay(Picks.NOTE_SAVE_MS)
-            saving.remove(id)
-            runCatching { a.tasteVote(id, v.key, text.trim()) }.onFailure { toast(it.message ?: it.toString()) }
-        }
-    }
+    /** The why typed on the card shown. */
+    fun type(text: String) { _state.value = _state.value?.type(text) }
 
     fun undo() {
         val s = _state.value ?: return
         val last = s.done.lastOrNull() ?: return
-        saving.remove(last.first)?.cancel()
         _state.value = s.undo()
         scope.launch {
             runCatching { api()?.tasteUndo(last.first) }.getOrNull()?.let { r -> _state.value = _state.value?.copy(counts = r.counts) }

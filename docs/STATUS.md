@@ -156,9 +156,9 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
     each, show the matches). Phone first; all platforms per the usual rule.
     Built (server, TV 1.23.0, Android/desktop 2026.12.24). Since then (3 Dec,
     not built yet):
-    - **A why per like/dislike** (phone, desktop; not on the TV): fields on
-      the round summary, saved while typing (`PUT /taste/{id}` `note`); Ask
-      Berrie gets it with the film.
+    - **A why per like/dislike** (phone, desktop; not on the TV): "✎ Why?" on
+      the card (desktop: W) opens a popup to type it, then like / don't like;
+      it goes with the vote (`PUT /taste/{id}` `note`); Ask Berrie reads it.
     - **Rate after watching** (`app/ratings.py`, `/ratings`): a film or
       recording watched to the end (or left after 95 %) asks "Did you like
       it?" once (also "Not now"); phone/desktop with a why, TV buttons only.

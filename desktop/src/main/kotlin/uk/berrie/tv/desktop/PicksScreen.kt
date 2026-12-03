@@ -34,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -53,28 +52,28 @@ import uk.berrie.tv.data.TasteCard
 /**
  * Berrie picks (webOS picksView): 10 films a round, like / don't know / don't like by button or keyboard
  * (→ like, ← don't like, ↑ ↓ don't know, Backspace back); Trailer opens the browser, Watch plays a film that
- * is in the catalogue. After 10: the round's score, what Berrie thinks, and per like or dislike a field for why
- * (saved while typing; Ask Berrie reads it).
+ * is in the catalogue; "✎ Why?" (or W) opens a popup to say why, then like or don't like (Ask Berrie reads it).
+ * After 10: the round's score and what Berrie thinks.
  */
 @Composable
 fun PicksScreen(state: DesktopState, openToday: () -> Unit) {
     val s by state.picks.state.collectAsState()
     val focus = remember { FocusRequester() }
     var confirmReset by remember { mutableStateOf(false) }
-    var typing by remember { mutableStateOf(false) }            // in a why field: the keys are for the text
+    var askWhy by remember { mutableStateOf(false) }            // the "why" popup: the keys are for the text
     LaunchedEffect(Unit) { state.picks.open() }
     LaunchedEffect(s?.i, s?.loading, confirmReset) { if (!confirmReset) runCatching { focus.requestFocus() } }
     val p = s
     val c = p?.card
 
     Box(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
-        if (e.type != KeyEventType.KeyDown || confirmReset) return@onPreviewKeyEvent false
-        if (typing && state.picks.state.value?.card == null) return@onPreviewKeyEvent false
+        if (e.type != KeyEventType.KeyDown || confirmReset || askWhy) return@onPreviewKeyEvent false
         val cur = state.picks.state.value ?: return@onPreviewKeyEvent false
         val v = PicksKeys.vote(e.key)
         when {
             v != null && cur.card != null -> { state.picks.vote(v); true }
             PicksKeys.undo(e.key) && cur.done.isNotEmpty() -> { state.picks.undo(); true }
+            e.key == androidx.compose.ui.input.key.Key.W && cur.card != null -> { askWhy = true; true }
             else -> false
         }
     }) {
@@ -110,26 +109,29 @@ fun PicksScreen(state: DesktopState, openToday: () -> Unit) {
                             OutlinedButton(onClick = openToday) { Text(T("Today")) }
                             OutlinedButton(onClick = { confirmReset = true }) { Text(T("Start again"), color = MaterialTheme.colorScheme.error) }
                         }
-                        if (p.judged.isNotEmpty()) {
-                            Text(T("Why? Tell Berrie in your own words"), style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-                            p.judged.forEach { (f, v) ->
-                                OutlinedTextField(
-                                    value = p.notes[f.id] ?: "",
-                                    onValueChange = { state.picks.note(f.id, it) },
-                                    label = { Text(v.emoji + " " + f.title + (if (f.year.isNotBlank()) " (${f.year})" else ""), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    placeholder = { Text(Picks.noteHint(v)) },
-                                    maxLines = 3,
-                                    modifier = Modifier.widthIn(max = 800.dp).fillMaxWidth().onFocusChanged { typing = it.isFocused },
-                                )
-                            }
-                        }
                     }
-                    else -> CardView(state, c, canUndo = p.done.isNotEmpty())
+                    else -> CardView(state, c, canUndo = p.done.isNotEmpty()) { askWhy = true }
                 }
             }
         }
     }
+    if (askWhy && c != null && p != null) AlertDialog(
+        onDismissRequest = { askWhy = false },
+        title = { Text(c.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            val fr = remember { FocusRequester() }
+            OutlinedTextField(p.draft, { state.picks.type(it) }, placeholder = { Text(Picks.noteHint()) }, minLines = 3, maxLines = 6,
+                modifier = Modifier.widthIn(min = 480.dp).focusRequester(fr))
+            LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { askWhy = false }) { Text(T("Cancel")) }
+                FilledTonalButton(onClick = { askWhy = false; state.picks.vote(PickVote.DISLIKE) }) { Text(Picks.label(PickVote.DISLIKE)) }
+                Button(onClick = { askWhy = false; state.picks.vote(PickVote.LIKE) }) { Text(Picks.label(PickVote.LIKE)) }
+            }
+        },
+    )
     if (confirmReset) AlertDialog(
         onDismissRequest = { confirmReset = false },
         title = { Text(T("Start again?")) },
@@ -140,7 +142,7 @@ fun PicksScreen(state: DesktopState, openToday: () -> Unit) {
 }
 
 @Composable
-private fun CardView(state: DesktopState, c: TasteCard, canUndo: Boolean) {
+private fun CardView(state: DesktopState, c: TasteCard, canUndo: Boolean, why: () -> Unit) {
     Row(Modifier.glass(RoundedCornerShape(20.dp)).padding(20.dp)) {
         FilmPoster(uk.berrie.tv.data.Film(id = "pk-${c.id}", kind = "provider", title = c.title, poster = c.poster), c.poster.ifBlank { null }, Modifier.width(240.dp), badges = false)
         Column(Modifier.padding(start = 24.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -161,9 +163,10 @@ private fun CardView(state: DesktopState, c: TasteCard, canUndo: Boolean) {
                 val trailer = c.trailerUrl.ifBlank { if (c.trailer.isNotBlank()) "https://www.youtube.com/watch?v=" + c.trailer else "" }
                 if (trailer.isNotBlank()) OutlinedButton(onClick = { openUrl(trailer) }) { Text("▶ " + T("Trailer")) }
                 Picks.film(c)?.let { f -> OutlinedButton(onClick = { state.playFilm(f) }) { Text("▶ " + T("Watch")) } }
+                OutlinedButton(onClick = why) { Text("✎ " + T("Why?")) }
                 if (canUndo) OutlinedButton(onClick = { state.picks.undo() }) { Text("↶") }
             }
-            Text(T("Keys: → like · ↑ don't know · ← don't like · Backspace back"), style = MaterialTheme.typography.labelMedium,
+            Text(T("Keys: → like · ↑ don't know · ← don't like · W why · Backspace back"), style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
