@@ -625,6 +625,16 @@ def fold_same_length(text: str) -> str:
 
 
 _TEAMS = _team_patterns()
+# one regex for all the club names: the Pi parses thousands of guide titles and
+# two hundred separate patterns per title take ten seconds
+_TEAM_CANON: dict[str, str] = {}
+for _canon, _names in [*EREDIVISIE.items(), *SUPER_LIG.items(), *EERSTE_DIVISIE.items(),
+                       *PREMIER_LEAGUE.items(), *LA_LIGA.items(), *SERIE_A.items(),
+                       *BUNDESLIGA.items(), *LIGUE_1.items(), *NATIONAL_TEAM_NAMES.items()]:
+    for _n in _names:
+        _TEAM_CANON.setdefault(fold(_n), _canon)
+_TEAM_ALTS = sorted(_TEAM_CANON, key=len, reverse=True)      # the longest name first
+_TEAM_RE = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(w) + _NOT_FOLLOWED.get(w, "") for w in _TEAM_ALTS) + r")(?!\w)")
 
 _SEP = re.compile(r"\s+(?:-|–|—|vs\.?|v\.?)\s+", re.I)
 _EXCLUDE = re.compile(
@@ -801,13 +811,14 @@ def find_teams(part: str, last: bool) -> tuple[str, int, int] | None:
     the one nearest the separator (last=True: the last one)."""
     f = fold_same_length(part)
     hits = []
-    for pat, folded, canon in _TEAMS:
-        for m in pat.finditer(f):
-            if folded in _CAPS_ONLY and part[m.start():m.end()] != part[m.start():m.end()].upper():
-                continue
-            if any(m.start() < e and m.end() > s for _, s, e in hits):
-                continue                         # inside a longer name already found
-            hits.append((canon, m.start(), m.end()))
+    for m in _TEAM_RE.finditer(f):
+        word = m.group(0)
+        canon = _TEAM_CANON.get(word)
+        if canon is None:
+            continue
+        if word in _CAPS_ONLY and part[m.start():m.end()] != part[m.start():m.end()].upper():
+            continue
+        hits.append((canon, m.start(), m.end()))
     if not hits:
         return None
     return max(hits, key=lambda h: h[1]) if last else min(hits, key=lambda h: h[1])
@@ -992,7 +1003,9 @@ def build_matches(db, allowed: list[int], recs: list[dict], now: float, who: int
     key = (hash(tuple(sorted(channels))), who, day.isoformat())
     hit = _MATCHES_CACHE.get(key)
     if hit and time.time() - hit[0] < MATCHES_TTL:
-        return hit[1]
+        out = hit[1]
+        _mark_recordings(out, recs)
+        return out
     day_start, day_end = at_local(day, 0), at_local(day + dt.timedelta(days=1), 0)
     history_start = now - HISTORY_DAYS * 86400
     fixtures = fx_mod.fixtures_of(db, day_start - 4 * 3600, day_end + 4 * 3600)
@@ -1082,7 +1095,14 @@ def build_matches(db, allowed: list[int], recs: list[dict], now: float, who: int
     if len(_MATCHES_CACHE) > 40:
         _MATCHES_CACHE.clear()
     _MATCHES_CACHE[key] = (time.time(), out)
+    _mark_recordings(out, recs)
     return out
+
+
+def _mark_recordings(matches: list[dict], recs: list[dict]) -> None:
+    """The recording marker of every match (fresh: the person may have just recorded one)."""
+    for m in matches:
+        m["recording"] = recording_for(recs, {c["channel_id"] for c in m["channels"]}, m["start"], m["end"])
 
 
 def build_highlights(db, allowed: list[int], now: float) -> list[dict]:
@@ -1200,6 +1220,13 @@ def build_films(db, allowed: list[int], recs: list[dict], now: float, img) -> li
     if not chans:
         return []
     start, end = tonight(now)
+    key = (hash(tuple(sorted(chans))), start, end)
+    hit = _FILMS_CACHE.get(key)
+    if hit and time.time() - hit[0] < FILMS_TTL:
+        out = hit[1]
+        for f in out:
+            f["recording"] = recording_for(recs, [f["channel_id"]], f["start"], f["end"])
+        return out
     movies = tmdb.bulk(db, "movie")
     found = []
     for p in _film_programmes(db, sorted(chans), start, end, now):
@@ -1221,6 +1248,9 @@ def build_films(db, allowed: list[int], recs: list[dict], now: float, img) -> li
                     "poster": img(info["poster"]) if info.get("poster") else "", "rating": info.get("rating"),
                     "overview": info.get("overview") or "",
                     "recording": recording_for(recs, [p["channel_id"]], p["start_at"], p["end_at"])})
+    if len(_FILMS_CACHE) > 40:
+        _FILMS_CACHE.clear()
+    _FILMS_CACHE[key] = (time.time(), out)
     return out
 
 
@@ -1411,6 +1441,9 @@ _HIGHLIGHTS: dict[tuple, tuple[float, list]] = {}
 # are kept for a minute
 _MATCHES_CACHE: dict[tuple, tuple[float, list]] = {}
 MATCHES_TTL = 60
+# the films of tonight, the same way
+_FILMS_CACHE: dict[tuple, tuple[float, list]] = {}
+FILMS_TTL = 60
 
 
 def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: str, who: int | None = None) -> dict:
@@ -1500,6 +1533,33 @@ async def app_leagues_put(request: web.Request) -> web.Response:
         save_leagues(db, who, [str(x) for x in got])
         return leagues_json(db, who)
     return web.json_response(await _run(_db_path(request), go))
+
+
+async def warm_today(db_path: str, settings) -> None:
+    """Keep the Today page of every viewer and profile warm: on the Pi building it takes
+    seconds (the guide is a big table), and a device gives up after 20 s."""
+    from .app_api import _allowed_ids, _img_url
+    await asyncio.sleep(90)                    # the server starts first
+    while True:
+        try:
+            db = sqlite3.connect(db_path)
+            db.row_factory = sqlite3.Row
+            public = ((await settings.get("public_url")) or "").rstrip("/")
+            now = _clock()
+            for r in db.execute("SELECT * FROM viewers").fetchall():
+                viewer = dict(r)
+                allowed = _allowed_ids(viewer)
+                scope = "%s|%s" % (viewer.get("id", ""), viewer.get("account_id", ""))
+                people = [None] + [dict(p)["id"] for p in db.execute(
+                    "SELECT id FROM app_profiles WHERE account_id=?", (viewer.get("account_id"),))]
+                for who in people:
+                    build_today(db, viewer["id"], allowed, now,
+                                lambda u: _img_url(public, db_path, u),
+                                scope if who is None else f"{scope}|p{who}", who)
+            db.close()
+        except Exception:
+            logger.exception("today-warm-failed")
+        await asyncio.sleep(120)
 
 
 async def app_today(request: web.Request) -> web.Response:
