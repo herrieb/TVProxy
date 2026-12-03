@@ -1455,10 +1455,10 @@ _HIGHLIGHTS: dict[tuple, tuple[float, list]] = {}
 # the matches of the day per person: the Pi is slow (the guide is a big table), so they
 # are kept for a minute
 _MATCHES_CACHE: dict[tuple, tuple[float, list]] = {}
-MATCHES_TTL = 60
+MATCHES_TTL = 300
 # the films of tonight, the same way
 _FILMS_CACHE: dict[tuple, tuple[float, list]] = {}
-FILMS_TTL = 60
+FILMS_TTL = 300
 
 
 def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: str, who: int | None = None) -> dict:
@@ -1546,6 +1546,7 @@ async def app_leagues_put(request: web.Request) -> web.Response:
 
     def go(db):
         save_leagues(db, who, [str(x) for x in got])
+        _MATCHES_CACHE.clear()          # the matches of the other competitions go at once
         return leagues_json(db, who)
     return web.json_response(await _run(_db_path(request), go))
 
