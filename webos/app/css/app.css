@@ -127,7 +127,8 @@ body.playing #app { display: none; }
 .osd .pp { position: absolute; left: 36px; top: 50%; width: 92px; height: 92px; margin-top: -46px; border-radius: 50%;
   background: rgba(255,255,255,.14); color: #fff; font-size: 38px; line-height: 92px; text-align: center; letter-spacing: -4px; cursor: pointer; }
 .osd .pp.paused { background: var(--primary, #4fd8eb); color: #0e1415; letter-spacing: 0; padding-left: 6px; box-sizing: border-box; }
-.osd .ctl { display: flex; flex-wrap: wrap; gap: 12px; }
+.osd .ctl { display: flex; flex-wrap: wrap; margin: 0 -6px -12px; }
+.osd .ctl > * { margin: 0 6px 12px; }
 .osd .bar { height: 8px; margin-top: 18px; border-radius: 4px; background: rgba(255,255,255,.18); overflow: hidden; }
 .osd .bar > div { height: 100%; background: var(--primary, #4fd8eb); }
 .chlist { position: absolute; left: 0; top: 0; bottom: 0; width: 760px; background: rgba(14,20,21,.94); padding: 40px 24px; overflow: hidden; }
