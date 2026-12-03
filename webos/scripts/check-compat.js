@@ -32,5 +32,13 @@ for (const dir of ['js', 'css']) {
 }
 const info = JSON.parse(fs.readFileSync(path.join(app, 'appinfo.json'), 'utf8'));
 for (const k of ['id', 'version', 'main', 'title', 'icon']) if (!info[k]) { console.log(`appinfo.json: ${k} missing`); bad++; }
+// the version the app shows (Settings, the device list) must be the version of the build
+const appJs = fs.readFileSync(path.join(app, 'js', 'app.js'), 'utf8');
+const shown = /var VERSION = '([^']+)'/.exec(appJs);
+if (!shown) { console.log('app.js: no VERSION'); bad++; }
+else if (shown[1] !== info.version) {
+  console.log(`app.js: VERSION is ${shown[1]} but appinfo.json says ${info.version}`);
+  bad++;
+}
 if (bad) { console.log(`${bad} problem(s) for webOS 6 / Chrome 79`); process.exit(1); }
 console.log('ok: nothing newer than Chrome 79');

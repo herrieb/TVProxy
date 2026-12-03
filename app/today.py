@@ -989,20 +989,26 @@ def build_matches(db, allowed: list[int], recs: list[dict], now: float, who: int
     if not channels:
         return []
     day = local_now(now).date()
+    key = (hash(tuple(sorted(channels))), who, day.isoformat())
+    hit = _MATCHES_CACHE.get(key)
+    if hit and time.time() - hit[0] < MATCHES_TTL:
+        return hit[1]
     day_start, day_end = at_local(day, 0), at_local(day + dt.timedelta(days=1), 0)
     history_start = now - HISTORY_DAYS * 86400
     fixtures = fx_mod.fixtures_of(db, day_start - 4 * 3600, day_end + 4 * 3600)
     races = fx_mod.f1_races(db)
     try:
+        # the channels of the viewer are filtered in Python: the SQL with json_each() over
+        # thousands of ids takes ten seconds on the Pi
         rows = [dict(r) for r in db.execute(
             "SELECT id, channel_id, start_at, end_at, title FROM epg_programs "
-            "WHERE channel_id IN (SELECT value FROM json_each(?)) "
-            "AND start_at >= ? AND start_at < ? "
+            "WHERE start_at >= ? AND start_at < ? "
             "AND (title LIKE '% - %' OR title LIKE '% – %' OR title LIKE '% — %' OR title LIKE '% vs%' "
             "OR title LIKE '% v %' OR title LIKE '%F1%' OR title LIKE '%formul%') ORDER BY start_at",
-            (json.dumps(sorted(channels)), history_start, day_end))]
+            (history_start, day_end))]
     except sqlite3.OperationalError:
         return []
+    rows = [r for r in rows if r["channel_id"] in channels]
     groups: dict[tuple, dict] = {}
     for r in rows:
         m = parse_match(r["title"])
@@ -1073,6 +1079,9 @@ def build_matches(db, allowed: list[int], recs: list[dict], now: float, who: int
                     "home_goals": goals[0], "away_goals": goals[1],
                     "recording": recording_for(recs, seen, first["start_at"], first["end_at"])})
     out.sort(key=lambda x: (competition_rank(x["competition_id"]), x["start"], x["title"]))
+    if len(_MATCHES_CACHE) > 40:
+        _MATCHES_CACHE.clear()
+    _MATCHES_CACHE[key] = (time.time(), out)
     return out
 
 
@@ -1398,6 +1407,10 @@ async def geocode(name: str) -> dict | None:
 # =================================================================================================
 
 _HIGHLIGHTS: dict[tuple, tuple[float, list]] = {}
+# the matches of the day per person: the Pi is slow (the guide is a big table), so they
+# are kept for a minute
+_MATCHES_CACHE: dict[tuple, tuple[float, list]] = {}
+MATCHES_TTL = 60
 
 
 def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: str, who: int | None = None) -> dict:
