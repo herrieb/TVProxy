@@ -925,7 +925,16 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
             "tip": choose_tip(matches, films, highlight, now), "matches": matches, "films": films,
             "highlight": highlight, "highlights": coming_highlights(best, day), "new_recordings": new_recordings(db, viewer_id, now, allowed),
             "new_episodes": _new_episodes(db, who, allowed, img),
-            "suggestions": _suggestions(db, who, allowed, img, now)}
+            "suggestions": _suggestions(db, who, allowed, img, now),
+            "record_tips": _record_tips(db, viewer_id, allowed, who, recs, now, img)}
+
+
+def _record_tips(db, viewer_id, allowed, who, recs, now, img) -> list[dict]:
+    from . import rec_tips
+    try:
+        return rec_tips.for_today(db, viewer_id, allowed, who, recs, now, img)
+    except sqlite3.OperationalError:
+        return []
 
 
 def _suggestions(db, who, allowed, img, now) -> list[dict]:

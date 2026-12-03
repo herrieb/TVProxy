@@ -208,6 +208,15 @@ internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
             PosterTile(TodayActions.posterFilm("ft", f.title, f.poster), f.poster.ifBlank { null }, f.title,
                 "${Fmt.time(f.start)} · ${TodayLogic.channelLabel(f.channel)}" + (f.rating?.let { " · ★ $it" } ?: ""), mark) { open(TvPage.TonightP(f)) }
         }
+        todayRow("rtips", T("Berrie suggests recording"), TodayFor.recordTips(t, now), { i, f -> "rt-${f.programId ?: i}" }) { f ->
+            val mark = when {
+                f.recording != null -> "⏺"
+                TodayLogic.isOn(f.start, f.end, Fmt.now()) -> T("● now")
+                else -> null
+            }
+            PosterTile(TodayActions.posterFilm("rt", f.title, f.poster), f.poster.ifBlank { null }, f.title,
+                "${Fmt.dayTime(f.start)} · ${TodayLogic.channelLabel(f.channel)}\n" + (TodayFor.tipWhy(f) ?: ""), mark) { open(TvPage.TonightP(f)) }
+        }
         todayRow("highlight", T("Best film of the day: today and the next 2 days"), TodayFor.highlights(t), { _, h -> "hl-${h.id}" }) { h ->
             TvCard(onClick = { TodayActions.playHighlight(ctx, state, h) }, modifier = Modifier.width(560.dp), focusedScale = 1.02f) {
                 Row(Modifier.padding(12.dp)) {
@@ -377,14 +386,14 @@ internal fun MatchPage(state: AppState, match: Match, back: () -> Unit) {
 internal fun TonightPage(state: AppState, film: TonightFilm, back: () -> Unit) {
     val ctx = LocalContext.current
     val today by state.today.collectAsState()
-    val f = today?.films?.firstOrNull { it.programId != null && it.programId == film.programId } ?: film
+    val f = TodayFor.programme(today, film)
     val on = TodayLogic.isOn(f.start, f.end, Fmt.now())
     val side: (@Composable () -> Unit)? = if (f.poster.isBlank()) null else ({
         FilmPoster(TodayActions.posterFilm("ft", f.title, f.poster), f.poster, Modifier.width(220.dp), corner = 14.dp, titleSize = 20.sp, badges = false)
     })
     DetailFrame(f.title + if (f.year.isNotBlank()) " (${f.year})" else "",
-        listOfNotNull(f.channel, Fmt.time(f.start) + "–" + Fmt.time(f.end), f.genre.ifBlank { null }, f.rating?.let { "★ $it" }).joinToString(" · "),
-        listOfNotNull(TodayLogic.recordMark(f.recording), f.overview.ifBlank { null }).joinToString("\n\n"), side = side, bodyLines = 9) {
+        listOfNotNull(f.channel, (if (f.reason.isNotBlank()) Fmt.dayTime(f.start) else Fmt.time(f.start)) + "–" + Fmt.time(f.end), f.genre.ifBlank { null }, f.rating?.let { "★ $it" }).joinToString(" · "),
+        listOfNotNull(TodayLogic.recordMark(f.recording), TodayFor.tipWhy(f), f.overview.ifBlank { null }).joinToString("\n\n"), side = side, bodyLines = 9) {
         if (on) TvButton(TvStyle.Primary, onClick = { TodayActions.watch(ctx, state, listOfNotNull(f.channelId)) }) { Text(T("▶ Watch")) }
         RecordButtons(state, f.programId, f.end, f.recording, f.title, primary = !on)
         f.programId?.let { id -> f.channelId?.let { c -> RemindButton(state, uk.berrie.tv.data.Programme(id, c, f.start, f.end, f.title)) } }

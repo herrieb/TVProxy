@@ -1339,7 +1339,17 @@
       h('div', { class: 'sub ellipsis', text: fmtTime(f.start) + ' · ' + String(f.channel || '').replace(/^[A-Z]{2}:\s*/, '') }),
       h('div', { class: 'sub', text: [f.year, f.rating ? '★ ' + f.rating : ''].filter(Boolean).join(' · ') }));
   }
-  function filmTonightOk(f) {
+  /** "Because you recorded X" / "You recorded it before". */
+  function tipWhy(f) { return f.reason === 'again' ? T('You recorded it before') : T('Because you recorded ') + f.because; }
+  function recTipCard(f, i) {
+    return h('div', { class: 'poster-card f', 'data-id': 'rt-' + (f.program_id || i), onclick: function () { filmTonightOk(f, tipWhy(f)); } },
+      h('div', { class: 'poster' }, h('div', { class: 'poster-none', text: f.title }), f.poster ? posterImg(f.poster) : null,
+        f.recording ? h('div', { class: 'poster-badge rec', text: '⏺' }) : isOn(f) ? h('div', { class: 'poster-badge live', text: T('● now') }) : null),
+      h('div', { class: 'poster-title ellipsis', text: f.title }),
+      h('div', { class: 'sub ellipsis', text: fmtDay(f.start) + ' ' + fmtTime(f.start) + ' · ' + String(f.channel || '').replace(/^[A-Z]{2}:\s*/, '') }),
+      h('div', { class: 'sub ellipsis', text: tipWhy(f) }));
+  }
+  function filmTonightOk(f, why) {
     var actions = [];
     if (isOn(f)) actions.push(btn(T('Watch'), function () { closeDialog(); watchChannel([f.channel_id]); }, 'primary', null, true));
     actions = actions.concat(recordButtons(f, !actions.length));
@@ -1347,6 +1357,7 @@
     actions.push(btn(T('Close'), closeDialog, null, null, !actions.length));
     dialog(f.title + (f.year ? ' (' + f.year + ')' : ''), [f.poster ? h('img', { class: 'dialog-poster', src: f.poster, alt: '' }) : null,
       h('div', { class: 'sub', text: [f.channel, fmtTime(f.start) + '–' + fmtTime(f.end), f.genre, f.rating ? '★ ' + f.rating : ''].filter(Boolean).join(' · ') }),
+      why ? h('p', { class: 'sub', text: why }) : null,
       f.recording ? h('p', { class: 'sub', text: recMark(f).textContent }) : null,
       f.overview ? h('p', { class: 'overview', text: f.overview }) : null], actions);
   }
@@ -1510,6 +1521,8 @@
       return S.groups.filter(function (g) { return g.key === k; })[0]; }).filter(Boolean);
     if (usual.length >= 2) todayRow(list, 'usual', T('Usually on now'), usual, function (g) { var c = liveCard(g); c.setAttribute('data-id', 'tu-' + g.key); return c; });
     todayRow(list, 'films', T('Films tonight'), notOver(TD.films), filmTonightCard);
+    // Berrie's recording tips (app/rec_tips.py, made at 05:00 from what was recorded before)
+    todayRow(list, 'rtips', T('Berrie suggests recording'), notOver(TD.record_tips), recTipCard);
     todayRow(list, 'highlight', T('Best film of the day: today and the next 2 days'),
       TD.highlights && TD.highlights.length ? TD.highlights : TD.highlight ? [TD.highlight] : null, highlightCard);
     todayRow(list, 'recs', T('Recorded today and yesterday'), TD.new_recordings, newRecCard);

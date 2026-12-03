@@ -1554,6 +1554,8 @@ async def _run() -> None:
     subs_task = asyncio.create_task(subs_daily(DB_PATH))      # leftover subtitle downloads, before the reset
     from .adskip import run_nightly as adskip_nightly
     ads_task = asyncio.create_task(adskip_nightly(DB_PATH))   # ad breaks of new recordings, at night
+    from .rec_tips import run_daily as rec_tips_daily
+    tips_task = asyncio.create_task(rec_tips_daily(DB_PATH))  # recording tips from past recordings, at 05:00
     app = _make_app(stores, session)
     runner = web.AppRunner(app, access_log=None, handle_signals=False)
     await runner.setup()
@@ -1573,8 +1575,8 @@ async def _run() -> None:
         tmdb_task.cancel()
         adult_task.cancel()
         subs_task.cancel()
-        ads_task.cancel()
-        await asyncio.gather(epg_task, poster_task, tmdb_task, adult_task, subs_task, ads_task, return_exceptions=True)
+        ads_task.cancel(); tips_task.cancel()
+        await asyncio.gather(epg_task, poster_task, tmdb_task, adult_task, subs_task, ads_task, tips_task, return_exceptions=True)
         await adult_service.site.close()
         await runner.cleanup()
         await session.close()

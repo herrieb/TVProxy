@@ -16,6 +16,7 @@ object TodayEdit {
     fun mark(t: Today, programId: Long, rec: ItemRecording?): Today = t.copy(
         matches = t.matches.map { if (it.programId == programId) it.copy(recording = rec) else it },
         films = t.films.map { if (it.programId == programId) it.copy(recording = rec) else it },
+        recordTips = t.recordTips.map { if (it.programId == programId) it.copy(recording = rec) else it },
     )
 }
 

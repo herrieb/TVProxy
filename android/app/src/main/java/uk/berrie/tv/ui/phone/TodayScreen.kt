@@ -203,6 +203,12 @@ fun TodayScreen(state: AppState, openPicks: () -> Unit = {}, openRecordings: () 
                     itemsIndexed(films, key = { i, f -> "ft-${f.programId ?: i}" }) { _, f -> TonightCard(f) { pick = TodayPick.F(f) } }
                 }
             }
+            val tips = TodayFor.recordTips(t, now)
+            row(this, "rtips", T("Berrie suggests recording"), tips) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    itemsIndexed(tips, key = { i, f -> "rt-${f.programId ?: i}" }) { _, f -> TonightCard(f) { pick = TodayPick.F(f) } }
+                }
+            }
             val best = TodayFor.highlights(t)
             row(this, "highlight", T("Best film of the day: today and the next 2 days"), best) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -453,10 +459,11 @@ private fun TonightCard(f: TonightFilm, onClick: () -> Unit) {
             }
         }
         Text(f.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-        Text("${Fmt.time(f.start)} · ${TodayLogic.channelLabel(f.channel)}", style = MaterialTheme.typography.labelSmall, color = Tone.muted,
+        val why = TodayFor.tipWhy(f)
+        Text("${if (why != null) Fmt.dayTime(f.start) else Fmt.time(f.start)} · ${TodayLogic.channelLabel(f.channel)}", style = MaterialTheme.typography.labelSmall, color = Tone.muted,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val info = listOfNotNull(f.year.ifBlank { null }, f.rating?.let { "★ $it" }).joinToString(" · ")
-        if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.labelSmall, color = Tone.muted)
+        val info = why ?: listOfNotNull(f.year.ifBlank { null }, f.rating?.let { "★ $it" }).joinToString(" · ")
+        if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.labelSmall, color = Tone.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -478,10 +485,10 @@ private fun PickSheet(state: AppState, pick: TodayPick, onDismiss: () -> Unit) {
                 .filter { it.isNotBlank() }.joinToString(" · "), "", "", m.channelIds, m.live, m.programId, m.end, m.recording, m.start)
         }
         is TodayPick.F -> {
-            val f = today?.films?.firstOrNull { it.programId != null && it.programId == pick.f.programId } ?: pick.f
+            val f = TodayFor.programme(today, pick.f)
             P(f.title + if (f.year.isNotBlank()) " (${f.year})" else "",
-                listOfNotNull(f.channel, Fmt.time(f.start) + "–" + Fmt.time(f.end), f.genre.ifBlank { null }, f.rating?.let { "★ $it" }).joinToString(" · "),
-                f.overview, f.poster, listOfNotNull(f.channelId), TodayLogic.isOn(f.start, f.end, now), f.programId, f.end, f.recording, f.start)
+                listOfNotNull(f.channel, (if (f.reason.isNotBlank()) Fmt.dayTime(f.start) else Fmt.time(f.start)) + "–" + Fmt.time(f.end), f.genre.ifBlank { null }, f.rating?.let { "★ $it" }).joinToString(" · "),
+                listOfNotNull(TodayFor.tipWhy(f), f.overview.ifBlank { null }).joinToString("\n\n"), f.poster, listOfNotNull(f.channelId), TodayLogic.isOn(f.start, f.end, now), f.programId, f.end, f.recording, f.start)
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {

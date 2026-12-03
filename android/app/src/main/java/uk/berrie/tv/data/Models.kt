@@ -473,6 +473,9 @@ data class TonightFilm(
     val rating: Double? = null,
     val overview: String = "",
     val recording: ItemRecording? = null,
+    // a recording tip (Today "record_tips", app/rec_tips.py): "again" (recorded before) or "alike" (like [because])
+    val reason: String = "",
+    val because: String = "",
 )
 
 /** The best film of the day: a provider film ("p555", play /vod/<vod>). */
@@ -548,6 +551,8 @@ data class Today(
     @SerialName("new_recordings") val newRecordings: List<NewRecording> = emptyList(),
     @SerialName("new_episodes") val newEpisodes: List<NewEpisodes> = emptyList(),
     val suggestions: List<SuggestionRow> = emptyList(),
+    /** Berrie's recording tips from what was recorded before (made at 05:00). */
+    @SerialName("record_tips") val recordTips: List<TonightFilm> = emptyList(),
 )
 
 @Serializable

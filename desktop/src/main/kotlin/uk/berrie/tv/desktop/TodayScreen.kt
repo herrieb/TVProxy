@@ -213,6 +213,12 @@ fun TodayScreen(state: DesktopState, openPicks: () -> Unit = {}, openRecordings:
                     itemsIndexed(films, key = { i, f -> "ft:${f.programId ?: "i$i"}" }) { _, f -> TonightCard(f) { pick = TodayPick.F(f) } }
                 }
             }
+            val tips = TodayFor.recordTips(t, now)
+            row(this, "rtips", T("Berrie suggests recording"), tips) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    itemsIndexed(tips, key = { i, f -> "rt:${f.programId ?: "i$i"}" }) { _, f -> TonightCard(f) { pick = TodayPick.F(f) } }
+                }
+            }
             val best = TodayFor.highlights(t)
             row(this, "highlight", T("Best film of the day: today and the next 2 days"), best) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -480,10 +486,11 @@ private fun TonightCard(f: TonightFilm, onClick: () -> Unit) {
             }
         }
         Text(f.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-        Text("${Fmt.time(f.start)} · ${TodayLogic.channelLabel(f.channel)}", style = MaterialTheme.typography.bodySmall,
+        val why = TodayFor.tipWhy(f)
+        Text("${if (why != null) Fmt.dayTime(f.start) else Fmt.time(f.start)} · ${TodayLogic.channelLabel(f.channel)}", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(listOfNotNull(f.year.ifBlank { null }, rating(f.rating)).joinToString(" · ").ifBlank { " " }, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(why ?: listOfNotNull(f.year.ifBlank { null }, rating(f.rating)).joinToString(" · ").ifBlank { " " }, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (why != null) 2 else 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -502,9 +509,9 @@ private fun PickDialog(state: DesktopState, pick: TodayPick, onDismiss: () -> Un
                 ProgrammeActions(m.teams, m.channelIds, m.live || TodayLogic.isOn(m.start, m.end, now), m.programId, m.end, m.recording, m.start))
         }
         is TodayPick.F -> {
-            val f = t?.films?.firstOrNull { it.programId != null && it.programId == pick.f.programId } ?: pick.f
-            P(listOfNotNull(f.channel, Fmt.time(f.start) + "–" + Fmt.time(f.end), f.genre.ifBlank { null }, rating(f.rating)).joinToString(" · "),
-                f.overview, f.poster,
+            val f = TodayFor.programme(t, pick.f)
+            P(listOfNotNull(f.channel, (if (f.reason.isNotBlank()) Fmt.dayTime(f.start) else Fmt.time(f.start)) + "–" + Fmt.time(f.end), f.genre.ifBlank { null }, rating(f.rating)).joinToString(" · "),
+                listOfNotNull(TodayFor.tipWhy(f), f.overview.ifBlank { null }).joinToString("\n\n"), f.poster,
                 ProgrammeActions(f.title + if (f.year.isNotBlank()) " (${f.year})" else "", listOfNotNull(f.channelId),
                     TodayLogic.isOn(f.start, f.end, now), f.programId, f.end, f.recording, f.start))
         }

@@ -441,6 +441,9 @@ internal object I18nRows {
         arrayOf("Don't know it", "Ken ik niet", "Bilmiyorum"),
         arrayOf("Don't like it", "Niet leuk", "Beğenmedim"),
         arrayOf("1 min", "1 min", "1 dk"),
+        arrayOf("Berrie suggests recording", "Berrie raadt aan om op te nemen", "Berrie kaydetmeni öneriyor"),
+        arrayOf("You recorded it before", "Je nam dit eerder op", "Bunu daha önce kaydettin"),
+        arrayOf("Because you recorded ", "Omdat je opnam: ", "Kaydettiğin için: "),
         arrayOf("   ▲ buttons", "   ▲ knoppen", "   ▲ düğmeler"),
         arrayOf("Stop", "Stoppen", "Durdur"),
         arrayOf("Did you like it?", "Vond je hem goed?", "Beğendin mi?"),
@@ -460,12 +463,12 @@ internal object I18nRows {
         arrayOf("Who gets the stream", "Wie de stream krijgt", "Yayını kim alıyor"),
         arrayOf("A recording is about to take the stream you are watching", "Een opname gaat zo de stream nemen waar je naar kijkt", "Bir kayıt izlediğin yayını almak üzere"),
         arrayOf("A programme you asked to be reminded of starts soon", "Een programma waarvoor je een herinnering hebt begint zo", "Hatırlatılmasını istediğin bir program birazdan başlıyor"),
-        arrayOf("Disk space and server problems (owner)", "Schijfruimte en serverproblemen (eigenaar)", "Disk alanı ve sunucu sorunları (sahip)"),
-        arrayOf("● Recording: %s", "● Neemt op: %s", "● Kaydediliyor: %s"),
-        arrayOf("Partly recorded: %s", "Deels opgenomen: %s", "Kısmen kaydedildi: %s"),
     )
 
     private fun part3(): List<Array<String>> = listOf(
+        arrayOf("Disk space and server problems (owner)", "Schijfruimte en serverproblemen (eigenaar)", "Disk alanı ve sunucu sorunları (sahip)"),
+        arrayOf("● Recording: %s", "● Neemt op: %s", "● Kaydediliyor: %s"),
+        arrayOf("Partly recorded: %s", "Deels opgenomen: %s", "Kısmen kaydedildi: %s"),
         arrayOf("Recorded: %s", "Opgenomen: %s", "Kaydedildi: %s"),
         arrayOf("Not recorded: %s", "Niet opgenomen: %s", "Kaydedilmedi: %s"),
         arrayOf("another recording has the stream", "een andere opname heeft de stream", "yayın başka bir kayıtta"),
@@ -613,12 +616,12 @@ internal object I18nRows {
         arrayOf("Films and series; kept on this phone", "Films en series; bewaard op deze telefoon", "Filmler ve diziler; bu telefonda saklanır"),
         arrayOf("Notifications", "Meldingen", "Bildirimler"),
         arrayOf("Notifications are off", "Meldingen staan uit", "Bildirimler kapalı"),
-        arrayOf("Tap to allow them for Berrie TV", "Tik om ze toe te staan voor Berrie TV", "Berrie TV için izin vermek üzere dokun"),
-        arrayOf("Started, finished, partly recorded, conflicts", "Begonnen, klaar, deels opgenomen, conflicten", "Başladı, bitti, kısmen kaydedildi, çakışmalar"),
-        arrayOf("5 minutes before a recording", "5 minuten voor een opname", "Bir kayıttan 5 dakika önce"),
     )
 
     private fun part4(): List<Array<String>> = listOf(
+        arrayOf("Tap to allow them for Berrie TV", "Tik om ze toe te staan voor Berrie TV", "Berrie TV için izin vermek üzere dokun"),
+        arrayOf("Started, finished, partly recorded, conflicts", "Begonnen, klaar, deels opgenomen, conflicten", "Başladı, bitti, kısmen kaydedildi, çakışmalar"),
+        arrayOf("5 minutes before a recording", "5 minuten voor een opname", "Bir kayıttan 5 dakika önce"),
         arrayOf("Cancel it, or watch it while it records", "Annuleer hem, of kijk mee terwijl hij opneemt", "İptal et ya da kaydederken izle"),
         arrayOf("No space left for recordings", "Geen ruimte meer voor opnames", "Kayıtlar için yer kalmadı"),
         arrayOf("Add the Quick Settings tile", "De tegel voor Snelle instellingen toevoegen", "Hızlı Ayarlar kutucuğunu ekle"),
@@ -766,12 +769,12 @@ internal object I18nRows {
         arrayOf("A few seconds behind live · no extra provider stream", "Een paar seconden achter live · geen extra providerstream", "Canlı yayının birkaç saniye gerisinde · ek sağlayıcı yayını yok"),
         arrayOf("● Live", "● Live", "● Canlı"),
         arrayOf("Paused", "Gepauzeerd", "Duraklatıldı"),
-        arrayOf("Back to the picture", "Terug naar het beeld", "Görüntüye dön"),
-        arrayOf("Ears only", "Alleen geluid", "Sadece ses"),
-        arrayOf("Picture-in-picture", "Beeld-in-beeld", "Pencere içinde pencere"),
     )
 
     private fun part5(): List<Array<String>> = listOf(
+        arrayOf("Back to the picture", "Terug naar het beeld", "Görüntüye dön"),
+        arrayOf("Ears only", "Alleen geluid", "Sadece ses"),
+        arrayOf("Picture-in-picture", "Beeld-in-beeld", "Pencere içinde pencere"),
         arrayOf("Options", "Opties", "Seçenekler"),
         arrayOf("   ◀ ▶ 30 s · OK play/pause", "   ◀ ▶ 30 s · OK afspelen/pauze", "   ◀ ▶ 30 sn · OK oynat/duraklat"),
         arrayOf("⏮ Start", "⏮ Begin", "⏮ Baş"),
@@ -919,12 +922,12 @@ internal object I18nRows {
         arrayOf("Yes, send them", "Ja, stuur ze", "Evet, gönder"),
         arrayOf("No thanks", "Nee, bedankt", "Hayır, teşekkürler"),
         arrayOf("“%s” cannot be played here", "“%s” kan hier niet afgespeeld worden", "“%s” burada oynatılamıyor"),
-        arrayOf("· failed: %s", "· mislukt: %s", "· başarısız: %s"),
-        arrayOf("Refresh this category", "Deze categorie vernieuwen", "Bu kategoriyi yenile"),
-        arrayOf("No categories", "Geen categorieën", "Kategori yok"),
     )
 
     private fun part6(): List<Array<String>> = listOf(
+        arrayOf("· failed: %s", "· mislukt: %s", "· başarısız: %s"),
+        arrayOf("Refresh this category", "Deze categorie vernieuwen", "Bu kategoriyi yenile"),
+        arrayOf("No categories", "Geen categorieën", "Kategori yok"),
         arrayOf("Or type the digits", "Of typ de cijfers", "Ya da rakamları yaz"),
         arrayOf("Adult · enter the PIN", "Volwassenen · voer de pincode in", "Yetişkin · PIN’i gir"),
         arrayOf("Cannot reach the server", "De server is niet bereikbaar", "Sunucuya ulaşılamıyor"),

@@ -431,6 +431,18 @@ object TodayFor {
     fun notOver(end: Double, now: Double): Boolean = end <= 0 || end > now
     fun matches(t: Today, now: Double): List<Match> = t.matches.filter { notOver(it.end, now) }
     fun films(t: Today, now: Double): List<TonightFilm> = t.films.filter { notOver(it.end, now) }
+    fun recordTips(t: Today, now: Double): List<TonightFilm> = t.recordTips.filter { notOver(it.end, now) }
+
+    /** A film tonight or a recording tip as it is now (its recording mark changes after Record / Cancel). */
+    fun programme(t: Today?, f: TonightFilm): TonightFilm =
+        t?.let { x -> (x.films + x.recordTips).firstOrNull { it.programId != null && it.programId == f.programId } } ?: f
+
+    /** Why Berrie suggests recording it; null for a film tonight. */
+    fun tipWhy(f: TonightFilm): String? = when (f.reason) {
+        "again" -> T("You recorded it before")
+        "alike" -> T("Because you recorded ") + f.because
+        else -> null
+    }
 
     /** The tip, unless the match or film it points at is over since the page was loaded. */
     fun tip(t: Today, now: Double): Tip? {

@@ -154,6 +154,21 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
     (TMDB). Goal: a taste profile per person after ~20–30 swipes, so the
     suggestions fit better. Later: movie night (several people, ~10 cards
     each, show the matches). Phone first; all platforms per the usual rule.
+    Built (server, TV 1.23.0, Android/desktop 2026.12.24). Since then (3 Dec,
+    not built yet):
+    - **A why per like/dislike** (phone, desktop; not on the TV): fields on
+      the round summary, saved while typing (`PUT /taste/{id}` `note`); Ask
+      Berrie gets it with the film.
+    - **Rate after watching** (`app/ratings.py`, `/ratings`): a film or
+      recording watched to the end (or left after 95 %) asks "Did you like
+      it?" once (also "Not now"); phone/desktop with a why, TV buttons only.
+      A known film goes into Berrie picks too.
+    - **TV player buttons** (webOS, Android TV): ▲ / Info shows ⏪ ⏩, pause,
+      live, CH−/CH+, channels, next episode, jump points, stop; the remote's
+      keys work as before.
+    - **Recording tips** (`app/rec_tips.py`): every day at 05:00, per viewer,
+      programmes of the coming week like what was recorded before (the same
+      programme, or TMDB "like it"); Today row "Berrie suggests recording".
 
 ## Tests (30 Nov, evening)
 

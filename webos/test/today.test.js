@@ -368,3 +368,24 @@ test('Best film of the day: today and the next 2 days, each with its day', async
   assert.strictEqual(d.querySelector('[data-id="hl-p2"] .hl-day').textContent, 'Tomorrow');
   assert.ok(d.querySelector('[data-id="hl-p3"]'));
 });
+
+test('Berrie suggests recording: the tips of 05:00 as a row; OK shows why and Record', async () => {
+  const t = Date.now() / 1000;
+  const T = today();
+  T.record_tips = [
+    { title: 'Formule 1: GP Bahrein', genre: '', start: t + 86400, end: t + 86400 + 7200, channel_id: 3, channel: 'NL: NPO 1', program_id: 7001,
+      overview: '', poster: '', year: '', rating: null, reason: 'again', because: 'Formule 1: GP Bahrein', recording: null },
+    { title: 'Collateral', genre: 'Thriller', start: t + 3600, end: t + 9000, channel_id: 3, channel: 'NL: NPO 1', program_id: 7002,
+      overview: 'A cab driver.', poster: '', year: '2004', rating: 7.6, reason: 'alike', because: 'Heat', recording: null },
+    { title: 'Over', start: t - 7200, end: t - 3600, channel_id: 3, channel: 'NL: NPO 1', program_id: 7003, reason: 'again', because: 'Over' },
+  ];
+  const { d } = bootToday({ routes: { '/today': () => T, '/continue': CONTINUE, '/series': SERIES, '/radio': RADIO, '/channels': channels } });
+  await settle(); await settle(); await settle();
+  assert.ok(sections(d).includes('Berrie suggests recording'), sections(d).join(' | '));
+  assert.match(d.querySelector('[data-id="rt-7001"]').textContent, /Tomorrow .* · NPO 1You recorded it before/);
+  assert.match(d.querySelector('[data-id="rt-7002"]').textContent, /Because you recorded Heat/);
+  assert.strictEqual(d.querySelector('[data-id="rt-7003"]'), null, 'not what ended');
+  d.querySelector('[data-id="rt-7002"]').click(); await settle();
+  assert.match(d.getElementById('overlay').textContent, /Collateral \(2004\).*Because you recorded Heat.*A cab driver/);
+  assert.ok(inDialog(d, /Record/));
+});

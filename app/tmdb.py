@@ -315,6 +315,8 @@ def todo(db, now: float | None = None) -> list[tuple]:
                     out.append(("season", str(show["id"]), str(s)))
     from . import recommend                 # what people watched, and what is like it ("Because you watched")
     out.extend(w for w in recommend.todo_items(db, now) if w not in out)
+    from . import rec_tips                  # what people recorded, and what is like it (recording tips at 05:00)
+    out.extend(w for w in rec_tips.todo_items(db, now) if w not in out)
     from . import taste                     # Berrie picks: the popular list and the genre names
     out.extend(w for w in taste.todo_items(db) if w not in out)
     from . import family                    # age ratings for the kids profiles (a few hundred a round, last)
