@@ -1462,6 +1462,7 @@ FILMS_TTL = 300
 
 
 def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: str, who: int | None = None) -> dict:
+    t0 = time.time()
     day = local_now(now).date()
     recs = _recordings(db, viewer_id, now - 86400)
     matches = build_matches(db, allowed, recs, now, who)
@@ -1480,6 +1481,9 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
             _HIGHLIGHTS.clear()
         _HIGHLIGHTS[key] = (time.time(), best)
     highlight = pick_highlight(best, day)
+    took = time.time() - t0
+    if took > 3:
+        logger.info("today-warm scope=%s took %.1f s", scope, took)
     return {"date": day.isoformat(), "generated_at": int(now), "weather": None,
             "tip": choose_tip(matches, films, highlight, now), "matches": matches, "films": films,
             "highlight": highlight, "highlights": coming_highlights(best, day),
