@@ -1558,7 +1558,6 @@ async def app_leagues_put(request: web.Request) -> web.Response:
 async def warm_today(db_path: str, settings) -> None:
     """Keep the Today page of every viewer and profile warm: on the Pi building it takes
     seconds (the guide is a big table), and a device gives up after 20 s."""
-    from .app_api import _allowed_ids, _img_url
     await asyncio.sleep(90)                    # the server starts first
     while True:
         try:
@@ -1572,6 +1571,7 @@ async def warm_today(db_path: str, settings) -> None:
 
 def _warm_round(db_path: str, public: str) -> None:
     """One round of warming: the Today page of every viewer and profile."""
+    from .app_api import _allowed_ids, _img_url
     db = sqlite3.connect(db_path)
     db.row_factory = sqlite3.Row
     try:
