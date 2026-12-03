@@ -5,6 +5,14 @@ Updated 2026-12-03 by Claude. **Read this whole file first**, then
 of the code you will touch. `API.md` and `docs/APP_API.md` describe the HTTP
 API; `webos/README.md` describes the TV app.
 
+> **Keep this file up to date — always.** Whenever something changes (a
+> feature, a build, a deploy, a version, a published file, an open item, a
+> new pitfall or a new rule from the user), update this file in the same
+> commit. In particular keep the **Versions** table in section 1b current
+> for every build, even when it is not published: not every build is
+> published (the user decides), so the table says what was built and what
+> is published, separately.
+
 ---
 
 ## 1. What this project is
@@ -22,6 +30,22 @@ A home IPTV system for one family, branded **Berrie** (public names
   | LG webOS TV | `webos/` | plain JS/HTML/CSS (Chrome 79 engine), `.ipk` | 1.23.0 on the TV |
   | Android phone + Android TV (Mi Box) | `android/` | Kotlin, Jetpack Compose, Media3 | 2026.12.24 (code 24) |
   | Windows + Ubuntu | `desktop/` | Kotlin Compose Desktop, mpv in the window | 2026.12.24 |
+
+## 1b. Versions (update on every build, publish or deploy)
+
+| Part | Code version (in the repo) | Last built | Published / installed | Where |
+|---|---|---|---|---|
+| Server | branch head | — | Pi: `90650ea` · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
+| webOS | 1.23.0 (`webos/app/appinfo.json`) | 1.23.0 | 1.23.0 on the LG TV | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.24, code 24 | 2026.12.24 | 2026.12.24 | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.24 | 2026.12.24 | 2026.12.24 | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.24 | 2026.12.24 | 2026.12.24 | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+
+Code newer than the last build (3 Dec, not built yet): why popup, rate
+after watching, TV player buttons, recording tips, Talk to Berrie, question
+rounds. When you build, raise the version, fill in "Last built"; fill in
+"Published" only when it was really published or installed. A built but
+unpublished version is fine; say so in the table.
 
 The user (Dutch, also uses Turkish channels; UI languages en/nl/tr) talks
 to you in short English messages. They test on their own devices, not on
@@ -80,6 +104,8 @@ These are standing rules from the user, also kept in Claude's memory
    says otherwise (the LG's SS IPTV does not reconnect by itself).
 7. Builds on srv01 at low priority; it also serves TV.
 8. Answer in plain, short English; the user asks "eta?" often.
+9. **Keep HANDOVER.md current** (see the top), including the Versions
+   table; not every build gets published.
 
 ## 5. Architecture
 
