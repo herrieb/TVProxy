@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "uk.berrie.tv"
-version = "2026.12.25"
+version = "2026.12.27"
 val appVersion = version.toString()
 
 kotlin { jvmToolchain(17) }

@@ -143,6 +143,7 @@ internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
     val profile by state.profile.collectAsState()
     val profiles by state.profiles.collectAsState()
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     // the clock: what ended since the page was loaded goes, the greeting follows the hour
     var now by remember { mutableStateOf(Fmt.now()) }
     LaunchedEffect(Unit) {
@@ -194,7 +195,28 @@ internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
         }
         todayRow("continue", T("Continue watching"), cont.orEmpty(), { _, c -> "c-${c.kind}-${c.id}" }) { c -> ContinueTile(c) { TodayActions.playContinue(ctx, state, c) } }
         if (TodayFor.tip(t, now) != null) item(key = "tip") { Tip(state, t, open) }
+        val leagues = t.leagues
+        if (leagues.all.isNotEmpty()) {
+            item(key = "row_leagues") {
+                Column {
+                    RowTitle(T("Competitions"))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(6.dp)) {
+                        items(leagues.all, key = { "lg-${it.id}" }) { c ->
+                            val on = leagues.selected.contains(c.id)
+                            LeagueChip(c.name, on) {
+                                val sel = leagues.selected.toMutableList()
+                                if (on) sel.remove(c.id) else sel.add(c.id)
+                                if (sel.isNotEmpty()) scope.launch { state.setLeagues(sel) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         todayRow("matches", T("Matches today"), TodayFor.matches(t, now), { i, m -> "m-${m.programId ?: i}" }) { m ->
+            MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else open(TvPage.MatchP(m)) }
+        }
+        todayRow("nathigh", T("Highlights: the national teams"), t.nationalHighlights, { i, m -> "nh-${m.programId ?: i}" }) { m ->
             MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else open(TvPage.MatchP(m)) }
         }
         todayRow("live", T("Live now"), live, { _, g -> g.key }) { g -> ChannelCard(state, g) }
@@ -333,6 +355,18 @@ private fun Tip(state: AppState, t: Today, open: (TvPage) -> Unit) {
 @Composable
 private fun ContinueTile(c: ContinueItem, onClick: () -> Unit) =
     PosterTile(TodayActions.posterFilm(c), c.poster.ifBlank { null }, c.title, Continue.subtitle(c), onClick = onClick)
+
+/** One competition of the matches: a chip you switch on and off (the competitions you want to see). */
+@Composable
+private fun LeagueChip(name: String, on: Boolean, onClick: () -> Unit) {
+    TvCard(onClick = onClick, modifier = Modifier.width(200.dp).height(56.dp), focusedScale = 1.06f) {
+        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (on) "✓ " else "", color = Palette.cyan, fontSize = 15.sp)
+            Text(name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (on) Palette.cyan else Palette.muted)
+        }
+    }
+}
 
 @Composable
 private fun MatchCard(m: Match, onClick: () -> Unit) {

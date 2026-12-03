@@ -1,8 +1,10 @@
 package uk.berrie.tv.desktop
 
+import uk.berrie.tv.data.Competition
 import uk.berrie.tv.data.ContinueItem
 import uk.berrie.tv.data.Film
 import uk.berrie.tv.data.ItemRecording
+import uk.berrie.tv.data.Leagues
 import uk.berrie.tv.data.Match
 import uk.berrie.tv.data.Today
 import uk.berrie.tv.data.TonightFilm
@@ -34,6 +36,22 @@ class TodaySeriesTest {
         val b = TodayEdit.mark(TodayEdit.mark(t, 3, planned), 3, null)
         assertNull(b.films[0].recording)
         assertEquals(t.matches, TodayEdit.mark(t, 77, planned).matches)
+    }
+
+    @Test
+    fun `the competitions of the matches and the national team highlights`() {
+        val t = Today(
+            matches = listOf(Match(competition = "Süper Lig", competitionId = "super lig", home = "Fenerbahçe",
+                away = "Erzurumspor", homeGoals = 2, awayGoals = 1)),
+            nationalHighlights = listOf(Match(competition = "National teams", home = "Nederland", away = "Slovenië")),
+            leagues = Leagues(listOf("super lig"), listOf(Competition("super lig", "Süper Lig"))),
+        )
+        assertEquals("2 - 1", t.matches[0].score)
+        assertEquals("super lig", t.matches[0].competitionId)
+        assertEquals(1, t.nationalHighlights.size)
+        assertEquals("Nederland – Slovenië", t.nationalHighlights[0].teams)
+        assertEquals(listOf("super lig"), t.leagues.selected)
+        assertEquals("Süper Lig", t.leagues.all[0].name)
     }
 
     @Test

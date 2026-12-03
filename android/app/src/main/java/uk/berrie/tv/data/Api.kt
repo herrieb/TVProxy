@@ -298,6 +298,9 @@ class Api(
     suspend fun seriesSeen(id: String) = callNoBody(request("/series/" + enc(id) + "/seen").post(ByteArray(0).toRequestBody()).build())
     /** The last 20 things this account started and did not finish, newest first. */
     suspend fun continueWatching(): ContinueList = get("/continue")
+    /** The competitions this person wants to see (the matches of Today). */
+    suspend fun leagues(): Leagues = get("/leagues")
+    suspend fun putLeagues(ids: List<String>): Leagues = send("PUT", "/leagues", LeaguesBody(ids))
 
     // --- Berrie picks (app/taste.py) ---
     /** The next 10 films to vote on, in [lang] (nl, en, tr), and what Berrie knows so far. */

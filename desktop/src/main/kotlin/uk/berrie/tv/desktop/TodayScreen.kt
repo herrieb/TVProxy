@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Umbrella
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -191,9 +192,32 @@ fun TodayScreen(state: DesktopState, openPicks: () -> Unit = {}, openRecordings:
                 }
             }
             val matches = TodayFor.matches(t, now)
+            val leagues = t.leagues
+            if (leagues.all.isNotEmpty()) {
+                item(key = "t:leagues") { SectionTitle(T("Competitions")) }
+                item(key = "r:leagues") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(leagues.all, key = { "lg:${it.id}" }) { c ->
+                            val on = leagues.selected.contains(c.id)
+                            FilterChip(selected = on, onClick = {
+                                val sel = leagues.selected.toMutableList()
+                                if (on) sel.remove(c.id) else sel.add(c.id)
+                                if (sel.isNotEmpty()) scope.launch { state.setLeagues(sel) }
+                            }, label = { Text(c.name) })
+                        }
+                    }
+                }
+            }
             if (matches.isNotEmpty()) {
                 item(key = "t:matches") { SectionTitle(T("Matches today"), "${matches.size}") }
                 itemsIndexed(matches, key = { i, m -> "m:${m.programId ?: "i$i"}" }) { _, m ->
+                    MatchRow(m, Modifier.padding(vertical = 4.dp)) { if (m.live) state.watchChannels(m.channelIds) else pick = TodayPick.M(m) }
+                }
+            }
+            val natHigh = t.nationalHighlights
+            if (natHigh.isNotEmpty()) {
+                item(key = "t:nathigh") { SectionTitle(T("Highlights: the national teams"), "${natHigh.size}") }
+                itemsIndexed(natHigh, key = { i, m -> "nh:${m.programId ?: "i$i"}" }) { _, m ->
                     MatchRow(m, Modifier.padding(vertical = 4.dp)) { if (m.live) state.watchChannels(m.channelIds) else pick = TodayPick.M(m) }
                 }
             }

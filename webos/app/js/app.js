@@ -1266,6 +1266,31 @@
     list.appendChild(h('div', { class: 'section', text: title }));
     list.appendChild(h('div', { class: 'trow', 'data-scroll': true, 'data-row': key }, items.map(card)));
   }
+  /** The competitions the person wants to see: the chips above the matches. */
+  function leagueRow() {
+    var L = (S.today && S.today.leagues) || {};
+    var all = L.all || [];
+    if (!all.length) return null;
+    var sel = L.selected || [];
+    return h('div', {}, h('div', { class: 'section', text: T('Competitions') }),
+      h('div', { class: 'tabs', 'data-scroll': true, style: { overflow: 'hidden', whiteSpace: 'nowrap' } },
+        all.map(function (c) {
+          var on = sel.indexOf(c.id) >= 0;
+          return btn(c.name, function () { pickLeague(c.id, on); }, on ? 'on' : '', 'lg-' + c.id);
+        })));
+  }
+  function pickLeague(id, on) {
+    var L = (S.today && S.today.leagues) || {};
+    var sel = (L.selected || []).slice();
+    if (on) { var i = sel.indexOf(id); if (i >= 0) sel.splice(i, 1); }
+    else if (sel.indexOf(id) < 0) sel.push(id);
+    if (!sel.length) { toast(T('Keep at least one competition')); return; }
+    guard('PUT', '/leagues', { leagues: sel }).then(function (r) {
+      if (!r) return;
+      S.today.leagues = r;
+      loadToday(); render();
+    });
+  }
   function recMark(item) { return item.recording ? h('span', { class: 'rec-mark', text: item.recording.state === 'recording' ? T('⏺ recording') : item.recording.state === 'completed' ? T('⏺ recorded') : T('⏺ planned') }) : null; }
   function isOn(p) { var t = now(); return p.start <= t && p.end > t; }
 
@@ -1521,7 +1546,9 @@
     });
     todayRow(list, 'continue', T('Continue watching'), S.cont, contCard);
     var tip = tipCard(TD); if (tip) list.appendChild(tip);
+    var leagues = leagueRow(); if (leagues) list.appendChild(leagues);
     todayRow(list, 'matches', T('Matches today'), notOver(TD.matches), matchCard);
+    todayRow(list, 'nathigh', T('Highlights: the national teams'), TD.national_highlights, matchCard);
     var favs = S.groups.filter(function (g) { return g.favorite; }), live = [];
     Logic.orderFavourites(favs, S.watch, now()).forEach(function (p) { live = live.concat(p.items); });
     todayRow(list, 'live', T('Live now'), live.slice(0, 24), liveCard);

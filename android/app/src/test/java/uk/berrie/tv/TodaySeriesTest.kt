@@ -64,8 +64,24 @@ class TodaySeriesTest {
         assertNull(empty.weather)
     }
 
-    @Test fun weatherKinds() {
-        assertEquals(WeatherKind.SUN, WeatherKind.of(0))
+    @Test fun theCompetitionsAndTheNationalHighlights() {
+        val t = json.decodeFromString<Today>("""{"date":"2026-12-01",
+  "matches": [{"competition":"Süper Lig", "competition_id":"super lig", "title":"Fenerbahçe – Erzurumspor",
+               "home":"Fenerbahçe", "away":"Erzurumspor", "start": 1764615600, "end": 1764622800, "live": true,
+               "home_goals": 2, "away_goals": 1, "channels": []}],
+  "national_highlights": [{"competition":"National teams", "title":"Nederland – Slovenië",
+               "home":"Nederland", "away":"Slovenië", "start": 1764615600, "end": 1764622800, "channels": []}],
+  "leagues": {"selected": ["super lig", "eredivisie"],
+              "all": [{"id":"eredivisie","name":"Eredivisie"},{"id":"super lig","name":"Süper Lig"}]}}""")
+        assertEquals(listOf("super lig", "eredivisie"), t.leagues.selected)
+        assertEquals(listOf("Eredivisie", "Süper Lig"), t.leagues.all.map { it.name })
+        assertEquals("2 - 1", t.matches[0].score)
+        assertEquals("super lig", t.matches[0].competitionId)
+        assertEquals(1, t.nationalHighlights.size)
+        assertEquals("Nederland – Slovenië", t.nationalHighlights[0].teams)
+    }
+
+    @Test fun weatherKinds() {        assertEquals(WeatherKind.SUN, WeatherKind.of(0))
         assertEquals(WeatherKind.PARTLY, WeatherKind.of(2))
         assertEquals(WeatherKind.CLOUD, WeatherKind.of(3))
         assertEquals(WeatherKind.FOG, WeatherKind.of(48))

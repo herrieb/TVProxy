@@ -35,18 +35,24 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `432d9cb` | — | Pi: `432d9cb` (3 Dec 12:57 CEST) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.25.0 (`webos/app/appinfo.json`) | 1.25.0 | **1.25.0 on the LG TV** (3 Dec 12:59) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.26, code 26 | 2026.12.26 (3 Dec, sha256 5518f222…) | **2026.12.26** (3 Dec 13:18) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.25 | 2026.12.25 (3 Dec morning) | **2026.12.25** (3 Dec 11:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.25 | 2026.12.25 (3 Dec morning) | **2026.12.25** (3 Dec 11:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Server | `88ad94f` + this commit | — | Pi: `432d9cb` (3 Dec 12:57 CEST) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
+| webOS | 1.26.0 (`webos/app/appinfo.json`) | 1.26.0 | **1.25.0 on the LG TV** (3 Dec 12:59) | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.27, code 27 | 2026.12.27 | **2026.12.26** (3 Dec 13:18) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.27 | 2026.12.27 | **2026.12.25** (3 Dec 11:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.27 | 2026.12.27 | **2026.12.25** (3 Dec 11:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
 Pi, and in Android/desktop 2026.12.25. The work of 3 Dec (afternoon) — the
 matches of today with the channel, the why-notes that steer the picks, "Berrie
 advises to watch this" and the films that go with a film that just ended — is
-in webOS 1.25.0 and Android 2026.12.26; the desktop still needs a build. When you build, raise the version, fill in "Last built"; fill in
+in webOS 1.25.0 and Android 2026.12.26. The work of 3 Dec (evening) — the
+matches per competition with the competitions you can switch on and off, the
+fixtures from the internet (ESPN) that say which competition it is and whether
+it is live, the highlights of the Dutch and Turkish national teams and the
+Formula 1 practices/sprint/qualifying/race — is in webOS 1.26.0, Android
+2026.12.27 and desktop 2026.12.27 (all three built, **not published yet**).
+When you build, raise the version, fill in "Last built"; fill in
 "Published" only when it was really published or installed. A built but
 unpublished version is fine; say so in the table.
 
@@ -139,7 +145,37 @@ These are standing rules from the user, also kept in Claude's memory
   service), `errors.py` (app error reports), `family.py` (profiles, PIN),
   `admin*.py` (the web admin).
 - `today.py`: the Today screen (greeting, usually on now, new episodes,
-  films tonight, best film of the day, **record_tips**).
+  films tonight, best film of the day, **record_tips**). It also has **the
+  matches of today** (see below).
+- `fixtures.py`: **the football fixtures from the internet** (ESPN's public
+  scoreboard, `site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard`,
+  no key; the Formula 1 from `…/sports/racing/f1/scoreboard`). Table
+  `app_fixtures` (competition, home, away, kickoff, state `pre|in|post`,
+  goals). `run_daily()` refreshes them every 15 min (the live state changes)
+  and the F1 races once an hour. `same_team()` matches our club names with
+  ESPN's (`Inter` = `Internazionale`, `Amedspor` = `Amed SFK`); `match_fixture()`
+  finds the fixture of a match in the guide (the closest kickoff).
+
+**The matches of Today** (`app/today.py`, the feature of 3 Dec evening):
+
+- one entry per match, **only the live one**: a rerun of a match that was
+  played before is not shown (the first airing in the guide history must be
+  today) and a match that is over is gone (the fixture says `post`, or the
+  guide's end time has passed);
+- the competition comes from the **title** (the guide names it), else from
+  the **fixture** (ESPN), else from the **teams** (same league), else from
+  the **channel** (the Turkish guide does not name it);
+- the competitions you want to see are **your choice** (per person, table
+  `app_leagues`, `GET`/`PUT /leagues`): the default is the Turkish and Dutch
+  competitions and the three European ones (Süper Lig, Türkiye Kupası, Süper
+  Kupa, Eredivisie, KNVB Beker, Johan Cruijff Schaal, Champions League, Europa
+  League, Conference League); the European top leagues (Premier League, La
+  Liga, Serie A, Bundesliga, Ligue 1) are a choice. The matches of the
+  national teams and the ones we could not place are always there;
+- `national_highlights`: the highlights of the Dutch and Turkish national
+  teams (a row of their own in the apps);
+- the Formula 1 shows the practices, the sprint, the qualifying and the race
+  of this weekend (the reruns of the races before it are gone).
 - `tmdb.py`: TMDB lookups with a cache table: `known()`, `fresh()`,
   `store()`, `bulk()`, a warm-up `todo()` loop (now also
   `rec_tips.todo_items`). `movie_json` gives poster, year, genres,
@@ -287,10 +323,9 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 
 ## 8. Open items (also see docs/STATUS.md "Open items")
 
-1. **Build the desktop app for the work of 3 Dec (afternoon)**: the code is
-   there (the tests are green) but the user chose webOS + Android only; the
-   desktop is still the published 2026.12.25. Raise the version (2026.12.26)
-   when building.
+1. **Deploy the work of 3 Dec (evening)** (server to the Pi, webOS 1.26.0 to
+   the TV, Android 2026.12.27 to the Pi, desktop 2026.12.27 to the Pi) — the
+   code and the tests are green, the versions are raised.
 2. **Deploy the server to srv01**: its own tv-proxy is behind (checkout
    `/opt/tv-proxy-src` at `767558e`, 30 Nov era). `deploy/update-srv01.sh`
    pulls from the Pi (which is now at `621f8bb`) and rsyncs `app/` into
@@ -325,6 +360,27 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
   /tmp/up.log 2>&1 &`) and stop it afterwards with
   `pkill -f "[u]pload-progress"` (the brackets, or pkill kills its own
   command line and the call hangs).
+- **The guide lies about the end times** (a match of 105 min ends 30 min
+  early in the guide) → the old "the match must last 45 min" filter is gone;
+  a match that is over is now decided by the fixture (ESPN) or by the guide's
+  end time.
+- **The guide repeats every match** (the live one and two reruns) and it
+  repeats it for days → a match is shown only when its **first airing in the
+  guide history is today**; the history is kept 21 days now
+  (`app/epg.py: KEEP_DAYS`, it was 1 day). The history grows ~1 day per day,
+  so the old reruns are only gone after a few days.
+- The guide does not name the Turkish competition → the channel says which
+  one it is (`app/today.py: CHANNEL_COMPETITIONS`: A Spor = Türkiye Kupası,
+  beIN Sports 1/2 = Süper Lig, beIN 3 = Premier League, beIN 4 = Ligue 1,
+  TRT TabiiSpor = Champions League).
+- The Dutch guide names the competition ("Voetbal: KNVB-beker …", "LaLiga: …",
+  "DFB-Pokal: …", "Coppa Italia: …") → **the name in the title wins** over the
+  league of the teams.
+- ESPN's Turkish league coverage is incomplete (a few matches a day) → the
+  Turkish matches fall back to the channel; everything else comes from ESPN.
+- ESPN answers 403 for `api.sofascore.com` and `thesportsdb.com` from this
+  network; ESPN's own scoreboard works.
+
 - The Pi sudo password is not in this file, but it is in the user's own
   `~/.bash_history` (`sudo -S` lines). It works for the Pi from srv01.
 - To test the public App API (`/api/app/v1/...`) you need a **device**

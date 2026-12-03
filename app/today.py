@@ -397,9 +397,10 @@ SUPER_LIG = {
     "Çaykur Rizespor": ["Çaykur Rizespor", "Rizespor"],
     # promoted for 2026-27 (Erzurumspor seen in the guide; the rest: check!)
     "Erzurumspor": ["Erzurumspor", "Erzurumspor FK", "Erzurum BB"],
-    "Amedspor": ["Amedspor", "Amed SK", "Amed Sportif"],
+    "Amedspor": ["Amedspor", "Amed SK", "Amed SF", "Amed S.F.", "Amed Sportif"],
     "Pendikspor": ["Pendikspor"],
     "Bodrum FK": ["Bodrum FK", "Bodrumspor", "Sipay Bodrum"],
+    "Sivasspor": ["Sivasspor"],
 }
 # the biggest clubs: a match between two of these is the "Tip of the day"
 TOP_TEAMS = {"Ajax", "PSV", "Feyenoord", "AZ", "FC Twente", "Fenerbahçe", "Galatasaray", "Beşiktaş", "Trabzonspor"}
@@ -410,17 +411,205 @@ _CAPS_ONLY = {"gs", "fb", "ts", "bjk", "ado", "az", "pec", "nec", "nac", "psv"}
 # a spelling that is another club when these words follow ('Sparta Praag')
 _NOT_FOLLOWED = {"sparta": r"(?!\s+(?:praag|praha|prague|prag)(?!\w))"}
 
-LEAGUE = {**{k: "Eredivisie" for k in EREDIVISIE}, **{k: "Süper Lig" for k in SUPER_LIG}}
+# the Eerste Divisie (the Dutch second league: the KNVB-beker) and the European top leagues,
+# with the spellings seen in the guides (the teams come from the EPGShare files).
+EERSTE_DIVISIE = {
+    "Jong Ajax": ["Jong Ajax"],
+    "Jong AZ": ["Jong AZ"],
+    "Jong PSV": ["Jong PSV"],
+    "Jong Utrecht": ["Jong Utrecht"],
+    "Jong Heerenveen": ["Jong Heerenveen"],
+    "Jong FC Twente": ["Jong Twente", "Jong FC Twente"],
+    "Jong Groningen": ["Jong Groningen"],
+    "Jong Sparta Rotterdam": ["Jong Sparta"],
+    "Jong NEC": ["Jong NEC"],
+    "De Treffers": ["De Treffers"],
+    "Vitesse": ["Vitesse"],
+    "MVV Maastricht": ["MVV", "MVV Maastricht"],
+    "Helmond Sport": ["Helmond Sport"],
+    "TOP Oss": ["TOP Oss"],
+    "FC Eindhoven": ["FC Eindhoven", "Eindhoven"],
+    "VVV-Venlo": ["VVV", "VVV-Venlo"],
+    "De Graafschap": ["De Graafschap", "SC De Graafschap"],
+    "FC Den Bosch": ["FC Den Bosch", "Den Bosch"],
+    "SC Emmen": ["FC Emmen", "Emmen", "SC Emmen"],
+    "Roda JC": ["Roda JC", "Roda"],
+    "FC Volendam": ["Volendam", "FC Volendam", "RKAV Volendam"],
+    "Almere City": ["Almere City", "Almere"],
+    "NAC Breda": ["NAC Breda", "NAC"],
+    "SC Cambuur": ["Cambuur", "SC Cambuur"],
+    "Willem II": ["Willem II", "Willem 2"],
+    "ADO Den Haag": ["ADO Den Haag", "ADO"],
+    "SBV Excelsior": ["Excelsior", "Excelsior Rotterdam", "sbv Excelsior"],
+    "Telstar": ["Telstar", "SC Telstar"],
+    "FC Dordrecht": ["FC Dordrecht", "Dordrecht"],
+    "Quick Boys": ["Quick Boys"],
+}
+PREMIER_LEAGUE = {
+    "Arsenal": ["Arsenal"],
+    "Aston Villa": ["Aston Villa"],
+    "Bournemouth": ["Bournemouth"],
+    "Brentford": ["Brentford"],
+    "Brighton": ["Brighton", "Brighton & Hove Albion"],
+    "Chelsea": ["Chelsea"],
+    "Coventry City": ["Coventry", "Coventry City"],
+    "Crystal Palace": ["Crystal Palace", "C. Palace", "C.Palace"],
+    "Everton": ["Everton"],
+    "Fulham": ["Fulham"],
+    "Hull City": ["Hull City"],
+    "Ipswich Town": ["Ipswich", "Ipswich Town"],
+    "Leeds United": ["Leeds", "Leeds United"],
+    "Liverpool": ["Liverpool"],
+    "Manchester City": ["Man City", "Manchester City"],
+    "Manchester United": ["Man Utd", "Manchester United", "Man United"],
+    "Newcastle United": ["Newcastle", "Newcastle United"],
+    "Nottingham Forest": ["Nott'm Forest", "Nottingham Forest"],
+    "Sunderland": ["Sunderland"],
+    "Tottenham Hotspur": ["Tottenham", "Tottenham Hotspur"],
+    "West Ham United": ["West Ham", "West Ham United"],
+    "Wolverhampton Wanderers": ["Wolves", "Wolverhampton", "Wolverhampton Wanderers"],
+}
+LA_LIGA = {
+    "Atlético Madrid": ["Atlético Madrid", "Atletico Madrid"],
+    "Athletic Club": ["Athletic Club", "Athletic Bilbao"],
+    "Barcelona": ["FC Barcelona", "Barcelona"],
+    "Celta de Vigo": ["Celta de Vigo"],
+    "Elche": ["Elche"],
+    "Getafe": ["Getafe", "Getafe CF"],
+    "Levante": ["Levante"],
+    "Málaga": ["Málaga CF", "Málaga", "Malaga CF", "Malaga"],
+    "Osasuna": ["Osasuna"],
+    "Rayo Vallecano": ["Rayo Vallecano"],
+    "Real Betis": ["Real Betis"],
+    "Real Madrid": ["Real Madrid"],
+    "Real Sociedad": ["Real Sociedad"],
+    "Sevilla": ["Sevilla"],
+    "Valencia": ["Valencia", "Valencia CF"],
+    "Villarreal": ["Villarreal", "Villarreal CF"],
+}
+SERIE_A = {
+    "Atalanta": ["Atalanta"],
+    "Bologna": ["Bologna"],
+    "Como": ["Como"],
+    "Cremonese": ["Cremonese"],
+    "Fiorentina": ["Fiorentina"],
+    "Frosinone": ["Frosinone", "Frosinone Calcio"],
+    "Genoa": ["Genoa"],
+    "Inter": ["Inter", "Internazionale"],
+    "Juventus": ["Juventus"],
+    "Lazio": ["Lazio"],
+    "Lecce": ["Lecce", "US Lecce"],
+    "AC Milan": ["AC Milan", "Milan"],
+    "Monza": ["Monza"],
+    "Napoli": ["Napoli"],
+    "Parma": ["Parma", "Parma Calcio"],
+    "Roma": ["AS Roma", "Roma"],
+    "Sassuolo": ["Sassuolo"],
+    "Torino": ["Torino"],
+    "Udinese": ["Udinese"],
+    "Venezia": ["Venezia", "Venezia FC"],
+}
+BUNDESLIGA = {
+    "Bayern München": ["Bayern München", "Bayern Munchen", "Bayern"],
+    "Bayer Leverkusen": ["Bayer Leverkusen", "Leverkusen"],
+    "Borussia Dortmund": ["Borussia Dortmund", "Dortmund"],
+    "Borussia Mönchengladbach": ["Borussia Mönchengladbach", "Gladbach"],
+    "Eintracht Frankfurt": ["Eintracht Frankfurt", "Frankfurt"],
+    "RB Leipzig": ["RB Leipzig", "Leipzig"],
+    "Hertha BSC": ["Hertha BSC", "Herta BSC", "Hertha"],
+    "SV Elversberg": ["SV Elversberg", "Elversberg"],
+    "SC Paderborn": ["SC Paderborn", "Paderborn"],
+    "VfB Stuttgart": ["Stuttgart", "VfB Stuttgart"],
+    "Werder Bremen": ["Werder Bremen", "Werder"],
+}
+LIGUE_1 = {
+    "Angers": ["Angers", "Angers SCO"],
+    "Auxerre": ["Auxerre"],
+    "Brest": ["Brest"],
+    "Le Havre": ["Le Havre"],
+    "Le Mans": ["Le Mans"],
+    "Lens": ["Lens", "RC Lens"],
+    "Lille": ["Lille"],
+    "Lorient": ["Lorient"],
+    "Lyon": ["Lyon"],
+    "Marseille": ["Marseille", "Olympique de Marseille"],
+    "Monaco": ["Monaco", "AS Monaco"],
+    "Montpellier": ["Montpellier"],
+    "Nantes": ["Nantes"],
+    "Nice": ["Nice", "OGC Nice"],
+    "Paris FC": ["Paris FC"],
+    "Paris Saint-Germain": ["PSG", "Paris Saint-Germain"],
+    "Rennes": ["Rennes"],
+    "Strasbourg": ["Strasbourg"],
+    "Toulouse": ["Toulouse"],
+    "Troyes": ["Troyes"],
+}
+LEAGUE = {**{k: "Eredivisie" for k in EREDIVISIE}, **{k: "Süper Lig" for k in SUPER_LIG},
+          **{k: "Keuken Kampioen Divisie" for k in EERSTE_DIVISIE},
+          **{k: "Premier League" for k in PREMIER_LEAGUE}, **{k: "La Liga" for k in LA_LIGA},
+          **{k: "Serie A" for k in SERIE_A}, **{k: "Bundesliga" for k in BUNDESLIGA},
+          **{k: "Ligue 1" for k in LIGUE_1}}
+
+# the competitions of the matches, with the order they are shown in (the leagues first, then the cups)
+COMPETITIONS = [
+    ("eredivisie", "Eredivisie", 10),
+    ("keuken kampioen divisie", "Keuken Kampioen Divisie", 20),
+    ("super lig", "Süper Lig", 30),
+    ("knvb beker", "KNVB Beker", 40),
+    ("turkiye kupasi", "Türkiye Kupası", 50),
+    ("super kupa", "Süper Kupa", 60),
+    ("johan cruijff schaal", "Johan Cruijff Schaal", 70),
+    ("champions league", "Champions League", 80),
+    ("europa league", "Europa League", 90),
+    ("conference league", "Conference League", 100),
+    ("premier league", "Premier League", 110),
+    ("la liga", "La Liga", 120),
+    ("serie a", "Serie A", 130),
+    ("bundesliga", "Bundesliga", 140),
+    ("ligue 1", "Ligue 1", 150),
+    ("dfb pokal", "DFB-Pokal", 160),
+    ("coppa italia", "Coppa Italia", 170),
+    ("liga portugal", "Liga Portugal", 180),
+    ("nations league", "Nations League", 190),
+]
+COMPETITION_NAMES = {i: n for i, n, _ in COMPETITIONS}
+COMPETITION_NAMES.update({"national teams": "National teams", "football": "Football", "f1": "F1"})
+COMPETITION_ORDER = {i: o for i, _, o in COMPETITIONS}
+COMPETITION_ORDER.update({"national teams": 205, "football": 210, "f1": 200})
+# what is shown until the person picks something else: the Turkish and Dutch competitions
+# and the three European ones (the big European leagues are a choice)
+DEFAULT_LEAGUES = ["super lig", "turkiye kupasi", "super kupa", "eredivisie", "knvb beker",
+                   "johan cruijff schaal", "champions league", "europa league", "conference league"]
+# the competitions that are always there: the matches we could not put in a competition,
+# the matches of the Dutch and Turkish national teams and the F1
+ALWAYS_SHOWN = {"football", "national teams", "f1"}
+
+# the national teams (their matches and highlights are wanted separately)
+NATIONAL = {
+    "Nederland": ["Nederland", "Oranje", "Nederlandse", "Oranjelionen"],
+    "Türkiye": ["Türkiye", "Turkiye", "Milli Takım", "Milli Takim", "Milli Takımı", "Ay Yıldızlılar", "Ay Yıldızlı"],
+}
+_NAT_PATTERNS = sorted(((re.compile(r"(?<!\w)" + re.escape(fold(n)) + r"(?!\w)"), fold(n), canon)
+                         for canon, names in NATIONAL.items() for n in names), key=lambda x: -len(x[1]))
+# the national teams as teams of a match: 'Nederland - Slovenië'
+NATIONAL_TEAM_NAMES = {
+    "Nederland": ["Nederland", "Oranje"],
+    "Türkiye": ["Türkiye", "Turkiye", "Milli Takım", "Milli Takim", "Ay Yıldızlılar"],
+}
+
 
 
 def _team_patterns():
     pats = []
-    for canon, names in [*EREDIVISIE.items(), *SUPER_LIG.items()]:
+    for canon, names in [*EREDIVISIE.items(), *SUPER_LIG.items(), *EERSTE_DIVISIE.items(),
+                         *PREMIER_LEAGUE.items(), *LA_LIGA.items(), *SERIE_A.items(),
+                         *BUNDESLIGA.items(), *LIGUE_1.items(), *NATIONAL_TEAM_NAMES.items()]:
         for n in names:
             pats.append((fold(n), canon))
     pats.sort(key=lambda x: -len(x[0]))         # longest first: 'Sparta Rotterdam' before 'Sparta'
     return [(re.compile(r"(?<!\w)" + re.escape(f) + r"(?!\w)" + _NOT_FOLLOWED.get(f, "")), f, canon)
             for f, canon in pats]
+
 
 
 def _fold_char(ch: str) -> str:
@@ -441,22 +630,163 @@ _SEP = re.compile(r"\s+(?:-|–|—|vs\.?|v\.?)\s+", re.I)
 _EXCLUDE = re.compile(
     r"(?<!\w)(samenvatting|samenvattingen|highlights?|bant|tekrar|ozet|herhaling|magazine|voorbeschouwing|"
     r"nabeschouwing|replay|basketbol|basketball|basket|bsl|euroleague|eurocup|voleybol|volleyball|volleybal|"
-    r"basketbal|hentbol|handbal|handball|futsal|kadin|kadinlar|vrouwen|women|u\d\d|o\d\d|jong|efootball|esports)(?!\w)"
+    r"basketbal|hentbol|handbal|handball|futsal|kadin|kadinlar|vrouwen|women|u\d\d|o\d\d|jong|efootball|esports|"
+    r"aftellen)(?!\w)"
     r"|\(h\)")
+# the sports that are not football (the highlights of the national teams are football)
+_OTHER_SPORT = re.compile(
+    r"(?<!\w)(basketbol|basketball|basket|bsl|euroleague|eurocup|voleybol|volleyball|volleybal|basketbal|"
+    r"hentbol|handbal|handball|futsal|hockey|tennis|badminton|korfbal|rugby|curling|schaatsen)(?!\w)")
 _STUDIO = re.compile(r"(?<!\w)studio(?!\w)")
+# the competition in the title: the guide names it ('Voetbal: KNVB-beker ...',
+# 'LaLiga: ...', 'Galatasaray - Aston Villa , Uefa Şampiyonlar Ligi Grup Maçları').
+# The Turkish guide does not name it, so there the channel says which competition it is.
 _COMPETITIONS = [
-    ("champions league", "Champions League"), ("europa league", "Europa League"),
-    ("conference league", "Conference League"), ("nations league", "Nations League"),
-    ("sampiyonlar ligi", "Champions League"), ("avrupa ligi", "Europa League"), ("konferans ligi", "Conference League"),
+    ("champions league", "Champions League"), ("sampiyonlar ligi", "Champions League"),
+    ("europa league", "Europa League"), ("avrupa ligi", "Europa League"),
+    ("conference league", "Conference League"), ("konferans ligi", "Conference League"),
+    ("nations league", "Nations League"),
     ("knvb beker", "KNVB Beker"), ("knvb-beker", "KNVB Beker"), ("johan cruijff schaal", "Johan Cruijff Schaal"),
-    ("turkiye kupasi", "Türkiye Kupası"), ("ziraat", "Türkiye Kupası"), ("super kupa", "Süper Kupa"),
-    ("keuken kampioen", "Keuken Kampioen Divisie"), ("super lig", "Süper Lig"), ("superlig", "Süper Lig"),
-    ("eredivisie", "Eredivisie"),
+    ("turkiye kupa", "Türkiye Kupası"), ("turkiye'nin kupasi", "Türkiye Kupası"), ("ziraat", "Türkiye Kupası"),
+    ("super kupa", "Süper Kupa"), ("super lig", "Süper Lig"), ("superlig", "Süper Lig"),
+    ("keuken kampioen", "Keuken Kampioen Divisie"), ("eredivisie", "Eredivisie"),
+    ("premier league", "Premier League"), ("la liga", "La Liga"), ("laliga", "La Liga"),
+    ("serie a", "Serie A"), ("bundesliga", "Bundesliga"),
+    ("dfb-pokal", "DFB-Pokal"), ("dfb pokal", "DFB-Pokal"),
+    ("coppa italia", "Coppa Italia"), ("italya kupasi", "Coppa Italia"),
+    ("liga portugal", "Liga Portugal"),
+]
+# the channel that carries a competition without naming it in the title
+CHANNEL_COMPETITIONS = [
+    (r"(?<!\w)a spor(?!\w)", "Türkiye Kupası"),
+    (r"bein sports? 1(?!\d)", "Süper Lig"),
+    (r"bein sports? 2(?!\d)", "Süper Lig"),
+    (r"bein sports? 3(?!\d)", "Premier League"),
+    (r"bein sports? 4(?!\d)", "Ligue 1"),
+    (r"bein sports(?!\s*\d)", "Süper Lig"),
+    (r"tabiispor", "Champions League"),
 ]
 _F1 = re.compile(r"(?<!\w)(formule 1|formula 1|formula one|f1)(?!\w)")
-_F1_SESSION = re.compile(r"(?<!\w)(race|kwalificatie|qualifying|qualification|sprint|grand prix|gp|grote prijs)(?!\w)")
-_F1_NOT = re.compile(r"(?<!\w)(academy|f2|f3|kids)(?!\w)")
+# the sessions we show: the race, the practices, the sprint and the qualifying
+_F1_SESSION = re.compile(r"(?<!\w)(race|racing|kwalific\w*|qualifying|qualification|sprint|grand prix|gp|"
+                         r"grote prijs|training|practice|practices)(?!\w)")
+_F1_NOT = re.compile(r"(?<!\w)(academy|f2|f3|kids|insights|preview)(?!\w)")
 MIN_MATCH = 45 * 60
+HISTORY_DAYS = 21          # the guide history we keep to tell a live match from a rerun
+_NAT_HIGHLIGHT = re.compile(r"(?<!\w)(samenvatting|samenvattingen|highlights?|hoogtepunten)(?!\w)", re.I)
+# the order of the matches: the leagues first, then the cups, then the international ones
+COMPETITIONS_ORDER = ["Eredivisie", "Süper Lig", "Keuken Kampioen Divisie", "KNVB Beker", "Türkiye Kupası",
+                       "Süper Kupa", "Johan Cruijff Schaal", "Champions League", "Europa League",
+                       "Conference League", "Nations League", "F1", "Football"]
+
+
+
+LEAGUES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS app_leagues (
+    who     INTEGER PRIMARY KEY,
+    leagues TEXT NOT NULL DEFAULT '[]',
+    at      REAL NOT NULL
+);
+"""
+
+
+def ensure_leagues(db) -> None:
+    db.executescript(LEAGUES_SCHEMA)
+
+
+def leagues_of(db, who: int) -> list[str]:
+    """The competitions this person wants to see (the default until they pick something)."""
+    try:
+        ensure_leagues(db)
+        r = db.execute("SELECT leagues FROM app_leagues WHERE who=?", (who,)).fetchone()
+    except sqlite3.OperationalError:
+        r = None
+    if not r:
+        return list(DEFAULT_LEAGUES)
+    try:
+        got = [str(x) for x in (json.loads(r[0] or "[]") or [])]
+    except ValueError:
+        got = []
+    return [g for g in got if g in COMPETITION_NAMES] or list(DEFAULT_LEAGUES)
+
+
+def save_leagues(db, who: int, leagues: list[str]) -> list[str]:
+    """The competitions this person wants to see."""
+    ensure_leagues(db)
+    got = [str(x) for x in leagues or [] if str(x) in COMPETITION_NAMES]
+    if not got:
+        got = list(DEFAULT_LEAGUES)
+    db.execute("INSERT OR REPLACE INTO app_leagues (who, leagues, at) VALUES (?,?,?)",
+               (who, json.dumps(got), time.time()))
+    db.commit()
+    return got
+
+
+def leagues_json(db, who: int) -> dict:
+    """What the apps need: the competitions there are and the ones this person picked."""
+    return {"selected": leagues_of(db, who),
+            "all": [{"id": i, "name": n} for i, n, _ in sorted(COMPETITIONS, key=lambda x: x[2])]}
+
+
+def competition_id(name: str) -> str:
+    """The id of a competition: 'Eredivisie' -> 'eredivisie'."""
+    f = fold(name or "")
+    for i, n, _ in COMPETITIONS:
+        if fold(n) == f:
+            return i
+    if f in ("national teams", "football", "f1"):
+        return f
+    return re.sub(r"[^a-z0-9]+", "-", (name or "").casefold()).strip("-")
+
+
+def competition_rank(cid: str) -> int:
+    """The order of the competitions: the leagues first, then the cups."""
+    return COMPETITION_ORDER.get(cid, 500)
+
+
+def competition_name(cid: str) -> str:
+    return COMPETITION_NAMES.get(cid, cid)
+
+
+def national_team(text: str) -> str | None:
+    """The national team in this text: 'Nederland' or 'Türkiye'."""
+    f = fold(text or "")
+    for pat, _, canon in _NAT_PATTERNS:
+        if pat.search(f):
+            return canon
+    return None
+
+
+def parse_national_highlight(title: str) -> dict | None:
+    """A highlight of a match of the Dutch or Turkish national team: {'home', 'away', 'national'}."""
+    t = re.sub(r"\s+", " ", title or "").strip()
+    if not t:
+        return None
+    nat = national_team(t)
+    if not nat or not _NAT_HIGHLIGHT.search(fold(t)):
+        return None
+    parts = _SEP.split(t)
+    other = ""
+    for i, part in enumerate(parts):
+        if national_team(part) != nat:
+            continue
+        for j in (i + 1, i - 1):                       # the other side of the match
+            if 0 <= j < len(parts):
+                cand = _side_text(parts[j], left=(j < i))
+                if _plausible_team(cand):
+                    other = cand
+                    break
+        if not other:                                  # the other side is in the same part
+            rest = re.sub(r"(?<!\w)" + re.escape(fold(nat)) + r"(?!\w)", " ", fold(part))
+            rest = re.split(r"[:|]", rest)[-1].strip(" -–.,")
+            if _plausible_team(rest) and len(rest) > 3:
+                other = rest
+        break
+    if not other:
+        return None
+    if other == nat:
+        return None
+    return {"home": nat, "away": other, "national": nat}
 
 
 def excluded(title: str) -> bool:
@@ -497,20 +827,32 @@ def _side_text(text: str, left: bool) -> str:
 
 
 def _plausible_team(name: str) -> bool:
-    return bool(name) and len(name) <= 30 and len(name.split()) <= 4 and bool(re.search(r"[A-Za-zÀ-ÿ]", name)) \
-        and not re.search(r"\d{2,}", name)
+    """A team name we did not know: 'Serik Spor' yes, 'Scarlatti, Albéniz' or 'D Day' no."""
+    if not name or len(name) > 30 or len(name.split()) > 4 or not re.search(r"[A-Za-zÀ-ÿ]", name):
+        return False
+    if re.search(r"\b(19|20)\d{2}\b", name) or "," in name or ":" in name:
+        return False
+    if re.search(r"(?<!\w)(live|aftellen|programma|programme|uitzending)(?!\w)", name, re.I):
+        return False
+    if name.casefold() in ("voetbal", "futbol", "football", "live", "sport", "nieuws", "samenvatting"):
+        return False
+    for w in name.split():
+        if len(w.rstrip(".")) < 2 and not w.endswith("."):      # 'D Day' is not a club
+            return False
+    return True
 
 
 def parse_match(title: str) -> dict | None:
-    """{'home', 'away', 'competition'} for a football match of our teams, {'f1': True} for an F1
-    session, None otherwise (also for reruns, summaries, other sports)."""
+    """{'home', 'away', 'competition', 'labelled'} for a football match of our teams, {'f1': True}
+    for an F1 session, None otherwise (also for reruns, summaries, other sports)."""
     title = re.sub(r"\s+", " ", title or "").strip()
+    title = re.sub(r"\s+[12]e\s+helft\b.*$", "", title, flags=re.I)     # the same match, in two parts
     if not title or excluded(title):
         return None
     f = fold(title)
     if _F1.search(f):
         if _F1_SESSION.search(f) and not _F1_NOT.search(f):
-            return {"f1": True, "competition": "F1"}
+            return {"f1": True, "competition": "F1", "labelled": True}
         return None
     parts = _SEP.split(title)
     for i in range(len(parts) - 1):
@@ -526,17 +868,23 @@ def parse_match(title: str) -> dict | None:
             if not _plausible_team(away):
                 continue
         elif b and not a:
+            if ":" in left:                       # 'Ravel: L'Heure ...': a concert, not a match
+                continue
             home, away = _side_text(left, left=True), b[0]
             if not _plausible_team(home):
                 continue
         else:
             continue
-        la, lb = LEAGUE.get(home), LEAGUE.get(away)
-        if la and la == lb:
-            comp = la
-        else:
-            comp = next((name for word, name in _COMPETITIONS if word in f), "Football")
-        return {"home": home, "away": away, "competition": comp}
+        # the competition: the name in the title wins, else the league of the two teams
+        comp = next((name for word, name in _COMPETITIONS if word in f), "")
+        labelled = bool(comp)
+        if not comp:
+            la, lb = LEAGUE.get(home), LEAGUE.get(away)
+            if la and la == lb:
+                comp = la
+            elif home in NATIONAL_TEAM_NAMES or away in NATIONAL_TEAM_NAMES:
+                comp = "National teams"
+        return {"home": home, "away": away, "competition": comp, "labelled": labelled}
     return None
 
 
@@ -619,20 +967,40 @@ def _match_channels(progs: list[dict], channels: dict[int, dict]) -> list[dict]:
             for c in sorted(by_base.values(), key=lambda c: (c["start"], c["rank"], c["name"]))]
 
 
-def build_matches(db, allowed: list[int], recs: list[dict], now: float) -> list[dict]:
+def channel_competition(chans: list[dict], channels: dict[int, dict]) -> str:
+    """The competition of a match we could not read from the title: the Turkish guide does not
+    name it, but the channel says which competition it is ('A Spor' has the Türkiye Kupası)."""
+    for c in chans:
+        name = fold(channels.get(c["channel_id"], {}).get("display_name") or "")
+        for pat, comp in CHANNEL_COMPETITIONS:
+            if re.search(pat, name):
+                return comp
+    return "Football"
+
+
+def build_matches(db, allowed: list[int], recs: list[dict], now: float, who: int | None = None) -> list[dict]:
+    """The matches that are live today: the ones whose first airing in the guide (the last
+    HISTORY_DAYS days) is today. A rerun of a match that was played before is not shown.
+    The competition and the live state come from the fixtures (app/fixtures.py) when we know
+    them; the channel always comes from the guide."""
     from .recorder import _quality_rank
+    from . import fixtures as fx_mod
     channels = _viewer_channels(db, allowed)
     if not channels:
         return []
-    day_end = at_local(local_now(now).date() + dt.timedelta(days=1), 0)    # today only, up to midnight
+    day = local_now(now).date()
+    day_start, day_end = at_local(day, 0), at_local(day + dt.timedelta(days=1), 0)
+    history_start = now - HISTORY_DAYS * 86400
+    fixtures = fx_mod.fixtures_of(db, day_start - 4 * 3600, day_end + 4 * 3600)
+    races = fx_mod.f1_races(db)
     try:
         rows = [dict(r) for r in db.execute(
             "SELECT id, channel_id, start_at, end_at, title FROM epg_programs "
-            "WHERE channel_id IN (SELECT value FROM json_each(?)) AND end_at - start_at >= ? "
-            "AND start_at < ? AND end_at > ? "
+            "WHERE channel_id IN (SELECT value FROM json_each(?)) "
+            "AND start_at >= ? AND start_at < ? "
             "AND (title LIKE '% - %' OR title LIKE '% – %' OR title LIKE '% — %' OR title LIKE '% vs%' "
             "OR title LIKE '% v %' OR title LIKE '%F1%' OR title LIKE '%formul%') ORDER BY start_at",
-            (json.dumps(sorted(channels)), MIN_MATCH, day_end, now))]
+            (json.dumps(sorted(channels)), history_start, day_end))]
     except sqlite3.OperationalError:
         return []
     groups: dict[tuple, dict] = {}
@@ -645,29 +1013,106 @@ def build_matches(db, allowed: list[int], recs: list[dict], now: float) -> list[
         if g is None:
             g = {"key": key, "match": m, "progs": []}
             groups[key] = g
-        elif g["match"]["competition"] == "Football" and m["competition"] != "Football":
-            g["match"] = m
+        elif m.get("competition") and not g["match"].get("competition"):
+            g["match"] = m                  # this one names the competition
+        elif m.get("labelled") and not g["match"].get("labelled"):
+            g["match"] = m                  # the title names it: that one wins
         g["progs"].append(r)
+    wanted = set(leagues_of(db, who) or DEFAULT_LEAGUES)
     out = []
     for g in groups.values():
         progs = sorted(g["progs"], key=lambda p: (p["start_at"],
                                                   _quality_rank(channels[p["channel_id"]]["display_name"]),
                                                   channels[p["channel_id"]]["display_name"], p["id"]))
-        first = progs[0]                           # the first airing today is the match itself
-        same = [p for p in progs if p["start_at"] <= first["start_at"] + 20 * 60]   # the same match, minutes later
+        first = progs[0]                           # the first airing we know of is the live one
+        if not (day_start <= first["start_at"] < day_end):
+            continue                               # it was played before: this is a rerun
+        today_progs = [p for p in progs if day_start <= p["start_at"] < day_end]
+        same = [p for p in today_progs if p["start_at"] <= first["start_at"] + 20 * 60]   # the same match, minutes later
         m = g["match"]
-        chans = _match_channels(progs, channels)
+        chans = _match_channels(today_progs, channels)
         best = min(same, key=lambda p: (_quality_rank(channels[p["channel_id"]]["display_name"]),
                                          channels[p["channel_id"]]["display_name"], p["id"])) if same else first
         if m.get("f1"):
             title, home, away = re.sub(r"\s+", " ", best["title"]).strip(), "", ""
+            race = fx_mod.f1_race_of(title, races) if races else None
+            if races and not race:
+                continue                           # a rerun of a race of an earlier weekend
         else:
             title, home, away = f"{m['home']} – {m['away']}", m["home"], m["away"]
+            race = None
         seen = {c["channel_id"] for c in chans}
-        out.append({"competition": m["competition"], "title": title, "home": home, "away": away,
+        fixture = fx_mod.match_fixture(fixtures, home, away, first["start_at"]) if not m.get("f1") else None
+        if fixture:
+            cid = competition_id(fixture["competition"])
+            comp = COMPETITION_NAMES.get(cid, cid)
+            live = fixture["state"] == "in"
+            goals = (fixture["home_goals"], fixture["away_goals"])
+            if fixture["state"] == "post":
+                continue                           # the match is over
+        elif race:
+            comp, cid = "F1", "f1"
+            live = race["state"] == "in"
+            goals = (None, None)
+            if first["end_at"] < now and not live:
+                continue                           # it is over
+        else:
+            comp = m.get("competition") or ""
+            if comp in ("", "Football"):
+                comp = channel_competition(chans, channels)
+            cid = competition_id(comp)
+            live = first["start_at"] <= now < first["end_at"]
+            goals = (None, None)
+            if first["end_at"] < now:
+                continue                           # it is over
+        if cid not in wanted and cid not in ALWAYS_SHOWN:
+            continue                               # a league the person did not pick
+        out.append({"competition": comp, "competition_id": cid, "title": title, "home": home, "away": away,
                     "start": first["start_at"], "end": first["end_at"],
-                    "live": first["start_at"] <= now < first["end_at"], "channels": chans, "program_id": best["id"],
+                    "live": live, "channels": chans, "program_id": best["id"],
+                    "home_goals": goals[0], "away_goals": goals[1],
                     "recording": recording_for(recs, seen, first["start_at"], first["end_at"])})
+    out.sort(key=lambda x: (competition_rank(x["competition_id"]), x["start"], x["title"]))
+    return out
+
+
+def build_highlights(db, allowed: list[int], now: float) -> list[dict]:
+    """The highlights of the matches of the Dutch and Turkish national teams (today)."""
+    from .recorder import _quality_rank
+    channels = _viewer_channels(db, allowed)
+    if not channels:
+        return []
+    day = local_now(now).date()
+    day_start, day_end = at_local(day, 0), at_local(day + dt.timedelta(days=1), 0)
+    try:
+        rows = [dict(r) for r in db.execute(
+            "SELECT id, channel_id, start_at, end_at, title FROM epg_programs "
+            "WHERE channel_id IN (SELECT value FROM json_each(?)) AND end_at - start_at >= ? "
+            "AND start_at >= ? AND start_at < ? AND end_at > ? "
+            "AND (title LIKE '% - %' OR title LIKE '% – %' OR title LIKE '% vs%' OR title LIKE '% v %') "
+            "ORDER BY start_at",
+            (json.dumps(sorted(channels)), 10 * 60, day_start, day_end, now))]
+    except sqlite3.OperationalError:
+        return []
+    out, seen = [], set()
+    for r in rows:
+        if _OTHER_SPORT.search(fold(r["title"])):      # handball, volleyball, ...
+            continue
+        m = parse_national_highlight(r["title"])
+        if not m:
+            continue
+        key = (m["home"], m["away"])
+        if key in seen:
+            continue
+        seen.add(key)
+        name = channels[r["channel_id"]]["display_name"]
+        out.append({"competition": "National teams", "competition_id": "national teams",
+                    "title": f"{m['home']} – {m['away']}",
+                    "home": m["home"], "away": m["away"], "start": r["start_at"], "end": r["end_at"],
+                    "live": r["start_at"] <= now < r["end_at"],
+                    "channels": [{"channel_id": r["channel_id"], "name": name, "start": r["start_at"],
+                                   "end": r["end_at"]}],
+                    "program_id": r["id"], "programme": re.sub(r"\s+", " ", r["title"]).strip()})
     out.sort(key=lambda x: (x["start"], x["title"]))
     return out
 
@@ -958,7 +1403,11 @@ _HIGHLIGHTS: dict[tuple, tuple[float, list]] = {}
 def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: str, who: int | None = None) -> dict:
     day = local_now(now).date()
     recs = _recordings(db, viewer_id, now - 86400)
-    matches = build_matches(db, allowed, recs, now)
+    matches = build_matches(db, allowed, recs, now, who)
+    try:
+        nat_highlights = build_highlights(db, allowed, now)
+    except sqlite3.OperationalError:
+        nat_highlights = []
     films = [f for f in build_films(db, allowed, recs, now, img) if f["end"] > now]     # not the ones that ended
     key = (scope, day.isoformat())
     hit = _HIGHLIGHTS.get(key)
@@ -972,10 +1421,18 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
     highlight = pick_highlight(best, day)
     return {"date": day.isoformat(), "generated_at": int(now), "weather": None,
             "tip": choose_tip(matches, films, highlight, now), "matches": matches, "films": films,
-            "highlight": highlight, "highlights": coming_highlights(best, day), "new_recordings": new_recordings(db, viewer_id, now, allowed),
+            "highlight": highlight, "highlights": coming_highlights(best, day),
+            "national_highlights": nat_highlights,
+            "leagues": leagues_json(db, who if who is not None else viewer_id),
+            "new_recordings": new_recordings(db, viewer_id, now, allowed),
             "new_episodes": _new_episodes(db, who, allowed, img),
             "suggestions": _suggestions(db, who, allowed, img, now),
             "record_tips": _record_tips(db, viewer_id, allowed, who, recs, now, img)}
+
+
+def routes(r) -> None:
+    r.add_get("/leagues", app_leagues_get)
+    r.add_put("/leagues", app_leagues_put)
 
 
 def _record_tips(db, viewer_id, allowed, who, recs, now, img) -> list[dict]:
@@ -1004,6 +1461,32 @@ def _new_episodes(db, who, allowed, img) -> list[dict]:
         return follow.new_episodes(db, who, allowed, img)
     except sqlite3.OperationalError:
         return []
+
+
+async def app_leagues_get(request: web.Request) -> web.Response:
+    """GET /leagues -> the competitions there are and the ones this person picked."""
+    from .app_api import _db_path, _run, _who
+    who = _who(request)
+    return web.json_response(await _run(_db_path(request), leagues_json, who))
+
+
+async def app_leagues_put(request: web.Request) -> web.Response:
+    """PUT /leagues {"leagues": ["eredivisie", ...]} -> the competitions this person wants to see."""
+    from .app_api import _db_path, _error, _run, _who
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    got = body.get("leagues")
+    if not isinstance(got, list):
+        return _error("BAD_REQUEST", "leagues must be a list", 400)
+    who = _who(request)
+
+    def go(db):
+        save_leagues(db, who, [str(x) for x in got])
+        return leagues_json(db, who)
+    return web.json_response(await _run(_db_path(request), go))
 
 
 async def app_today(request: web.Request) -> web.Response:

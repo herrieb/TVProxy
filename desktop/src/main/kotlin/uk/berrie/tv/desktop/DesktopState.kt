@@ -373,6 +373,13 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         if (c != null) { if (c.items != continueItems) continueItems = c.items } else if (continueItems == null) continueItems = emptyList()
     }
 
+    /** The competitions this person wants to see (the matches of Today): keep them and reload Today. */
+    suspend fun setLeagues(ids: List<String>) {
+        if (ids.isEmpty()) return
+        guard { it.putLeagues(ids) }?.let { r -> today = (today ?: Today()).copy(leagues = r) }
+        refreshToday(withContinue = false)
+    }
+
     /** Due for the 5-minute refresh of Today. */
     fun todayDue() = System.currentTimeMillis() - todayAt >= TODAY_EVERY_MS - 1000
 

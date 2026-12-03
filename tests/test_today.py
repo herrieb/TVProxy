@@ -342,25 +342,54 @@ def _films_db(tmp_path):
 
 def test_match_titles():
     m = today.parse_match("SUPER LIG (26-27) 13. HAFTA FENERBAHCE - ERZURUMSPOR")
-    assert m == {"home": "Fenerbahçe", "away": "Erzurumspor", "competition": "Süper Lig"}
+    assert (m["home"], m["away"], m["competition"]) == ("Fenerbahçe", "Erzurumspor", "Süper Lig")
     assert today.parse_match("SUPER LIG (26-27) 13. HAFTA FENERBAHCE - ERZURUMSPOR - BANT -") is None   # rerun
     assert today.parse_match("Eredivisie samenvatting Feyenoord - Ajax (samenvatting)") is None
     assert today.parse_match("BSL (26-27) 05.Hafta Karşıyaka - Fenerbahçe Tarfin / Bant") is None       # basketball rerun
-    assert today.parse_match("Galatasaray - Aston Villa") == {"home": "Galatasaray", "away": "Aston Villa",
-                                                              "competition": "Football"}
+    m = today.parse_match("Galatasaray - Aston Villa")
+    assert (m["home"], m["away"], m["competition"]) == ("Galatasaray", "Aston Villa", "")   # the channel says it
     assert today.parse_match("UEFA Champions League: Ajax vs Inter")["competition"] == "Champions League"
     assert today.parse_match("Go Ahead Eagles - FC Twente")["competition"] == "Eredivisie"
-    assert today.parse_match("GA Eagles - Başakşehir") == {"home": "Go Ahead Eagles", "away": "Başakşehir",
-                                                           "competition": "Football"}
+    m = today.parse_match("GA Eagles - Başakşehir")
+    assert (m["home"], m["away"], m["competition"]) == ("Go Ahead Eagles", "Başakşehir", "")
     assert today.parse_match("Basaksehir - Besiktas")["home"] == "Başakşehir"
     assert today.parse_match("Feyenoord - Ajax (h)") is None
     assert today.parse_match("Studio Voetbal") is None
     assert today.parse_match("Sparta Praag - Ajax")["home"] == "Sparta Praag"
-    assert today.parse_match("Formule 1: Grand Prix van Qatar") == {"f1": True, "competition": "F1"}
+    assert today.parse_match("Formule 1: Grand Prix van Qatar")["f1"] is True
     assert today.parse_match("F1: Kwalificatie Qatar")["competition"] == "F1"
     assert today.parse_match("F1 Academy: Race 1") is None
     assert today.parse_match("Formule 1 samenvatting") is None
     assert today.parse_match("Journaal") is None
+
+
+def test_the_competition_of_a_match():
+    """The name in the title wins, then the league of the teams, then the channel."""
+    # the title says KNVB Beker, the teams are from the second division
+    assert today.parse_match("Voetbal: KNVB-beker Roda JC - RKAV Volendam")["competition"] == "KNVB Beker"
+    # the Turkish guide names the European competition at the end of the title
+    assert today.parse_match("Galatasaray - Aston Villa , Uefa Şampiyonlar Ligi Grup Maçları")["competition"] \
+        == "Champions League"
+    assert today.parse_match("Beşiktaş - Hapoel Beerşeba , Uefa Avrupa Ligi Grup Maçları")["competition"] \
+        == "Europa League"
+    # both teams from the same league
+    assert today.parse_match("Bayern München - RB Leipzig")["competition"] == "Bundesliga"
+    assert today.parse_match("Brighton - Brentford")["competition"] == "Premier League"
+    # the national teams
+    assert today.parse_match("Voetbal - WK-kwalificatieplay-off (v): Nederland - Slovenië")["competition"] \
+        == "National teams"
+    # not a match: a concert, a countdown, another sport
+    assert today.parse_match("Monty Alexander: D Day - Halle aux Grains, Toulouse") is None
+    assert today.parse_match("ESPN live Heerenveen - Cambuur: Aftellen") is None
+    assert today.parse_match("Handbal samenvatting Nederland - Tsjechië") is None
+    # the channel says which competition it is
+    channels = {1: {"display_name": "TR: A Spor 4K"}, 2: {"display_name": "TR: Bein Sports 1 4K"},
+                3: {"display_name": "TR: TRT TabiiSpor FHD"}}
+    chans = [{"channel_id": 1}, {"channel_id": 2}, {"channel_id": 3}]
+    assert today.channel_competition([chans[0]], channels) == "Türkiye Kupası"
+    assert today.channel_competition([chans[1]], channels) == "Süper Lig"
+    assert today.channel_competition([chans[2]], channels) == "Champions League"
+    assert today.channel_competition([], channels) == "Football"
 
 
 def test_matches_of_today_merge_the_variants_and_the_reruns(tmp_path):
@@ -390,23 +419,84 @@ def test_matches_of_today_merge_the_variants_and_the_reruns(tmp_path):
     recs = [{"id": 5, "channel_id": ch["NL: ESPN 1 4K"], "start_at": local(day, 19, 55), "end_at": local(day, 22, 5),
              "status": "scheduled"}]
     out = today.build_matches(d, [], recs, now)
-    # only today, and one entry per match: no tomorrow, and no second entry for the rerun
-    assert [m["title"] for m in out] == ["Ajax – PSV", "Galatasaray – Aston Villa"]
+    # only today, and one entry per match: no tomorrow, no second entry for the rerun and
+    # no match that is over (PSV - AZ ended at 17:00, Heracles - NEC at 20:25)
+    assert [m["title"] for m in out] == ["Ajax – PSV", "Feyenoord – AZ", "Galatasaray – Aston Villa"]
     ajax = out[0]
     assert ajax["competition"] == "Eredivisie" and (ajax["home"], ajax["away"]) == ("Ajax", "PSV")
     assert [c["name"] for c in ajax["channels"]] == ["NL: ESPN 1 4K", "NL: ESPN 3"]     # the variants of one channel together
     assert [c["start"] for c in ajax["channels"]] == [local(day, 20), local(day, 21)]  # and when it is on there
     assert ajax["program_id"] == p_4k and ajax["live"] is True
     assert ajax["recording"] == {"id": 5, "state": "planned"}
-    assert set(ajax) == {"competition", "title", "home", "away", "start", "end", "live", "channels", "program_id",
-                         "recording"}
-    gs = out[1]
-    assert gs["competition"] == "Football" and gs["live"] is False and gs["recording"] is None
+    assert set(ajax) == {"competition", "competition_id", "title", "home", "away", "start", "end", "live", "channels",
+                         "program_id", "home_goals", "away_goals", "recording"}
+    assert ajax["competition_id"] == "eredivisie"
+    gs = out[2]
+    assert gs["competition"] == "Champions League" and gs["live"] is False and gs["recording"] is None
     assert gs["channels"] == [{"channel_id": ch["TR: TRT TabiiSpor FHD"], "name": "TR: TRT TabiiSpor FHD",
                                "start": local(day, 21), "end": local(day, 23)}]
     assert p_hd and p_fhd
     # only the viewer's channels
     assert [m["title"] for m in today.build_matches(d, [ch["TR: TRT TabiiSpor FHD"]], [], now)] == ["Galatasaray – Aston Villa"]
+
+
+def test_the_matches_of_the_leagues_the_person_picks(tmp_path):
+    d = _films_db(tmp_path)
+    day = dt.date(2026, 12, 1)
+    now = local(day, 20, 30)
+    ch = {n: add_channel(d, n) for n in ("NL: ESPN 1", "TR: beIN Sports 1 HD", "TR: A Spor 4K")}
+    add_prog(d, ch["NL: ESPN 1"], local(day, 20), local(day, 22), "Eredivisie: Ajax - PSV")
+    add_prog(d, ch["TR: beIN Sports 1 HD"], local(day, 20), local(day, 22), "Galatasaray - Fenerbahçe")
+    add_prog(d, ch["TR: A Spor 4K"], local(day, 21), local(day, 23), "Gemlik Sümerbey - Ç.Rizespor")
+    # by default only the competitions the person wanted: the Eredivisie and the Turkish ones
+    assert [m["competition"] for m in today.build_matches(d, [], [], now)] == ["Eredivisie", "Süper Lig", "Türkiye Kupası"]
+    # the Turkish cup is on A Spor, the league on beIN Sports 1
+    assert [m["competition_id"] for m in today.build_matches(d, [], [], now)] == \
+        ["eredivisie", "super lig", "turkiye kupasi"]
+    # the person only wants the Turkish competitions
+    today.save_leagues(d, 1, ["super lig", "turkiye kupasi"])
+    assert [m["competition_id"] for m in today.build_matches(d, [], [], now, 1)] == ["super lig", "turkiye kupasi"]
+    # and now the Premier League as well
+    today.save_leagues(d, 1, ["super lig", "premier league"])
+    assert [m["competition_id"] for m in today.build_matches(d, [], [], now, 1)] == ["super lig"]
+    # what another person picks does not change this one
+    assert [m["competition_id"] for m in today.build_matches(d, [], [], now, 2)] == \
+        ["eredivisie", "super lig", "turkiye kupasi"]
+
+
+def test_the_fixtures_say_which_competition_it_is_and_if_it_is_live(tmp_path):
+    d = _films_db(tmp_path)
+    from app import fixtures
+    day = dt.date(2026, 12, 1)
+    now = local(day, 20, 30)
+    ch = {n: add_channel(d, n) for n in ("NL: ESPN 1", "TR: beIN Sports 1 HD")}
+    add_prog(d, ch["NL: ESPN 1"], local(day, 20), local(day, 22), "Voetbal: Ajax - PSV")
+    add_prog(d, ch["TR: beIN Sports 1 HD"], local(day, 21), local(day, 23), "Galatasaray - Fenerbahçe")
+    fixtures.store(d, [{"competition": "conference league", "competition_name": "Conference League",
+                        "home": "Ajax", "away": "PSV", "kickoff": local(day, 20), "state": "in",
+                        "home_goals": 1, "away_goals": 0}])
+    out = today.build_matches(d, [], [], now)
+    ajax = [m for m in out if m["home"] == "Ajax"][0]
+    assert ajax["competition"] == "Conference League" and ajax["competition_id"] == "conference league"
+    assert ajax["live"] is True and (ajax["home_goals"], ajax["away_goals"]) == (1, 0)
+    # a match that is over is not shown
+    fixtures.store(d, [{"competition": "conference league", "competition_name": "Conference League",
+                        "home": "Ajax", "away": "PSV", "kickoff": local(day, 20), "state": "post",
+                        "home_goals": 2, "away_goals": 1}])
+    assert [m["title"] for m in today.build_matches(d, [], [], now)] == ["Galatasaray – Fenerbahçe"]
+
+
+def test_the_highlights_of_the_national_teams(tmp_path):
+    d = _films_db(tmp_path)
+    day = dt.date(2026, 12, 1)
+    now = local(day, 20, 30)
+    ch = {n: add_channel(d, n) for n in ("NL: NPO 1", "NL: Ziggo Sport")}
+    add_prog(d, ch["NL: NPO 1"], local(day, 20), local(day, 22), "Voetbal samenvatting Nederland - Slovenië")
+    add_prog(d, ch["NL: Ziggo Sport"], local(day, 21), local(day, 22), "Handbal samenvatting Nederland - Oostenrijk")
+    add_prog(d, ch["NL: Ziggo Sport"], local(day, 21), local(day, 22), "Voetbal samenvatting Türkiye - Almanya")
+    out = today.build_highlights(d, [], now)
+    assert [(m["home"], m["away"]) for m in out] == [("Nederland", "Slovenië"), ("Türkiye", "Almanya")]
+    assert out[0]["competition"] == "National teams"
 
 
 async def test_the_films_that_go_with_the_one_that_just_ended(app):
@@ -660,7 +750,7 @@ async def test_today_shape(app, monkeypatch):
     await stores["settings"].set_many({"weather_name": "Weert", "weather_lat": "51.25", "weather_lon": "5.7"})
     out = await (await client.get(f"{API}/today", headers=H(token))).json()
     assert set(out) == {"date", "generated_at", "weather", "tip", "matches", "films", "highlight", "highlights", "new_recordings",
-                        "new_episodes", "suggestions", "record_tips"}
+                        "new_episodes", "suggestions", "record_tips", "national_highlights", "leagues"}
     assert out["date"] == "2026-12-01" and out["generated_at"] == int(now)
     assert out["weather"]["place"] == "Weert" and out["weather"]["code"] == 61
     assert [m["title"] for m in out["matches"]] == ["Ajax – PSV"]

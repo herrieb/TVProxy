@@ -2107,6 +2107,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/series", today_mod.app_series)
     r.add_get("/continue", today_mod.app_continue)
     r.add_get("/today", today_mod.app_today)
+    today_mod.routes(r)
     r.add_get("/autorecord/rules", app_rules)
     r.add_patch("/autorecord/rules/{id}", app_rule_patch)
     r.add_post("/autorecord/skip", app_skip)

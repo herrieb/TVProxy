@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -180,10 +181,33 @@ fun TodayScreen(state: AppState, openPicks: () -> Unit = {}, openRecordings: () 
                 }
             }
             if (TodayFor.tip(t, now) != null) item(key = "tip") { TipCard(state, t, record) }
+            val leagues = t.leagues
+            if (leagues.all.isNotEmpty()) {
+                item(key = "t_leagues") { SectionTitle(T("Competitions")) }
+                item(key = "r_leagues") {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(leagues.all, key = { "lg-${it.id}" }) { c ->
+                            val on = leagues.selected.contains(c.id)
+                            FilterChip(selected = on, onClick = {
+                                val sel = leagues.selected.toMutableList()
+                                if (on) sel.remove(c.id) else sel.add(c.id)
+                                if (sel.isNotEmpty()) scope.launch { state.setLeagues(sel) }
+                            }, label = { Text(c.name) })
+                        }
+                    }
+                }
+            }
             val matches = TodayFor.matches(t, now)
             if (matches.isNotEmpty()) {
                 item(key = "t_matches") { SectionTitle(T("Matches today")) }
                 itemsIndexed(matches, key = { i, m -> "m-${m.programId ?: i}" }) { _, m ->
+                    MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else pick = TodayPick.M(m) }
+                }
+            }
+            val natHigh = t.nationalHighlights
+            if (natHigh.isNotEmpty()) {
+                item(key = "t_nathigh") { SectionTitle(T("Highlights: the national teams")) }
+                itemsIndexed(natHigh, key = { i, m -> "nh-${m.programId ?: i}" }) { _, m ->
                     MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else pick = TodayPick.M(m) }
                 }
             }

@@ -26,6 +26,7 @@ GUIDE_FILE = EPG_ROOT / "guide.xml"
 GUIDE_GZIP_FILE = EPG_ROOT / "guide.xml.gz"
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+KEEP_DAYS = 21             # the guide history we keep: to tell a live match from a rerun (app/today.py)
 logger = logging.getLogger("tvproxy.epg")
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
@@ -384,7 +385,7 @@ class EpgRefresher:
         try:
             _schema(db)
             db.execute("DELETE FROM epg_mappings")
-            db.execute("DELETE FROM epg_programs WHERE end_at < ?", (time.time() - 86400,))
+            db.execute("DELETE FROM epg_programs WHERE end_at < ?", (time.time() - KEEP_DAYS * 86400,))
             for channel in channels:
                 name = channel["display_name"]
                 normalized = _normal(name)

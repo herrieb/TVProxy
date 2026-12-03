@@ -254,6 +254,10 @@ data class FilmProgressBody(
     val watched: Boolean,
 )
 
+/** PUT /leagues: the competitions this person wants to see. */
+@Serializable
+data class LeaguesBody(val leagues: List<String> = emptyList())
+
 @Serializable
 data class RuleRef(val id: Long, val name: String = "", val key: String = "")
 
@@ -446,6 +450,7 @@ data class ItemRecording(val id: Long? = null, val state: String = "planned")   
 @Serializable
 data class Match(
     val competition: String = "",
+    @SerialName("competition_id") val competitionId: String = "",
     val title: String = "",
     val home: String = "",
     val away: String = "",
@@ -454,12 +459,24 @@ data class Match(
     val live: Boolean = false,
     val channels: List<MatchChannel> = emptyList(),
     @SerialName("program_id") val programId: Long? = null,
+    @SerialName("home_goals") val homeGoals: Int? = null,
+    @SerialName("away_goals") val awayGoals: Int? = null,
     val recording: ItemRecording? = null,
 ) {
     val channelIds get() = channels.map { it.channelId }
     /** "Ajax – PSV" */
     val teams get() = if (home.isNotBlank() && away.isNotBlank()) "$home – $away" else title
+    /** "2 - 1" when the score is known. */
+    val score get() = if (homeGoals != null && awayGoals != null) "$homeGoals - $awayGoals" else ""
 }
+
+/** One competition of the matches (GET /leagues). */
+@Serializable
+data class Competition(val id: String = "", val name: String = "")
+
+/** The competitions the person wants to see and the ones there are (GET/PUT /leagues). */
+@Serializable
+data class Leagues(val selected: List<String> = emptyList(), val all: List<Competition> = emptyList())
 
 @Serializable
 data class TonightFilm(
@@ -551,6 +568,8 @@ data class Today(
     val weather: Weather? = null,
     val tip: Tip? = null,
     val matches: List<Match> = emptyList(),
+    /** The highlights of the matches of the Dutch and Turkish national teams (app/today.py). */
+    @SerialName("national_highlights") val nationalHighlights: List<Match> = emptyList(),
     val films: List<TonightFilm> = emptyList(),
     val highlight: Highlight? = null,
     val highlights: List<Highlight> = emptyList(),      // today and the next 2 days (to download ahead)
@@ -559,6 +578,8 @@ data class Today(
     val suggestions: List<SuggestionRow> = emptyList(),
     /** Berrie's recording tips from what was recorded before (made at 05:00). */
     @SerialName("record_tips") val recordTips: List<TonightFilm> = emptyList(),
+    /** The competitions the person wants to see and the ones there are (GET/PUT /leagues). */
+    val leagues: Leagues = Leagues(),
 )
 
 @Serializable

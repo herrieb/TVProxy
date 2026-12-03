@@ -28,6 +28,11 @@ function today() {
       program_id: 4433, poster: 'https://tv.example/api/app/v1/img/meg', rating: 6.6, overview: 'A deep dive.', recording: null }],
     highlight: { id: 'p555', vod: 555, title: 'The Godfather', year: '1972', poster: '', rating: 8.7, overview: 'A family.', reason: 'Best films: one every day' },
     new_recordings: [{ id: 1, title: 'F1: GP Qatar', end: t - 3600 }],
+    leagues: { selected: ['eredivisie', 'super lig'],
+      all: [{ id: 'eredivisie', name: 'Eredivisie' }, { id: 'super lig', name: 'Süper Lig' },
+        { id: 'premier league', name: 'Premier League' }] },
+    national_highlights: [{ competition: 'National teams', title: 'Nederland – Slovenië', home: 'Nederland', away: 'Slovenië',
+      start: t + 3600, end: t + 9000, live: false, channels: [{ channel_id: 3, name: 'NL: NPO 1' }], program_id: 99884 }],
   };
 }
 const CONTINUE = () => ({ items: [
@@ -72,7 +77,7 @@ test('the app opens on Today, with all its rows from /today and /continue', asyn
   assert.ok(d.querySelector('[data-id="menu-today"].active'), 'Today is the first menu item, chosen');
   assert.strictEqual(d.querySelector('#app .menu .item').getAttribute('data-id'), 'menu-today');
   assert.ok(calls.some((c) => c.url.endsWith('/today')) && calls.some((c) => c.url.endsWith('/continue')));
-  assert.deepStrictEqual(sections(d), ['Continue watching', 'Matches today', 'Live now', 'Films tonight', 'Best film of the day: today and the next 2 days', 'Recorded today and yesterday', 'Berrie picks', 'Radio']);
+  assert.deepStrictEqual(sections(d), ['Continue watching', 'Competitions', 'Matches today', 'Highlights: the national teams', 'Live now', 'Films tonight', 'Best film of the day: today and the next 2 days', 'Recorded today and yesterday', 'Berrie picks', 'Radio']);
   const text = d.getElementById('app').textContent;
   assert.match(text, /Weert · Light rain/);
   assert.match(text, /6°/);
@@ -370,6 +375,30 @@ test('Today: a match or tip that ended since the page loaded is not shown', asyn
   assert.doesNotMatch(text, /Tip of the day/);
 });
 
+test('the competitions above the matches: switching one on goes to the server; the national team highlights are a row', async () => {
+  const T = today();
+  let sel = T.leagues.selected.slice();
+  const { d, calls } = bootToday({ routes: {
+    '/today': () => Object.assign({}, T, { leagues: { selected: sel, all: T.leagues.all } }),
+    '/leagues': (body) => { sel = body.leagues; return { selected: sel, all: T.leagues.all }; },
+  } });
+  await settle(); await settle(); await settle();
+  const chips = [...d.querySelectorAll('[data-id^="lg-"]')];
+  assert.strictEqual(chips.length, 3, 'every competition is a chip');
+  assert.ok(chips[0].classList.contains('on'), 'the chosen competitions are on');
+  assert.match(d.getElementById('app').textContent, /Highlights: the national teams/);
+  assert.ok(d.querySelector('[data-id="m-99884"]'), 'the highlights of the national teams are shown');
+  chips[2].click();                                  // Premier League on
+  await settle(); await settle();
+  const put = calls.find((c) => c.method === 'PUT' && c.url.endsWith('/leagues'));
+  assert.ok(put, 'the competitions go to the server');
+  assert.deepStrictEqual(put.body.leagues, ['eredivisie', 'super lig', 'premier league']);
+  chips[0].click();                                  // Eredivisie off
+  await settle(); await settle();
+  const put2 = calls.filter((c) => c.method === 'PUT' && c.url.endsWith('/leagues')).pop();
+  assert.deepStrictEqual(put2.body.leagues, ['super lig', 'premier league']);
+});
+
 test('Best film of the day: today and the next 2 days, each with its day', async () => {
   const T = today();
   const iso = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
@@ -402,4 +431,12 @@ test('Berrie suggests recording: the tips of 05:00 as a row; OK shows why and Re
   d.querySelector('[data-id="rt-7002"]').click(); await settle();
   assert.match(d.getElementById('overlay').textContent, /Collateral \(2004\).*Because you recorded Heat.*A cab driver/);
   assert.ok(inDialog(d, /Record/));
+});
+
+test('the highlights of the national teams are a row of their own', async () => {
+  const T = today();
+  const { d } = bootToday({ routes: { '/today': () => T, '/continue': CONTINUE, '/series': SERIES, '/radio': RADIO, '/channels': channels } });
+  await settle(); await settle(); await settle();
+  assert.ok(sections(d).includes('Highlights: the national teams'), sections(d).join(' | '));
+  assert.match(d.querySelector('[data-id="m-99884"]').textContent, /Nederland – Slovenië/);
 });
