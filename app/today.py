@@ -1562,31 +1562,39 @@ async def warm_today(db_path: str, settings) -> None:
     await asyncio.sleep(90)                    # the server starts first
     while True:
         try:
-            db = sqlite3.connect(db_path)
-            db.row_factory = sqlite3.Row
             public = ((await settings.get("public_url")) or "").rstrip("/")
-            now = _clock()
-            for r in db.execute("SELECT * FROM viewers").fetchall():
-                viewer = dict(r)
-                try:                                   # the ids of the channels of this viewer
-                    viewer["allowed_channel_ids"] = json.loads(viewer.get("allowed_channels") or "[]")
-                except (TypeError, ValueError):
-                    viewer["allowed_channel_ids"] = []
-                allowed = _allowed_ids(viewer)
-                account_id = viewer.get("account_id")
-                scope = "%s|%s" % (viewer.get("id", ""), account_id)
-                # the person is the account, or a family profile (-its id): the same keys
-                # as the request uses (app_api._who)
-                people = [(account_id, scope)]
-                for pr in db.execute("SELECT id FROM app_profiles WHERE account_id=?", (account_id,)):
-                    people.append((-int(pr["id"]), f"{scope}|p{pr['id']}"))
-                for who, sc in people:
-                    build_today(db, viewer["id"], allowed, now,
-                                lambda u: _img_url(public, db_path, u), sc, who)
-            db.close()
+            # the build is slow (seconds) and must not block the server: it runs in a thread
+            await asyncio.get_running_loop().run_in_executor(None, _warm_round, db_path, public)
         except Exception:
             logger.exception("today-warm-failed")
         await asyncio.sleep(120)
+
+
+def _warm_round(db_path: str, public: str) -> None:
+    """One round of warming: the Today page of every viewer and profile."""
+    db = sqlite3.connect(db_path)
+    db.row_factory = sqlite3.Row
+    try:
+        now = _clock()
+        for r in db.execute("SELECT * FROM viewers").fetchall():
+            viewer = dict(r)
+            try:                                   # the ids of the channels of this viewer
+                viewer["allowed_channel_ids"] = json.loads(viewer.get("allowed_channels") or "[]")
+            except (TypeError, ValueError):
+                viewer["allowed_channel_ids"] = []
+            allowed = _allowed_ids(viewer)
+            account_id = viewer.get("account_id")
+            scope = "%s|%s" % (viewer.get("id", ""), account_id)
+            # the person is the account, or a family profile (-its id): the same keys
+            # as the request uses (app_api._who)
+            people = [(account_id, scope)]
+            for pr in db.execute("SELECT id FROM app_profiles WHERE account_id=?", (account_id,)):
+                people.append((-int(pr["id"]), f"{scope}|p{pr['id']}"))
+            for who, sc in people:
+                build_today(db, viewer["id"], allowed, now,
+                            lambda u: _img_url(public, db_path, u), sc, who)
+    finally:
+        db.close()
 
 
 async def app_today(request: web.Request) -> web.Response:
