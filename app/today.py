@@ -1461,6 +1461,9 @@ MATCHES_TTL = 300
 # the films of tonight, the same way
 _FILMS_CACHE: dict[tuple, tuple[float, list]] = {}
 FILMS_TTL = 300
+# Berrie's advice per person (the provider films and the series take seconds on the Pi)
+_SUGGESTIONS_CACHE: dict[tuple, tuple[float, list]] = {}
+SUGGESTIONS_TTL = 300
 
 
 def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: str, who: int | None = None) -> dict:
@@ -1529,10 +1532,18 @@ def _suggestions(db, who, allowed, img, now) -> list[dict]:
     if who is None:
         return []
     from . import recommend
+    key = (who, hash(tuple(sorted(allowed))))
+    hit = _SUGGESTIONS_CACHE.get(key)
+    if hit and time.time() - hit[0] < SUGGESTIONS_TTL:
+        return hit[1]
     try:
-        return recommend.build(db, who, allowed, img, now)
+        out = recommend.build(db, who, allowed, img, now)
     except sqlite3.OperationalError:
-        return []
+        out = []
+    if len(_SUGGESTIONS_CACHE) > 40:
+        _SUGGESTIONS_CACHE.clear()
+    _SUGGESTIONS_CACHE[key] = (time.time(), out)
+    return out
 
 
 def _new_episodes(db, who, allowed, img) -> list[dict]:
