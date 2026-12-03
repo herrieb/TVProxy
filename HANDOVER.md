@@ -380,6 +380,27 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
   Turkish matches fall back to the channel; everything else comes from ESPN.
 - ESPN answers 403 for `api.sofascore.com` and `thesportsdb.com` from this
   network; ESPN's own scoreboard works.
+- **The Pi is slow** (an SD card and a small CPU): `/today` took 20 s and the
+  TV gave up after 20 s, so the page never came. What made it fast:
+  - the club names are found with **one regex** (`_TEAM_RE`), not two
+    hundred patterns per title;
+  - the channels of the viewer are filtered **in Python**, not with
+    `json_each()` over thousands of ids in the SQL (ten seconds!);
+  - the guide titles are remembered (`_PARSE_CACHE`);
+  - the matches, the films of tonight, the best films and Berrie's advice are
+    **kept** (5 minutes, the best films 15) and a background task
+    (`today.warm_today`) keeps them warm — it builds the page for every
+    viewer and profile, in a **thread** (in the event loop it blocked every
+    request for 20 s);
+  - the recording marker is always added fresh (it is not in the cache).
+- The keys of the caches must be the same as the request uses: the person is
+  the **account id** (`app_api._who`), the scope is `viewer|account`
+  (+`|p<profile>`). Two bugs here kept the cache empty: the variable `key` was
+  reused for the match groups, and the warm task used the viewer's
+  `account_id` (null) instead of the account of its device.
+- On the Pi, `sudo` locks the account after a few wrong tries ("Sorry, try
+  again"): wait a few minutes, and never send the password through a command
+  line with quotes that the shell eats (`sudo -S -p ""` and a pipe).
 
 - The Pi sudo password is not in this file, but it is in the user's own
   `~/.bash_history` (`sudo -S` lines). It works for the Pi from srv01.
