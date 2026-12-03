@@ -115,9 +115,19 @@ def fresh(db, kind: str, query: str, year: str = "") -> bool:
 
 
 def store(db, kind: str, query: str, year: str, answer) -> None:
+    global _VERSION
     db.execute("INSERT OR REPLACE INTO tmdb_cache (kind, query, year, answer_json, fetched_at) VALUES (?,?,?,?,?)",
                (kind, query, year or "", json.dumps(answer), time.time()))
     db.commit()
+    _VERSION += 1                  # what depends on the cache (Berrie's advice) is built again
+
+
+_VERSION = 0
+
+
+def version() -> int:
+    """How often something was put in the cache: what depends on it is built again."""
+    return _VERSION
 
 
 def bulk(db, kind: str) -> dict[tuple[str, str], object]:

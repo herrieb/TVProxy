@@ -1532,7 +1532,7 @@ def _suggestions(db, who, allowed, img, now) -> list[dict]:
     if who is None:
         return []
     from . import recommend
-    key = (who, hash(tuple(sorted(allowed))))
+    key = (who, hash(tuple(sorted(allowed))), tmdb.version())
     hit = _SUGGESTIONS_CACHE.get(key)
     if hit and time.time() - hit[0] < SUGGESTIONS_TTL:
         return hit[1]
