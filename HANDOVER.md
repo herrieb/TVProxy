@@ -412,6 +412,11 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 
 - The Pi sudo password is not in this file, but it is in the user's own
   `~/.bash_history` (`sudo -S` lines). It works for the Pi from srv01.
+  **Changed on 3 Dec:** the old password was in the git history (three old
+  commits) and the GitHub repo is **public**, so it was exposed; the Pi's
+  password is now a new one (in `~/.bash_history` ✓). The old commits are
+  still in the history on GitHub — purge them with `git filter-repo` if that
+  matters, and never put a password in a file that is committed.
 - To test the public App API (`/api/app/v1/...`) you need a **device**
   token: those live in `app_devices` (only a sha256 hash is stored), so a
   token from `api_tokens` (the management API) gives `INVALID_TOKEN`. For a
