@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -18,6 +19,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -50,13 +53,15 @@ import uk.berrie.tv.data.TasteCard
 /**
  * Berrie picks (webOS picksView): 10 films a round, like / don't know / don't like by button or keyboard
  * (→ like, ← don't like, ↑ ↓ don't know, Backspace back); Trailer opens the browser, Watch plays a film that
- * is in the catalogue. After 10: the round's score and what Berrie thinks.
+ * is in the catalogue. After 10: the round's score, what Berrie thinks, and per like or dislike a field for why
+ * (saved while typing; Ask Berrie reads it).
  */
 @Composable
 fun PicksScreen(state: DesktopState, openToday: () -> Unit) {
     val s by state.picks.state.collectAsState()
     val focus = remember { FocusRequester() }
     var confirmReset by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }            // in a why field: the keys are for the text
     LaunchedEffect(Unit) { state.picks.open() }
     LaunchedEffect(s?.i, s?.loading, confirmReset) { if (!confirmReset) runCatching { focus.requestFocus() } }
     val p = s
@@ -64,6 +69,7 @@ fun PicksScreen(state: DesktopState, openToday: () -> Unit) {
 
     Box(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown || confirmReset) return@onPreviewKeyEvent false
+        if (typing && state.picks.state.value?.card == null) return@onPreviewKeyEvent false
         val cur = state.picks.state.value ?: return@onPreviewKeyEvent false
         val v = PicksKeys.vote(e.key)
         when {
@@ -103,6 +109,20 @@ fun PicksScreen(state: DesktopState, openToday: () -> Unit) {
                             if (p.done.isNotEmpty()) OutlinedButton(onClick = { state.picks.undo() }) { Text(T("↶ Back")) }
                             OutlinedButton(onClick = openToday) { Text(T("Today")) }
                             OutlinedButton(onClick = { confirmReset = true }) { Text(T("Start again"), color = MaterialTheme.colorScheme.error) }
+                        }
+                        if (p.judged.isNotEmpty()) {
+                            Text(T("Why? Tell Berrie in your own words"), style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                            p.judged.forEach { (f, v) ->
+                                OutlinedTextField(
+                                    value = p.notes[f.id] ?: "",
+                                    onValueChange = { state.picks.note(f.id, it) },
+                                    label = { Text(v.emoji + " " + f.title + (if (f.year.isNotBlank()) " (${f.year})" else ""), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    placeholder = { Text(Picks.noteHint(v)) },
+                                    maxLines = 3,
+                                    modifier = Modifier.widthIn(max = 800.dp).fillMaxWidth().onFocusChanged { typing = it.isFocused },
+                                )
+                            }
                         }
                     }
                     else -> CardView(state, c, canUndo = p.done.isNotEmpty())

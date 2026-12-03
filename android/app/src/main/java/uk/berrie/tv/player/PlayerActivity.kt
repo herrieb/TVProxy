@@ -216,12 +216,41 @@ class PlayerActivity : ComponentActivity() {
     /** Download to offer for deletion after watching. */
     private var askDelete by mutableStateOf<uk.berrie.tv.download.Downloads.Info?>(null)
     private var deleteAsked = false
+    /** Rate after watching (data/Rate.kt): the question shown, and whether it came this time already. */
+    private var askRate by mutableStateOf<uk.berrie.tv.data.RateAsk?>(null)
+    private var rateAsked = false
 
     private fun currentDownload(): uk.berrie.tv.download.Downloads.Info? = when (mode) {
         "recording" -> recording?.let { uk.berrie.tv.download.Downloads.of(app, it) }
         "reclive" -> liveRec?.let { uk.berrie.tv.download.Downloads.ofId(app, it.id) }
         else -> null
     }?.takeIf { it.done }
+
+    /** The film (not an episode) or recording playing, to ask "did you like it?" about. */
+    private fun rateItem(): uk.berrie.tv.data.RateAsk? = when (mode) {
+        "film" -> film?.let { uk.berrie.tv.data.Rate.ofFilm(it, episode = showId != null) }
+        "recording" -> recording?.let { uk.berrie.tv.data.Rate.ofRecording(it) }
+        else -> null
+    }
+
+    /** Watched to the end (or leaving after 95 %): "did you like it?", once per film or recording. */
+    private fun offerRate(ended: Boolean = false): Boolean {
+        if (rateAsked) return false
+        val item = rateItem() ?: return false
+        val dur = (film?.durationS ?: recording?.durationS)?.takeIf { it > 0 } ?: ((player?.duration?.takeIf { it > 0 } ?: 0L) / 1000.0)
+        if (!uk.berrie.tv.data.Rate.finished(positionS(), dur, ended || player?.playbackState == Player.STATE_ENDED)) return false
+        if (!app.ratings.shouldAsk(item)) return false
+        rateAsked = true
+        askRate = item
+        player?.pause()
+        return true
+    }
+
+    /** The question answered (or "not now"): on to what leaving does. */
+    private fun rateDone() {
+        askRate = null
+        if (!offerDelete()) finish()
+    }
 
     /** Leaving after watching (almost) all of a downloaded recording: offer to free the space. */
     private fun offerDelete(): Boolean {
@@ -974,10 +1003,11 @@ class PlayerActivity : ComponentActivity() {
         override fun onPlaybackStateChanged(state: Int) {
             buffering = state == Player.STATE_BUFFERING
             if (state == Player.STATE_ENDED) {
-                if (mode != "live") offerDelete()
+                val rating = mode != "live" && offerRate(ended = true)
+                if (mode != "live" && !rating) offerDelete()
                 when (mode) {
                     "recording" -> saveProgress(ended = true)
-                    "film" -> { saveProgress(ended = true); offerNext() }
+                    "film" -> { saveProgress(ended = true); if (!rating) offerNext() }
                     "adult" -> error = T("The video has ended")
                     "reclive" -> error = T("The recording has ended")
                     "live" -> group?.let { playLive(it, variant) }      // stream closed: reconnect
@@ -1215,9 +1245,10 @@ class PlayerActivity : ComponentActivity() {
             if (showSubSettings) SubtitleSettingsDialog()
             nextUp?.let { (show, ep) -> NextEpisode(show, ep, Modifier.align(Alignment.BottomEnd)) }
             androidx.activity.compose.BackHandler(enabled = nextUp != null) { cancelNext() }
-            androidx.activity.compose.BackHandler(enabled = mode != "live" && !showList && !showOptions && askDelete == null && nextUp == null) {
-                if (!offerDelete()) finish()
+            androidx.activity.compose.BackHandler(enabled = mode != "live" && !showList && !showOptions && askDelete == null && askRate == null && nextUp == null) {
+                if (!offerRate() && !offerDelete()) finish()
             }
+            askRate?.let { RateDialog(it) }
             askDelete?.let { dl -> DeleteDownloadDialog(dl) }
             if (showCast) castItem()?.let { item ->
                 uk.berrie.tv.ui.common.CastDialog(app, item, { if (vod) positionS() else 0.0 }, onDismiss = { showCast = false },
@@ -1609,6 +1640,46 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** "Did you like it?": like / don't like / not now; on the phone also a why (the TV has no keyboard for it). */
+    @Composable
+    private fun RateDialog(item: uk.berrie.tv.data.RateAsk) {
+        val R = uk.berrie.tv.data.Rate
+        var why by remember(item.key) { mutableStateOf("") }
+        var like by remember(item.key) { mutableStateOf<Boolean?>(null) }
+        val focus = remember { FocusRequester() }
+        fun send(vote: String) { app.ratings.answer(item, vote, if (vote == "skip") "" else why); rateDone() }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { send("skip") },
+            title = { Text(R.title()) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(item.title + if (item.year.isNotBlank()) " (${item.year})" else "", fontWeight = FontWeight.SemiBold)
+                    if (isTv) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(modifier = Modifier.focusRequester(focus), onClick = { send("like") }) { Text(R.like()) }
+                        Button(onClick = { send("dislike") }) { Text(R.dislike()) }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.material3.FilterChip(selected = like == true, onClick = { like = true }, label = { Text(R.like()) })
+                            androidx.compose.material3.FilterChip(selected = like == false, onClick = { like = false }, label = { Text(R.dislike()) })
+                        }
+                        androidx.compose.material3.OutlinedTextField(
+                            value = why, onValueChange = { why = it.take(uk.berrie.tv.data.Picks.NOTE_MAX) },
+                            placeholder = { Text(R.hint(like)) }, maxLines = 4, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
+                        )
+                    }
+                    Text(R.note(), color = Palette.muted, fontSize = 13.sp)
+                }
+            },
+            confirmButton = {
+                if (!isTv) Button(enabled = like != null, onClick = { send(if (like == true) "like" else "dislike") }) { Text(T("Save")) }
+            },
+            dismissButton = { OutlinedButton(onClick = { send("skip") }) { Text(R.notNow()) } },
+        )
+        LaunchedEffect(item.key) { if (isTv) runCatching { focus.requestFocus() } }
     }
 
     @Composable

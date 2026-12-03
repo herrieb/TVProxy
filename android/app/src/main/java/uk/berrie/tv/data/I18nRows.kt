@@ -440,6 +440,10 @@ internal object I18nRows {
         arrayOf("Like it", "Leuk", "Beğendim"),
         arrayOf("Don't know it", "Ken ik niet", "Bilmiyorum"),
         arrayOf("Don't like it", "Niet leuk", "Beğenmedim"),
+        arrayOf("Did you like it?", "Vond je hem goed?", "Beğendin mi?"),
+        arrayOf("Berrie uses this for your suggestions and in Ask Berrie.", "Berrie gebruikt dit voor je suggesties en in Vraag het Berrie.", "Berrie bunu önerilerin ve Berrie'ye sor için kullanır."),
+        arrayOf("Not now", "Nu niet", "Şimdi değil"),
+        arrayOf("Thanks! Berrie will remember that.", "Bedankt! Berrie onthoudt het.", "Teşekkürler! Berrie bunu hatırlayacak."),
         arrayOf("With ", "Met ", "Oyuncular: "),
         arrayOf("Remote: GREEN like · YELLOW don't know · RED don't like", "Afstandsbediening: GROEN leuk · GEEL ken ik niet · ROOD niet leuk", "Kumanda: YEŞİL beğendim · SARI bilmiyorum · KIRMIZI beğenmedim"),
         arrayOf("%s h %s min", "%s u %s min", "%s sa %s dk"),
@@ -459,13 +463,13 @@ internal object I18nRows {
         arrayOf("Recorded: %s", "Opgenomen: %s", "Kaydedildi: %s"),
         arrayOf("Not recorded: %s", "Niet opgenomen: %s", "Kaydedilmedi: %s"),
         arrayOf("another recording has the stream", "een andere opname heeft de stream", "yayın başka bir kayıtta"),
+    )
+
+    private fun part3(): List<Array<String>> = listOf(
         arrayOf("No space for new recordings", "Geen ruimte voor nieuwe opnames", "Yeni kayıtlar için yer yok"),
         arrayOf("Free on the server: %s. Delete recordings or wait for the cleanup.", "Vrij op de server: %s. Verwijder opnames of wacht op de opruiming.", "Sunucuda boş alan: %s. Kayıtları sil veya temizliği bekle."),
         arrayOf("“%s” will not be recorded. Auto-record will not add it again.", "“%s” wordt niet opgenomen. Automatisch opnemen voegt hem niet opnieuw toe.", "“%s” kaydedilmeyecek. Otomatik kayıt onu tekrar eklemeyecek."),
         arrayOf("Could not cancel “%s”: %s", "Kon “%s” niet annuleren: %s", "“%s” iptal edilemedi: %s"),
-    )
-
-    private fun part3(): List<Array<String>> = listOf(
         arrayOf("Recording cancelled", "Opname geannuleerd", "Kayıt iptal edildi"),
         arrayOf("%s starts at %s", "%s begint om %s", "%s saat %s’de başlıyor"),
         arrayOf("Recording in 5 min: %s", "Opname over 5 min: %s", "5 dk sonra kayıt: %s"),
@@ -544,6 +548,10 @@ internal object I18nRows {
         arrayOf("Updates", "Updates", "Güncellemeler"),
         arrayOf("New version available", "Nieuwe versie beschikbaar", "Yeni sürüm var"),
         arrayOf("Berrie TV %s is ready to install. Tap to update.", "Berrie TV %s staat klaar om te installeren. Tik om bij te werken.", "Berrie TV %s kurulmaya hazır. Güncellemek için dokun."),
+        arrayOf("Why do you like it? (optional)", "Waarom vind je hem goed? (mag leeg)", "Neden beğendin? (isteğe bağlı)"),
+        arrayOf("Why don't you like it? (optional)", "Waarom vind je hem niet goed? (mag leeg)", "Neden beğenmedin? (isteğe bağlı)"),
+        arrayOf("Why? Tell Berrie in your own words", "Waarom? Vertel het Berrie in je eigen woorden", "Neden? Berrie'ye kendi sözlerinle anlat"),
+        arrayOf("Why? (optional)", "Waarom? (mag leeg)", "Neden? (isteğe bağlı)"),
         arrayOf("“%s” is not on one of your channels; open it under Upcoming once it records", "“%s” is niet op een van je zenders; open hem bij Gepland zodra hij opneemt", "“%s” kanallarından birinde değil; kaydedilmeye başlayınca Planlanan’dan aç"),
         arrayOf("Offline – showing the last known data", "Offline – de laatst bekende gegevens worden getoond", "Çevrimdışı – bilinen son veriler gösteriliyor"),
         arrayOf("Update %s", "Update %s", "Güncelleme %s"),
@@ -608,6 +616,9 @@ internal object I18nRows {
         arrayOf("Cancel it, or watch it while it records", "Annuleer hem, of kijk mee terwijl hij opneemt", "İptal et ya da kaydederken izle"),
         arrayOf("No space left for recordings", "Geen ruimte meer voor opnames", "Kayıtlar için yer kalmadı"),
         arrayOf("Add the Quick Settings tile", "De tegel voor Snelle instellingen toevoegen", "Hızlı Ayarlar kutucuğunu ekle"),
+    )
+
+    private fun part4(): List<Array<String>> = listOf(
         arrayOf("Stream status in the notification shade", "Streamstatus in het meldingenpaneel", "Bildirim panelinde yayın durumu"),
         arrayOf("TV stream", "Tv-stream", "TV yayını"),
         arrayOf("The app checks the server every 15 minutes in the background.", "De app kijkt elke 15 minuten op de achtergrond bij de server.", "Uygulama sunucuyu arka planda her 15 dakikada bir kontrol eder."),
@@ -616,9 +627,6 @@ internal object I18nRows {
         arrayOf("Crashes and playback errors go to your server; nothing else", "Crashes en afspeelfouten gaan naar je server; verder niets", "Çökmeler ve oynatma hataları sunucuna gider; başka bir şey değil"),
         arrayOf("Show Adult section", "Volwassenensectie tonen", "Yetişkin bölümünü göster"),
         arrayOf("Until the app is closed: hidden again at the next start. Off also locks it again", "Tot de app sluit: bij de volgende start weer verborgen. Uit vergrendelt hem ook weer", "Uygulama kapanana kadar: bir sonraki açılışta yine gizli. Kapalı onu yeniden kilitler"),
-    )
-
-    private fun part4(): List<Array<String>> = listOf(
         arrayOf("Only the error: the type, the message with its stack trace, the app version, the device model and the Android version. No passwords, no tokens, no viewing history.", "Alleen de fout: het soort, de melding met de stacktrace, de app-versie, het apparaatmodel en de Android-versie. Geen wachtwoorden, geen tokens, geen kijkgeschiedenis.", "Sadece hata: türü, yığın izli mesajı, uygulama sürümü, cihaz modeli ve Android sürümü. Şifre yok, token yok, izleme geçmişi yok."),
         arrayOf("Downloads", "Downloads", "İndirilenler"),
         arrayOf("%s free", "%s vrij", "%s boş"),
@@ -761,6 +769,9 @@ internal object I18nRows {
         arrayOf("Picture-in-picture", "Beeld-in-beeld", "Pencere içinde pencere"),
         arrayOf("Options", "Opties", "Seçenekler"),
         arrayOf("   ◀ ▶ 30 s · OK play/pause", "   ◀ ▶ 30 s · OK afspelen/pauze", "   ◀ ▶ 30 sn · OK oynat/duraklat"),
+    )
+
+    private fun part5(): List<Array<String>> = listOf(
         arrayOf("⏮ Start", "⏮ Begin", "⏮ Baş"),
         arrayOf("▶ Start", "▶ Begin", "▶ Baş"),
         arrayOf("⏭ Skip ads", "⏭ Reclame overslaan", "⏭ Reklamları atla"),
@@ -769,9 +780,6 @@ internal object I18nRows {
         arrayOf("● Recording “%s” is starting", "● Opname “%s” begint nu", "● “%s” kaydı başlıyor"),
         arrayOf("● Recording “%s” starts in %s min", "● Opname “%s” begint over %s min", "● “%s” kaydı %s dk sonra başlıyor"),
         arrayOf("It takes the stream at %s; this channel stops then.", "Hij neemt de stream om %s over; deze zender stopt dan.", "Yayını %s’de alır; bu kanal o zaman durur."),
-    )
-
-    private fun part5(): List<Array<String>> = listOf(
         arrayOf("Keep watching cancels this recording.", "Blijven kijken annuleert deze opname.", "İzlemeye devam etmek bu kaydı iptal eder."),
         arrayOf("Only an admin can cancel this recording.", "Alleen een beheerder kan deze opname annuleren.", "Bu kaydı sadece bir yönetici iptal edebilir."),
         arrayOf("Could not cancel “%s”", "Kon “%s” niet annuleren", "“%s” iptal edilemedi"),
@@ -914,6 +922,9 @@ internal object I18nRows {
         arrayOf("Or type the digits", "Of typ de cijfers", "Ya da rakamları yaz"),
         arrayOf("Adult · enter the PIN", "Volwassenen · voer de pincode in", "Yetişkin · PIN’i gir"),
         arrayOf("Cannot reach the server", "De server is niet bereikbaar", "Sunucuya ulaşılamıyor"),
+    )
+
+    private fun part6(): List<Array<String>> = listOf(
         arrayOf("“%s” will not be recorded", "“%s” wordt niet opgenomen", "“%s” kaydedilmeyecek"),
         arrayOf("Deleted: %s", "Verwijderd: %s", "Silindi: %s"),
         arrayOf("The player could not start (%s)", "De speler kon niet starten (%s)", "Oynatıcı başlatılamadı (%s)"),
@@ -922,9 +933,6 @@ internal object I18nRows {
         arrayOf("This recording is not reachable from here (only on srv01 at home)", "Deze opname is van hieruit niet bereikbaar (alleen op srv01 thuis)", "Bu kayda buradan ulaşılamıyor (yalnızca evdeki srv01’de)"),
         arrayOf("%s is still being converted", "%s wordt nog omgezet", "%s hâlâ dönüştürülüyor"),
         arrayOf("%s cannot be played: not signed in", "%s kan niet worden afgespeeld: niet ingelogd", "%s oynatılamıyor: oturum açılmamış"),
-    )
-
-    private fun part6(): List<Array<String>> = listOf(
         arrayOf("%s is only available at home (srv01 is not reachable from here)", "%s is alleen thuis beschikbaar (srv01 is van hieruit niet bereikbaar)", "%s yalnızca evde kullanılabilir (srv01’e buradan ulaşılamıyor)"),
         arrayOf("“%s” is not in the recordings (yet)", "“%s” staat (nog) niet bij de opnames", "“%s” kayıtlarda (henüz) yok"),
         arrayOf("The end of %s", "Het einde van %s", "%s sona erdi"),

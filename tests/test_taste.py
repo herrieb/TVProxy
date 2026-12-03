@@ -1,5 +1,7 @@
 """Berrie picks (app/taste.py): 10 films a round, like / don't like / don't know, the next 10 from the answers."""
 
+import sqlite3
+
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -92,6 +94,10 @@ def fill_pool(d, n=40):
     tmdb.store(d, "genres", "nl", "", {"names": {str(DRAMA): "Drama", str(HORROR): "Horror", str(COMEDY): "Komedie"}})
 
 
+def notes(d):
+    return dict(d.execute("SELECT tmdb_id, note FROM taste_votes").fetchall())
+
+
 async def test_rounds_votes_and_cards(app, fake_tmdb):
     client, stores, data, token = app
     d = db(stores)
@@ -121,6 +127,15 @@ async def test_rounds_votes_and_cards(app, fake_tmdb):
     assert (await client.put(f"{API}/taste/{shown[0]}", headers=H(token), json={"vote": "maybe"})).status == 400
     again = (await (await client.get(f"{API}/taste?lang=nl", headers=H(token))).json())["cards"]
     assert not set(x["id"] for x in again) & set(shown)                 # judged films never come back
+    # a why with a like: kept when the same vote comes again without one, gone with "don't know"
+    r = await client.put(f"{API}/taste/{shown[0]}", headers=H(token), json={"vote": "like", "note": "  Great   cast\n"})
+    assert r.status == 200
+    await client.put(f"{API}/taste/{shown[0]}", headers=H(token), json={"vote": "like"})
+    assert notes(d)[shown[0]] == "Great cast"
+    await client.put(f"{API}/taste/{shown[0]}", headers=H(token), json={"vote": "like", "note": "x" * 900})
+    assert len(notes(d)[shown[0]]) == taste.NOTE_MAX
+    await client.put(f"{API}/taste/{shown[1]}", headers=H(token), json={"vote": "unknown", "note": "hm"})
+    assert notes(d)[shown[1]] == ""
     await client.delete(f"{API}/taste/{shown[0]}", headers=H(token))     # take one back
     assert (await (await client.get(f"{API}/taste", headers=H(token))).json())["counts"]["total"] == 9
     await client.delete(f"{API}/taste", headers=H(token))                # start again
@@ -172,3 +187,12 @@ async def test_liked_films_give_suggestions_and_go_to_ask_berrie(app, fake_tmdb)
     me = (await (await client.get(f"{API}/me", headers=H(token))).json())
     hist = assistant.watch_history(stores["recordings"].path, me["account"]["id"] if "account" in me else me["id"])
     assert hist["liked_films"] == ["Film 1 (2000)"] and hist["disliked_films"] == ["Film 2 (2000)"]
+
+
+def test_note_column_added_to_an_old_table():
+    d = sqlite3.connect(":memory:")
+    d.execute("CREATE TABLE taste_votes (who INTEGER NOT NULL, tmdb_id INTEGER NOT NULL, vote INTEGER NOT NULL, "
+              "at REAL NOT NULL, title TEXT NOT NULL DEFAULT '', year TEXT NOT NULL DEFAULT '', "
+              "genres TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (who, tmdb_id))")
+    d.execute("INSERT INTO taste_votes VALUES (1, 5, 1, 1.0, 'Heat', '1995', '[80]')")
+    assert taste.votes(d, 1)[0]["note"] == ""

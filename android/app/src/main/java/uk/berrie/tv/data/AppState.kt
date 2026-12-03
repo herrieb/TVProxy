@@ -221,6 +221,9 @@ class AppState(private val context: Context) {
     /** The round of Berrie picks of the profile watching, kept while the app runs. */
     val picks = PicksModel(scope, { api }, { _lang.value }, { say(it) })
 
+    /** Rate after watching (app/ratings.py): what this profile answered already. */
+    val ratings = RatingsModel(scope, { api }, { say(it) })
+
     /** L12: the audio language chosen on a channel is used again next time. */
     fun rememberAudio(channelKey: String, language: String?) = scope.launch {
         sessions.update { s -> s.copy(audioByChannel = if (language.isNullOrBlank()) s.audioByChannel - channelKey else s.audioByChannel + (channelKey to language)) }
@@ -306,7 +309,7 @@ class AppState(private val context: Context) {
         showAdult(false)
         _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
         _series.value = null; _today.value = null; _continue.value = null; todayAt = 0
-        picks.clear()
+        picks.clear(); ratings.clear()
         _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
         _watch.value = runCatching { sessions.watch() }.getOrDefault(emptyMap())
         updateLang()
@@ -545,7 +548,7 @@ class AppState(private val context: Context) {
         api = null
         _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
         _series.value = null; _today.value = null; _continue.value = null; _adult.value = AdultInfo(); todayAt = 0
-        picks.clear()
+        picks.clear(); ratings.clear()
         _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
         usageJob?.cancel(); usageJob = null
         _profiles.value = null; _timeLeft.value = null; _timeUp.value = false; _familyAsk.value = null
@@ -666,6 +669,7 @@ class AppState(private val context: Context) {
 
     fun refreshAll() = scope.launch {
         launch { sendReports() }
+        ratings.load()
         lastLists = System.currentTimeMillis()
         listOf(
             async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },

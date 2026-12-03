@@ -19,7 +19,9 @@ How Berrie chooses (choose):
   * the first round (fewer than 5 likes/dislikes): one well known film per genre, as many genres as possible;
   * after that 7 films that fit best (at most 3 of one main genre) and 3 from genres Berrie knows least about.
 
-Votes: table taste_votes, per person (who = account id, or -profile id, as everywhere).
+Votes: table taste_votes, per person (who = account id, or -profile id, as everywhere). A like or dislike can
+carry a note: why, in the person's own words (written on the phone and the desktop, not on the TV); Ask Berrie
+reads it with the film.
 """
 from __future__ import annotations
 
@@ -43,6 +45,7 @@ READY = 20                     # likes + dislikes before Berrie "knows" someone
 BACKDROPS = "https://image.tmdb.org/t/p/w780"
 LANGS = {"nl": "nl-NL", "tr": "tr-TR", "en": "en-US"}
 VOTES = {"like": 1, "dislike": -1, "unknown": 0}
+NOTE_MAX = 500
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS taste_votes (
@@ -53,6 +56,7 @@ CREATE TABLE IF NOT EXISTS taste_votes (
     title    TEXT NOT NULL DEFAULT '',
     year     TEXT NOT NULL DEFAULT '',
     genres   TEXT NOT NULL DEFAULT '[]',
+    note     TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (who, tmdb_id)
 );
 """
@@ -62,6 +66,14 @@ _BUSY: set[tuple[int, str]] = set()          # (tmdb id, lang) being fetched in 
 
 def ensure(db) -> None:
     db.executescript(SCHEMA)
+    if "note" not in {r[1] for r in db.execute("PRAGMA table_info(taste_votes)")}:      # tables of before notes
+        db.execute("ALTER TABLE taste_votes ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+        db.commit()
+
+
+def clean_note(value) -> str:
+    """One note: trimmed, at most NOTE_MAX characters."""
+    return " ".join(str(value or "").split())[:NOTE_MAX] if not isinstance(value, (dict, list)) else ""
 
 
 def lang_of(value: str | None) -> str:
@@ -73,8 +85,9 @@ def lang_of(value: str | None) -> str:
 
 def votes(db, who: int) -> list[dict]:
     ensure(db)
-    return [{"id": r[0], "vote": r[1], "at": r[2], "title": r[3], "year": r[4], "genres": json.loads(r[5] or "[]")}
-            for r in db.execute("SELECT tmdb_id, vote, at, title, year, genres FROM taste_votes WHERE who=? "
+    return [{"id": r[0], "vote": r[1], "at": r[2], "title": r[3], "year": r[4], "genres": json.loads(r[5] or "[]"),
+             "note": r[6] or ""}
+            for r in db.execute("SELECT tmdb_id, vote, at, title, year, genres, note FROM taste_votes WHERE who=? "
                                 "ORDER BY at DESC", (who,))]
 
 
@@ -87,15 +100,20 @@ def counts(vs: list[dict]) -> dict:
     return out
 
 
-def set_vote(db, who: int, tmdb_id: int, vote: int, now: float | None = None) -> None:
+def set_vote(db, who: int, tmdb_id: int, vote: int, now: float | None = None, note: str | None = None) -> None:
+    """note None keeps the note there is (the same vote again); a "don't know" has no note."""
     ensure(db)
     info = pool_index(db).get(tmdb_id) or {}
     det = tmdb.known(db, "details", str(tmdb_id), "en") or {}
     title = info.get("title") or det.get("title") or ""
     year = info.get("year") or det.get("year") or ""
     genres = info.get("genres") or det.get("genre_ids") or []
-    db.execute("INSERT OR REPLACE INTO taste_votes (who, tmdb_id, vote, at, title, year, genres) VALUES (?,?,?,?,?,?,?)",
-               (who, tmdb_id, vote, now or time.time(), title, year, json.dumps(genres)))
+    if vote == 0:
+        note = ""
+    db.execute("INSERT INTO taste_votes (who, tmdb_id, vote, at, title, year, genres, note) VALUES (?,?,?,?,?,?,?,?) "
+               "ON CONFLICT (who, tmdb_id) DO UPDATE SET at=CASE WHEN vote=excluded.vote THEN at ELSE excluded.at END, vote=excluded.vote, title=excluded.title, "
+               "year=excluded.year, genres=excluded.genres, note=COALESCE(?, note)",
+               (who, tmdb_id, vote, now or time.time(), title, year, json.dumps(genres), note or "", note))
     db.commit()
 
 
@@ -461,7 +479,8 @@ async def app_taste(request: web.Request) -> web.Response:
 
 
 async def app_taste_vote(request: web.Request) -> web.Response:
-    """PUT /taste/{id} {"vote": "like" | "dislike" | "unknown"}; DELETE /taste/{id} takes it back."""
+    """PUT /taste/{id} {"vote": "like" | "dislike" | "unknown", "note": "why (optional)"}; DELETE /taste/{id} takes
+    it back. Without "note" a note there is stays."""
     from .app_api import _db_path, _error, _int, _run, _who
     tid = _int(request.match_info["id"], 0)
     if tid <= 0:
@@ -474,16 +493,18 @@ async def app_taste_vote(request: web.Request) -> web.Response:
             body = await request.json()
         except (ValueError, UnicodeDecodeError):
             body = {}
-        vote = VOTES.get(str((body or {}).get("vote") or ""))
+        body = body if isinstance(body, dict) else {}
+        vote = VOTES.get(str(body.get("vote") or ""))
         if vote is None:
             return _error("BAD_REQUEST", "vote must be like, dislike or unknown", 400)
+        note = clean_note(body["note"]) if "note" in body else None
 
     def go(db):
         db.row_factory = sqlite3.Row
         if vote is None:
             drop_vote(db, who, tid)
         else:
-            set_vote(db, who, tid, vote)
+            set_vote(db, who, tid, vote, note=note)
         return {"counts": counts(votes(db, who))}
     return web.json_response(await _run(_db_path(request), go))
 

@@ -78,6 +78,18 @@ class PicksTest {
         assertNull(PicksState(loading = false, available = false).card)
     }
 
+    @Test fun whyNotes() {
+        var s = PicksState.of(json.decodeFromString(TastePage.serializer(), page))
+        s = s.vote(PickVote.UNKNOWN).vote(PickVote.DISLIKE)
+        assertEquals(listOf(13L), s.judged.map { it.first.id })            // no why for "don't know"
+        s = s.note(13, "Too long")
+        assertEquals("Too long", s.notes[13])
+        assertEquals(Picks.NOTE_MAX, s.note(13, "x".repeat(900)).notes[13]!!.length)
+        assertNull(s.undo().notes[13])                                      // undo takes the why with it
+        assertEquals("""{"vote":"like","note":"Great cast"}""", json.encodeToString(TasteVote.serializer(), TasteVote("like", "Great cast")))
+        assertEquals("""{"vote":"like"}""", json.encodeToString(TasteVote.serializer(), TasteVote("like")))
+    }
+
     @Test fun texts() {
         val p = json.decodeFromString(TastePage.serializer(), page)
         assertEquals("1999 · 2 h 16 min · ★ 8.2 · 16+ · Action, Science Fiction", Picks.facts(p.cards[0]))

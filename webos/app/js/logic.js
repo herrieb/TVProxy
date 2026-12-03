@@ -159,6 +159,8 @@
     return s ? s.size : 0;
   }
 
+  /** Watched to the end: the video ended, or 95 % of it (rate after watching). */
+  function finished(pos, dur, ended) { return !!ended || (dur > 0 && pos >= dur * 0.95); }
   function resumeAt(r) { var p = r.progress; return p && !p.watched && p.position_s > 30 ? p.position_s : null; }
 
   /** Upcoming recordings that cover programme p on one of the channel ids. */
@@ -323,7 +325,7 @@
   }
 
   var L = { adAt: adAt, shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
-    orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, plannedFor: plannedFor,
+    orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, finished: finished, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
     orderFavourites: orderFavourites, addRecent: addRecent, greeting: greeting, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey,
     EQ_MODES: EQ_MODES, eqParams: eqParams, eqLabel: eqLabel, eqCheck: eqCheck,

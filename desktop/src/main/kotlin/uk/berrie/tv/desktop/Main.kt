@@ -355,6 +355,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                 // the next episode: under the picture (Compose cannot draw over mpv), also in full screen
                 key(lang) {
                     state.nextUp?.let { NextEpisodeBar(state, it) }
+                    state.rateAsk?.let { RateBar(state, it) }
                     if (videoOnly && playing?.mode == "recording") state.adNow?.let { SkipAdsBar(state) }
                     if (miniOn && playing != null) MiniBar(state, playing)
                     if (playing != null && !videoOnly) PlayerBar(state, playing, expanded, fullscreen, { expanded = it }, setFullscreen)
@@ -500,6 +501,35 @@ private fun SkipAdsBar(state: DesktopState) {
     Surface(color = look.panel, contentColor = MaterialTheme.colorScheme.onSurface) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
             Button(onClick = { state.skipAds() }) { Text(T("⏭ Skip ads") + " (Enter)") }
+        }
+    }
+}
+
+/** "Did you like it?": like / don't like, a why in your own words, Save or Not now. */
+@Composable
+private fun RateBar(state: DesktopState, item: uk.berrie.tv.data.RateAsk) {
+    val R = uk.berrie.tv.data.Rate
+    val look = LocalLook.current
+    var why by remember(item.key) { mutableStateOf("") }
+    var like by remember(item.key) { mutableStateOf<Boolean?>(null) }
+    Surface(color = look.panel, contentColor = MaterialTheme.colorScheme.onSurface) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(R.title(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text(item.title + if (item.year.isNotBlank()) " (${item.year})" else "", style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                androidx.compose.material3.FilterChip(selected = like == true, onClick = { like = true }, label = { Text(R.like()) })
+                androidx.compose.material3.FilterChip(selected = like == false, onClick = { like = false }, label = { Text(R.dislike()) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedTextField(why, { why = it.take(uk.berrie.tv.data.Picks.NOTE_MAX) },
+                    placeholder = { Text(R.hint(like)) }, singleLine = true, modifier = Modifier.weight(1f))
+                Button(enabled = like != null, onClick = { state.answerRate(if (like == true) "like" else "dislike", why) }) { Text(T("Save")) }
+                TextButton(onClick = { state.answerRate("skip") }) { Text(R.notNow()) }
+            }
+            Text(R.note(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

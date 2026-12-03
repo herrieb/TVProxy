@@ -277,7 +277,7 @@
 
   function loadAll() {
     return Promise.all([sync('channels'), sync('nownext'), loadStatus(), sync('library'), loadUpcoming(), sync('films'), sync('radio'), loadAdult(), sync('series'), loadReminders(),
-      S.view === 'today' ? loadToday() : null]);
+      loadRatings(), S.view === 'today' ? loadToday() : null]);
   }
   function loadChannels() { return sync('channels'); }
   function loadNowNext() { return sync('nownext'); }
@@ -918,7 +918,7 @@
     S.watch = store.get('watch', {}); S.watchHours = null; S.hidden = store.get('hiddenGroups', []); S.startLast = store.get('startLast', false);
     S.filmGenre = store.get('filmGenre', '*'); S.liveTab = store.get('liveTab', ''); S.radioTab = store.get('radioTab', '');
     copies = {}; S.channels = []; S.groups = []; S.nowNext = {}; S.films = null; S.series = null; S.library = null;
-    S.askLog = store.get('askLog', []); S.askChosen = false; S.picks = null;
+    S.askLog = store.get('askLog', []); S.askChosen = false; S.picks = null; S.rated = null;
     S.today = null; S.cont = null; S.seriesShow = null; S.details = null; S.timeLeft = null; S.timeWarned = false;
     hideAdult();
     applyLang();
@@ -2478,7 +2478,41 @@
     dialog(p.title, h('div', { class: 'sub', text: p.mode === 'live' ? T('Quality, recording and sound') : T('Subtitles, sound and other devices') }), actions);
   }
 
-  function stopVideo() {
+  // --- rate after watching (app/ratings.py): a film or recording watched to the end gets one question ------------
+  // "did you like it?" (like / don't like / not now; the why is written on the phone or the desktop, not here)
+  function loadRatings() {
+    return guard('GET', '/ratings').then(function (r) {
+      if (!r) return;
+      S.rated = {};
+      (r.items || []).forEach(function (x) { S.rated[x.kind + ':' + x.item] = true; });
+    });
+  }
+  /** The film (not an episode) or recording playing, when watched to the end; else null. */
+  function rateItem(p, ended) {
+    if (!p || p.mode !== 'recording' || !p.rec || p.rec.episode) return null;
+    var pos = p.offset + (video.currentTime || 0), dur = p.rec.duration_s || (isFinite(video.duration) ? video.duration : 0);
+    if (!Logic.finished(pos, dur, ended)) return null;
+    return { kind: p.rec.film ? 'film' : 'recording', item: String(p.rec.id), title: p.rec.title || '', year: p.rec.year || '' };
+  }
+  function offerRate(it) {
+    if (!it || !S.rated || S.rated[it.kind + ':' + it.item]) return;
+    S.rated[it.kind + ':' + it.item] = true;
+    var send = function (vote) {
+      closeDialog();
+      api('PUT', '/ratings/' + it.kind + '/' + encodeURIComponent(it.item), { vote: vote, title: it.title, year: it.year }).then(function () {
+        if (vote !== 'skip') toast(T('Thanks! Berrie will remember that.'));
+      }, function () { delete S.rated[it.kind + ':' + it.item]; });
+    };
+    dialog(T('Did you like it?'), h('div', null,
+      h('p', { text: it.title + (it.year ? ' (' + it.year + ')' : '') }),
+      h('p', { class: 'sub', text: T('Berrie uses this for your suggestions and in Ask Berrie.') })),
+      [btn('\uD83D\uDC4D ' + T('Like it'), function () { send('like'); }, 'primary', null, true),
+       btn('\uD83D\uDC4E ' + T('Don\'t like it'), function () { send('dislike'); }),
+       btn(T('Not now'), function () { send('skip'); })]);
+  }
+
+  function stopVideo(ended) {
+    var rate = rateItem(S.playing, ended === true);
     if (S.playing && S.playing.mode === 'live') tsDrop();
     saveProgress(false);
     clearSubs();
@@ -2488,6 +2522,7 @@
     document.getElementById('overlay').innerHTML = '';
     render();
     if (S.view === 'today') loadToday();                 // continue watching changed
+    offerRate(rate);
   }
   function saveProgress(ended) {
     var p = S.playing;
@@ -2541,7 +2576,7 @@
   });
   onVideo('ended', function () {
     var p = S.playing; if (!p) return;
-    if (p.mode === 'recording') { saveProgress(true); stopVideo(); if (p.rec.episode) nextUp(p.rec.show, p.rec.episode); else toast(T('The end')); }
+    if (p.mode === 'recording') { saveProgress(true); stopVideo(true); if (p.rec.episode) nextUp(p.rec.show, p.rec.episode); else toast(T('The end')); }
     else if (p.mode === 'live' && p.shift) tsLive(p);                    // the Pi's buffer ended: live again
     else if (p.mode === 'live') setTimeout(function () { if (S.playing === p) playLive(p.group, p.variant); }, 2000);   // stream closed: reconnect
     else if (p.mode === 'adult') { stopVideo(); toast(T('The video has ended')); }

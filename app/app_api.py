@@ -2085,6 +2085,8 @@ def make_app_api(stores: dict) -> web.Application:
     assistant_mod.routes(r)
     from . import taste as taste_mod
     taste_mod.routes(r)
+    from . import ratings as ratings_mod
+    ratings_mod.routes(r)
     r.add_get("/radio/{id}/relay", app_radio_relay)
     r.add_get("/radio/{id}/logo", app_radio_logo)
     r.add_get("/img/{sig}", app_img)

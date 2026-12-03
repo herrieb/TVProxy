@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -24,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +46,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -66,7 +71,8 @@ import uk.berrie.tv.ui.common.glass
 /**
  * Berrie picks on the phone (webOS picksView): one big card at a time. Swipe right = like, left = don't like,
  * up = don't know (the card follows the finger, turns a little and flies off past the threshold), or the
- * three buttons; Trailer, Watch (in the catalogue) and undo. After 10: the round's score and what Berrie thinks.
+ * three buttons; Trailer, Watch (in the catalogue) and undo. After 10: the round's score, what Berrie thinks, and
+ * per like or dislike a field for why (saved while typing; Ask Berrie reads it).
  */
 @Composable
 fun PicksScreen(state: AppState, back: () -> Unit, openToday: () -> Unit) {
@@ -197,6 +203,21 @@ private fun RoundDone(state: AppState, p: PicksState, openToday: () -> Unit, res
         Picks.dislikesLine(p.taste)?.let { Text(it) }
         Text(Picks.known(p.counts, p.readyAt), color = Tone.muted)
         Button(onClick = { state.picks.load() }, modifier = Modifier.fillMaxWidth()) { Text(T("▶ Next 10")) }
+        if (p.judged.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(T("Why? Tell Berrie in your own words"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            p.judged.forEach { (c, v) ->
+                OutlinedTextField(
+                    value = p.notes[c.id] ?: "",
+                    onValueChange = { state.picks.note(c.id, it) },
+                    label = { Text(v.emoji + " " + c.title + (if (c.year.isNotBlank()) " (${c.year})" else ""), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    placeholder = { Text(Picks.noteHint(v)) },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
         if (p.done.isNotEmpty()) OutlinedButton(onClick = { state.picks.undo() }, modifier = Modifier.fillMaxWidth()) { Text(T("↶ Back")) }
         OutlinedButton(onClick = openToday, modifier = Modifier.fillMaxWidth()) { Text(T("Today")) }
         OutlinedButton(onClick = reset, modifier = Modifier.fillMaxWidth()) { Text(T("Start again"), color = MaterialTheme.colorScheme.error) }

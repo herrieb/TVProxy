@@ -147,6 +147,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     }
     /** The next episode counting down after an episode ended. */
     var nextUp by mutableStateOf<NextUp?>(null); private set
+    /** "Did you like it?" after a film or recording watched to the end (a bar under the picture). */
+    var rateAsk by mutableStateOf<uk.berrie.tv.data.RateAsk?>(null); private set
     var message by mutableStateOf<String?>(null)
     var soon by mutableStateOf<Upcoming?>(null)
     var playing by mutableStateOf<Playing?>(null); private set
@@ -158,6 +160,9 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     var updateBanner by mutableStateOf<DesktopRelease?>(null)
     /** Berrie picks of the profile watching (GET /taste), kept while the app runs. */
     val picks = uk.berrie.tv.data.PicksModel(scope, { api }, { lang }, { say(it) })
+
+    /** Rate after watching (app/ratings.py): what this profile answered already. */
+    val ratings = uk.berrie.tv.data.RatingsModel(scope, { api }, { say(it) })
     /** True while the app still has to ask whether to share error reports. */
     var askErrorReports by mutableStateOf(false)
         private set
@@ -298,7 +303,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         reminders = emptyList(); remindersAvailable = false; castAvailable = false
         usageJob?.cancel(); usageJob = null
         profiles = null; timeLeft = null; timeUp = false; familyAsk = null
-        picks.clear()
+        picks.clear(); ratings.clear()
     }
 
     /**
@@ -323,6 +328,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     fun refreshAll() = scope.launch {
         lastSync = System.currentTimeMillis()
+        ratings.load()
         listOf(async { refreshChannels() }, async { refreshNowNext() }, async { refreshStatus() },
             async { refreshLibrary() }, async { refreshUpcoming() }, async { refreshFilms() }, async { refreshRadio() },
             async { refreshSeries() }, async { refreshAdult() }).awaitAll()
@@ -487,7 +493,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         useProfile(a, p)
         if (familyAsk == FamilyAsk.Who) familyAsk = null
         askProfile = null; askLog = emptyList(); askChosen = false
-        picks.clear()
+        picks.clear(); ratings.clear()
         timeLeft = null; timeUp = false; timeWarned = false
         showAdult(false)
         library = null; upcoming = null; films = null; stations = null; series = null; today = null; continueItems = null; todayAt = 0
@@ -920,7 +926,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                     // a quality that fails before its first picture: the next quality of the channel
                     if (p != null && p.mode == "live" && (reason == "error" || reason == "eof") && startFailed("error")) return@launch
                     if (p != null && reason == "eof") {
-                        if (p.mode == "recording" || p.mode == "film") saveProgress(ended = true)
+                        if (p.mode == "recording" || p.mode == "film") { saveProgress(ended = true); offerRate(p, ended = true) }
                         if (p.mode == "film" && p.showId != null) offerNext(p)
                         if (p.mode == "live") p.group?.let { g -> delay(2000); if (playing?.group?.key == g.key) playLive(g, g.variants.firstOrNull { it.id == p.variantId }) }   // stream ended: reconnect
                     }
@@ -1344,9 +1350,31 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun audioTrack() = scope.launch { runCatching { mpv?.command("cycle", "aid") } }
     fun seek(seconds: Int) = scope.launch { runCatching { mpv?.command("seek", seconds, "relative") } }
 
+    /** Watched to the end (or stopped after 95 %): ask "did you like it?", once per film or recording. */
+    private fun offerRate(p: Playing, ended: Boolean) {
+        val item = when (p.mode) {
+            "film" -> p.film?.let { uk.berrie.tv.data.Rate.ofFilm(it, episode = p.showId != null) }
+            "recording" -> p.recording?.let { uk.berrie.tv.data.Rate.ofRecording(it) }
+                ?: uk.berrie.tv.data.RateAsk("recording", p.recordingId.toString(), p.title)
+            else -> null
+        } ?: return
+        val dur = (p.film?.durationS ?: p.recording?.durationS)?.takeIf { it > 0 } ?: p.duration
+        val pos = if (p.mode == "recording") p.offset + p.pos else p.pos
+        if (rateAsk?.key == item.key || !uk.berrie.tv.data.Rate.finished(pos, dur, ended) || !ratings.shouldAsk(item)) return
+        rateAsk = item
+    }
+
+    /** [vote]: "like", "dislike" or "skip" (not now: not asked again). */
+    fun answerRate(vote: String, note: String = "") {
+        val a = rateAsk ?: return
+        rateAsk = null
+        ratings.answer(a, vote, note)
+    }
+
     fun stop(save: Boolean = true) {
         val p = playing      // the coroutine runs after playing is cleared below
         cancelNext()
+        p?.let { offerRate(it, ended = false) }
         if (save) scope.launch { saveProgress(current = p) }
         mpv?.stopPlayback()
         playing = null

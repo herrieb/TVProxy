@@ -18,7 +18,7 @@ val sharedSources = layout.buildDirectory.dir("shared")
 val syncShared by tasks.registering(Sync::class) {
     from("../android/app/src/main/java") {
         include("uk/berrie/tv/data/Models.kt", "uk/berrie/tv/data/Channels.kt", "uk/berrie/tv/data/Api.kt", "uk/berrie/tv/data/TvLogic.kt",
-                "uk/berrie/tv/data/I18n.kt", "uk/berrie/tv/data/I18nRows.kt", "uk/berrie/tv/data/Family.kt", "uk/berrie/tv/data/Assistant.kt", "uk/berrie/tv/data/Picks.kt",
+                "uk/berrie/tv/data/I18n.kt", "uk/berrie/tv/data/I18nRows.kt", "uk/berrie/tv/data/Family.kt", "uk/berrie/tv/data/Assistant.kt", "uk/berrie/tv/data/Picks.kt", "uk/berrie/tv/data/Rate.kt",
                 "uk/berrie/tv/ui/common/Format.kt")
     }
     into(sharedSources)

@@ -171,10 +171,13 @@ def watch_history(db_path: str, who: int, now: float | None = None, days: int = 
             vs = taste.votes(db, who)
         except sqlite3.OperationalError:
             vs = []
-        liked = [f"{v['title']} ({v['year']})" for v in vs if v["vote"] == 1][:25]
-        disliked = [f"{v['title']} ({v['year']})" for v in vs if v["vote"] == -1][:25]
+        def film(v):                          # with the person's own why, when they wrote one
+            return f"{v['title']} ({v['year']})" + (f" - why: {v['note']}" if v.get("note") else "")
+        liked = [film(v) for v in vs if v["vote"] == 1][:25]
+        disliked = [film(v) for v in vs if v["vote"] == -1][:25]
+        from . import ratings                # what this person said after watching a film or a recording
         return {"films": films[:15], "episodes": episodes[:15], "recordings": recordings[:10],
-                "liked_films": liked, "disliked_films": disliked}
+                "liked_films": liked, "disliked_films": disliked, "rated_after_watching": ratings.for_assistant(db, who)}
     finally:
         db.close()
 

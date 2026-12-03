@@ -959,8 +959,9 @@ data class TastePage(
     val available: Boolean = false,
 )
 
+/** [note]: why, in the person's own words (phone and desktop); null leaves the note there is. */
 @Serializable
-data class TasteVote(val vote: String)
+data class TasteVote(val vote: String, val note: String? = null)
 
 /** The answer of PUT/DELETE /taste/{id} and DELETE /taste. */
 @Serializable

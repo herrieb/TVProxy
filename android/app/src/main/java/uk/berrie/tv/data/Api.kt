@@ -298,12 +298,17 @@ class Api(
     // --- Berrie picks (app/taste.py) ---
     /** The next 10 films to vote on, in [lang] (nl, en, tr), and what Berrie knows so far. */
     suspend fun taste(lang: String): TastePage = get("/taste?lang=" + enc(lang))
-    /** [vote]: "like", "dislike" or "unknown". */
-    suspend fun tasteVote(id: Long, vote: String): TasteAnswer = send("PUT", "/taste/$id", TasteVote(vote))
+    /** [vote]: "like", "dislike" or "unknown"; [note]: why (null keeps the note there is). */
+    suspend fun tasteVote(id: Long, vote: String, note: String? = null): TasteAnswer = send("PUT", "/taste/$id", TasteVote(vote, note))
     /** Takes the vote on film [id] back (undo). */
     suspend fun tasteUndo(id: Long): TasteAnswer = call(request("/taste/$id").delete().build(), serializer())
     /** Forgets every vote: start again. */
     suspend fun tasteReset(): TasteAnswer = call(request("/taste").delete().build(), serializer())
+
+    // --- rate after watching (app/ratings.py) ---
+    suspend fun ratings(): RatingList = get("/ratings")
+    /** [kind]: "film" or "recording". */
+    suspend fun rate(kind: String, item: String, body: RatingBody): RatingAnswer = send("PUT", "/ratings/$kind/" + enc(item), body)
 
     // --- family profiles (app/family.py) ---
     suspend fun profiles(): ProfileList = get("/profiles")

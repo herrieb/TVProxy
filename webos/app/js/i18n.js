@@ -429,6 +429,10 @@
     ['Like it', 'Leuk', 'Beğendim'],
     ['Don\'t know it', 'Ken ik niet', 'Bilmiyorum'],
     ['Don\'t like it', 'Niet leuk', 'Beğenmedim'],
+    ['Did you like it?', 'Vond je hem goed?', 'Beğendin mi?'],
+    ['Berrie uses this for your suggestions and in Ask Berrie.', 'Berrie gebruikt dit voor je suggesties en in Vraag het Berrie.', 'Berrie bunu önerilerin ve Berrie\'ye sor için kullanır.'],
+    ['Not now', 'Nu niet', 'Şimdi değil'],
+    ['Thanks! Berrie will remember that.', 'Bedankt! Berrie onthoudt het.', 'Teşekkürler! Berrie bunu hatırlayacak.'],
     ['With ', 'Met ', 'Oyuncular: '],
     ['Remote: GREEN like · YELLOW don\'t know · RED don\'t like', 'Afstandsbediening: GROEN leuk · GEEL ken ik niet · ROOD niet leuk', 'Kumanda: YEŞİL beğendim · SARI bilmiyorum · KIRMIZI beğenmedim'],
   ];
