@@ -45,7 +45,7 @@ POPULAR_PAGES = 10
 READY = 20                     # likes + dislikes before Berrie "knows" someone
 BACKDROPS = "https://image.tmdb.org/t/p/w780"
 LANGS = {"nl": "nl-NL", "tr": "tr-TR", "en": "en-US"}
-VOTES = {"like": 1, "dislike": -1, "unknown": 0}
+VOTES = {"like": 1, "dislike": -1, "unknown": 0, "superlike": 2}   # a super like counts twice
 NOTE_MAX = 500
 
 SCHEMA = """
@@ -58,6 +58,12 @@ CREATE TABLE IF NOT EXISTS taste_votes (
     year     TEXT NOT NULL DEFAULT '',
     genres   TEXT NOT NULL DEFAULT '[]',
     note     TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (who, tmdb_id)
+);
+CREATE TABLE IF NOT EXISTS taste_shown (
+    who      INTEGER NOT NULL,
+    tmdb_id  INTEGER NOT NULL,
+    at       REAL NOT NULL,
     PRIMARY KEY (who, tmdb_id)
 );
 """
@@ -92,12 +98,30 @@ def votes(db, who: int) -> list[dict]:
                                 "ORDER BY at DESC", (who,))]
 
 
+def remember_shown(db, who: int, ids: list[int], now: float | None = None) -> None:
+    """The films of this round: the next round brings new ones (they were not judged yet)."""
+    ensure(db)
+    at = now or time.time()
+    db.executemany("INSERT OR REPLACE INTO taste_shown (who, tmdb_id, at) VALUES (?,?,?)",
+                   [(who, int(i), at) for i in ids])
+    db.execute("DELETE FROM taste_shown WHERE at < ?", (at - 7 * 86400,))
+    db.commit()
+
+
+def shown_ago(db, who: int, days: float = 0.25, now: float | None = None) -> set[int]:
+    """The films that were on the table recently and were not judged."""
+    ensure(db)
+    at = now or time.time()
+    return {r[0] for r in db.execute("SELECT tmdb_id FROM taste_shown WHERE who=? AND at > ?",
+                                     (who, at - days * 86400))}
+
+
 def counts(vs: list[dict]) -> dict:
-    out = {"like": 0, "dislike": 0, "unknown": 0}
+    out = {"like": 0, "superlike": 0, "dislike": 0, "unknown": 0}
     for v in vs:
-        out[{1: "like", -1: "dislike"}.get(v["vote"], "unknown")] += 1
+        out[{1: "like", 2: "superlike", -1: "dislike"}.get(v["vote"], "unknown")] += 1
     out["total"] = len(vs)
-    out["ready"] = out["like"] + out["dislike"] >= READY
+    out["ready"] = out["like"] + out["superlike"] * 2 + out["dislike"] >= READY
     return out
 
 
@@ -128,8 +152,15 @@ def drop_vote(db, who: int, tmdb_id: int | None = None) -> None:
 
 
 def liked(db, who: int, limit: int = 10) -> list[dict]:
-    """The films this person liked, newest first (for "Because you liked" and Ask Berrie)."""
-    return [v for v in votes(db, who) if v["vote"] == 1][:limit]
+    """The films this person liked, newest first (for "Because you liked" and Ask Berrie). A super
+    like counts twice."""
+    out = []
+    for v in votes(db, who):
+        if v["vote"] >= 1:
+            out.append(v)
+            if v["vote"] == 2:
+                out.append(v)
+    return out[:limit]
 
 
 def disliked_ids(db, who: int) -> set[int]:
@@ -190,15 +221,16 @@ def watched_ids(db, who: int) -> set[int]:
 # ---- choosing ----------------------------------------------------------------------------------------------------
 
 def profile(vs: list[dict]) -> dict[int, float]:
-    """Genre id -> how much this person likes it (-1 .. 1)."""
+    """Genre id -> how much this person likes it (-1 .. 1). A super like counts twice."""
     plus: dict[int, int] = {}
     seen: dict[int, int] = {}
     for v in vs:
         if v["vote"] == 0:
             continue
+        weight = 2 if v["vote"] == 2 else 1
         for g in v["genres"]:
-            seen[g] = seen.get(g, 0) + 1
-            plus[g] = plus.get(g, 0) + v["vote"]
+            seen[g] = seen.get(g, 0) + weight
+            plus[g] = plus.get(g, 0) + v["vote"] * weight
     return {g: plus[g] / (seen[g] + 2) for g in seen}
 
 
@@ -210,7 +242,7 @@ def _rec_boost(db, vs: list[dict]) -> dict[int, float]:
         recs = tmdb.known(db, "recs", str(v["id"])) or {}
         for r in (recs.get("results") or [])[:20]:
             if r.get("id"):
-                boost[r["id"]] = boost.get(r["id"], 0) + (1.5 if v["vote"] == 1 else -0.75)
+                boost[r["id"]] = boost.get(r["id"], 0) + (3.0 if v["vote"] == 2 else (1.5 if v["vote"] == 1 else -0.75))
     return boost
 
 
@@ -220,7 +252,7 @@ def steered(taste_: dict[int, float], vs: list[dict], steer: dict | None) -> dic
     they said "less"."""
     out = dict(taste_)
     said = {int(g): float(w) for g, w in ((steer or {}).get("genres") or {}).items()}
-    liked_g = {g for v in vs if v["vote"] == 1 for g in v["genres"]}
+    liked_g = {g for v in vs if v["vote"] >= 1 for g in v["genres"]}
     for g in liked_g:
         if g in out and said.get(g, 0) >= 0:
             out[g] = max(out[g], -0.2)
@@ -273,6 +305,51 @@ def topic_fit(c: dict, steer: dict | None) -> float:
     return max(-1.0, min(1.0, score))
 
 
+def said_fit(c: dict, steer: dict | None, det: dict | None = None) -> float:
+    """What the person said (the notes, the Talk to Berrie): the genres, the decade, the language,
+    the people, the topics and the length. This weighs more than the votes: a note is an
+    instruction, an upvote is only a hint."""
+    steer = steer or {}
+    score = 0.0
+    said = {}
+    for g, w in (steer.get("genres") or {}).items():
+        try:
+            said[int(g)] = float(w)
+        except (TypeError, ValueError):
+            pass
+    gs = [g for g in (c.get("genres") or []) if g in said]
+    if gs:
+        score += sum(said[g] for g in gs) / len(gs)
+    dec = {}
+    for k, v in (steer.get("decades") or {}).items():
+        try:
+            dec[int(k)] = float(v)
+        except (TypeError, ValueError):
+            pass
+    if dec and c.get("year"):
+        try:
+            decade = (int(c["year"]) // 10) * 10
+        except (TypeError, ValueError):
+            decade = 0
+        if decade in dec:
+            score += dec[decade]
+    lang = c.get("language") or (det or {}).get("language") or ""
+    if lang:
+        if lang in {str(x) for x in (steer.get("languages") or [])}:
+            score += 0.8
+        if lang in {str(x) for x in (steer.get("avoid_languages") or [])}:
+            score -= 0.8
+    people = {str(p).strip().casefold() for p in ((det or {}).get("cast") or [])}
+    if (det or {}).get("director"):
+        people |= {p.strip().casefold() for p in str(det["director"]).split(",") if p.strip()}
+    if people:
+        if people & {str(p).strip().casefold() for p in (steer.get("people") or [])}:
+            score += 0.8
+        if people & {str(p).strip().casefold() for p in (steer.get("avoid_people") or [])}:
+            score -= 0.9
+    return max(-2.0, min(2.0, score))
+
+
 def runtime_fit(c: dict, steer: dict | None) -> float:
     """The length the person asked for (from a note): a film outside it counts less."""
     r = (steer or {}).get("runtime") or {}
@@ -292,10 +369,19 @@ def runtime_fit(c: dict, steer: dict | None) -> float:
     return 0.3
 
 
+# how much every part counts in the score of a candidate
+SAID_W = 3.0            # what they said (the notes, the Talk to Berrie): the most important
+LEARNED_W = 2.0         # the films like the ones they liked (and unlike the ones they refused)
+VOTE_W = 0.8            # the genres of the votes: a hint, less than what they said
+
+
 def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | None = None, n: int = ROUND,
-           seed: int = 0, steer: dict | None = None) -> list[dict]:
+           seed: int = 0, steer: dict | None = None, learned_: dict | None = None,
+           details: dict | None = None) -> list[dict]:
     """The next n films (see the module text). candidates: pool films not judged or watched, best known first.
-    steer: what the person said (genres, years; people are in boost) and what their notes said (topics, length)."""
+    steer: what the person said (genres, years, people, decades, languages) and what their notes said
+    (topics, length). learned_: the films they liked and the films they refused (app/taste_match.py).
+    details: the TMDB details of the candidates (the director, the cast, the length)."""
     rnd = random.Random(seed)
     boost = boost or {}
     said = {int(g): float(w) for g, w in ((steer or {}).get("genres") or {}).items()}
@@ -322,10 +408,15 @@ def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | Non
         return picked
     taste = steered(profile(vs), vs, steer)
 
+    from . import taste_match
+
     def fit(c):
         gs = c.get("genres") or []
         g = sum(taste.get(x, 0.0) for x in gs) / max(1, len(gs))
-        return 2 * g + boost.get(c["id"], 0.0) + year_fit(c, steer) + topic_fit(c, steer) + runtime_fit(c, steer) \
+        det = (details or {}).get(c["id"])
+        return VOTE_W * g + boost.get(c["id"], 0.0) + year_fit(c, steer) + topic_fit(c, steer) \
+            + runtime_fit(c, steer) + SAID_W * said_fit(c, steer, det) \
+            + LEARNED_W * taste_match.fit(c, learned_, det) \
             + 0.05 * float(c.get("rating") or 0) - c["fame"] / 1000 + rnd.random() * 0.15
     best = sorted(candidates, key=fit, reverse=True)
     picked, per = [], {}
@@ -364,7 +455,7 @@ def ranked_next(db, who: int, allowed_age: int | None, n: int) -> list[dict]:
     from . import taste_note, taste_talk
     vs = votes(db, who)
     steer = taste_note.effective(db, who)          # what they said + what their notes said
-    gone = {v["id"] for v in vs} | watched_ids(db, who)
+    gone = {v["id"] for v in vs} | watched_ids(db, who) | shown_ago(db, who)
     cands = [c for c in pool(db) if c["id"] not in gone]
     if allowed_age is not None:
         certs = tmdb.bulk(db, "cert")
@@ -385,7 +476,14 @@ def ranked_next(db, who: int, allowed_age: int | None, n: int) -> list[dict]:
     boost = _rec_boost(db, vs)
     for i, b in taste_talk.steer_boost(db, steer, cands).items():
         boost[i] = boost.get(i, 0.0) + b
-    return choose(cands, vs, boost, n, seed=who * 7919 + len(vs), steer=steer)
+    # what it learned: the films they liked and the films they refused (and the details it knows)
+    from . import taste_match
+    dets = tmdb.bulk(db, "details")
+    details = {i: taste_match.details_of(dets, i) for i in [c["id"] for c in cands]}
+    details = {i: d for i, d in details.items() if d}
+    learned_ = taste_match.learned(db, vs)
+    return choose(cands, vs, boost, n, seed=who * 7919 + len(vs), steer=steer, learned_=learned_,
+                   details=details)
 
 
 # ---- the details of one film (TMDB, cached) ----------------------------------------------------------------------
@@ -579,6 +677,7 @@ async def app_taste(request: web.Request) -> web.Response:
                 cat.get((tmdb.norm_title(c.get("original_title") or ""), c.get("year") or ""))
             cards.append(card(c, det, en, vod, img))
         vs = votes(db, who)
+        remember_shown(db, who, [c["id"] for c in now])
         return {"cards": cards, "counts": counts(vs), "taste": summary(db, vs, lang), "round": ROUND,
                 "ready_at": READY, "available": has_key and bool(cards), "theme": None,
                 "steer": taste_talk.summary(db, taste_note.effective(db, who), lang)}
@@ -604,7 +703,7 @@ async def app_taste_vote(request: web.Request) -> web.Response:
         body = body if isinstance(body, dict) else {}
         vote = VOTES.get(str(body.get("vote") or ""))
         if vote is None:
-            return _error("BAD_REQUEST", "vote must be like, dislike or unknown", 400)
+            return _error("BAD_REQUEST", "vote must be like, superlike, dislike or unknown", 400)
         note = clean_note(body["note"]) if "note" in body else None
 
     db_path = _db_path(request)

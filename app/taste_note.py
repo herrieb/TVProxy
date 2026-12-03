@@ -174,7 +174,8 @@ def effective(db, who: int) -> dict:
 def prompt(lang: str, genres: dict[int, str], film: dict, note: str, vote: int) -> str:
     """The question for the model: what does this note say about the films to come?"""
     from .assistant import LANG_NAMES
-    said = "liked" if vote == 1 else ("did not like" if vote == -1 else "did not know")
+    said = ("liked a lot" if vote == 2 else "liked" if vote == 1
+            else "did not like" if vote == -1 else "did not know")
     return (
         "You are Berrie, the friendly film guide of a TV app. In 'Berrie picks' the person rates films 10 at a time "
         "(like / don't like / don't know) and you choose the next 10. Now the person wrote a short note about one "

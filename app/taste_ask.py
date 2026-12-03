@@ -221,7 +221,7 @@ def apply(steer: dict, kind: str, key: str, vote: int | None, name: str = "") ->
         s["actor_names"] = names
         s["people"] = [x for x in s.get("people") or [] if x != who]
         s["avoid_people"] = [x for x in s.get("avoid_people") or [] if x != who]
-        if vote == 1:
+        if vote is not None and vote >= 1:
             s["people"].append(who)
         elif vote == -1:
             s["avoid_people"].append(who)
@@ -231,7 +231,7 @@ def apply(steer: dict, kind: str, key: str, vote: int | None, name: str = "") ->
         asked_g = dict(s.get("asked_genres") or {})
         old = asked_g.pop(key, 0.0)
         cur = g.get(key, 0.0) - old
-        if vote in (1, -1):
+        if vote in (1, 2, -1):
             asked_g[key] = 0.6 * vote
             cur += 0.6 * vote
         if abs(cur) < 1e-9:
@@ -242,14 +242,14 @@ def apply(steer: dict, kind: str, key: str, vote: int | None, name: str = "") ->
     elif kind == "language":
         s["languages"] = [x for x in s.get("languages") or [] if x != key]
         s["avoid_languages"] = [x for x in s.get("avoid_languages") or [] if x != key]
-        if vote == 1:
+        if vote is not None and vote >= 1:
             s["languages"].append(key)
         elif vote == -1:
             s["avoid_languages"].append(key)
     elif kind == "decade":
         d = dict(s.get("decades") or {})
         d.pop(key, None)
-        if vote in (1, -1):
+        if vote in (1, 2, -1):
             d[key] = vote
         s["decades"] = d
     return s

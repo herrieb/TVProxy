@@ -191,6 +191,22 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
     - **Recording tips** (`app/rec_tips.py`): every day at 05:00, per viewer,
       programmes of the coming week like what was recorded before (the same
       programme, or TMDB "like it"); Today row "Berrie suggests recording".
+- **What Berrie learned, better** (3 Dec evening, server only):
+    - **A super like** (`PUT /taste/{id}` `{"vote": "superlike"}`): a very
+      important one, it counts twice (the genres, TMDB's recommendations and
+      the similarity to the films they liked). **The apps still need a button
+      for it** (not built).
+    - **Between the upvoted find the similarities, and between the downvotes
+      the same** (`app/taste_match.py`): the films that are like the ones
+      they liked count up, the films that are like the ones they refused
+      count down (the genres, the director and the cast, the decade, the
+      language, the words of the description, the length). The recommendations
+      skip the films that are like the refused ones too.
+    - **What they said weighs more than the votes**: the notes and the Talk
+      to Berrie count three times as much as the upvotes (the genres of the
+      votes count 0.8).
+    - **The 10 films of a round are new**: the films that were on the table
+      (and not judged) do not come back the same day (table `taste_shown`).
 
 ## Tests (30 Nov, evening)
 

@@ -108,7 +108,8 @@ async def test_rounds_votes_and_cards(app, fake_tmdb):
     body = await r.json()
     assert r.status == 200 and body["available"] and body["round"] == 10
     cards = body["cards"]
-    assert len(cards) == 10 and body["counts"] == {"like": 0, "dislike": 0, "unknown": 0, "total": 0, "ready": False}
+    assert len(cards) == 10 and body["counts"] == {"like": 0, "superlike": 0, "dislike": 0, "unknown": 0,
+                                                   "total": 0, "ready": False}
     c = next(x for x in cards if x["id"] != 2)
     assert c["title"].endswith(" NL") and c["overview"].startswith("Over ") and c["genres"] == ["Drama"]
     assert c["runtime"] == 120 and c["rating"] == 7.8 and c["cast"] == ["Al Pacino", "Robert De Niro"]
@@ -124,6 +125,7 @@ async def test_rounds_votes_and_cards(app, fake_tmdb):
         assert r.status == 200
     got = (await r.json())["counts"]
     assert got["like"] == 4 and got["dislike"] == 3 and got["unknown"] == 3 and got["total"] == 10
+    assert got["superlike"] == 0
     assert (await client.put(f"{API}/taste/{shown[0]}", headers=H(token), json={"vote": "maybe"})).status == 400
     again = (await (await client.get(f"{API}/taste?lang=nl", headers=H(token))).json())["cards"]
     assert not set(x["id"] for x in again) & set(shown)                 # judged films never come back
@@ -196,3 +198,80 @@ def test_note_column_added_to_an_old_table():
               "genres TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (who, tmdb_id))")
     d.execute("INSERT INTO taste_votes VALUES (1, 5, 1, 1.0, 'Heat', '1995', '[80]')")
     assert taste.votes(d, 1)[0]["note"] == ""
+
+
+# ---- what Berrie learned (app/taste_match.py) -----------------------------------------------------------------------
+
+def test_two_films_with_the_same_parts_are_similar():
+    from app import taste_match
+    a = taste_match.attrs({"genre_ids": [18, 80], "director": "Christopher Nolan", "cast": ["X"],
+                           "year": "2010", "language": "en", "runtime": 120, "overview": "a heist in Paris"})
+    b = taste_match.attrs({"genre_ids": [18, 80], "director": "Christopher Nolan", "cast": ["X"],
+                           "year": "2012", "language": "en", "runtime": 125, "overview": "a heist again"})
+    c = taste_match.attrs({"genre_ids": [27], "director": "Someone Else", "cast": ["Y"],
+                           "year": "1994", "language": "fr", "runtime": 90, "overview": "a monster in a forest"})
+    assert taste_match.similarity(a, b) > 0.6
+    assert taste_match.similarity(a, c) < 0.3
+
+
+def test_the_films_like_the_ones_they_liked_count_up_and_the_refused_count_down():
+    from app import taste_match
+    liked = taste_match.attrs({"genre_ids": [878, 28], "year": "1999", "language": "en"})
+    refused = taste_match.attrs({"genre_ids": [10749], "year": "2018", "language": "en"})
+    learned_ = {"like": [liked], "dislike": [refused]}
+    sci_fi = {"id": 1, "genres": [878, 28], "year": "2001", "language": "en", "overview": "a space ship"}
+    romance = {"id": 2, "genres": [10749], "year": "2019", "language": "en", "overview": "two lovers"}
+    assert taste_match.fit(sci_fi, learned_) > 0.4
+    assert taste_match.fit(romance, learned_) < 0
+
+
+def test_what_they_said_counts_more_than_the_votes():
+    """A note about a film is an instruction; an upvote is only a hint."""
+    vs = [vote(1, 1, [HORROR]), vote(2, 1, [HORROR]), vote(3, 1, [HORROR])]
+    cands = [film(i, [ALL_GENRES[i % len(ALL_GENRES)]]) for i in range(100, 300)]
+    # the note says: more of the drama, nothing to do with the horror they liked
+    steer = {"genres": {str(DRAMA): 1.0}}
+    drama = [c for c in cands if c["genres"][0] == DRAMA]
+    picked = taste.choose(cands, vs, n=10, steer=steer)
+    assert picked[0]["genres"][0] == DRAMA, "what they said comes first"
+    assert len(drama) > 0
+
+
+async def test_the_films_of_the_last_round_do_not_come_back(app, fake_tmdb):
+    """The 10 films of a round are new: the ones that were on the table come back only later."""
+    client, stores, data, token = app
+    d = db(stores)
+    await stores["settings"].set("tmdb_key", "abc123")
+    fill_pool(d)
+    first = [x["id"] for x in (await (await client.get(f"{API}/taste?lang=nl", headers=H(token))).json())["cards"]]
+    second = [x["id"] for x in (await (await client.get(f"{API}/taste?lang=nl", headers=H(token))).json())["cards"]]
+    assert first and second
+    assert not set(first) & set(second), "the films of the round before are not shown again"
+    # judged films never come back either
+    await client.put(f"{API}/taste/{first[0]}", headers=H(token), json={"vote": "like"})
+    third = [x["id"] for x in (await (await client.get(f"{API}/taste?lang=nl", headers=H(token))).json())["cards"]]
+    assert first[0] not in third
+
+
+async def test_a_super_like_counts_twice(app, fake_tmdb):
+    """A super like is a very important one: it counts twice (the genres, the recommendations and
+    the similarity to the films they liked)."""
+    client, stores, data, token = app
+    d = db(stores)
+    await stores["settings"].set("tmdb_key", "abc123")
+    fill_pool(d)
+    r = await client.put(f"{API}/taste/1", headers=H(token), json={"vote": "superlike"})
+    assert r.status == 200
+    counts = (await r.json())["counts"]
+    assert counts["superlike"] == 1 and counts["like"] == 0 and counts["total"] == 1
+    assert (await client.put(f"{API}/taste/2", headers=H(token), json={"vote": "nonsense"})).status == 400
+    # the genre of a super like counts twice
+    vs = taste.votes(d, 1)
+    assert vs[0]["vote"] == 2
+    p1 = taste.profile([{"vote": 2, "genres": [HORROR]}])
+    p2 = taste.profile([{"vote": 1, "genres": [HORROR]}])
+    assert p1[HORROR] > p2[HORROR]
+    # and it counts twice in what it learned
+    from app import taste_match
+    liked = taste_match.learned(d, vs)
+    assert len(liked["like"]) == 2
