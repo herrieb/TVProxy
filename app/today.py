@@ -635,6 +635,8 @@ for _canon, _names in [*EREDIVISIE.items(), *SUPER_LIG.items(), *EERSTE_DIVISIE.
         _TEAM_CANON.setdefault(fold(_n), _canon)
 _TEAM_ALTS = sorted(_TEAM_CANON, key=len, reverse=True)      # the longest name first
 _TEAM_RE = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(w) + _NOT_FOLLOWED.get(w, "") for w in _TEAM_ALTS) + r")(?!\w)")
+# the guide titles we already read (the Pi parses thousands of them again and again)
+_PARSE_CACHE: dict[str, tuple] = {}
 
 _SEP = re.compile(r"\s+(?:-|–|—|vs\.?|v\.?)\s+", re.I)
 _EXCLUDE = re.compile(
@@ -860,6 +862,9 @@ def parse_match(title: str) -> dict | None:
     title = re.sub(r"\s+[12]e\s+helft\b.*$", "", title, flags=re.I)     # the same match, in two parts
     if not title or excluded(title):
         return None
+    hit = _PARSE_CACHE.get(title)
+    if hit is not None:
+        return hit[0]
     f = fold(title)
     if _F1.search(f):
         if _F1_SESSION.search(f) and not _F1_NOT.search(f):
@@ -895,7 +900,14 @@ def parse_match(title: str) -> dict | None:
                 comp = la
             elif home in NATIONAL_TEAM_NAMES or away in NATIONAL_TEAM_NAMES:
                 comp = "National teams"
-        return {"home": home, "away": away, "competition": comp, "labelled": labelled}
+        out = {"home": home, "away": away, "competition": comp, "labelled": labelled}
+        if len(_PARSE_CACHE) > 30000:
+            _PARSE_CACHE.clear()
+        _PARSE_CACHE[title] = (out,)
+        return out
+    if len(_PARSE_CACHE) > 30000:
+        _PARSE_CACHE.clear()
+    _PARSE_CACHE[title] = (None,)
     return None
 
 
@@ -1189,12 +1201,15 @@ def tonight(now: float) -> tuple[float, float]:
 
 def _film_programmes(db, channel_ids: list[int], start: float, end: float, now: float) -> list[dict]:
     try:
-        return [dict(r) for r in db.execute(
-            "SELECT id, channel_id, start_at, end_at, title FROM epg_programs WHERE channel_id IN "
-            "(SELECT value FROM json_each(?)) AND start_at >= ? AND start_at < ? AND end_at > ? "
-            "AND end_at - start_at >= ? ORDER BY start_at", (json.dumps(channel_ids), start, end, now, MIN_FILM))]
+        # the channels are filtered in Python: json_each() over thousands of ids is slow
+        rows = [dict(r) for r in db.execute(
+            "SELECT id, channel_id, start_at, end_at, title FROM epg_programs WHERE start_at >= ? "
+            "AND start_at < ? AND end_at > ? AND end_at - start_at >= ? ORDER BY start_at",
+            (start, end, now, MIN_FILM))]
     except sqlite3.OperationalError:
         return []
+    wanted = set(channel_ids)
+    return [r for r in rows if r["channel_id"] in wanted]
 
 
 def film_candidates(db, now: float) -> list[str]:

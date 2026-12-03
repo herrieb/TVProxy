@@ -1321,8 +1321,11 @@ def provider_films(db, allowed: list[int], progress: dict, img) -> list[dict]:
     keeps the first), as Films items: kind 'provider', played via /vod/<channel id>."""
     q = (f"SELECT id, display_name, description, logo_url, upstream_path FROM channels WHERE enabled=1 "
          f"AND {_IS_FILM}")
-    rows = (db.execute(q + " AND id IN (SELECT value FROM json_each(?)) ORDER BY id", (json.dumps(allowed),))
-            if allowed else db.execute(q + " ORDER BY id")).fetchall()
+    rows = db.execute(q + " ORDER BY id").fetchall()
+    if allowed:
+        # the ids are filtered here: json_each() over thousands of ids is slow on the Pi
+        keep = set(allowed)
+        rows = [r for r in rows if r["id"] in keep]
     out, seen = [], set()
     for r in rows:
         if r["upstream_path"] in seen:
