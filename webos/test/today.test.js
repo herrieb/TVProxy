@@ -399,6 +399,17 @@ test('the competitions above the matches: switching one on goes to the server; t
   assert.deepStrictEqual(put2.body.leagues, ['super lig', 'premier league']);
 });
 
+test('the copy of Today stays on the TV: the page is there at once, also without a server', async () => {
+  const T = today();
+  const { d } = bootToday({ routes: { '/today': () => T } });
+  await settle(); await settle(); await settle();
+  assert.ok(d.querySelector('[data-id="m-99881"]'), 'the matches of today are there');
+  const ls = d.defaultView.localStorage;
+  const keys = Object.keys(ls).filter((k) => k.indexOf('today.') >= 0);
+  assert.ok(keys.length, 'the page is kept on the TV for the day');
+  assert.match(ls.getItem(keys[0]), /99881/, 'with the matches');
+});
+
 test('Best film of the day: today and the next 2 days, each with its day', async () => {
   const T = today();
   const iso = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };

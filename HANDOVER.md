@@ -35,11 +35,11 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `88ad94f` + this commit | — | Pi: `432d9cb` (3 Dec 12:57 CEST) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.26.0 (`webos/app/appinfo.json`) | 1.26.0 | **1.25.0 on the LG TV** (3 Dec 12:59) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.27, code 27 | 2026.12.27 | **2026.12.26** (3 Dec 13:18) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.27 | 2026.12.27 | **2026.12.25** (3 Dec 11:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.27 | 2026.12.27 | **2026.12.25** (3 Dec 11:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Server | `7e21eb0` + this commit | — | Pi: this commit (3 Dec 23:0x CEST) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
+| webOS | 1.26.1 (`webos/app/appinfo.json`) | 1.26.1 | **1.26.1 on the LG TV** (3 Dec 23:0x) | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.28, code 28 | 2026.12.28 | **2026.12.28** (3 Dec 23:0x) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.28 | 2026.12.28 | **2026.12.28** (3 Dec 23:0x) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.28 | 2026.12.28 | **2026.12.28** (3 Dec 23:0x) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
@@ -50,8 +50,10 @@ in webOS 1.25.0 and Android 2026.12.26. The work of 3 Dec (evening) — the
 matches per competition with the competitions you can switch on and off, the
 fixtures from the internet (ESPN) that say which competition it is and whether
 it is live, the highlights of the Dutch and Turkish national teams and the
-Formula 1 practices/sprint/qualifying/race — is in webOS 1.26.0, Android
-2026.12.27 and desktop 2026.12.27 (all three built, **not published yet**).
+Formula 1 practices/sprint/qualifying/race — is in webOS 1.26.1, Android
+2026.12.28 and desktop 2026.12.28 (all three published). The same evening the
+server got much faster (Today took 20 s on the Pi, now 1 s: see the pitfalls)
+and the apps keep a copy of Today per day on the device.
 When you build, raise the version, fill in "Last built"; fill in
 "Published" only when it was really published or installed. A built but
 unpublished version is fine; say so in the table.

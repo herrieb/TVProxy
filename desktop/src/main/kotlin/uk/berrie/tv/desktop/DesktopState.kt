@@ -362,7 +362,14 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     suspend fun refreshToday(withContinue: Boolean = true) {
         todayAt = System.currentTimeMillis()
         listOfNotNull(
-            scope.async { val t = guard(quiet = today != null) { it.today() }; if (t != null) { if (t != today) today = t; noticeNewEpisodes(t) } else if (today == null) today = Today() },
+            scope.async {
+                if (today == null) {                            // the copy of today on the device
+                    guard(quiet = true) { it.todayCached() }?.let { c -> today = c }
+                }
+                val t = guard(quiet = today != null) { it.today() }
+                if (t != null) { if (t != today) today = t; noticeNewEpisodes(t); guard(quiet = true) { it.saveToday(t) } }
+                else if (today == null) today = Today()
+            },
             if (withContinue) scope.async { refreshContinue() } else null,
         ).awaitAll()
     }

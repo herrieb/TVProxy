@@ -290,6 +290,25 @@ class Api(
     // --- Today, Series, Continue watching (docs/TODAY-SERIES.md) ---
     /** The Today page (no delta): ask when Today opens and every 5 minutes while it is open. */
     suspend fun today(): Today = get("/today")
+
+    /** The Today page of today on the device: the app shows it at once (the server can be slow). */
+    suspend fun todayCached(): Today? = withContext(Dispatchers.IO) {
+        val f = todayFile()
+        if (!f.exists()) return@withContext null
+        runCatching { json.decodeFromString<Today>(f.readText()) }.getOrNull()
+    }
+
+    /** Keeps the Today page on the device (per day). */
+    suspend fun saveToday(t: Today) = withContext(Dispatchers.IO) {
+        runCatching {
+            val f = todayFile()
+            f.parentFile?.mkdirs()
+            f.writeText(json.encodeToString(Today.serializer(), t))
+        }
+        Unit
+    }
+
+    private fun todayFile(): File = File(File(cacheDir, "today"), "today-${java.time.LocalDate.now()}.json")
     /** The series (provider episodes grouped by show), synced by changes like /films. */
     suspend fun series(): SeriesList = getSynced("/series", "series", serializer())
     /** Follow a series (new episodes come on Today) / stop following / its new episodes are seen (app/follow.py). */

@@ -711,7 +711,15 @@ class AppState(private val context: Context) {
     suspend fun refreshToday(withContinue: Boolean = true) {
         todayAt = System.currentTimeMillis()
         listOf(
-            scope.async { guard(quiet = _today.value != null) { it.today() }.let { t -> if (t != null) { _today.value = t; noticeNewEpisodes(t) } else if (_today.value == null) _today.value = Today() } },
+            scope.async {
+                if (_today.value == null) {                       // the copy of today on the device
+                    guard(quiet = true) { it.todayCached() }?.let { c -> _today.value = c }
+                }
+                guard(quiet = _today.value != null) { it.today() }.let { t ->
+                    if (t != null) { _today.value = t; noticeNewEpisodes(t); guard(quiet = true) { it.saveToday(t) } }
+                    else if (_today.value == null) _today.value = Today()
+                }
+            },
             if (withContinue) scope.async { guard(quiet = true) { it.continueWatching() }.let { c -> if (c != null) _continue.value = c.items else if (_continue.value == null) _continue.value = emptyList() } } else null,
         ).filterNotNull().awaitAll()
     }

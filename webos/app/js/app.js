@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.26.0';
+  var VERSION = '1.26.1';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -1205,12 +1205,22 @@
     for (var k in t) if (k !== 'generated_at') c[k] = t[k];
     return JSON.stringify(c) + '|' + JSON.stringify(S.cont);
   }
+  /** The day of the Today page (the copy on the TV is per day). */
+  function todayDay() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
   function loadToday(contToo) {
     if (!S.token) return Promise.resolve();
     var before = S.today ? todayKey() : null;
     S.todayAt = Date.now();
+    // the copy of today on the TV: the page is there at once, the new one comes after
+    var cached = store.get('today.' + todayDay(), null);
+    if (cached && (!S.today || !S.today.matches || !S.today.matches.length) && cached.matches) {
+      S.today = cached; render();
+    }
     return Promise.all([
-      api('GET', '/today').then(function (r) { S.today = r || {}; noticeNewEpisodes(); }, function (e) {
+      api('GET', '/today').then(function (r) { S.today = r || {}; noticeNewEpisodes(); store.set('today.' + todayDay(), S.today); }, function (e) {
         if (e.status === 401 && S.token) { signedOut(T('Signed out: ') + e.message); return; }
         if (!S.today) S.today = {};
       }),
