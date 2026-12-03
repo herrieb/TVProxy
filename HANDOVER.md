@@ -35,9 +35,9 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | branch head | — | Pi: `621f8bb` (3 Dec 11:39 CET) + the work of 3 Dec (afternoon, not committed yet) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.25.0 (`webos/app/appinfo.json`) | — (not built yet) | 1.24.0 on the LG TV | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.26, code 26 | — (not built yet) | 2026.12.25 | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Server | `432d9cb` | — | Pi: `432d9cb` (3 Dec 12:57 CEST) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
+| webOS | 1.25.0 (`webos/app/appinfo.json`) | 1.25.0 | **1.25.0 on the LG TV** (3 Dec 12:59) | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.26, code 26 | 2026.12.26 (3 Dec, sha256 5518f222…) | **2026.12.26** (3 Dec 13:18) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
 | Windows | 2026.12.25 | 2026.12.25 (3 Dec morning) | **2026.12.25** (3 Dec 11:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
 | Ubuntu | 2026.12.25 | 2026.12.25 (3 Dec morning) | **2026.12.25** (3 Dec 11:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
@@ -79,10 +79,10 @@ the servers.
   push can be done from srv01 alone; the **Pi has no such key** (its own
   `origin` points at the same URL but `git ls-remote` fails with
   "Permission denied (publickey)").
-- The Pi runs **`621f8bb`** (fast-forwarded 3 Dec 11:39, no restart: between
-  `d37d00c` and `621f8bb` only `HANDOVER.md` changed, so the running server
-  code was already identical to the branch head). Earlier: the Pi ran
-  `d37d00c` (3 Dec 10:50) and before that `90650ea`.
+- The Pi runs **`432d9cb`** (3 Dec 12:57: the matches of today, the why-notes
+  that steer the picks, "Berrie advises to watch this" and `/suggestions`;
+  the service was restarted, nothing was recording). Before that `621f8bb`
+  (3 Dec 11:39), `d37d00c` (3 Dec 10:50) and `90650ea`.
 - Last commit `621f8bb` (HANDOVER only). Before it `baf8efc`: Talk to Berrie
   (`app/taste_talk.py`), question rounds (`app/taste_ask.py`), steering in
   `app/taste.py`, the UI on all apps, this file. All tests were green
@@ -287,10 +287,10 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 
 ## 8. Open items (also see docs/STATUS.md "Open items")
 
-1. **Build the apps for the work of 3 Dec (afternoon)**: the matches of today
-   with the channel, the why-notes that steer the picks, "Berrie advises to
-   watch this" and the films that go with a film that just ended. The server
-   part is done (tests green); the apps are changed but not built yet.
+1. **Build the desktop app for the work of 3 Dec (afternoon)**: the code is
+   there (the tests are green) but the user chose webOS + Android only; the
+   desktop is still the published 2026.12.25. Raise the version (2026.12.26)
+   when building.
 2. **Deploy the server to srv01**: its own tv-proxy is behind (checkout
    `/opt/tv-proxy-src` at `767558e`, 30 Nov era). `deploy/update-srv01.sh`
    pulls from the Pi (which is now at `621f8bb`) and rsyncs `app/` into
@@ -338,6 +338,10 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
   100 % at once, so check the file dates on the Pi before trusting the bar.
 - The hourly EPG refresh on the Pi reports `errors=2` for `NL: Viaplay TV`
   and `TR: A Spor 4K` (PermissionError); the other 67 channels map fine.
-- The Android app downloads the new APK (the Pi's journal shows it) but the
-  install on the device did not go through (3 Dec, the user). The APK itself
-  is fine (badging, minSdk 28, the signing digest d424fa0b…d70b6).
+- The Android app downloads the new APK (the Pi's journal shows it: GET
+  /app/download/... 200) but the install on the device did not go through
+  (3 Dec, the user). The APKs themselves are fine (badging, minSdk 28, the
+  signing digest d424fa0b…d70b6, the sha256 of the download matches). So it
+  is the device: "install from unknown sources" is not allowed for the app
+  (the app says "Allow Berrie TV to install updates, then try again"), or the
+  Mi Box's Wi-Fi drops the download (see the Mi Box in the open items).
