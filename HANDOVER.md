@@ -38,8 +38,8 @@ A home IPTV system for one family, branded **Berrie** (public names
 | Server | branch head | — | Pi: `d37d00c` (3 Dec 10:50 CET) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
 | webOS | 1.24.0 (`webos/app/appinfo.json`) | 1.24.0 | 1.24.0 on the LG TV (3 Dec) | `webos/dist/` (sideloaded, no store) |
 | Android | 2026.12.25, code 25 | 2026.12.25 (3 Dec, `~/Android/releases`, sha256 1bc993b7…) | 2026.12.24 | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.25 | building (3 Dec) | 2026.12.24 | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.25 | building (3 Dec) | 2026.12.24 | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Windows | 2026.12.25 | 2026.12.25 (3 Dec, `desktop/build/release`) | 2026.12.24 | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.25 | 2026.12.25 (3 Dec, `desktop/build/release`) | 2026.12.24 | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
