@@ -129,25 +129,35 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
 
 ## Open items
 
-1. **Install Android 2026.12.10 on the Mi Box by hand** (`tv.berrie.uk/dl`),
+1. **The competition switches on Today do not work on the TV** (the user,
+   3 Dec evening): the chips above "Matches today" (the competitions you want
+   to see) do nothing when you press OK on them. Maybe the same on the
+   Android and desktop apps. The **server** works: the choice is saved in
+   `app_leagues` and `/today` follows it (seen: the Süper Lig, Türkiye Kupası
+   and Eredivisie were deselected and the matches followed). So it is the app
+   that does not react: check that the click on the chip reaches
+   `pickLeague` → `PUT /leagues` → `S.today.leagues` → the chips and the
+   matches are drawn again (webOS: `leagueRow()`/`pickLeague()` in
+   `webos/app/js/app.js`; the chip is a `btn` in a `div.tabs`).
+2. **Install Android 2026.12.10 on the Mi Box by hand** (`tv.berrie.uk/dl`),
    then mark both crashes "Solved" in Admin → Errors.
-2. **Update srv01** (`deploy/update-srv01.sh`): today's server changes are only
+3. **Update srv01** (`deploy/update-srv01.sh`): today's server changes are only
    on the Pi.
-3. **USB stick as download location** (asked for the Mi Box, which has 8 GB):
+4. **USB stick as download location** (asked for the Mi Box, which has 8 GB):
    **not built yet**; downloads always go to internal storage.
-4. **Test the desktop app** on a real Windows PC and an Ubuntu machine.
-5. **Test on devices**: the new Android features (downloads, notifications,
+5. **Test the desktop app** on a real Windows PC and an Ubuntu machine.
+6. **Test on devices**: the new Android features (downloads, notifications,
    5-minute alarm, sharing a stream) have only run on the Mi Box so far.
-6. **Back up the signing key** `~/Android/keys/` on srv01: without it, phones
+7. **Back up the signing key** `~/Android/keys/` on srv01: without it, phones
    and TVs do not accept updates.
-7. **S Sport and TiviBu Sport have no guide yet**: the sources work, but the
+8. **S Sport and TiviBu Sport have no guide yet**: the sources work, but the
    importer only maps channels in the viewer's favourites. Mark them as
    favourites, then `refresh-epg` on the Pi.
-8. **Exxen Sports 1-5**: no guide possible for now (exxen.com.tr's name
+9. **Exxen Sports 1-5**: no guide possible for now (exxen.com.tr's name
    servers refuse every query).
-9. **Next feature: an LG webOS app** (an HTML5 app as an .ipk, sideloaded with
+10. **Next feature: an LG webOS app** (an HTML5 app as an .ipk, sideloaded with
    developer mode); the plan and the first decisions are in `HANDOVER.md`.
-10. **Taste swipe ("Berrie picks", idea, not built)**: Berrie chooses 10 films,
+11. **Taste swipe ("Berrie picks", idea, not built)**: Berrie chooses 10 films,
     the user judges each one (like / don't like / don't know), then Berrie
     chooses the next 10 based on those answers, and so on. Every card shows
     the poster, trailer, synopsis, year, genres, runtime, rating and cast

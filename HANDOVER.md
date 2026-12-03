@@ -79,14 +79,17 @@ the servers.
 
 ## 3. Git state right now (3 Dec 2026)
 
-- `origin` points to `/tmp/full-history.bundle`, **which no longer exists**:
-  nothing can be pushed. The branch is "ahead 148". The user still has to
-  give a real remote URL; then `git remote set-url origin <url>` and push.
-  **Known:** srv01 *does* have a working GitHub SSH key
-  (`git@github.com:herrieb/TVProxy.git` authenticates as `herrieb`), so the
-  push can be done from srv01 alone; the **Pi has no such key** (its own
-  `origin` points at the same URL but `git ls-remote` fails with
-  "Permission denied (publickey)").
+- `origin` is now **GitHub**: `git@github.com:herrieb/TVProxy.git` (srv01 has
+  the working SSH key ✓; the Pi has none, so it cannot push).
+  On 3 Dec evening the whole code was pushed: `main` and
+  `feature/media-relay-autorecord` both point at `e74f098`. GitHub's `main`
+  had other work on an old base (the Schedule tab, the viewer record page,
+  the rose-quartz recordings page — 4 commits) that is **not** in our branch;
+  the user said to overwrite it, so it was force-pushed over and the old
+  state is kept on GitHub as `backup/main-schedule-tab` (a8c1b26) — nothing is
+  lost, but that work is **not** in our branch and the Pi does not have it.
+  To push again: `git push origin feature/media-relay-autorecord` (and
+  `git push origin feature/media-relay-autorecord:main --force` for main).
 - The Pi runs **`432d9cb`** (3 Dec 12:57: the matches of today, the why-notes
   that steer the picks, "Berrie advises to watch this" and `/suggestions`;
   the service was restarted, nothing was recording). Before that `621f8bb`
@@ -326,14 +329,17 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 ## 8. Open items (also see docs/STATUS.md "Open items")
 
 1. ~~Deploy the work of 3 Dec (evening)~~ **done**: the server is on the Pi
-   (`553bc71`), webOS 1.26.1 is on the TV, Android 2026.12.28 and desktop
-   2026.12.28 are published on the Pi.
-2. **Deploy the server to srv01**: its own tv-proxy is behind (checkout
+   (`e74f098`), webOS 1.26.1 is on the TV, Android 2026.12.28 and desktop
+   2026.12.28 are published on the Pi, and all the code is on GitHub.
+2. **The competition switches on Today do not work on the TV** (the user, 3
+   Dec evening): the chips above "Matches today" do nothing when you press
+   OK. Maybe the same on the Android and desktop apps. The server works (the
+   choice is saved in `app_leagues` and `/today` follows it), so it is the app
+   that does not react. Also in `docs/STATUS.md` as open item 1.
+3. **Deploy the server to srv01**: its own tv-proxy is behind (checkout
    `/opt/tv-proxy-src` at `767558e`, 30 Nov era). `deploy/update-srv01.sh`
-   pulls from the Pi (which is now at `621f8bb`) and rsyncs `app/` into
+   pulls from the Pi (which is now at `e74f098`) and rsyncs `app/` into
    `/opt/tv-proxy`; it skips the restart while a recording runs.
-3. **Push**: needs a remote URL from the user (origin bundle is gone), but
-   srv01 has a working GitHub key — see section 3.
 4. Older items still open: Mi Box manual update and Wi-Fi, desktop apps
    never tested on a real PC by the user, USB download location (Android),
    S Sport/TiviBu guide (favourites + refresh-epg), Exxen guide unreachable,
