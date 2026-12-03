@@ -1602,8 +1602,10 @@ async def app_today(request: web.Request) -> web.Response:
     now = _clock()
     public = await _public_url(request)
     db_path = _db_path(request)
+    t0 = time.time()
     out = await _run(db_path, build_today, request["viewer"]["id"], _allowed_ids(request["viewer"]), now,
                      lambda u: _img_url(public, db_path, u), _scope(request), _who(request))
+    t1 = time.time()
     settings = request.config_dict["settings_store"]
     # the viewer's own place (Admin -> Settings), else the default place
     sfx = ".v%d" % request["viewer"]["id"]
@@ -1611,4 +1613,6 @@ async def app_today(request: web.Request) -> web.Response:
         sfx = ""
     out["weather"] = await weather(await settings.get("weather_name" + sfx) or "", await settings.get("weather_lat" + sfx) or "",
                                    await settings.get("weather_lon" + sfx) or "")
+    if time.time() - t0 > 3:
+        logger.info("today-request %.1f s (the build %.1f s)", time.time() - t0, t1 - t0)
     return web.json_response(out)
