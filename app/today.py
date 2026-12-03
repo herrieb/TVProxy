@@ -1466,11 +1466,14 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
     day = local_now(now).date()
     recs = _recordings(db, viewer_id, now - 86400)
     matches = build_matches(db, allowed, recs, now, who)
+    t1 = time.time()
     try:
         nat_highlights = build_highlights(db, allowed, now)
     except sqlite3.OperationalError:
         nat_highlights = []
+    t2 = time.time()
     films = [f for f in build_films(db, allowed, recs, now, img) if f["end"] > now]     # not the ones that ended
+    t3 = time.time()
     key = (scope, day.isoformat())
     hit = _HIGHLIGHTS.get(key)
     if hit and time.time() - hit[0] < 900:
@@ -1483,7 +1486,8 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
     highlight = pick_highlight(best, day)
     took = time.time() - t0
     if took > 3:
-        logger.info("today-warm scope=%s took %.1f s", scope, took)
+        logger.info("today-warm scope=%s took %.1f s (matches %.1f, highlights %.1f, films %.1f, the rest %.1f)",
+                    scope, took, t1 - t0, t2 - t1, t3 - t2, time.time() - t3)
     return {"date": day.isoformat(), "generated_at": int(now), "weather": None,
             "tip": choose_tip(matches, films, highlight, now), "matches": matches, "films": films,
             "highlight": highlight, "highlights": coming_highlights(best, day),
