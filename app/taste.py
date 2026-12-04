@@ -171,10 +171,7 @@ def disliked_ids(db, who: int) -> set[int]:
 
 def pool(db) -> list[dict]:
     """Every film Berrie can ask about, best known first: {"id", "title", "year", "poster", "rating", "genres",
-    "overview", "fame"} (fame: 0 = most famous). It is kept for a while: the Pi needs a second for it."""
-    hit = _POOL_CACHE
-    if hit and time.time() - hit[0] < POOL_TTL:
-        return hit[1]
+    "overview", "fame"} (fame: 0 = most famous)."""
     out: dict[int, dict] = {}
     popular = tmdb.bulk(db, "popular")
     lists = [[(r, i) for i, r in enumerate(tmdb.top_rated(db))]]
@@ -194,9 +191,7 @@ def pool(db) -> list[dict]:
     for (q, year), r in tmdb.bulk(db, "movie").items():        # the provider's films that TMDB knows
         if isinstance(r, dict) and r.get("id") and r.get("poster") and r["id"] not in out:
             out[r["id"]] = dict(r, fame=600 + int(10 * (10 - float(r.get("rating") or 0))))
-    got = sorted(out.values(), key=lambda r: r["fame"])
-    _POOL_CACHE[0] = (time.time(), got)
-    return got
+    return sorted(out.values(), key=lambda r: r["fame"])
 
 
 def pool_index(db) -> dict[int, dict]:
@@ -389,8 +384,6 @@ SCORED = 200             # the films whose similarity with the liked ones is wor
 # the films of the playlist (the Pi needs seconds for it) and the pool of films
 _CATALOGUE_CACHE: dict[int, tuple[float, dict]] = {}
 CATALOGUE_TTL = 600
-_POOL_CACHE: dict[int, tuple[float, list]] = {}
-POOL_TTL = 600
 
 
 def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | None = None, n: int = ROUND,
