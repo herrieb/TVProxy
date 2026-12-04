@@ -27,6 +27,9 @@ RETEST_EVERY = 2 * 3600            # the channels that failed, every two hours
 RETEST_BATCH = 10                  # how many of them per run
 PAUSE = 0.4                        # the pause between two checks (the provider is a person too)
 TIMEOUT = 12
+# the provider wants a browser
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 
 
 def _now() -> float:
@@ -119,7 +122,7 @@ async def test_upstream(upstream: str, allowed_host: str, auth_header: str) -> d
     ok, reason = validate_upstream_url_runtime(upstream, allowed_host)
     if not ok:
         return {"ok": False, "ms": 0, "msg": f"blocked: {reason}", "variants": 0}
-    headers = {}
+    headers = {"User-Agent": USER_AGENT}
     if auth_header:
         headers["Authorization"] = auth_header
     timeout = aiohttp.ClientTimeout(total=25, sock_connect=5, sock_read=10)
