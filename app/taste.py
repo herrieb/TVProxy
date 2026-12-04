@@ -202,12 +202,19 @@ def catalogue(db, allowed: list[int]) -> dict[tuple[str, str], int]:
     """(normalised title, year) -> the channel id of that film in this playlist."""
     from . import today
     from .app_api import _IS_FILM, vod_title
+    key = hash(tuple(sorted(allowed)))
+    hit = _CATALOGUE_CACHE.get(key)
+    if hit and time.time() - hit[0] < CATALOGUE_TTL:
+        return hit[1]
     sql, params = today._in_playlist(db, f"SELECT id, display_name FROM channels WHERE enabled=1 AND {_IS_FILM}",
                                      allowed or None)
     out = {}
     for r in db.execute(sql, params):
         title, year = vod_title(r[1])
         out.setdefault((tmdb.norm_title(title), year), r[0])
+    if len(_CATALOGUE_CACHE) > 8:
+        _CATALOGUE_CACHE.clear()
+    _CATALOGUE_CACHE[key] = (time.time(), out)
     return out
 
 
@@ -374,6 +381,9 @@ SAID_W = 3.0            # what they said (the notes, the Talk to Berrie): the mo
 LEARNED_W = 2.0         # the films like the ones they liked (and unlike the ones they refused)
 VOTE_W = 0.8            # the genres of the votes: a hint, less than what they said
 SCORED = 300             # the films whose similarity with the liked ones is worked out (the Pi is slow)
+# the films of the playlist (the Pi needs seconds for it)
+_CATALOGUE_CACHE: dict[int, tuple[float, dict]] = {}
+CATALOGUE_TTL = 600
 
 
 def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | None = None, n: int = ROUND,
@@ -494,8 +504,9 @@ def ranked_next(db, who: int, allowed_age: int | None, n: int) -> list[dict]:
     details = {i: taste_match.details_of(dets, i) for i in [c["id"] for c in cands]}
     details = {i: d for i, d in details.items() if d}
     learned_ = taste_match.learned(db, vs)
-    return choose(cands, vs, boost, n, seed=who * 7919 + len(vs), steer=steer, learned_=learned_,
-                   details=details)
+    out = choose(cands, vs, boost, n, seed=who * 7919 + len(vs), steer=steer, learned_=learned_,
+                 details=details)
+    return out
 
 
 # ---- the details of one film (TMDB, cached) ----------------------------------------------------------------------
