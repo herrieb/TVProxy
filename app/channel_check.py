@@ -122,12 +122,12 @@ async def test_upstream(upstream: str, allowed_host: str, auth_header: str) -> d
     headers = {}
     if auth_header:
         headers["Authorization"] = auth_header
-    timeout = aiohttp.ClientTimeout(sock_connect=5, sock_read=15)
+    timeout = aiohttp.ClientTimeout(total=25, sock_connect=5, sock_read=10)
     t0 = time.time()
     try:
         async with aiohttp.ClientSession(timeout=timeout) as s:
             async with s.get(upstream, headers=headers, allow_redirects=True, auto_decompress=False) as r:
-                body = await r.read()
+                body = await r.content.read(65536)      # the playlist is small; a live stream is not
                 ms = int((time.time() - t0) * 1000)
                 if r.status != 200:
                     return {"ok": False, "ms": ms, "msg": f"HTTP {r.status}", "variants": 0}
