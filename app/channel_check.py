@@ -143,8 +143,17 @@ async def test_upstream(upstream: str, allowed_host: str, auth_header: str) -> d
         return {"ok": False, "ms": int((time.time() - t0) * 1000), "msg": type(exc).__name__, "variants": 0}
 
 
+def upstream_of(ch: dict, conn: dict) -> str:
+    """The provider URL of the channel (the path can be absolute)."""
+    from urllib.parse import urljoin
+    url = ch.get("upstream_path") or ""
+    if not url.startswith(("http://", "https://")):
+        url = urljoin((conn.get("base_url") or "").rstrip("/") + "/", url.lstrip("/"))
+    return url
+
+
 async def check(db_path: str, ch: dict, conn: dict) -> dict:
-    upstream = conn.get("base_url", "").rstrip("/") + "/" + (ch.get("upstream_path") or "").lstrip("/")
+    upstream = upstream_of(ch, conn)
     return await test_upstream(upstream, conn.get("allowed_host") or "", conn.get("auth_header") or "")
 
 

@@ -1669,7 +1669,8 @@ async def admin_channels_test(request: web.Request) -> web.Response:
     if not conn:
         _flash_set(request.app, "err", "Connection missing.")
         raise web.HTTPFound("/admin/channels")
-    upstream = conn["base_url"].rstrip("/") + "/" + ch["upstream_path"].lstrip("/")
+    from . import channel_check
+    upstream = channel_check.upstream_of(ch, conn)
     await _audit(request, "channel.test", "channel", chid,
                  {"slug": ch["slug"]})
     result = await _test_channel(upstream, conn["allowed_host"],
