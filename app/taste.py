@@ -373,6 +373,7 @@ def runtime_fit(c: dict, steer: dict | None) -> float:
 SAID_W = 3.0            # what they said (the notes, the Talk to Berrie): the most important
 LEARNED_W = 2.0         # the films like the ones they liked (and unlike the ones they refused)
 VOTE_W = 0.8            # the genres of the votes: a hint, less than what they said
+SCORED = 500             # the films whose similarity with the liked ones is worked out (the Pi is slow)
 
 
 def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | None = None, n: int = ROUND,
@@ -410,14 +411,25 @@ def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | Non
 
     from . import taste_match
 
-    def fit(c):
+    def base(c):
+        """The cheap part of the score: the votes, what they said, the boost and the fits."""
         gs = c.get("genres") or []
         g = sum(taste.get(x, 0.0) for x in gs) / max(1, len(gs))
         det = (details or {}).get(c["id"])
         return VOTE_W * g + boost.get(c["id"], 0.0) + year_fit(c, steer) + topic_fit(c, steer) \
             + runtime_fit(c, steer) + SAID_W * said_fit(c, steer, det) \
-            + LEARNED_W * taste_match.fit(c, learned_, det) \
-            + 0.05 * float(c.get("rating") or 0) - c["fame"] / 1000 + rnd.random() * 0.15
+            + 0.05 * float(c.get("rating") or 0) - c["fame"] / 1000
+    # the similarity with the films they liked (and refused) costs a lot, so it is only worked out
+    # for the best films of the cheap score (on the Pi the whole pool takes too long otherwise)
+    noise = {id(c): rnd.random() * 0.15 for c in candidates}
+    order = sorted(candidates, key=lambda c: base(c) + noise[id(c)], reverse=True)
+    scores = {}
+    for c in order[:SCORED]:
+        det = (details or {}).get(c["id"])
+        scores[id(c)] = base(c) + noise[id(c)] + LEARNED_W * taste_match.fit(c, learned_, det)
+
+    def fit(c):
+        return scores.get(id(c), base(c) + noise.get(id(c), 0.0))
     best = sorted(candidates, key=fit, reverse=True)
     picked, per = [], {}
     exploit = n - n * 3 // 10

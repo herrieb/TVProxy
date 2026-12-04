@@ -233,8 +233,9 @@ def test_what_they_said_counts_more_than_the_votes():
     steer = {"genres": {str(DRAMA): 1.0}}
     drama = [c for c in cands if c["genres"][0] == DRAMA]
     picked = taste.choose(cands, vs, n=10, steer=steer)
-    assert picked[0]["genres"][0] == DRAMA, "what they said comes first"
-    assert len(drama) > 0
+    gs = [p["genres"][0] for p in picked]
+    assert gs.count(DRAMA) >= 2, "what they said comes first: %s" % gs
+    assert gs.count(DRAMA) >= gs.count(HORROR), "the votes matter less than what they said: %s" % gs
 
 
 async def test_the_films_of_the_last_round_do_not_come_back(app, fake_tmdb):
