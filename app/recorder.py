@@ -42,15 +42,13 @@ STALL_TIMEOUT = 20      # seconds without data before ffmpeg gives up on the str
 SHORT_ATTEMPT = 60      # an ffmpeg run shorter than this (with time left) is a failure
 FAILOVER_AFTER = 3      # this many failures in a row -> next quality of the channel
 INDEX_INTERVAL = 10     # seconds between (time, bytes written) samples, see app/markers.py
-_QUALITY = re.compile(r"\b(fhd|uhd|hd|sd|4k|hevc|h\.?265|p50|p60|50fps|60fps|raw)\b"
-                      r"|\b(fhd|uhd|sd|hd|4k)\s?\d\b", re.I)      # 'FHD1', '4K2': a feed of a channel
+_QUALITY = re.compile(r"\b(fhd|uhd|hd|sd|4k|hevc|h\.?265|p50|p60|50fps|60fps|raw)\b", re.I)
 _NOTE = re.compile(r"\(.*?\)|\[.*?\]")      # "(Only During Games)", "[Live During Events Only]", "( Ziggo )"
 
 
 def _base_name(name: str) -> str:
     """'NL: ESPN 1 FHD' -> 'nl: espn 1' (the channel without its quality); 'TR: Bein Sports 1 FHD P50'
-    and 'TR: Bein Sports 1 HEVC' -> 'tr: bein sports 1' too. 'TR: Bein Sports UHD 4K (Only During
-    Games)' and 'TR: Bein Sports FHD4' -> 'tr: bein sports': the same channel in other feeds."""
+    and 'TR: Bein Sports 1 HEVC' -> 'tr: bein sports 1' too."""
     return re.sub(r"\s+", " ", _QUALITY.sub(" ", _NOTE.sub(" ", name))).strip().casefold()
 
 
