@@ -202,7 +202,7 @@ def catalogue(db, allowed: list[int]) -> dict[tuple[str, str], int]:
     """(normalised title, year) -> the channel id of that film in this playlist."""
     from . import today
     from .app_api import _IS_FILM, vod_title
-    sql, params = today._in_playlist(f"SELECT id, display_name FROM channels WHERE enabled=1 AND {_IS_FILM}",
+    sql, params = today._in_playlist(db, f"SELECT id, display_name FROM channels WHERE enabled=1 AND {_IS_FILM}",
                                      allowed or None)
     out = {}
     for r in db.execute(sql, params):

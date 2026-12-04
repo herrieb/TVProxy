@@ -67,9 +67,14 @@ def all_playlists(db) -> list[int] | None:
     return sorted({i for ids in lists for i in ids})
 
 
-def _in_playlist(sql: str, allowed: list[int] | None) -> tuple[str, tuple]:
+def _in_playlist(db, sql: str, allowed: list[int] | None) -> tuple[str, tuple]:
+    """The query with the viewer's playlist. The ids go into a temporary table: json_each() over
+    thousands of ids takes sixteen seconds on the Pi."""
     if allowed:
-        return sql + " AND id IN (SELECT value FROM json_each(?))", (json.dumps(allowed),)
+        db.execute("CREATE TEMP TABLE IF NOT EXISTS playlist(id INTEGER PRIMARY KEY)")
+        db.execute("DELETE FROM playlist")
+        db.executemany("INSERT OR IGNORE INTO playlist (id) VALUES (?)", [(int(i),) for i in allowed])
+        return sql + " AND id IN (SELECT id FROM playlist)", ()
     return sql, ()
 
 
@@ -104,7 +109,7 @@ def show_id(title: str, year: str) -> str:
 
 
 def episode_rows(db, allowed: list[int] | None) -> list[dict]:
-    sql, params = _in_playlist("SELECT id, display_name, description, logo_url, upstream_path FROM channels "
+    sql, params = _in_playlist(db, "SELECT id, display_name, description, logo_url, upstream_path FROM channels "
                                "WHERE enabled=1 AND upstream_path LIKE '%/series/%'", allowed)
     return [dict(r) for r in db.execute(sql + " ORDER BY id", params)
             if (r["description"] or "").strip().casefold() in SERIES_GROUPS]
@@ -919,7 +924,7 @@ def _day_bounds(now: float) -> tuple[dt.date, float, float]:
 
 def _viewer_channels(db, allowed: list[int]) -> dict[int, dict]:
     from .app_api import _NOT_VOD
-    sql, params = _in_playlist(f"SELECT id, display_name FROM channels WHERE enabled=1 AND {_NOT_VOD}", allowed or None)
+    sql, params = _in_playlist(db, f"SELECT id, display_name FROM channels WHERE enabled=1 AND {_NOT_VOD}", allowed or None)
     return {r["id"]: dict(r) for r in db.execute(sql, params)}
 
 

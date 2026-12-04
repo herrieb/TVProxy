@@ -121,7 +121,7 @@ def _wanted(db) -> tuple[set[str], dict[str, list[dict]]]:
     """(countries to fetch, country -> live channels in a playlist without a guide)."""
     from . import today
     allowed = today.all_playlists(db)
-    sql, params = today._in_playlist("SELECT id, display_name, description FROM channels WHERE enabled=1 "
+    sql, params = today._in_playlist(db, "SELECT id, display_name, description FROM channels WHERE enabled=1 "
                                      "AND upstream_path NOT LIKE '%/movie/%' AND upstream_path NOT LIKE '%/series/%'",
                                      allowed)
     mapped = {r[0] for r in db.execute("SELECT channel_id FROM epg_mappings")}

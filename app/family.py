@@ -137,7 +137,7 @@ def todo_items(db, limit: int = 400) -> list[tuple]:
         if show and "US" in (show.get("origin_country") or []) and not tmdb.fresh(db, "tv_cert", str(show["id"])):
             out.append(("tv_cert", str(show["id"]), ""))
     allowed = today.all_playlists(db)
-    sql, params = today._in_playlist(f"SELECT display_name, description FROM channels WHERE enabled=1 AND {_IS_FILM}",
+    sql, params = today._in_playlist(db, f"SELECT display_name, description FROM channels WHERE enabled=1 AND {_IS_FILM}",
                                      allowed)
     rows = db.execute(sql, params).fetchall()
     rows.sort(key=lambda r: 0 if KIDS_GROUP.search(r[1] or "") else 1)
@@ -167,7 +167,7 @@ def kid_channel_ids(db, allowed: list[int], max_age: int) -> list[int]:
     hit = _KIDS_CACHE.get(key)
     if hit and time.time() - hit[0] < KIDS_TTL:
         return hit[1]
-    sql, params = today._in_playlist("SELECT id, display_name, description, upstream_path FROM channels WHERE enabled=1",
+    sql, params = today._in_playlist(db, "SELECT id, display_name, description, upstream_path FROM channels WHERE enabled=1",
                                      allowed or None)
     certs = tmdb.bulk(db, "cert")
     movies = tmdb.bulk(db, "movie")
