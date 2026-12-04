@@ -127,7 +127,7 @@ async def test_upstream(upstream: str, allowed_host: str, auth_header: str) -> d
     try:
         async with aiohttp.ClientSession(timeout=timeout) as s:
             async with s.get(upstream, headers=headers, allow_redirects=True, auto_decompress=False) as r:
-                body = await r.content.read(65536)      # the playlist is small; a live stream is not
+                body = (await r.content.read(65536)).decode("utf-8", "replace")   # small: a live stream never ends
                 ms = int((time.time() - t0) * 1000)
                 if r.status != 200:
                     return {"ok": False, "ms": ms, "msg": f"HTTP {r.status}", "variants": 0}
