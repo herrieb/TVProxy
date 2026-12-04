@@ -203,6 +203,7 @@ These are standing rules from the user, also kept in Claude's memory
 | File | What |
 |---|---|
 | `taste.py` | table `taste_votes` (who, tmdb_id, vote, note, at). `GET /taste` gives a round of 10 cards; `PUT /taste/{id}` `{vote, note?}` (`like`, **`superlike`** (counts twice), `dislike`, `unknown`); undo. `choose()` picks films from a pool scored by **what they said** (`said_fit`, ×3: the genres, the decade, the language, the people, the topics, the length), **what it learned** (`taste_match.fit`, ×2: the films like the ones they liked, minus the films like the ones they refused), the votes (×0.8), the year fit and the Talk steering, plus exploration. A liked genre is never pushed below -0.2 by a few dislikes. Every 3rd round is a question round from `taste_ask` instead. The response has `cards`, `theme` (null or the question round), `steer` (summary for "You told Berrie: …"). Table `taste_shown`: the films of a round, so the next round brings new ones. |
+| `channel_check.py` | **the health check of the channels**: at night (01:00-05:00, when nobody watches) every channel of the app's list is tested (does the provider answer, how fast, MPEG-TS or HLS, how many qualities); the ones that failed are tested again during the day (a batch of 10 every two hours). It never runs while the TV watches (`stream_hub.count()`) or a recording runs (`recordings.status='recording'`) — the provider allows one stream at a time. The result goes into `channels.last_check_at/ok/ms/msg` (the admin page shows it). The admin page's "Test" button uses the same code. |
 | `taste_match.py` | **what it learned**: the similarity between two films (the genres, the director and the cast, the decade, the language, the words of the description, the length) and the fit of a candidate: like the films they liked (up), like the films they refused (down). `learned()` builds it from the votes (a super like counts twice). |
 | `taste_talk.py` | **Talk to Berrie**: `POST /taste/talk {text}` → the model (format json) returns a steer patch; `merge()` keeps per person: genres more/less, years, people/avoid_people, languages/avoid_languages, notes, decades; films the person names are looked up on TMDB and stored as votes. Table `taste_steer`. `DELETE /taste/steer` forgets. `steer_boost()` adds actor ±1, language +0.6/-0.8, decade +0.5/-0.7 to the film scores. 503 `ASSISTANT_OFF` without an Ollama key. |
 | `taste_ask.py` | **Question rounds**: kinds actor, genre, language, decade in turn (`kind_for`). Cards look like film cards with `ask`, `key` and a negative `id`. Actors from TMDB `/person/popular`, language cards from discover. `PUT/DELETE /taste/ask/{kind}/{key}` → `apply()` changes the steering. Texts in `TEXT`/`LANG_NAMES` (nl/en/tr). |
@@ -402,6 +403,11 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
     viewer and profile, in a **thread** (in the event loop it blocked every
     request for 20 s);
   - the recording marker is always added fresh (it is not in the cache).
+- The provider's channels are **MPEG-TS**, not HLS (only some are a playlist) → a
+  check that only understands HLS says "not a stream" for a channel that works.
+- The channel's `upstream_path` can be **absolute** (`http://cdn-rocketstream…/12345`)
+  → the URL is that one, not base_url + path (the admin page's "Test" button got this
+  wrong too).
 - The keys of the caches must be the same as the request uses: the person is
   the **account id** (`app_api._who`), the scope is `viewer|account`
   (+`|p<profile>`). Two bugs here kept the cache empty: the variable `key` was
