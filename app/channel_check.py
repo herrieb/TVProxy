@@ -163,14 +163,20 @@ async def check(db_path: str, ch: dict, conn: dict) -> dict:
     return await test_upstream(upstream, conn.get("allowed_host") or "", conn.get("auth_header") or "")
 
 
-async def sweep(db_path: str, failed_only: bool, limit: int = 0) -> tuple[int, int]:
-    """Test the channels; returns (tested, failed)."""
+async def sweep(db_path: str, failed_only: bool, limit: int = 0, busy=None) -> tuple[int, int]:
+    """Test the channels; returns (tested, failed).
+
+    busy: says whether someone is watching (the TV or a recording). The sweep stops at once
+    when that happens: the provider allows one stream at a time."""
     rows = channels_to_check(db_path, failed_only, limit)
     if not rows:
         return (0, 0)
     conns: dict[int, dict] = {}
     tested = failed = 0
     for ch in rows:
+        if busy is not None and busy():
+            logger.info("channel-check stopped: someone is watching")
+            break
         cid = ch["connection_id"]
         if cid not in conns:
             conns[cid] = connection_of(db_path, cid)
@@ -192,17 +198,21 @@ async def run(db_path: str, hub=None) -> None:
     await asyncio.sleep(180)                   # the server starts first
     last_full = 0.0
     last_retest = 0.0
+
+    def busy() -> bool:
+        """Is someone watching? Then the provider's stream is in use and we must not test."""
+        return bool(hub and hub.count()) or recording_running(db_path)
+
     while True:
         try:
-            busy = bool(hub and hub.count()) or recording_running(db_path)
             night = is_night()
             now = _now()
-            if not busy and night and now - last_full > FULL_EVERY:
-                tested, failed = await sweep(db_path, failed_only=False)
+            if not busy() and night and now - last_full > FULL_EVERY:
+                tested, failed = await sweep(db_path, failed_only=False, busy=busy)
                 last_full = now
                 logger.info("channel-check full tested=%s failed=%s", tested, failed)
-            elif not busy and now - last_retest > RETEST_EVERY:
-                tested, failed = await sweep(db_path, failed_only=True, limit=RETEST_BATCH)
+            elif not busy() and now - last_retest > RETEST_EVERY:
+                tested, failed = await sweep(db_path, failed_only=True, limit=RETEST_BATCH, busy=busy)
                 last_retest = now
                 if tested:
                     logger.info("channel-check retest tested=%s failed=%s", tested, failed)
