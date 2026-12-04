@@ -53,7 +53,12 @@ it is live, the highlights of the Dutch and Turkish national teams and the
 Formula 1 practices/sprint/qualifying/race — is in webOS 1.26.1, Android
 2026.12.28 and desktop 2026.12.28 (all three published). The same evening the
 server got much faster (Today took 20 s on the Pi, now 1 s: see the pitfalls)
-and the apps keep a copy of Today per day on the device.
+and the apps keep a copy of Today per day on the device. The work of 4 Dec:
+the **channel health check** (at night when nobody watches, and the failed ones
+again during the day) and **the timeshift of a recording that is being
+recorded** (a minute back/forward, pause, back to live; the server answers
+`?at=<moment>` with the bytes of that moment, from the index the recorder
+writes) — in webOS 1.27.0, Android 2026.12.29 and desktop 2026.12.29.
 When you build, raise the version, fill in "Last built"; fill in
 "Published" only when it was really published or installed. A built but
 unpublished version is fine; say so in the table.
