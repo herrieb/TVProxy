@@ -877,3 +877,23 @@ def test_the_channel_health_check(tmp_path):
               (ch,))
     d.commit()
     assert channel_check.recording_running(path) is True
+
+
+def test_the_timeshift_of_a_running_recording(tmp_path):
+    """?at=<moment> gives the bytes at that moment (the index the recorder writes)."""
+    from app import app_api
+    base = tmp_path / "20261204-200000-Test-170.ts"
+    base.write_bytes(b"")
+    part = tmp_path / "20261204-200000-Test-170.part0.ts"
+    part.write_bytes(b"x" * 1000)
+    index = tmp_path / "20261204-200000-Test-170.index.json"
+    index.write_text(json.dumps([[1000.0, 0], [1010.0, 500], [1020.0, 1000]]))
+    # the byte at 1010 is 500 (in the part)
+    assert app_api._byte_at(str(base), 1010.0) == 500
+    assert app_api._byte_at(str(base), 1015.0) == 500
+    assert app_api._byte_at(str(base), 999.0) is None
+    # a second part: the index counts the whole recording, the part starts at 0 again
+    part2 = tmp_path / "20261204-200000-Test-170.part1.ts"
+    part2.write_bytes(b"y" * 400)
+    index.write_text(json.dumps([[1000.0, 0], [1010.0, 500], [1020.0, 1000], [1030.0, 1400]]))
+    assert app_api._byte_at(str(base), 1030.0) == 400      # 1400 - 1000 (the first part)

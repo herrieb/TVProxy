@@ -62,3 +62,23 @@ test('a recording: ⏪ ⏩ by button add up like the keys; Stop; then "did you l
   assert.strictEqual(put.length, 1);
   assert.strictEqual(put[0].body.vote, 'like');
 });
+
+test('a recording that is being recorded: the timeshift (a minute back, pause, live)', async () => {
+  const { d, app, calls } = boot({ routes: { '/media-link': (b, p) => ({ url: 'http://x/rec.m3u8' }) } });
+  await settle(); await settle();
+  // the app plays a recording that is being recorded (the "watch live" of a running recording)
+  app.state.playing = { mode: 'reclive', recId: 7, title: 'Live match' };
+  await settle();
+  key(d.defaultView, UP); await settle();
+  for (const id of ['ctl-rew', 'ctl-pause', 'ctl-ff', 'ctl-live'])
+    assert.ok(d.querySelector('#overlay .osd [data-id="' + id + '"]'), id);
+  // a minute back: the server is asked for the bytes at that moment
+  d.querySelector('[data-id="ctl-rew"]').click(); await settle(); await settle();
+  const link = calls.filter((c) => c.url.indexOf('/media-link') >= 0).pop();
+  assert.ok(link, 'the media link is asked for');
+  assert.match(link.url, /recordings%2F7%2Flive%3Fat%3D/, 'with the moment: ' + link.url);
+  // back to live: the stream starts at the live edge again
+  d.querySelector('[data-id="ctl-live"]').click(); await settle(); await settle();
+  const links = calls.filter((c) => c.url.indexOf('/media-link') >= 0);
+  assert.match(links[links.length - 1].url, /recordings%2F7%2Flive%3Fat%3D/, 'live at the edge');
+});

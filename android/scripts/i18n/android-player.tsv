@@ -29,6 +29,9 @@ Picture-in-picture	Beeld-in-beeld	Pencere içinde pencere
 Options	Opties	Seçenekler
    ◀ ▶ 30 s · OK play/pause	   ◀ ▶ 30 s · OK afspelen/pauze	   ◀ ▶ 30 sn · OK oynat/duraklat
 ⏮ Start	⏮ Begin	⏮ Baş
+⏪ 30 s	⏪ 30 s	⏪ 30 sn
+⏪ 1 min	⏪ 1 min	⏪ 1 dk
+1 min ⏩	1 min ⏩	1 dk ⏩
 ▶ Start	▶ Begin	▶ Baş
 ⏭ Skip ads	⏭ Reclame overslaan	⏭ Reklamları atla
 ● Recording “%s” on %s is starting	● Opname “%s” op %s begint nu	● “%s” kaydı %s kanalında başlıyor

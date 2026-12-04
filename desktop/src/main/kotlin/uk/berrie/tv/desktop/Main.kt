@@ -461,6 +461,12 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
                 IconButton(onClick = { state.seek(-10) }) { Icon(Icons.Filled.Replay10, T("10 s back")) }
                 IconButton(onClick = { state.seek(30) }) { Icon(Icons.Filled.Forward30, T("30 s forward")) }
             }
+            if (p.mode == "reclive") {
+                // a recording that is being recorded: the timeshift of the growing file
+                IconButton(onClick = { state.recLiveSeek(-60.0) }) { Icon(Icons.Filled.Replay30, T("1 min back (←)")) }
+                IconButton(onClick = { state.recLiveSeek(60.0) }) { Icon(Icons.Filled.Forward30, T("1 min forward (→)")) }
+                FilledTonalButton(onClick = { state.recLiveLive() }) { Text("● " + T("Live"), color = MaterialTheme.colorScheme.error) }
+            }
             if (p.mode == "recording") {
                 state.adNow?.let { FilledTonalButton(onClick = { state.skipAds() }) { Text(T("⏭ Skip ads")) } }
                 p.recording?.markers?.forEach { m -> FilledTonalButton(onClick = { state.playRecording(p.recording, m.byte, m.at - p.recording.start) }) { Text("▶ ${m.label}") } }

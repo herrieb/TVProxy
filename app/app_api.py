@@ -1189,10 +1189,52 @@ def _current_part(local_path: str) -> Path | None:
     return parts[-1] if parts else None
 
 
+def _part_index(local_path: str) -> list:
+    """The index of the recording: [[unix time, bytes], ...] (the recorder keeps it)."""
+    base = Path(local_path)
+    f = base.with_suffix(".index.json")
+    try:
+        data = json.loads(f.read_text())
+        return [[float(a), int(b)] for a, b in data] if isinstance(data, list) else []
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _part_base(local_path: str) -> int:
+    """The bytes of the parts before the current one (the index counts the whole recording)."""
+    base = Path(local_path)
+    parts = sorted(base.parent.glob(f"{base.stem}.part*.ts"),
+                   key=lambda p: int(re.search(r"\.part(\d+)\.ts$", p.name).group(1)))
+    total = 0
+    for p in parts[:-1]:
+        try:
+            total += p.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def _byte_at(local_path: str, at: float) -> int | None:
+    """The byte of the current part at moment `at` (the index the recorder writes)."""
+    index = _part_index(local_path)
+    if not index:
+        return None
+    byte = None
+    for moment, written in index:
+        if moment <= at:
+            byte = written
+        else:
+            break
+    if byte is None:
+        return None
+    return max(0, byte - _part_base(local_path))
+
+
 async def app_recording_live(request: web.Request) -> web.StreamResponse:
     """A running recording as a live stream ("tail -f"), a few seconds behind:
     watch the channel that is being recorded without a second provider stream.
-    ?from=start begins at the start of the current part (rewind).
+    ?from=start begins at the start of the current part (rewind), ?at=<unix time>
+    begins at that moment (the timeshift: a minute back).
 
     With ?from=start a "Range: bytes=N-" request continues at byte N (waiting
     briefly when N is just past what is written): the app downloads a running
@@ -1213,6 +1255,13 @@ async def app_recording_live(request: web.Request) -> web.StreamResponse:
         return _error("NOT_YET", "The recording has not written anything yet", 409)
     from_start = request.query.get("from") == "start"
     want = _range_start(request.headers.get("Range", "")) if from_start else None
+    if want is None and request.query.get("at"):
+        # the timeshift of a running recording: the byte at that moment (the index).
+        # A moment in the future is the live edge: the file grows while we watch it.
+        at = float(request.query["at"])
+        want = _byte_at(rec["local_path"], at)
+        if want is None or at > time.time():
+            want = part.stat().st_size if part.exists() else 0
     if want:
         for _ in range(60):                     # just past the written end: wait up to 30 s
             if part.stat().st_size >= want:

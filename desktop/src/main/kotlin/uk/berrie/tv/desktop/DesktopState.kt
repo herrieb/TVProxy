@@ -1152,6 +1152,21 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         nextJob = null; nextUp = null
     }
 
+    /** The timeshift of a recording that is being recorded: the file grows while we watch it, so we
+     * ask the server for the bytes at that moment. */
+    fun recLiveAt(at: Double) = scope.launch {
+        val a = api ?: return@launch
+        val id = playing?.recordingId ?: return@launch
+        val url = a.liveUrl(id, false, at)
+        withMpv { it.load(url, headersFor(url), 0.0, live = true, bufferS = settings.bufferS) }
+    }
+
+    /** A minute back in the recording that is being recorded. */
+    fun recLiveSeek(delta: Double) = recLiveAt(tsNow() + delta)
+
+    /** Back to the live edge of the recording that is being recorded. */
+    fun recLiveLive() = recLiveAt(tsNow())
+
     fun playRecordingLive(id: Long, title: String, fromStart: Boolean = false) = scope.launch {
         if (blockedByTime()) return@launch
         cancelNext()

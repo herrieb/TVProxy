@@ -695,6 +695,26 @@ class PlayerActivity : ComponentActivity() {
 
     private fun tsToggle() { if (tsPausedAt != null) tsResume() else tsPause() }
 
+    /** The timeshift of a recording that is being recorded: the file grows while we watch it, so
+     * we ask the server for the bytes at that moment. */
+    private fun recLiveAt(at: Double) {
+        val r = liveRec ?: return
+        val api = app.api ?: return
+        val p = ensurePlayer(live = true)
+        p.setMediaSource(Players.source(api, api.liveUrl(r.id, false, at), live = true))
+        p.prepare(); p.play()
+    }
+
+    /** A minute back in the recording that is being recorded. */
+    private fun recLiveSeek(delta: Double) {
+        recLiveAt(tsNow() + delta)
+    }
+
+    /** Back to the live edge of the recording that is being recorded. */
+    private fun recLiveLive() {
+        recLiveAt(tsNow())
+    }
+
     /** ◀ ▶: [delta] seconds; the picture follows after 0.8 s without another press. */
     private fun tsSeek(delta: Double) {
         if (!tsOk) { Toast.makeText(this, T("Rewinding starts a moment after the channel starts"), Toast.LENGTH_SHORT).show(); return }
@@ -1243,6 +1263,7 @@ class PlayerActivity : ComponentActivity() {
             }
             if (mode == "recording" && controllerVisible && !isTv) recording?.let { r -> JumpRow(r, Modifier.align(Alignment.BottomCenter)) }
             if (mode == "live" && controllerVisible && !isTv && busyRec == null && error == null) LiveRow(Modifier.align(Alignment.BottomCenter))
+            if (mode == "reclive" && controllerVisible && !isTv && busyRec == null && error == null) RecLiveRow(Modifier.align(Alignment.BottomCenter))
             if (isTv && tvButtons && error == null && busyRec == null) TvButtons(Modifier.align(Alignment.BottomCenter))
             adNow?.let { a -> if (error == null && askDelete == null) SkipAds(a, Modifier.align(Alignment.BottomEnd)) }
             val choice = mode == "live" && busyRec == null && status.nextRecording?.let { n ->
@@ -1367,6 +1388,17 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Phone, a recording that is being recorded: a minute back/forward and back to live. */
+    @Composable
+    private fun RecLiveRow(modifier: Modifier) {
+        Row(modifier.padding(bottom = 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { recLiveSeek(-60.0) }) { Text(T("⏪ 1 min"), color = Color.White) }
+            OutlinedButton(onClick = { togglePlay() }) { Text(if (paused) T("▶ Play") else T("⏸ Pause"), color = Color.White) }
+            OutlinedButton(onClick = { recLiveSeek(60.0) }) { Text(T("1 min ⏩"), color = Color.White) }
+            Button(onClick = { recLiveLive() }) { Text(T("● Live")) }
+        }
+    }
+
     /** Android TV: everything the media keys do, as buttons (◀ ▶ move, OK presses, Back hides them). */
     @Composable
     private fun TvButtons(modifier: Modifier) {
@@ -1385,6 +1417,11 @@ class PlayerActivity : ComponentActivity() {
                 B("CH−") { zap(-1) }
                 B("CH+") { zap(1) }
                 B("☰ " + T("Channels")) { tvButtons = false; showList = true }
+            } else if (mode == "reclive") {
+                B(T("⏪ 1 min")) { recLiveSeek(-60.0) }
+                B(if (paused) T("▶ Play") else T("⏸ Pause"), focus = true) { togglePlay() }
+                B(T("1 min ⏩")) { recLiveSeek(60.0) }
+                B(T("● Live")) { recLiveLive() }
             } else {
                 B("⏪") { player?.seekBack() }
                 B(if (paused) T("▶ Play") else T("⏸ Pause"), focus = true) { togglePlay() }

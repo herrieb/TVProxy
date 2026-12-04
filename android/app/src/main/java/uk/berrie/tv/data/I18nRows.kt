@@ -445,6 +445,8 @@ internal object I18nRows {
         arrayOf("Don't know it", "Ken ik niet", "Bilmiyorum"),
         arrayOf("Don't like it", "Niet leuk", "Beğenmedim"),
         arrayOf("1 min", "1 min", "1 dk"),
+        arrayOf("⏪ 1 min", "⏪ 1 min", "⏪ 1 dk"),
+        arrayOf("1 min ⏩", "1 min ⏩", "1 dk ⏩"),
         arrayOf("Yes, more of this", "Ja, meer hiervan", "Evet, bundan daha çok"),
         arrayOf("No opinion", "Geen mening", "Fikrim yok"),
         arrayOf("Less of this", "Minder hiervan", "Bundan daha az"),
@@ -461,11 +463,11 @@ internal object I18nRows {
         arrayOf("Not now", "Nu niet", "Şimdi değil"),
         arrayOf("Thanks! Berrie will remember that.", "Bedankt! Berrie onthoudt het.", "Teşekkürler! Berrie bunu hatırlayacak."),
         arrayOf("With ", "Met ", "Oyuncular: "),
-        arrayOf("Remote: GREEN like · YELLOW don't know · RED don't like", "Afstandsbediening: GROEN leuk · GEEL ken ik niet · ROOD niet leuk", "Kumanda: YEŞİL beğendim · SARI bilmiyorum · KIRMIZI beğenmedim"),
-        arrayOf("%s h %s min", "%s u %s min", "%s sa %s dk"),
     )
 
     private fun part3(): List<Array<String>> = listOf(
+        arrayOf("Remote: GREEN like · YELLOW don't know · RED don't like", "Afstandsbediening: GROEN leuk · GEEL ken ik niet · ROOD niet leuk", "Kumanda: YEŞİL beğendim · SARI bilmiyorum · KIRMIZI beğenmedim"),
+        arrayOf("%s h %s min", "%s u %s min", "%s sa %s dk"),
         arrayOf("%s min", "%s min", "%s dk"),
         arrayOf("Ask TV", "Vraag tv", "TV’ye sor"),
         arrayOf("Say what to watch", "Zeg wat je wilt kijken", "Ne izlemek istediğini söyle"),
@@ -614,11 +616,11 @@ internal object I18nRows {
         arrayOf("Appearance", "Weergave", "Görünüm"),
         arrayOf("Theme", "Thema", "Tema"),
         arrayOf("System", "Systeem", "Sistem"),
-        arrayOf("Light", "Licht", "Açık"),
-        arrayOf("Dark", "Donker", "Koyu"),
     )
 
     private fun part4(): List<Array<String>> = listOf(
+        arrayOf("Light", "Licht", "Açık"),
+        arrayOf("Dark", "Donker", "Koyu"),
         arrayOf("Wallpaper colours", "Achtergrondkleuren", "Duvar kâğıdı renkleri"),
         arrayOf("Material You colours from your wallpaper", "Material You-kleuren uit je achtergrond", "Duvar kâğıdından Material You renkleri"),
         arrayOf("Playback", "Afspelen", "Oynatma"),
@@ -767,11 +769,11 @@ internal object I18nRows {
         arrayOf("Cannot play this film: not signed in to the server", "Kan deze film niet afspelen: niet ingelogd op de server", "Bu film oynatılamıyor: sunucuda oturum açık değil"),
         arrayOf("Only at home: this film is on srv01, which is not reachable from here", "Alleen thuis: deze film staat op srv01, dat van hieruit niet bereikbaar is", "Sadece evde: bu film srv01’de, buradan ulaşılamıyor"),
         arrayOf("Subtitles not available: %s", "Ondertiteling niet beschikbaar: %s", "Altyazı kullanılamıyor: %s"),
-        arrayOf("Recording", "Opname", "Kayıt"),
-        arrayOf("live", "live", "canlı"),
     )
 
     private fun part5(): List<Array<String>> = listOf(
+        arrayOf("Recording", "Opname", "Kayıt"),
+        arrayOf("live", "live", "canlı"),
         arrayOf("The stream is in use", "De stream is in gebruik", "Yayın kullanımda"),
         arrayOf("%s on %s", "%s op %s", "%2\$s üzerinde %1\$s"),
         arrayOf("This channel is not available", "Deze zender is niet beschikbaar", "Bu kanal kullanılamıyor"),
@@ -794,6 +796,7 @@ internal object I18nRows {
         arrayOf("Options", "Opties", "Seçenekler"),
         arrayOf("   ◀ ▶ 30 s · OK play/pause", "   ◀ ▶ 30 s · OK afspelen/pauze", "   ◀ ▶ 30 sn · OK oynat/duraklat"),
         arrayOf("⏮ Start", "⏮ Begin", "⏮ Baş"),
+        arrayOf("⏪ 30 s", "⏪ 30 s", "⏪ 30 sn"),
         arrayOf("▶ Start", "▶ Begin", "▶ Baş"),
         arrayOf("⏭ Skip ads", "⏭ Reclame overslaan", "⏭ Reklamları atla"),
         arrayOf("● Recording “%s” on %s is starting", "● Opname “%s” op %s begint nu", "● “%s” kaydı %s kanalında başlıyor"),
@@ -919,12 +922,12 @@ internal object I18nRows {
         arrayOf("Could not delete", "Verwijderen lukte niet", "Silinemedi"),
         arrayOf("All", "Alles", "Tümü"),
         arrayOf("Not watched", "Niet gekeken", "İzlenmedi"),
-        arrayOf("Football", "Voetbal", "Futbol"),
-        arrayOf("Stopping…", "Stoppen…", "Durduruluyor…"),
-        arrayOf("Allow Berrie TV to install updates, then try again", "Sta Berrie TV toe updates te installeren en probeer het opnieuw", "Berrie TV’nin güncelleme yüklemesine izin ver, sonra tekrar dene"),
     )
 
     private fun part6(): List<Array<String>> = listOf(
+        arrayOf("Football", "Voetbal", "Futbol"),
+        arrayOf("Stopping…", "Stoppen…", "Durduruluyor…"),
+        arrayOf("Allow Berrie TV to install updates, then try again", "Sta Berrie TV toe updates te installeren en probeer het opnieuw", "Berrie TV’nin güncelleme yüklemesine izin ver, sonra tekrar dene"),
         arrayOf("Download failed (%s)", "Download mislukt (%s)", "İndirme başarısız (%s)"),
         arrayOf("The download was damaged (checksum mismatch); not installed", "De download was beschadigd (controlesom klopt niet); niet geïnstalleerd", "İndirilen dosya bozuk (sağlama toplamı uyuşmuyor); yüklenmedi"),
         arrayOf("Opening the installer for %s", "Het installatieprogramma voor %s wordt geopend", "%s için yükleyici açılıyor"),
@@ -976,6 +979,8 @@ internal object I18nRows {
         arrayOf("buffering…", "bufferen…", "arabelleğe alınıyor…"),
         arrayOf("30 s back (←)", "30 s terug (←)", "30 sn geri (←)"),
         arrayOf("30 s forward (→)", "30 s vooruit (→)", "30 sn ileri (→)"),
+        arrayOf("1 min back (←)", "1 min terug (←)", "1 dk terug (←)"),
+        arrayOf("1 min forward (→)", "1 min vooruit (→)", "1 dk ileri (→)"),
         arrayOf("Channel list (C)", "Zenderlijst (C)", "Kanal listesi (C)"),
         arrayOf("Previous channel", "Vorige zender", "Önceki kanal"),
         arrayOf("Next channel", "Volgende zender", "Sonraki kanal"),

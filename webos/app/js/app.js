@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.26.1';
+  var VERSION = '1.27.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -2394,6 +2394,17 @@
     S.playing = { mode: 'reclive', recId: id, title: title + T(' · recording') };
     mediaLink('/recordings/' + id + '/live' + (fromStart ? '?from=start' : '')).then(function (url) { playUrl(url, 0); }, function (e) { stopVideo(); toast(e.message); });
   }
+  /** The timeshift of a recording that is being recorded: the file grows while we watch it, so we
+   * ask the server for the bytes at that moment (the TV cannot seek in a TS stream). */
+  function recLiveAt(p, at) {
+    mediaLink('/recordings/' + p.recId + '/live?at=' + at.toFixed(1)).then(function (url) {
+      if (S.playing !== p) return;
+      playUrl(url, 0);
+      renderOsd(true, true);
+    }, function (e) { toast(e.message); });
+  }
+  function recLiveSeek(p, delta) { recLiveAt(p, Math.max(0, nowS() + delta)); }
+  function recLiveLive(p) { recLiveAt(p, nowS()); }
   /** Leave the player without the redraw (the caller draws the next screen). */
   function stopVideoQuiet() {
     if (!S.playing) return;
@@ -2758,6 +2769,12 @@
       b('CH\u2212', function () { zap(-1); }, 'ctl-chdown');
       b('CH+', function () { zap(1); }, 'ctl-chup');
       b('\u2630 ' + T('Channels'), function () { channelList(); }, 'ctl-list');
+    } else if (p.mode === 'reclive') {
+      // a recording that is being recorded: the timeshift of the growing file
+      b('\u23EA ' + T('1 min'), function () { recLiveSeek(p, -TS_STEP); }, 'ctl-rew');
+      b(video.paused ? T('\u25B6 Play') : T('\u275A\u275A Pause'), function () { togglePause(); }, 'ctl-pause');
+      b(T('1 min') + ' \u23E9', function () { recLiveSeek(p, TS_STEP); }, 'ctl-ff');
+      b('\u25CF ' + T('Live'), function () { recLiveLive(p); }, 'ctl-live');
     } else if (seekable) {
       b('\u23EA ' + T('1 min'), function () { seekBy(-SEEK_STEP); }, 'ctl-rew');
       b(video.paused ? T('\u25B6 Play') : T('\u275A\u275A Pause'), function () { togglePause(); }, 'ctl-pause');
