@@ -36,6 +36,9 @@ async def app(full_app):
     d.commit()
     today._HIGHLIGHTS.clear()
     today._WEATHER.clear()
+    today._MATCHES_CACHE.clear()      # the matches of the last test
+    today._FILMS_CACHE.clear()
+    today._SUGGESTIONS_CACHE.clear()
     return client, stores, data, body["token"]
 
 
@@ -833,3 +836,44 @@ async def test_because_you_watched_films_and_series_in_the_catalogue(app, monkey
         assert not [a for a in asked if a[0] != "search"], "kept: not asked again"
     finally:
         await server.close()
+
+
+# ---- the channel health check (app/channel_check.py) ------------------------------------------------
+
+def test_the_channel_health_check(tmp_path):
+    """The channels of the app's list are tested at night; the ones that failed are tested again."""
+    from app import channel_check
+    d = _films_db(tmp_path)
+    path = str(tmp_path / "f.db")
+    d.execute("INSERT OR IGNORE INTO connections (id, name, base_url, allowed_host, created_at, updated_at) "
+              "VALUES (1, 'test', 'http://prov.example', 'prov.example', 1.0, 1.0)")
+    d.execute("INSERT OR IGNORE INTO viewers (id, name, token, token_prefix, short_enabled, allowed_channels, "
+              "favorite_channels, max_connections, disabled, last_ip, last_user_agent, total_bytes, created_at, "
+              "updated_at) VALUES (1, 'twan', 'tok', 'tok', 1, '[]', '[]', 3, 0, '', '', 0, 1.0, 1.0)")
+    d.commit()
+    ch = add_channel(d, "NL: ESPN 1")
+    d.execute("UPDATE channels SET enabled=1 WHERE id=?", (ch,))
+    d.execute("UPDATE viewers SET allowed_channels=? WHERE id=1", (json.dumps([ch]),))
+    d.commit()
+    # the channel is in the list and it has never been checked
+    rows = channel_check.channels_to_check(path, failed_only=False)
+    assert ch in [r["id"] for r in rows]
+    # it failed: it comes up in the retest (but not in the same moment)
+    channel_check.record(path, ch, False, 120, "HTTP 407", 0)
+    assert channel_check.channels_to_check(path, failed_only=True) == []
+    d.execute("UPDATE channels SET last_check_at=? WHERE id=?", (time.time() - 3 * 3600, ch))
+    d.commit()
+    rows = channel_check.channels_to_check(path, failed_only=True)
+    assert [r["id"] for r in rows] == [ch]
+    assert rows[0]["last_check_ok"] == 0 and "407" in rows[0]["last_check_msg"]
+    # it works now: it is not retested any more
+    channel_check.record(path, ch, True, 90, "master playlist, 2 variant(s)", 2)
+    assert channel_check.channels_to_check(path, failed_only=True) == []
+    # a recording that runs means the provider's stream is in use: no checks then
+    assert channel_check.recording_running(path) is False
+    d.execute("INSERT INTO recordings (viewer_id, channel_id, title, start_at, end_at, status, created_at, "
+              "updated_at, timezone, local_path, remote_path, error) "
+              "VALUES (1, ?, 'x', 1.0, 99999999999.0, 'recording', 1.0, 1.0, 'Europe/Amsterdam', '', '', '')",
+              (ch,))
+    d.commit()
+    assert channel_check.recording_running(path) is True

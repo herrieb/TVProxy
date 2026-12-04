@@ -1561,6 +1561,8 @@ async def _run() -> None:
     from .today import warm_today
     warm_task = asyncio.create_task(warm_today(DB_PATH, stores["settings"]))   # Today stays warm (the Pi is slow)
     app = _make_app(stores, session)
+    from . import channel_check
+    check_task = asyncio.create_task(channel_check.run(DB_PATH, app.get("stream_hub")))  # the channel health check
     runner = web.AppRunner(app, access_log=None, handle_signals=False)
     await runner.setup()
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1579,9 +1581,9 @@ async def _run() -> None:
         tmdb_task.cancel()
         adult_task.cancel()
         subs_task.cancel()
-        ads_task.cancel(); tips_task.cancel(); fx_task.cancel(); warm_task.cancel()
+        ads_task.cancel(); tips_task.cancel(); fx_task.cancel(); warm_task.cancel(); check_task.cancel()
         await asyncio.gather(epg_task, poster_task, tmdb_task, adult_task, subs_task, ads_task, tips_task,
-                             fx_task, warm_task, return_exceptions=True)
+                             fx_task, warm_task, check_task, return_exceptions=True)
         await adult_service.site.close()
         await runner.cleanup()
         await session.close()

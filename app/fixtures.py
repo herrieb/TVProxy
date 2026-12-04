@@ -240,8 +240,10 @@ def store(db, fixtures: list[dict]) -> int:
     db.executemany("INSERT OR REPLACE INTO app_fixtures (competition, home, away, kickoff, state, "
                    "home_goals, away_goals, updated_at) VALUES (?,?,?,?,?,?,?,?)", rows)
     # the old fixtures of the days that are over (the Formula 1 we keep longer: the guide
-    # shows the sessions of the next weekend too)
-    db.execute("DELETE FROM app_fixtures WHERE kickoff < ? AND competition <> 'f1'", (now - 3 * 86400,))
+    # shows the sessions of the next weekend too). The ones we just fetched stay.
+    oldest = min([fx["kickoff"] for fx in fixtures], default=now)
+    db.execute("DELETE FROM app_fixtures WHERE kickoff < ? AND competition <> 'f1'",
+               (min(now - 3 * 86400, oldest),))
     db.execute("DELETE FROM app_fixtures WHERE kickoff < ? AND competition = 'f1'", (now - 21 * 86400,))
     db.commit()
     return len(rows)

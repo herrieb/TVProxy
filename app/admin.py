@@ -1685,42 +1685,9 @@ async def admin_channels_test(request: web.Request) -> web.Response:
 
 
 async def _test_channel(upstream: str, allowed_host: str, auth_header: str) -> dict:
-    from .security import validate_upstream_url_runtime
-    from .streaming import classify_hls
-    ok, reason = validate_upstream_url_runtime(upstream, allowed_host)
-    if not ok:
-        return {"ok": False, "ms": 0, "msg": f"blocked: {reason}"}
-    headers = {}
-    if auth_header:
-        headers["Authorization"] = auth_header
-    timeout = aiohttp.ClientTimeout(sock_connect=5, sock_read=15)
-    t0 = time.time()
-    try:
-        async with aiohttp.ClientSession(timeout=timeout) as s:
-            async with s.get(upstream, headers=headers,
-                             allow_redirects=False) as resp:
-                ms = int((time.time() - t0) * 1000)
-                if resp.status != 200:
-                    return {"ok": False, "ms": ms, "msg": f"HTTP {resp.status}"}
-                body = await resp.text()
-                info = classify_hls(body)
-                if info["kind"] == "unknown":
-                    return {"ok": False, "ms": ms,
-                            "msg": "Response is not HLS",
-                            "variants": 0}
-                kind_label = {
-                    "master": "master playlist",
-                    "media": "media playlist",
-                }.get(info["kind"], info["kind"])
-                return {
-                    "ok": True,
-                    "ms": ms,
-                    "msg": f"HTTP 200 — {kind_label}",
-                    "variants": info["variants"],
-                }
-    except aiohttp.ClientError as exc:
-        return {"ok": False, "ms": int((time.time() - t0) * 1000),
-                "msg": f"{type(exc).__name__}: {exc}"}
+    """Test one channel with the provider (the same test the night check uses)."""
+    from . import channel_check
+    return await channel_check.test_upstream(upstream, allowed_host, auth_header)
 
 
 # ---- Viewers ----
