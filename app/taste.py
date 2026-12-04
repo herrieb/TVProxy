@@ -373,7 +373,7 @@ def runtime_fit(c: dict, steer: dict | None) -> float:
 SAID_W = 3.0            # what they said (the notes, the Talk to Berrie): the most important
 LEARNED_W = 2.0         # the films like the ones they liked (and unlike the ones they refused)
 VOTE_W = 0.8            # the genres of the votes: a hint, less than what they said
-SCORED = 500             # the films whose similarity with the liked ones is worked out (the Pi is slow)
+SCORED = 300             # the films whose similarity with the liked ones is worked out (the Pi is slow)
 
 
 def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | None = None, n: int = ROUND,
@@ -673,7 +673,7 @@ async def app_taste(request: web.Request) -> web.Response:
         return web.json_response(await _run(db_path, asked))
     nxt, has_key = await _run(db_path, pick)
     now, later = nxt[:ROUND], nxt[ROUND:]
-    await ensure_details(db_path, [c["id"] for c in now], lang)
+    await ensure_details(db_path, [c["id"] for c in now], lang, budget=2.0)   # the cards can do without them
     if later:                                       # the likely next round, in the background
         asyncio.get_running_loop().create_task(ensure_details(db_path, [c["id"] for c in later], lang, budget=60))
 
