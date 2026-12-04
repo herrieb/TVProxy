@@ -171,7 +171,10 @@ def disliked_ids(db, who: int) -> set[int]:
 
 def pool(db) -> list[dict]:
     """Every film Berrie can ask about, best known first: {"id", "title", "year", "poster", "rating", "genres",
-    "overview", "fame"} (fame: 0 = most famous)."""
+    "overview", "fame"} (fame: 0 = most famous). It is kept for a while: the Pi needs a second for it."""
+    hit = _POOL_CACHE
+    if hit and time.time() - hit[0] < POOL_TTL:
+        return hit[1]
     out: dict[int, dict] = {}
     popular = tmdb.bulk(db, "popular")
     lists = [[(r, i) for i, r in enumerate(tmdb.top_rated(db))]]
@@ -191,7 +194,9 @@ def pool(db) -> list[dict]:
     for (q, year), r in tmdb.bulk(db, "movie").items():        # the provider's films that TMDB knows
         if isinstance(r, dict) and r.get("id") and r.get("poster") and r["id"] not in out:
             out[r["id"]] = dict(r, fame=600 + int(10 * (10 - float(r.get("rating") or 0))))
-    return sorted(out.values(), key=lambda r: r["fame"])
+    got = sorted(out.values(), key=lambda r: r["fame"])
+    _POOL_CACHE[0] = (time.time(), got)
+    return got
 
 
 def pool_index(db) -> dict[int, dict]:
@@ -380,10 +385,12 @@ def runtime_fit(c: dict, steer: dict | None) -> float:
 SAID_W = 3.0            # what they said (the notes, the Talk to Berrie): the most important
 LEARNED_W = 2.0         # the films like the ones they liked (and unlike the ones they refused)
 VOTE_W = 0.8            # the genres of the votes: a hint, less than what they said
-SCORED = 300             # the films whose similarity with the liked ones is worked out (the Pi is slow)
-# the films of the playlist (the Pi needs seconds for it)
+SCORED = 200             # the films whose similarity with the liked ones is worked out (the Pi is slow)
+# the films of the playlist (the Pi needs seconds for it) and the pool of films
 _CATALOGUE_CACHE: dict[int, tuple[float, dict]] = {}
 CATALOGUE_TTL = 600
+_POOL_CACHE: dict[int, tuple[float, list]] = {}
+POOL_TTL = 600
 
 
 def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | None = None, n: int = ROUND,
@@ -684,7 +691,7 @@ async def app_taste(request: web.Request) -> web.Response:
         return web.json_response(await _run(db_path, asked))
     nxt, has_key = await _run(db_path, pick)
     now, later = nxt[:ROUND], nxt[ROUND:]
-    await ensure_details(db_path, [c["id"] for c in now], lang, budget=2.0)   # the cards can do without them
+    await ensure_details(db_path, [c["id"] for c in now], lang, budget=1.0)   # the cards can do without them
     if later:                                       # the likely next round, in the background
         asyncio.get_running_loop().create_task(ensure_details(db_path, [c["id"] for c in later], lang, budget=60))
 
