@@ -134,9 +134,12 @@ async def test_upstream(upstream: str, allowed_host: str, auth_header: str) -> d
                 ms = int((time.time() - t0) * 1000)
                 if r.status != 200:
                     return {"ok": False, "ms": ms, "msg": f"HTTP {r.status}", "variants": 0}
+                ctype = (r.headers.get("Content-Type") or "").lower()
+                if "mpegts" in ctype or "mp2t" in ctype or body[:1] == "\x47":
+                    return {"ok": True, "ms": ms, "msg": "MPEG-TS stream", "variants": 1}
                 info = classify_hls(body)
                 if info["kind"] == "unknown":
-                    return {"ok": False, "ms": ms, "msg": "Response is not HLS", "variants": 0}
+                    return {"ok": False, "ms": ms, "msg": f"not a stream ({ctype or 'unknown'})", "variants": 0}
                 variants = len(info.get("variants") or []) or 1
                 kind = {"master": "master playlist", "media": "media playlist"}.get(info["kind"], info["kind"])
                 return {"ok": True, "ms": ms, "msg": f"{kind}, {variants} variant(s)", "variants": variants}
