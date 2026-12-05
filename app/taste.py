@@ -200,7 +200,7 @@ def _film_rows(db, playable_only: bool) -> list[dict]:
     """The rows of the table of app/films.py (kept for a minute: reading them takes seconds)."""
     from . import films as films_mod
     hit = _FILM_ROWS.get(playable_only)
-    if hit and time.time() - hit[0] < 60:
+    if hit and time.time() - hit[0] < 600:      # the table hardly changes (the importer runs every 6 h)
         return hit[1]
     rows = films_mod.rows(db, playable_only)
     if len(_FILM_ROWS) > 4:
