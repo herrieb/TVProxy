@@ -101,14 +101,8 @@ def normalise(title: str) -> str:
 
 def provider_id(url: str) -> int:
     """The provider's own id of a movie ('.../movie/xxx/yyy/360416.mkv' -> 360416)."""
-    name = url.rsplit("/", 1)[-1]
-    digits = ""
-    for ch in reversed(name):
-        if ch.isdigit():
-            digits = ch + digits
-        else:
-            break
-    return int(digits) if digits else 0
+    name = url.rsplit("/", 1)[-1].split(".")[0]     # '360416.mkv' -> '360416'
+    return int(name) if name.isdigit() else 0
 
 
 def poster_key(url: str) -> str:
