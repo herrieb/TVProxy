@@ -178,10 +178,10 @@ def pool(db, playable_only: bool = False) -> list[dict]:
     can judge a film you cannot watch, and Berrie learns from it."""
     from . import films as films_mod
     genres = genre_ids(db)
-    out = []
-    rows = films_mod.rows(db, playable_only)
+    rows = _film_rows(db, playable_only)
     if not rows:
         return _pool_from_cache(db)      # the table is not filled yet (the importer runs)
+    out = []
     for r in rows:
         mask = int(r.get("genre_mask") or 0)
         out.append({
@@ -191,6 +191,22 @@ def pool(db, playable_only: bool = False) -> list[dict]:
             "row": r, "channel_id": int(r.get("channel_id") or 0),
         })
     return sorted(out, key=lambda r: r["fame"])
+
+
+_FILM_ROWS: dict[bool, tuple[float, list[dict]]] = {}    # the films of the table (a minute)
+
+
+def _film_rows(db, playable_only: bool) -> list[dict]:
+    """The rows of the table of app/films.py (kept for a minute: reading them takes seconds)."""
+    from . import films as films_mod
+    hit = _FILM_ROWS.get(playable_only)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    rows = films_mod.rows(db, playable_only)
+    if len(_FILM_ROWS) > 4:
+        _FILM_ROWS.clear()
+    _FILM_ROWS[playable_only] = (time.time(), rows)
+    return rows
 
 
 def _pool_from_cache(db) -> list[dict]:

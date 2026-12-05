@@ -86,21 +86,38 @@ def normalise(title: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def tmdb_id_from_poster(url: str) -> int:
-    """The TMDB id is in the poster path: '3BrcqOLQDp8W' -> the number behind it."""
+def poster_key(url: str) -> str:
+    """The name of the poster file ('3BrcqOLQDp8W.jpg' -> '3BrcqOLQDp8W'): the same film has the
+    same poster in the provider's list and in TMDB."""
     if not url:
-        return 0
-    name = url.rsplit("/", 1)[-1].split(".")[0]
-    if not name or not all(c in _ALPHABET for c in name):
-        return 0
+        return ""
+    return url.rsplit("/", 1)[-1].split(".")[0]
+
+
+def ids_by_poster(db) -> dict[str, int]:
+    """The poster of every film TMDB knows -> its TMDB id (the provider's list has the same posters)."""
+    out: dict[str, int] = {}
+    for kind in ("movie", "popular", "top_rated"):
+        for key, answer in tmdb_bulk(db, kind).items():
+            items = []
+            if isinstance(answer, dict):
+                items = answer.get("results") or ([answer] if answer.get("id") else [])
+            for r in items:
+                if not isinstance(r, dict) or not r.get("id"):
+                    continue
+                poster = poster_key(r.get("poster") or "")
+                if poster:
+                    out.setdefault(poster, int(r["id"]))
+    return out
+
+
+def tmdb_bulk(db, kind: str) -> dict:
+    """The cached answers of one kind of TMDB query."""
     try:
-        base, rest = name[0], name[1:]
-        value = 0
-        for ch in rest:
-            value = value * 62 + _ALPHABET.index(ch)
-        return value + int(base) * 62 ** len(rest)
-    except ValueError:
-        return 0
+        return {(r[0], r[1]): json.loads(r[2]) for r in db.execute(
+            "SELECT query, year, answer_json FROM tmdb_cache WHERE kind=?", (kind,))}
+    except sqlite3.OperationalError:
+        return {}
 
 
 def genre_bit(gid: int) -> int:
@@ -194,12 +211,14 @@ def save_word(db, word: str) -> int:
 
 # --- the M3U of the provider ------------------------------------------------------------------
 
-def parse_provider_movies(entries: list[dict], channels: dict[str, int], playable: set[int]) -> list[dict]:
+def parse_provider_movies(entries: list[dict], channels: dict[str, int], playable: set[int],
+                          ids: dict[str, int] | None = None) -> list[dict]:
     """The movies of the provider's M3U as rows: the title, the year, the genre and the TMDB id.
 
     entries: the parsed M3U; channels: the upstream path -> our channel id; playable: our
     channel ids the viewer has."""
     out = []
+    ids = ids or {}
     for e in entries:
         url = e.get("url") or ""
         if "/movie/" not in url:
@@ -210,7 +229,7 @@ def parse_provider_movies(entries: list[dict], channels: dict[str, int], playabl
         ch = channels.get(url) or 0
         poster = e.get("logo_url") or ""
         out.append({
-            "id": tmdb_id_from_poster(poster),
+            "id": ids.get(poster_key(poster), 0),
             "title": normalise(name),
             "name": name,
             "year": year,
@@ -293,7 +312,7 @@ async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host
                 playable |= {int(x) for x in json.loads(row[0] or "[]")}
             except (TypeError, ValueError):
                 pass
-        rows = parse_provider_movies(entries, channels, playable)
+        rows = parse_provider_movies(entries, channels, playable, ids_by_poster(db))
         logger.info("films: %d movies to add", len(rows))
         n = store_movies(db, rows)
         logger.info("films: %d movies from the provider's M3U", n)
