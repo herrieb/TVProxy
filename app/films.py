@@ -234,33 +234,47 @@ def _title_year(name: str) -> tuple[str, str]:
 def store_movies(db, rows: list[dict]) -> int:
     """The movies of the M3U in the table (the attributes TMDB knows are kept)."""
     now = time.time()
-    kept = 0
+    # the films that are already there stay as they are: what TMDB filled in (the people, the
+    # words, the length) must not be lost, and the list hardly changes
+    have = {r[0] for r in db.execute("SELECT id FROM films")}
+    batch = []
     for fame, r in enumerate(rows):
-        if not r["id"]:
-            continue                      # no TMDB id: we cannot fill the rest either
-        r["fame"] = fame
-        db.execute(
-            "INSERT INTO films (id, title, name, year, genre_mask, poster, fame, channel_id, playable, "
-            "updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, "
-            "name=excluded.name, year=excluded.year, poster=excluded.poster, "
-            "channel_id=excluded.channel_id, playable=excluded.playable, updated_at=excluded.updated_at",
-            (r["id"], r["title"], r["name"], r["year"],
-             genre_bits([genre_id(r["genre"])]) if r["genre"] else 0, r["poster"], r["fame"],
-             r["channel_id"], r["playable"], now))
-        kept += 1
+        if not r["id"] or r["id"] in have:
+            continue                      # no TMDB id, or we know it already
+        batch.append((r["id"], r["title"], r["name"], r["year"],
+                      genre_bits([genre_id(r["genre"])]) if r["genre"] else 0, r["poster"], fame,
+                      r["channel_id"], r["playable"], now))
+    db.executemany(
+        "INSERT OR IGNORE INTO films (id, title, name, year, genre_mask, poster, fame, channel_id, "
+        "playable, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)", batch)
     db.commit()
-    return kept
+    return len(batch)
 
 
-async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host: str) -> int:
-    """Read the provider's M3U and put its movies in the table."""
+M3U_FILE = "provider.m3u"                 # the provider's file, kept next to the database
+
+
+async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host: str,
+                     local: str = "") -> int:
+    """Read the provider's M3U and put its movies in the table.
+
+    The file is big (76 MB); when there is a copy on disk (local) it is read from there, so the
+    server does not fetch 76 MB every time."""
     from .streaming import parse_m3u_entries
-    timeout = aiohttp.ClientTimeout(sock_connect=10, sock_read=180)
-    headers = {"Authorization": auth_header} if auth_header else {}
-    async with aiohttp.ClientSession(timeout=timeout) as s:
-        async with s.get(base_url, headers=headers) as r:
-            r.raise_for_status()
-            body = await r.text()
+    path = Path(local) if local else Path(db_path).parent / M3U_FILE
+    if path.exists() and path.stat().st_size > 1_000_000:
+        body = path.read_text(errors="replace")
+    else:
+        timeout = aiohttp.ClientTimeout(sock_connect=10, sock_read=300)
+        headers = {"Authorization": auth_header} if auth_header else {}
+        async with aiohttp.ClientSession(timeout=timeout) as s:
+            async with s.get(base_url, headers=headers) as r:
+                r.raise_for_status()
+                body = await r.text()
+        try:
+            path.write_text(body)          # keep it: the next time it is read from here
+        except OSError:
+            pass
     entries = parse_m3u_entries(body, base_url)
     db = sqlite3.connect(db_path, timeout=30)
     db.row_factory = sqlite3.Row
