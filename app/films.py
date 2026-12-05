@@ -302,8 +302,10 @@ def store_movies(db, rows: list[dict]) -> int:
         "tmdb_id=CASE WHEN provider_movies.tmdb_id=0 THEN excluded.tmdb_id ELSE provider_movies.tmdb_id END, "
         "updated_at=excluded.updated_at", provider_batch)
     db.executemany(
-        "INSERT OR IGNORE INTO films (id, title, name, year, genre_mask, poster, fame, channel_id, "
-        "playable, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)", film_batch)
+        "INSERT INTO films (id, title, name, year, genre_mask, poster, fame, channel_id, playable, "
+        "updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+        "genre_mask=CASE WHEN films.genre_mask=0 THEN excluded.genre_mask ELSE films.genre_mask END", 
+        film_batch)
     db.commit()
     return len(film_batch)
 

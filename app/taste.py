@@ -472,25 +472,30 @@ def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | Non
 
     from . import taste_match
 
-    def base(c):
-        """The cheap part of the score: the votes, what they said, the boost and the fits."""
+    def cheap(c):
+        """The score that costs nothing: the votes, the recommendations and the fame."""
         gs = c.get("genres") or []
         g = sum(taste.get(x, 0.0) for x in gs) / max(1, len(gs))
-        det = (details or {}).get(c["id"])
-        return VOTE_W * g + boost.get(c["id"], 0.0) + year_fit(c, steer) + topic_fit(c, steer) \
-            + runtime_fit(c, steer) + SAID_W * said_fit(c, steer, det) \
+        return VOTE_W * g + boost.get(c["id"], 0.0) \
             + 0.05 * float(c.get("rating") or 0) - c["fame"] / 1000
-    # the similarity with the films they liked (and refused) costs a little, so it is worked out
-    # for the best films of the cheap score first and for the rest of the pool after that
+
+    def base(c):
+        """The cheap score and the fits (what they said about the length, the topics, the year)."""
+        det = (details or {}).get(c["id"])
+        return cheap(c) + year_fit(c, steer) + topic_fit(c, steer) \
+            + runtime_fit(c, steer) + SAID_W * said_fit(c, steer, det)
+
+    # the fits and the similarity with the films they liked (and refused) cost much more, so they
+    # are worked out for the best films of the cheap score only: the pool can be 58 000 films
     noise = {id(c): rnd.random() * 0.15 for c in candidates}
-    order = sorted(candidates, key=lambda c: base(c) + noise[id(c)], reverse=True)
+    order = sorted(candidates, key=lambda c: cheap(c) + noise[id(c)], reverse=True)
     scores = {}
     for c in order[:SCORED]:
         row = c.get("row") or {}
         scores[id(c)] = base(c) + noise[id(c)] + LEARNED_W * taste_match.fit(c, learned_, row)
 
     def fit(c):
-        return scores.get(id(c), base(c) + noise.get(id(c), 0.0))
+        return scores.get(id(c), cheap(c) + noise.get(id(c), 0.0))
     best = sorted(candidates, key=fit, reverse=True)
     picked, per = [], {}
     exploit = n - n * 3 // 10
