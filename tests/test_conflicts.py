@@ -96,6 +96,9 @@ class FakeRecordings:
     async def due(self, now):
         return [r for r in self.rows if r["status"] == "scheduled" and r["start_at"] <= now]
 
+    async def by_status(self, status):
+        return [r for r in self.rows if r["status"] == status]
+
     async def update(self, rid, **fields):
         self.updates.append((rid, fields))
         for r in self.rows:

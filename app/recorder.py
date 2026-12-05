@@ -153,6 +153,7 @@ class RecorderWorker:
         free; if nothing is left it is marked failed."""
         store = self.stores["recordings"]
         now = time.time()
+        await self._clear_stuck()
         for row in await store.due(now):
             rid = row["id"]
             if rid in self.tasks:
@@ -217,6 +218,24 @@ class RecorderWorker:
             task.cancel()
         if self.tasks:
             await asyncio.gather(*self.tasks.values(), return_exceptions=True)
+
+    async def _clear_stuck(self) -> None:
+        """Recordings that say they are recording but are not: they would keep the channel away
+        from the TV for ever."""
+        store = self.stores["recordings"]
+        now = time.time()
+        for row in await store.by_status("recording"):
+            rid = row["id"]
+            if rid in self.streaming or rid in self.tasks:
+                continue
+            if (row.get("start_at") or 0) > now - 120:
+                continue                     # it is just starting
+            if row.get("end_at") and row["end_at"] > now + 60:
+                continue                     # the sports overrun; it is still running
+            logger.warning("recording-stuck id=%s: nothing is recording it any more", rid)
+            await store.update(rid, status="failed",
+                               error="the recording stopped unexpectedly (the server was restarted)")
+            self.waiting.discard(rid)
 
     async def _record(self, row: dict, resume: bool = False) -> None:
         try:
@@ -328,6 +347,9 @@ class RecorderWorker:
         if not chunks:
             await store.update(recording_id, status="failed", error=last_error or "ffmpeg produced no recording")
             return
+        # the recording is done: the stream is free, so the TV may watch again while the parts are
+        # joined (it used to say "this channel is recording" for minutes after the end)
+        await store.update(recording_id, status="processing")
         with open(local_path, "wb") as output:
             for chunk in chunks:
                 with open(chunk, "rb") as part:

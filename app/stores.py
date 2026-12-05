@@ -1045,6 +1045,17 @@ class RecordingStore(_BaseStore):
                 conn.close()
         return await asyncio.to_thread(_do)
 
+    async def by_status(self, status: str):
+        """The recordings with this status."""
+        def _do():
+            conn = self._conn()
+            try:
+                rows = conn.execute("SELECT * FROM recordings WHERE status=? ORDER BY start_at", (status,)).fetchall()
+                return [dict(row) for row in rows]
+            finally:
+                conn.close()
+        return await asyncio.to_thread(_do)
+
     async def due(self, now: float):
         def _do():
             conn = self._conn()
