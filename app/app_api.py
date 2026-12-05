@@ -2087,26 +2087,30 @@ async def app_adult_file(request: web.Request) -> web.StreamResponse:
     if not _adult_unlocked(request) and _signed_device_id(request, "/adult/file/%d" % item_id) is None:
         return _error("LOCKED", "The Adult section is locked", 403)
     size = path.stat().st_size
-    start = None
+    start, end = None, size - 1
     rng = request.headers.get("Range") or ""
-    m = re.match(r"\s*bytes=(\d+)-", rng)
+    m = re.match(r"\s*bytes=(\d+)-(\d*)", rng)
     if m:
         start = min(int(m.group(1)), max(0, size - 1))
+        if m.group(2):
+            end = min(int(m.group(2)), size - 1)
     headers = {"Accept-Ranges": "bytes", "Access-Control-Allow-Origin": "*"}
     if start is not None:
-        headers["Content-Range"] = "bytes %d-%d/%d" % (start, size - 1, size)
+        headers["Content-Range"] = "bytes %d-%d/%d" % (start, end, size)
     resp = web.StreamResponse(status=206 if start is not None else 200, headers=headers)
     resp.content_type = "video/mp4"
-    resp.content_length = size - (start or 0)
+    resp.content_length = end - (start or 0) + 1
     await resp.prepare(request)
     try:
         with open(path, "rb") as f:
-            f.seek(start)
+            f.seek(start or 0)
             while True:
                 chunk = f.read(256 * 1024)
                 if not chunk:
                     break
                 await resp.write(chunk)
+                if end < size - 1 and f.tell() > end:
+                    break
     except (ConnectionResetError, ConnectionError, asyncio.CancelledError):
         pass
     return resp
