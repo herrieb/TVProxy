@@ -368,7 +368,7 @@ async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host
 
 # --- the attributes TMDB knows ---------------------------------------------------------------
 
-async def run_searcher(db_path: str, every: float = 150.0) -> None:
+async def run_searcher(db_path: str, every: float = 300.0) -> None:
     """Look up the films of the provider that we do not know the TMDB id of yet.
 
     Every film that TMDB knows joins the table of app/films.py, so the pool Berrie judges grows:
@@ -385,7 +385,7 @@ async def run_searcher(db_path: str, every: float = 150.0) -> None:
                 if key:
                     rows = db.execute(
                         "SELECT pid, name, year, poster, channel_id, playable FROM provider_movies "
-                        "WHERE tmdb_id=0 AND name!='' ORDER BY pid LIMIT 300").fetchall()
+                        "WHERE tmdb_id=0 AND name!='' ORDER BY pid LIMIT 60").fetchall()
                     timeout = aiohttp.ClientTimeout(total=15)
                     async with aiohttp.ClientSession(timeout=timeout) as session:
                         client = tmdb.Client(key, session)
@@ -401,7 +401,7 @@ async def run_searcher(db_path: str, every: float = 150.0) -> None:
                                 "fame, channel_id, playable, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
                                 (int(hit["id"]), normalise(r["name"]), r["name"], r["year"] or "", 0,
                                  poster, 9000, r["channel_id"], r["playable"], time.time()))
-                            await asyncio.sleep(0.3)      # the TMDB is not built for a burst
+                            await asyncio.sleep(0.5)      # the TMDB is not built for a burst
                     db.commit()
             finally:
                 db.close()
