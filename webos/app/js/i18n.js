@@ -435,6 +435,8 @@
     ['Don\'t like it', 'Niet leuk', 'Beğenmedim'],
     ['1 min', '1 min', '1 dk'],
     ['Super like', 'Super like', 'Super like'],
+    ['⏺ saving', '⏺ wordt opgeslagen', '⏺ kaydediliyor'],
+    ['● saving', '● wordt opgeslagen', '● kaydediliyor'],
     ['The Pi is fetching the video…', 'De Pi haalt de video op…', 'Pi videoyu indiriyor…'],
     ['Downloading to this device…', 'Downloaden naar dit toestel…', 'Bu cihaza indiriliyor…'],
     ['The download failed', 'Het downloaden is mislukt', 'İndirme başarısız'],

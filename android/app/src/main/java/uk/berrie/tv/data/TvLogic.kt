@@ -327,6 +327,7 @@ object TodayLogic {
     fun recordMark(recording: ItemRecording?): String? = when (recording?.state) {
         null -> null
         "recording" -> T("⏺ recording")
+        "processing" -> T("⏺ saving")     // the recording is done, the file is being joined
         "completed" -> T("⏺ recorded")
         else -> T("⏺ planned")
     }

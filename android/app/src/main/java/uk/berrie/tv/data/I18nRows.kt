@@ -446,6 +446,8 @@ internal object I18nRows {
         arrayOf("Don't like it", "Niet leuk", "Beğenmedim"),
         arrayOf("1 min", "1 min", "1 dk"),
         arrayOf("Super like", "Super like", "Super like"),
+        arrayOf("⏺ saving", "⏺ wordt opgeslagen", "⏺ kaydediliyor"),
+        arrayOf("● saving", "● wordt opgeslagen", "● kaydediliyor"),
         arrayOf("The Pi is fetching the video…", "De Pi haalt de video op…", "Pi videoyu indiriyor…"),
         arrayOf("Downloading to this device…", "Downloaden naar dit toestel…", "Bu cihaza indiriliyor…"),
         arrayOf("The download failed", "Het downloaden is mislukt", "İndirme başarısız"),
@@ -461,11 +463,11 @@ internal object I18nRows {
         arrayOf("Berrie suggests recording", "Berrie raadt aan om op te nemen", "Berrie kaydetmeni öneriyor"),
         arrayOf("You recorded it before", "Je nam dit eerder op", "Bunu daha önce kaydettin"),
         arrayOf("Because you recorded ", "Omdat je opnam: ", "Kaydettiğin için: "),
-        arrayOf("   ▲ buttons", "   ▲ knoppen", "   ▲ düğmeler"),
-        arrayOf("Stop", "Stoppen", "Durdur"),
     )
 
     private fun part3(): List<Array<String>> = listOf(
+        arrayOf("   ▲ buttons", "   ▲ knoppen", "   ▲ düğmeler"),
+        arrayOf("Stop", "Stoppen", "Durdur"),
         arrayOf("Did you like it?", "Vond je hem goed?", "Beğendin mi?"),
         arrayOf("Berrie uses this for your suggestions and in Ask Berrie.", "Berrie gebruikt dit voor je suggesties en in Vraag het Berrie.", "Berrie bunu önerilerin ve Berrie'ye sor için kullanır."),
         arrayOf("Not now", "Nu niet", "Şimdi değil"),
@@ -614,11 +616,11 @@ internal object I18nRows {
         arrayOf("Channels, the guide, films, series and radio", "Zenders, de gids, films, series en radio", "Kanallar, rehber, filmler, diziler ve radyo"),
         arrayOf("Ask in words, or speak: what is on, record it, play it", "Vraag het in woorden of zeg het: wat er op is, opnemen, afspelen", "Yazarak ya da konuşarak sor: ne var, kaydet, oynat"),
         arrayOf("Listen to the radio stations, also with the screen off", "Luister naar de radiozenders, ook met het scherm uit", "Radyo istasyonlarını dinle, ekran kapalıyken de"),
-        arrayOf("Unlocked for this session", "Ontgrendeld voor deze sessie", "Bu oturum için kilidi açık"),
-        arrayOf("Locked with a PIN", "Vergrendeld met een pincode", "PIN ile kilitli"),
     )
 
     private fun part4(): List<Array<String>> = listOf(
+        arrayOf("Unlocked for this session", "Ontgrendeld voor deze sessie", "Bu oturum için kilidi açık"),
+        arrayOf("Locked with a PIN", "Vergrendeld met een pincode", "PIN ile kilitli"),
         arrayOf("Switch viewer", "Andere kijker", "İzleyici değiştir"),
         arrayOf(" · main", " · hoofdprofiel", " · ana profil"),
         arrayOf("Appearance", "Weergave", "Görünüm"),
@@ -767,11 +769,11 @@ internal object I18nRows {
         arrayOf("Download failed", "Download mislukt", "İndirme başarısız"),
         arrayOf("Tap to try again", "Tik om het opnieuw te proberen", "Tekrar denemek için dokun"),
         arrayOf("Waiting to download (Wi-Fi?)", "Wacht op downloaden (wifi?)", "İndirmeyi bekliyor (Wi-Fi?)"),
-        arrayOf("you can watch already", "je kunt al kijken", "şimdiden izleyebilirsin"),
-        arrayOf("Swipe: right like · up don't know · left don't like", "Veeg: rechts leuk · omhoog ken ik niet · links niet leuk", "Kaydır: sağa beğendim · yukarı bilmiyorum · sola beğenmedim"),
     )
 
     private fun part5(): List<Array<String>> = listOf(
+        arrayOf("you can watch already", "je kunt al kijken", "şimdiden izleyebilirsin"),
+        arrayOf("Swipe: right like · up don't know · left don't like", "Veeg: rechts leuk · omhoog ken ik niet · links niet leuk", "Kaydır: sağa beğendim · yukarı bilmiyorum · sola beğenmedim"),
         arrayOf("Pause", "Pauze", "Duraklat"),
         arrayOf("This recording is not available from here", "Deze opname is van hieruit niet beschikbaar", "Bu kayıt buradan kullanılamıyor"),
         arrayOf("Cannot play this film: not signed in to the server", "Kan deze film niet afspelen: niet ingelogd op de server", "Bu film oynatılamıyor: sunucuda oturum açık değil"),
@@ -920,11 +922,11 @@ internal object I18nRows {
         arrayOf("Recording %s until %s", "Neemt %s op tot %s", "%s, %s saatine kadar kaydediliyor"),
         arrayOf("Could not record", "Opnemen lukte niet", "Kaydedilemedi"),
         arrayOf("Cancelled: %s. Auto-record will not add it again.", "Geannuleerd: %s. Automatisch opnemen voegt hem niet opnieuw toe.", "İptal edildi: %s. Otomatik kayıt onu tekrar eklemeyecek."),
-        arrayOf("Not an automatic recording", "Geen automatische opname", "Otomatik bir kayıt değil"),
-        arrayOf("Will be planned again: %s", "Wordt weer gepland: %s", "Yeniden planlanacak: %s"),
     )
 
     private fun part6(): List<Array<String>> = listOf(
+        arrayOf("Not an automatic recording", "Geen automatische opname", "Otomatik bir kayıt değil"),
+        arrayOf("Will be planned again: %s", "Wordt weer gepland: %s", "Yeniden planlanacak: %s"),
         arrayOf("Skipped: %s", "Overgeslagen: %s", "Atlandı: %s"),
         arrayOf("Could not skip", "Overslaan lukte niet", "Atlanamadı"),
         arrayOf("Could not delete", "Verwijderen lukte niet", "Silinemedi"),

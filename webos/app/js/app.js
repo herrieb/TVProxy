@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.28.0';
+  var VERSION = '1.28.1';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -569,7 +569,7 @@
       h('div', { class: 'time', style: showChannel ? { width: '300px' } : null, text: showChannel ? fmtDay(p.start) + ' ' + fmtTime(p.start) : fmtTime(p.start) }),
       h('div', { class: 'grow ellipsis', text: p.title + (showChannel && (g || p.channel) ? '  ·  ' + (g ? g.name : p.channel) : '') }),
       reminded ? badge('reminder', 'var(--warn)') : null,
-      planned ? badge(planned.state === 'recording' ? T('● recording') : planned.state === 'skipped' ? 'skipped' : T('● planned'), planned.state === 'skipped' ? 'var(--muted)' : 'var(--live)') : null);
+      planned ? badge(planned.state === 'recording' ? T('● recording') : planned.state === 'processing' ? T('● saving') : planned.state === 'skipped' ? 'skipped' : T('● planned'), planned.state === 'skipped' ? 'var(--muted)' : 'var(--live)') : null);
   }
 
   var GRID_PX_PER_MIN = 7;
@@ -1301,7 +1301,7 @@
       loadToday(); render();
     });
   }
-  function recMark(item) { return item.recording ? h('span', { class: 'rec-mark', text: item.recording.state === 'recording' ? T('⏺ recording') : item.recording.state === 'completed' ? T('⏺ recorded') : T('⏺ planned') }) : null; }
+  function recMark(item) { return item.recording ? h('span', { class: 'rec-mark', text: item.recording.state === 'recording' ? T('⏺ recording') : item.recording.state === 'processing' ? T('⏺ saving') : item.recording.state === 'completed' ? T('⏺ recorded') : T('⏺ planned') }) : null; }
   function isOn(p) { var t = now(); return p.start <= t && p.end > t; }
 
   /** Record a programme of the Today page (POST /recordings {program_id}), the marker updates. */
