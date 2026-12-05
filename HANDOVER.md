@@ -36,10 +36,10 @@ A home IPTV system for one family, branded **Berrie** (public names
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
 | Server | `553bc71` | — | Pi: `553bc71` (3 Dec 23:05 CEST) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.27.0 (`webos/app/appinfo.json`) | 1.27.0 (4 Dec 23:27) | **1.27.0 on the LG TV** (5 Dec 06:33) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.29, code 29 | 2026.12.29 (5 Dec 00:40, sha256 99e5062c…) | **2026.12.29** (5 Dec 00:45) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.29 | 2026.12.29 (5 Dec 00:48) | **2026.12.29** (5 Dec 00:49) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.29 | 2026.12.29 (5 Dec 00:15) | **2026.12.29** (5 Dec 00:49) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| webOS | 1.28.0 (`webos/app/appinfo.json`) | 1.28.0 (5 Dec 10:52) | **1.28.0 on the LG TV** (5 Dec 10:53) | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.30, code 30 | 2026.12.30 (5 Dec 07:25, sha256 c4b47377…) | **2026.12.30** (5 Dec 10:50) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.30 | 2026.12.30 (5 Dec 07:25) | **2026.12.30** (5 Dec 10:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.30 | 2026.12.30 (5 Dec 07:22) | **2026.12.30** (5 Dec 10:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
@@ -209,7 +209,8 @@ These are standing rules from the user, also kept in Claude's memory
 |---|---|
 | `taste.py` | table `taste_votes` (who, tmdb_id, vote, note, at). `GET /taste` gives a round of 10 cards; `PUT /taste/{id}` `{vote, note?}` (`like`, **`superlike`** (counts twice), `dislike`, `unknown`); undo. `choose()` picks films from a pool scored by **what they said** (`said_fit`, ×3: the genres, the decade, the language, the people, the topics, the length), **what it learned** (`taste_match.fit`, ×2: the films like the ones they liked, minus the films like the ones they refused), the votes (×0.8), the year fit and the Talk steering, plus exploration. A liked genre is never pushed below -0.2 by a few dislikes. Every 3rd round is a question round from `taste_ask` instead. The response has `cards`, `theme` (null or the question round), `steer` (summary for "You told Berrie: …"). Table `taste_shown`: the films of a round, so the next round brings new ones. |
 | `channel_check.py` | **the health check of the channels**: at night (01:00-05:00, when nobody watches) every channel of the app's list is tested (does the provider answer, how fast, MPEG-TS or HLS, how many qualities); the ones that failed are tested again during the day (a batch of 10 every two hours). It never runs while the TV watches (`stream_hub.count()`) or a recording runs (`recordings.status='recording'`) — the provider allows one stream at a time. The result goes into `channels.last_check_at/ok/ms/msg` (the admin page shows it). The admin page's "Test" button uses the same code. |
-| `taste_match.py` | **what it learned**: the similarity between two films (the genres, the director and the cast, the decade, the language, the words of the description, the length) and the fit of a candidate: like the films they liked (up), like the films they refused (down). `learned()` builds it from the votes (a super like counts twice). |
+| `taste_match.py` | **what it learned**: the similarity between two films (the genres, the director and the cast, the decade, the language, the words of the description, the length) and the fit of a candidate: like the films they liked (up), like the films they refused (down). `learned()` builds it from the votes (a super like counts twice). The films come from the table of `app/films.py` (numbers, not strings: the genres are a bit mask, the people and the topic words are ids) → the matching is arithmetic, not sets of strings. |
+| `films.py` | **the films of the provider in one short row each**: `provider_movies` (the whole M3U of the provider: 58 716 movies, our channel, the genre of the group, the poster) and `films` (the ones we know the TMDB id of: the genres as a bit mask, the people and the topic words as ids, the decade, the language, the length, the rating, how famous it is). `run_importer` reads the provider's file (`/var/lib/tv-proxy/provider.m3u`, 76 MB, downloaded once) every six hours and **only adds what is new**; `run_searcher` looks the films up on TMDB (300 a round) so the table grows. The voting pool is that table (all the provider's movies, not only the ones in your playlist); the watch button is only there when the channel is in your playlist. |
 | `taste_talk.py` | **Talk to Berrie**: `POST /taste/talk {text}` → the model (format json) returns a steer patch; `merge()` keeps per person: genres more/less, years, people/avoid_people, languages/avoid_languages, notes, decades; films the person names are looked up on TMDB and stored as votes. Table `taste_steer`. `DELETE /taste/steer` forgets. `steer_boost()` adds actor ±1, language +0.6/-0.8, decade +0.5/-0.7 to the film scores. 503 `ASSISTANT_OFF` without an Ollama key. |
 | `taste_ask.py` | **Question rounds**: kinds actor, genre, language, decade in turn (`kind_for`). Cards look like film cards with `ask`, `key` and a negative `id`. Actors from TMDB `/person/popular`, language cards from discover. `PUT/DELETE /taste/ask/{kind}/{key}` → `apply()` changes the steering. Texts in `TEXT`/`LANG_NAMES` (nl/en/tr). |
 | `ratings.py` | **Rate after watching**: table `watch_ratings`; `GET /ratings`, `PUT/DELETE /ratings/{film\|recording}/{id}` `{vote: like\|dislike\|skip, note?, title, year, tmdb_id}`; a known film also becomes a taste vote. |
@@ -413,6 +414,12 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 - The channel's `upstream_path` can be **absolute** (`http://cdn-rocketstream…/12345`)
   → the URL is that one, not base_url + path (the admin page's "Test" button got this
   wrong too).
+- **The provider's M3U has 58 716 movies** (267 936 entries) and only 40 506 of
+  them are in our channels table; the rest are added by the importer. The
+  `tvg-ID` is empty and the modern poster paths do **not** contain the TMDB id
+  (they are a hash), so the films are matched to TMDB by their **poster** (the
+  provider uses the same poster file) and, for the rest, by a TMDB search.
+  The provider's file is IP-bound: only the Pi can fetch it.
 - The keys of the caches must be the same as the request uses: the person is
   the **account id** (`app_api._who`), the scope is `viewer|account`
   (+`|p<profile>`). Two bugs here kept the cache empty: the variable `key` was
