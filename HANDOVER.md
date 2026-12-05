@@ -425,6 +425,12 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
   (+`|p<profile>`). Two bugs here kept the cache empty: the variable `key` was
   reused for the match groups, and the warm task used the viewer's
   `account_id` (null) instead of the account of its device.
+- The **Adult videos the Pi downloads** are copied to srv01 by the nightly
+  `tv-recordings-sync` (into `/mnt/data/adult/`, the six newest stay). The
+  rrsync key allows **one folder per key**, so the adult folder has its own
+  key (`~/.ssh/tv_adult_pull` on srv01, `rrsync -ro /var/lib/tv-proxy/adult`
+  on the Pi). The home media service only serves `/mnt/data/tv/rec`, so the
+  adult videos never appear in the normal film list.
 - **Never restart the Pi while a recording is running** (the user, 5 Dec): the
   recording stops and the file is left half written. Check
   `ps aux | grep ffmpeg` (or the `recordings` table) before a restart.
