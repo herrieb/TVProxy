@@ -558,11 +558,13 @@ class AdultService:
         return {"state": "done", "size": path.stat().st_size if path.exists() else 0}
 
     async def _fetch(self, url: str, path: Path) -> None:
-        """The video itself, to the disk (a few hundred MB)."""
+        """The video itself, to the disk (a few hundred MB). The site wants the same headers as
+        the stream, or it answers 404."""
         timeout = aiohttp.ClientTimeout(total=3600, sock_connect=20, sock_read=120)
         tmp = path.with_suffix(".part")
+        headers = {"User-Agent": USER_AGENT, "Referer": BASE + "/"}
         async with aiohttp.ClientSession(timeout=timeout) as s:
-            async with s.get(url, headers={"User-Agent": USER_AGENT}) as r:
+            async with s.get(url, headers=headers, allow_redirects=True) as r:
                 if r.status != 200:
                     raise RuntimeError("HTTP %s" % r.status)
                 with open(tmp, "wb") as f:
