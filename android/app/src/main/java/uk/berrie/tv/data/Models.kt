@@ -985,6 +985,8 @@ data class TasteCounts(
 data class AdultDownloadState(
     val state: String = "",
     val size: Long = 0,
+    val bytes: Long = 0,
+    val total: Long = 0,
     val title: String = "",
     val error: String = "",
 )

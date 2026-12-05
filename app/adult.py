@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS adult_items (
     stream_url   TEXT NOT NULL DEFAULT '',
     stream_at    REAL NOT NULL DEFAULT 0,
     download_state TEXT NOT NULL DEFAULT '',
+    download_bytes INTEGER NOT NULL DEFAULT 0,
+    download_total INTEGER NOT NULL DEFAULT 0,
     created_at   REAL NOT NULL,
     updated_at   REAL NOT NULL,
     UNIQUE(source, source_id)
@@ -96,6 +98,10 @@ def init_schema(db_path: str) -> None:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(adult_items)")}
         if "download_state" not in cols:      # the downloads (the video on the Pi)
             conn.execute("ALTER TABLE adult_items ADD COLUMN download_state TEXT NOT NULL DEFAULT ''")
+        for col, ddl in (("download_bytes", "INTEGER NOT NULL DEFAULT 0"),
+                          ("download_total", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in cols:
+                conn.execute("ALTER TABLE adult_items ADD COLUMN %s %s" % (col, ddl))
         conn.commit()
     finally:
         conn.close()
@@ -519,18 +525,21 @@ class AdultService:
         return self.download_dir() / ("%d.mp4" % item_id)
 
     async def download_state(self, item_id: int) -> dict:
-        """What is the state of the download of this video (the file, the size, the error)."""
+        """What is the state of the download of this video (the file, the size, the progress)."""
         item = await self.store.item(item_id)
         if not item:
             return {"state": "unknown"}
         path = self.download_path(item_id)
         if path.exists() and path.stat().st_size > 0:
             return {"state": "done", "size": path.stat().st_size,
+                    "bytes": path.stat().st_size, "total": path.stat().st_size,
                     "title": item.get("title") or "", "duration_s": item.get("duration_s") or 0}
         state = item.get("download_state") or ""
         if state in ("downloading", "failed"):
-            return {"state": state, "title": item.get("title") or ""}
-        return {"state": "", "title": item.get("title") or ""}
+            return {"state": state, "title": item.get("title") or "",
+                    "bytes": int(item.get("download_bytes") or 0),
+                    "total": int(item.get("download_total") or 0)}
+        return {"state": "", "title": item.get("title") or "", "bytes": 0, "total": 0}
 
     async def start_download(self, item_id: int) -> dict:
         """Fetch the video to the Pi (the device downloads it from here later)."""
@@ -548,18 +557,25 @@ class AdultService:
                 conn.execute("UPDATE adult_items SET download_state=? WHERE id=?", (state, item_id))
                 conn.commit()
             return self.store._run(_do)
-        await _mark("downloading")
+        def _progress(state: str):
+            def _do(conn):
+                conn.execute("UPDATE adult_items SET download_state=?, download_bytes=0, download_total=0 "
+                             "WHERE id=?", (state, item_id))
+                conn.commit()
+            return self.store._run(_do)
+
+        await _progress("downloading")
         try:
-            await self._fetch(url, path)
+            await self._fetch(url, path, item_id)
         except Exception as exc:
-            await _mark("failed")
+            await _progress("failed")
             return {"state": "failed", "error": "%s: %s" % (type(exc).__name__, exc)}
         await _mark("done")
         return {"state": "done", "size": path.stat().st_size if path.exists() else 0}
 
-    async def _fetch(self, url: str, path: Path) -> None:
+    async def _fetch(self, url: str, path: Path, item_id: int = 0) -> None:
         """The video itself, to the disk (a few hundred MB). The site wants the same headers as
-        the stream, or it answers 404."""
+        the stream, or it answers 404. The progress goes into the table, so the phone can show it."""
         timeout = aiohttp.ClientTimeout(total=3600, sock_connect=20, sock_read=120)
         tmp = path.with_suffix(".part")
         headers = {"User-Agent": USER_AGENT, "Referer": BASE + "/"}
@@ -567,10 +583,32 @@ class AdultService:
             async with s.get(url, headers=headers, allow_redirects=True) as r:
                 if r.status != 200:
                     raise RuntimeError("HTTP %s" % r.status)
+                total = int(r.headers.get("Content-Length") or 0)
+                self._progress(item_id, 0, total)
+                written = 0
+                last = 0.0
                 with open(tmp, "wb") as f:
                     async for chunk in r.content.iter_chunked(256 * 1024):
                         f.write(chunk)
+                        written += len(chunk)
+                        now = time.time()
+                        if now - last > 1.0:       # the phone asks every second or so
+                            last = now
+                            self._progress(item_id, written, total)
+                self._progress(item_id, written, total or written)
         tmp.replace(path)
+
+    def _progress(self, item_id: int, written: int, total: int) -> None:
+        """How far the Pi is with the video (the phone shows it)."""
+        if not item_id:
+            return
+        def _do(conn):
+            conn.execute("UPDATE adult_items SET download_bytes=?, download_total=? WHERE id=?",
+                         (written, total, item_id))
+        try:
+            self.store._run(_do)
+        except Exception:
+            pass
 
     async def stream_url(self, item_id: int) -> str:
         """Where the video is now. The address expires, so it is fetched again when it is old."""

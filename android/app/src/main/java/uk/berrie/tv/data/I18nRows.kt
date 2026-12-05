@@ -446,6 +446,10 @@ internal object I18nRows {
         arrayOf("Don't like it", "Niet leuk", "Beğenmedim"),
         arrayOf("1 min", "1 min", "1 dk"),
         arrayOf("Super like", "Super like", "Super like"),
+        arrayOf("The Pi is fetching the video…", "De Pi haalt de video op…", "Pi videoyu indiriyor…"),
+        arrayOf("Downloading to this device…", "Downloaden naar dit toestel…", "Bu cihaza indiriliyor…"),
+        arrayOf("The download failed", "Het downloaden is mislukt", "İndirme başarısız"),
+        arrayOf("The video could not be fetched: %s", "De video kon niet worden opgehaald: %s", "Video alınamadı: %s"),
         arrayOf("⏪ 1 min", "⏪ 1 min", "⏪ 1 dk"),
         arrayOf("1 min ⏩", "1 min ⏩", "1 dk ⏩"),
         arrayOf("Yes, more of this", "Ja, meer hiervan", "Evet, bundan daha çok"),
@@ -459,13 +463,13 @@ internal object I18nRows {
         arrayOf("Because you recorded ", "Omdat je opnam: ", "Kaydettiğin için: "),
         arrayOf("   ▲ buttons", "   ▲ knoppen", "   ▲ düğmeler"),
         arrayOf("Stop", "Stoppen", "Durdur"),
+    )
+
+    private fun part3(): List<Array<String>> = listOf(
         arrayOf("Did you like it?", "Vond je hem goed?", "Beğendin mi?"),
         arrayOf("Berrie uses this for your suggestions and in Ask Berrie.", "Berrie gebruikt dit voor je suggesties en in Vraag het Berrie.", "Berrie bunu önerilerin ve Berrie'ye sor için kullanır."),
         arrayOf("Not now", "Nu niet", "Şimdi değil"),
         arrayOf("Thanks! Berrie will remember that.", "Bedankt! Berrie onthoudt het.", "Teşekkürler! Berrie bunu hatırlayacak."),
-    )
-
-    private fun part3(): List<Array<String>> = listOf(
         arrayOf("With ", "Met ", "Oyuncular: "),
         arrayOf("Remote: GREEN like · YELLOW don't know · RED don't like", "Afstandsbediening: GROEN leuk · GEEL ken ik niet · ROOD niet leuk", "Kumanda: YEŞİL beğendim · SARI bilmiyorum · KIRMIZI beğenmedim"),
         arrayOf("%s h %s min", "%s u %s min", "%s sa %s dk"),
@@ -612,13 +616,13 @@ internal object I18nRows {
         arrayOf("Listen to the radio stations, also with the screen off", "Luister naar de radiozenders, ook met het scherm uit", "Radyo istasyonlarını dinle, ekran kapalıyken de"),
         arrayOf("Unlocked for this session", "Ontgrendeld voor deze sessie", "Bu oturum için kilidi açık"),
         arrayOf("Locked with a PIN", "Vergrendeld met een pincode", "PIN ile kilitli"),
+    )
+
+    private fun part4(): List<Array<String>> = listOf(
         arrayOf("Switch viewer", "Andere kijker", "İzleyici değiştir"),
         arrayOf(" · main", " · hoofdprofiel", " · ana profil"),
         arrayOf("Appearance", "Weergave", "Görünüm"),
         arrayOf("Theme", "Thema", "Tema"),
-    )
-
-    private fun part4(): List<Array<String>> = listOf(
         arrayOf("System", "Systeem", "Sistem"),
         arrayOf("Light", "Licht", "Açık"),
         arrayOf("Dark", "Donker", "Koyu"),
@@ -765,13 +769,13 @@ internal object I18nRows {
         arrayOf("Waiting to download (Wi-Fi?)", "Wacht op downloaden (wifi?)", "İndirmeyi bekliyor (Wi-Fi?)"),
         arrayOf("you can watch already", "je kunt al kijken", "şimdiden izleyebilirsin"),
         arrayOf("Swipe: right like · up don't know · left don't like", "Veeg: rechts leuk · omhoog ken ik niet · links niet leuk", "Kaydır: sağa beğendim · yukarı bilmiyorum · sola beğenmedim"),
+    )
+
+    private fun part5(): List<Array<String>> = listOf(
         arrayOf("Pause", "Pauze", "Duraklat"),
         arrayOf("This recording is not available from here", "Deze opname is van hieruit niet beschikbaar", "Bu kayıt buradan kullanılamıyor"),
         arrayOf("Cannot play this film: not signed in to the server", "Kan deze film niet afspelen: niet ingelogd op de server", "Bu film oynatılamıyor: sunucuda oturum açık değil"),
         arrayOf("Only at home: this film is on srv01, which is not reachable from here", "Alleen thuis: deze film staat op srv01, dat van hieruit niet bereikbaar is", "Sadece evde: bu film srv01’de, buradan ulaşılamıyor"),
-    )
-
-    private fun part5(): List<Array<String>> = listOf(
         arrayOf("Subtitles not available: %s", "Ondertiteling niet beschikbaar: %s", "Altyazı kullanılamıyor: %s"),
         arrayOf("Recording", "Opname", "Kayıt"),
         arrayOf("live", "live", "canlı"),
@@ -918,13 +922,13 @@ internal object I18nRows {
         arrayOf("Cancelled: %s. Auto-record will not add it again.", "Geannuleerd: %s. Automatisch opnemen voegt hem niet opnieuw toe.", "İptal edildi: %s. Otomatik kayıt onu tekrar eklemeyecek."),
         arrayOf("Not an automatic recording", "Geen automatische opname", "Otomatik bir kayıt değil"),
         arrayOf("Will be planned again: %s", "Wordt weer gepland: %s", "Yeniden planlanacak: %s"),
+    )
+
+    private fun part6(): List<Array<String>> = listOf(
         arrayOf("Skipped: %s", "Overgeslagen: %s", "Atlandı: %s"),
         arrayOf("Could not skip", "Overslaan lukte niet", "Atlanamadı"),
         arrayOf("Could not delete", "Verwijderen lukte niet", "Silinemedi"),
         arrayOf("All", "Alles", "Tümü"),
-    )
-
-    private fun part6(): List<Array<String>> = listOf(
         arrayOf("Not watched", "Niet gekeken", "İzlenmedi"),
         arrayOf("Football", "Voetbal", "Futbol"),
         arrayOf("Stopping…", "Stoppen…", "Durduruluyor…"),
