@@ -299,7 +299,7 @@ async def test_the_download_of_a_video_goes_to_the_server_first(store, tmp_path)
         async def __aexit__(self, *a): return False
         def get(self, url, headers=None, **kw): return _Resp()
 
-    async def fake_fetch(self, url, path):
+    async def fake_fetch(self, url, path, item_id=0):
         with open(path, "wb") as f:
             f.write(b"video bytes")
         return None
@@ -313,6 +313,9 @@ async def test_the_download_of_a_video_goes_to_the_server_first(store, tmp_path)
 
     out = await service.start_download(row["id"])
     assert out["state"] == "done" and out["size"] == len(b"video bytes")
+    # the state tells the phone how far it is
+    st = await service.download_state(row["id"])
+    assert st["state"] == "done" and st["bytes"] == len(b"video bytes") and st["total"] == len(b"video bytes")
     assert service.download_path(row["id"]).exists()
     # the state of a download that is done
     st = await service.download_state(row["id"])
