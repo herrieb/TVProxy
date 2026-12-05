@@ -302,10 +302,11 @@ def store_movies(db, rows: list[dict]) -> int:
         "tmdb_id=CASE WHEN provider_movies.tmdb_id=0 THEN excluded.tmdb_id ELSE provider_movies.tmdb_id END, "
         "updated_at=excluded.updated_at", provider_batch)
     db.executemany(
-        "INSERT INTO films (id, title, name, year, genre_mask, poster, fame, channel_id, playable, "
-        "updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
-        "genre_mask=CASE WHEN films.genre_mask=0 THEN excluded.genre_mask ELSE films.genre_mask END", 
-        film_batch)
+        "INSERT OR IGNORE INTO films (id, title, name, year, genre_mask, poster, fame, channel_id, "
+        "playable, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)", film_batch)
+    # the genre of the provider's group for the films TMDB has no genres for
+    genres = [(genre_bits([genre_id(r["genre"])]), r["id"]) for r in rows if r["id"] and r["genre"]]
+    db.executemany("UPDATE films SET genre_mask=? WHERE id=? AND genre_mask=0", genres)
     db.commit()
     return len(film_batch)
 
@@ -367,7 +368,7 @@ async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host
 
 # --- the attributes TMDB knows ---------------------------------------------------------------
 
-async def run_searcher(db_path: str, every: float = 240.0) -> None:
+async def run_searcher(db_path: str, every: float = 150.0) -> None:
     """Look up the films of the provider that we do not know the TMDB id of yet.
 
     Every film that TMDB knows joins the table of app/films.py, so the pool Berrie judges grows:
@@ -384,7 +385,7 @@ async def run_searcher(db_path: str, every: float = 240.0) -> None:
                 if key:
                     rows = db.execute(
                         "SELECT pid, name, year, poster, channel_id, playable FROM provider_movies "
-                        "WHERE tmdb_id=0 AND name!='' ORDER BY pid LIMIT 150").fetchall()
+                        "WHERE tmdb_id=0 AND name!='' ORDER BY pid LIMIT 300").fetchall()
                     timeout = aiohttp.ClientTimeout(total=15)
                     async with aiohttp.ClientSession(timeout=timeout) as session:
                         client = tmdb.Client(key, session)
