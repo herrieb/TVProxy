@@ -425,6 +425,10 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
   (+`|p<profile>`). Two bugs here kept the cache empty: the variable `key` was
   reused for the match groups, and the warm task used the viewer's
   `account_id` (null) instead of the account of its device.
+- **Only the phone downloads** (the user, 5 Dec): the Android TV app and the
+  webOS app have no download button and the desktop does not download at all
+  (it is a player). The phone's download lands in its own storage and is
+  played from there, so it works offline.
 - The **Adult videos the Pi downloads** are copied to srv01 by the nightly
   `tv-recordings-sync` (into `/mnt/data/adult/`, the six newest stay). The
   rrsync key allows **one folder per key**, so the adult folder has its own
