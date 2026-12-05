@@ -2087,17 +2087,17 @@ async def app_adult_file(request: web.Request) -> web.StreamResponse:
     if not _adult_unlocked(request) and _signed_device_id(request, "/adult/file/%d" % item_id) is None:
         return _error("LOCKED", "The Adult section is locked", 403)
     size = path.stat().st_size
-    start = 0
+    start = None
     rng = request.headers.get("Range") or ""
     m = re.match(r"\s*bytes=(\d+)-", rng)
     if m:
-        start = int(m.group(1))
+        start = min(int(m.group(1)), max(0, size - 1))
     headers = {"Accept-Ranges": "bytes", "Access-Control-Allow-Origin": "*"}
-    if start:
+    if start is not None:
         headers["Content-Range"] = "bytes %d-%d/%d" % (start, size - 1, size)
-    resp = web.StreamResponse(status=206 if start else 200, headers=headers)
+    resp = web.StreamResponse(status=206 if start is not None else 200, headers=headers)
     resp.content_type = "video/mp4"
-    resp.content_length = size - start
+    resp.content_length = size - (start or 0)
     await resp.prepare(request)
     try:
         with open(path, "rb") as f:
