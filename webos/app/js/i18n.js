@@ -434,6 +434,7 @@
     ['Don\'t know it', 'Ken ik niet', 'Bilmiyorum'],
     ['Don\'t like it', 'Niet leuk', 'Beğenmedim'],
     ['1 min', '1 min', '1 dk'],
+    ['Super like', 'Super like', 'Super like'],
     ['⏪ 1 min', '⏪ 1 min', '⏪ 1 dk'],
     ['1 min ⏩', '1 min ⏩', '1 dk ⏩'],
     ['Yes, more of this', 'Ja, meer hiervan', 'Evet, bundan daha çok'],

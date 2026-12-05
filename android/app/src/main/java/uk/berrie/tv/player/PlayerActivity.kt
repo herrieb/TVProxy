@@ -852,6 +852,14 @@ class PlayerActivity : ComponentActivity() {
         film = uk.berrie.tv.data.Film(id = "a${item.id}", title = item.title, container = "mp4", durationS = item.durationS)
         title = item.title
         startByte = 0; baseOffset = 0.0
+        // the video was downloaded to this device: play it from there (no connection needed)
+        val dl = uk.berrie.tv.download.Downloads.ofId(app, item.id)?.takeIf { !it.failed && it.done }
+        if (dl != null) {
+            val p = ensurePlayer(live = false)
+            p.setMediaSource(Players.cached(dl.uri, dl.key, 0))
+            p.prepare(); p.play()
+            return
+        }
         sources = listOf(Source(where = "server", url = api.adultStreamUrl(item.id)))
         sourceIndex = 0
         startSource(0)

@@ -1563,6 +1563,8 @@ async def _run() -> None:
     app = _make_app(stores, session)
     from . import channel_check
     check_task = asyncio.create_task(channel_check.run(DB_PATH, app.get("stream_hub")))  # the channel health check
+    from . import films as films_mod
+    films_task = asyncio.create_task(films_mod.run_importer(DB_PATH))   # the provider's movies in one table
     runner = web.AppRunner(app, access_log=None, handle_signals=False)
     await runner.setup()
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1582,8 +1584,9 @@ async def _run() -> None:
         adult_task.cancel()
         subs_task.cancel()
         ads_task.cancel(); tips_task.cancel(); fx_task.cancel(); warm_task.cancel(); check_task.cancel()
+        films_task.cancel()
         await asyncio.gather(epg_task, poster_task, tmdb_task, adult_task, subs_task, ads_task, tips_task,
-                             fx_task, warm_task, check_task, return_exceptions=True)
+                             fx_task, warm_task, check_task, films_task, return_exceptions=True)
         await adult_service.site.close()
         await runner.cleanup()
         await session.close()

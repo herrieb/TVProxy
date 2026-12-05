@@ -199,6 +199,28 @@ object Downloads {
     }
 
     /**
+     * A video of the Adult section: the Pi fetched it already (the address of the site is short
+     * lived and the device does not have the key of the section), so the device takes it from
+     * the Pi with [url] (a signed link).
+     */
+    fun startAdult(context: Context, state: AppState, id: Long, title: String, url: String, size: Long?): String {
+        val server = state.api?.baseUrl ?: return T("Not signed in")
+        if (size != null && size + 500_000_000L > freeBytes())
+            return T("Not enough space on this device: %s needed, %s free", uk.berrie.tv.ui.common.Fmt.bytes(size), uk.berrie.tv.ui.common.Fmt.bytes(freeBytes()))
+        val key = idFor(server, id)
+        val meta = Meta(title, server, id, "adult", size, "", 0.0)
+        val request = DownloadRequest.Builder(key, Uri.parse(url))
+            .setMimeType("video/mp4")
+            .setCustomCacheKey(key)
+            .setData(json.encodeToString(Meta.serializer(), meta).toByteArray())
+            .build()
+        manager(context)
+        DownloadService.sendAddDownload(context, RecordingDownloadService::class.java, request, false)
+        refresh()
+        return T("Downloading from the server; you can start watching right away")
+    }
+
+    /**
      * Downloads a running recording from its start while it records (the server
      * follows the file and resumes with Range): watching from the device then
      * gives a buffer of everything recorded so far. Complete when it ends.

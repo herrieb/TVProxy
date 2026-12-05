@@ -169,9 +169,33 @@ def disliked_ids(db, who: int) -> set[int]:
 
 # ---- the films to choose from ------------------------------------------------------------------------------------
 
-def pool(db) -> list[dict]:
-    """Every film Berrie can ask about, best known first: {"id", "title", "year", "poster", "rating", "genres",
-    "overview", "fame"} (fame: 0 = most famous)."""
+def pool(db, playable_only: bool = False) -> list[dict]:
+    """Every film Berrie can ask about, best known first: {"id", "title", "year", "poster", "rating",
+    "genres", "overview", "fame", "row"} (fame: 0 = most famous; row: the short row of the table of
+    app/films.py with the attributes the matching needs).
+
+    The pool is the provider's own M3U (all its movies, not only the ones in your playlist): you
+    can judge a film you cannot watch, and Berrie learns from it."""
+    from . import films as films_mod
+    genres = genre_ids(db)
+    out = []
+    rows = films_mod.rows(db, playable_only)
+    if not rows:
+        return _pool_from_cache(db)      # the table is not filled yet (the importer runs)
+    for r in rows:
+        mask = int(r.get("genre_mask") or 0)
+        out.append({
+            "id": r["id"], "title": r.get("name") or r.get("title") or "", "year": r.get("year") or "",
+            "poster": r.get("poster") or "", "rating": float(r.get("rating") or 0),
+            "genres": genres_from_mask(mask), "overview": "", "fame": int(r.get("fame") or 9999),
+            "row": r, "channel_id": int(r.get("channel_id") or 0),
+        })
+    return sorted(out, key=lambda r: r["fame"])
+
+
+def _pool_from_cache(db) -> list[dict]:
+    """The pool of films before the table of app/films.py is filled: the films TMDB knows (the
+    popular and the top rated, and the provider's films that TMDB found)."""
     out: dict[int, dict] = {}
     popular = tmdb.bulk(db, "popular")
     lists = [[(r, i) for i, r in enumerate(tmdb.top_rated(db))]]
@@ -185,13 +209,24 @@ def pool(db) -> list[dict]:
                 continue
             have = out.get(r["id"])
             if have is None:
-                out[r["id"]] = dict(r, fame=i)
+                out[r["id"]] = dict(r, fame=i, row={})
             else:
                 have["fame"] = min(have["fame"], i)
     for (q, year), r in tmdb.bulk(db, "movie").items():        # the provider's films that TMDB knows
         if isinstance(r, dict) and r.get("id") and r.get("poster") and r["id"] not in out:
-            out[r["id"]] = dict(r, fame=600 + int(10 * (10 - float(r.get("rating") or 0))))
+            out[r["id"]] = dict(r, fame=600 + int(10 * (10 - float(r.get("rating") or 0))), row={})
     return sorted(out.values(), key=lambda r: r["fame"])
+
+
+def genres_from_mask(mask: int) -> list[int]:
+    """The genre ids in the bit mask."""
+    return [bit + 1 for bit in range(63) if mask & (1 << bit)]
+
+
+def genre_ids(db) -> dict[int, str]:
+    """The TMDB genre id -> its name (for the cards)."""
+    got = tmdb.known(db, "genres", "en") or tmdb.known(db, "genres", "nl") or {}
+    return {int(k): v for k, v in (got.get("names") or {}).items()}
 
 
 def pool_index(db) -> dict[int, dict]:
@@ -429,14 +464,14 @@ def choose(candidates: list[dict], vs: list[dict], boost: dict[int, float] | Non
         return VOTE_W * g + boost.get(c["id"], 0.0) + year_fit(c, steer) + topic_fit(c, steer) \
             + runtime_fit(c, steer) + SAID_W * said_fit(c, steer, det) \
             + 0.05 * float(c.get("rating") or 0) - c["fame"] / 1000
-    # the similarity with the films they liked (and refused) costs a lot, so it is only worked out
-    # for the best films of the cheap score (on the Pi the whole pool takes too long otherwise)
+    # the similarity with the films they liked (and refused) costs a little, so it is worked out
+    # for the best films of the cheap score first and for the rest of the pool after that
     noise = {id(c): rnd.random() * 0.15 for c in candidates}
     order = sorted(candidates, key=lambda c: base(c) + noise[id(c)], reverse=True)
     scores = {}
     for c in order[:SCORED]:
-        det = (details or {}).get(c["id"])
-        scores[id(c)] = base(c) + noise[id(c)] + LEARNED_W * taste_match.fit(c, learned_, det)
+        row = c.get("row") or {}
+        scores[id(c)] = base(c) + noise[id(c)] + LEARNED_W * taste_match.fit(c, learned_, row)
 
     def fit(c):
         return scores.get(id(c), base(c) + noise.get(id(c), 0.0))
@@ -498,12 +533,10 @@ def ranked_next(db, who: int, allowed_age: int | None, n: int) -> list[dict]:
     boost = _rec_boost(db, vs)
     for i, b in taste_talk.steer_boost(db, steer, cands).items():
         boost[i] = boost.get(i, 0.0) + b
-    # what it learned: the films they liked and the films they refused (and the details it knows)
+    # what it learned: the films they liked and the films they refused (the rows of app/films.py)
     from . import taste_match
-    dets = tmdb.bulk(db, "details")
-    details = {i: taste_match.details_of(dets, i) for i in [c["id"] for c in cands]}
-    details = {i: d for i, d in details.items() if d}
     learned_ = taste_match.learned(db, vs)
+    details = {}
     out = choose(cands, vs, boost, n, seed=who * 7919 + len(vs), steer=steer, learned_=learned_,
                  details=details)
     return out
@@ -698,6 +731,12 @@ async def app_taste(request: web.Request) -> web.Response:
             en = tmdb.known(db, "details", str(c["id"]), "en")
             vod = cat.get((tmdb.norm_title(c.get("title") or ""), c.get("year") or "")) or \
                 cat.get((tmdb.norm_title(c.get("original_title") or ""), c.get("year") or ""))
+            if not vod:
+                # the row of app/films.py knows the channel too (the M3U of the provider)
+                ch = int((c.get("row") or {}).get("channel_id") or 0)
+                vod = ch if ch in cat.values() else None
+            if not c.get("poster") and (det or {}).get("poster"):
+                c["poster"] = det["poster"]
             cards.append(card(c, det, en, vod, img))
         vs = votes(db, who)
         remember_shown(db, who, [c["id"] for c in now])

@@ -21,6 +21,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Password
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material3.Button
@@ -30,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import android.content.Context
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -48,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uk.berrie.tv.data.AdultItem
 import uk.berrie.tv.data.AdultPin
@@ -102,7 +106,11 @@ fun AdultScreen(state: AppState, back: () -> Unit) {
                 else -> LazyVerticalGrid(GridCells.Adaptive(160.dp), Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    gridItems(items, key = { it.id }) { item -> AdultCard(item) { PlayerActivity.adult(ctx, item) } }
+                    gridItems(items, key = { it.id }) { item ->
+                        AdultCard(item, onDownload = {
+                            scope.launch { downloadAdult(state, ctx, item) }
+                        }) { PlayerActivity.adult(ctx, item) }
+                    }
                 }
             }
         }
@@ -114,7 +122,7 @@ fun AdultScreen(state: AppState, back: () -> Unit) {
 
 /** A video: the 16:9 picture with its length, the title under it. */
 @Composable
-private fun AdultCard(item: AdultItem, onClick: () -> Unit) {
+private fun AdultCard(item: AdultItem, onDownload: () -> Unit, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(PosterGradient)) {
             if (item.poster.isNotBlank()) AsyncImage(item.poster, item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -122,7 +130,32 @@ private fun AdultCard(item: AdultItem, onClick: () -> Unit) {
             if (d.isNotEmpty()) Text(d, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color(0xD90D1220), RoundedCornerShape(6.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp))
+            IconButton(onClick = onDownload, modifier = Modifier.align(Alignment.TopEnd).size(34.dp)) {
+                Icon(Icons.Filled.Download, T("Download to this device"), tint = Color.White)
+            }
         }
         Text(item.title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
     }
+}
+
+/**
+ * The video is fetched to the Pi first (the address of the site is short lived and the device
+ * does not have the key of the section), then the device downloads it from the Pi.
+ */
+private suspend fun downloadAdult(state: AppState, ctx: Context, item: AdultItem) {
+    val api = state.api ?: return
+    state.say(T("The Pi is fetching the video…"))
+    api.adultDownload(item.id)
+    var st = api.adultDownloadState(item.id)
+    while (st.state == "downloading") {
+        delay(3000)
+        st = api.adultDownloadState(item.id)
+    }
+    if (st.state != "done") {
+        state.say(T("The video could not be fetched: %s", st.error.ifBlank { st.state }))
+        return
+    }
+    val url = api.mediaLink("/adult/file/${item.id}")
+    val msg = uk.berrie.tv.download.Downloads.startAdult(ctx, state, item.id, item.title, url, st.size)
+    state.say(msg)
 }

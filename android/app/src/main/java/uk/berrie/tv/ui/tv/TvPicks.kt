@@ -133,6 +133,7 @@ internal fun TvPicks(state: AppState, autoFocus: Boolean, openToday: () -> Unit)
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(c.overview, fontSize = 16.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (c.ask.isNullOrEmpty()) TvButton(TvStyle.Secondary, { vote(PickVote.SUPERLIKE) }) { Text(Picks.label(PickVote.SUPERLIKE)) }
                             Box(Modifier.focusRequester(first)) { TvButton(TvStyle.Primary, { vote(PickVote.LIKE) }) { Text(Picks.label(PickVote.LIKE, c.ask.isNotEmpty())) } }
                             TvButton(TvStyle.Secondary, { vote(PickVote.UNKNOWN) }) { Text(Picks.label(PickVote.UNKNOWN, c.ask.isNotEmpty())) }
                             TvButton(TvStyle.Secondary, { vote(PickVote.DISLIKE) }) { Text(Picks.label(PickVote.DISLIKE, c.ask.isNotEmpty())) }

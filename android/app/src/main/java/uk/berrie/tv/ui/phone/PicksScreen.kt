@@ -138,7 +138,7 @@ private fun CardView(state: AppState, p: PicksState, c: TasteCard, trailer: (Tas
         flying = true
         scope.launch {
             val far = with(density) { 900.dp.toPx() }
-            val (tx, ty) = when (v) { PickVote.LIKE -> far to dy.value; PickVote.DISLIKE -> -far to dy.value; PickVote.UNKNOWN -> dx.value to -far }
+            val (tx, ty) = when (v) { PickVote.LIKE -> far to dy.value; PickVote.SUPERLIKE -> far to 0f; PickVote.DISLIKE -> -far to dy.value; PickVote.UNKNOWN -> dx.value to -far }
             launch { dx.animateTo(tx, tween(220)) }
             dy.animateTo(ty, tween(220))
             state.picks.vote(v)
@@ -193,6 +193,7 @@ private fun CardView(state: AppState, p: PicksState, c: TasteCard, trailer: (Tas
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (c.ask.isNullOrEmpty()) OutlinedButton(onClick = { fly(PickVote.SUPERLIKE) }, modifier = Modifier.weight(1f)) { Text(Picks.label(PickVote.SUPERLIKE), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 Button(onClick = { fly(PickVote.LIKE) }, modifier = Modifier.weight(1f)) { Text(Picks.label(PickVote.LIKE, c.ask.isNotEmpty()), maxLines = 1) }
                 FilledTonalButton(onClick = { fly(PickVote.UNKNOWN) }, modifier = Modifier.weight(1f)) { Text(Picks.label(PickVote.UNKNOWN, c.ask.isNotEmpty()), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 FilledTonalButton(onClick = { fly(PickVote.DISLIKE) }, modifier = Modifier.weight(1f)) { Text(Picks.label(PickVote.DISLIKE, c.ask.isNotEmpty()), maxLines = 1, overflow = TextOverflow.Ellipsis) }

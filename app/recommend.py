@@ -104,7 +104,7 @@ def build(db, who: int, allowed: list[int], img, now: float | None = None) -> li
         return []
     # the films that are like the ones they refused do not come either
     from . import taste_match
-    dets = tmdb.bulk(db, "details")
+    from . import films as films_mod
     learned_ = taste_match.learned(db, taste.votes(db, who))
     mine = {r["film_id"] for r in db.execute("SELECT film_id FROM app_film_progress WHERE account_id=?", (who,))}
     films: dict[tuple[str, str], dict] = {}
@@ -124,9 +124,7 @@ def build(db, who: int, allowed: list[int], img, now: float | None = None) -> li
             if t.get("id") in disliked:
                 continue
             if src["kind"] == "movie" and taste_match.refused(
-                    {"genres": t.get("genres") or [], "year": t.get("year") or "",
-                     "overview": t.get("overview") or "", "language": t.get("language") or ""},
-                    learned_, taste_match.details_of(dets, t.get("id"))):
+                    {"genres": t.get("genres") or []}, learned_, films_mod.row(db, t.get("id")) or {}):
                 continue                        # too much like the films they refused
             if src["kind"] == "movie":
                 f = films.get((norm_title(t.get("title") or ""), t.get("year") or "")) or \
@@ -162,7 +160,7 @@ def similar(db, who: int, allowed: list[int], img, title: str, year: str, limit:
     tid = ratings.film_id(db, title, year)
     disliked = taste.disliked_ids(db, who)
     from . import taste_match
-    dets = tmdb.bulk(db, "details")
+    from . import films as films_mod
     learned_ = taste_match.learned(db, taste.votes(db, who))
     mine = {r["film_id"] for r in db.execute("SELECT film_id FROM app_film_progress WHERE account_id=?", (who,))}
     films: dict[tuple[str, str], dict] = {}
@@ -175,9 +173,8 @@ def similar(db, who: int, allowed: list[int], img, title: str, year: str, limit:
         for t in recs.get("results") or []:
             if t.get("id") in disliked:
                 continue
-            if taste_match.refused({"genres": t.get("genres") or [], "year": t.get("year") or "",
-                                    "overview": t.get("overview") or "", "language": t.get("language") or ""},
-                                   learned_, taste_match.details_of(dets, t.get("id"))):
+            if taste_match.refused({"genres": t.get("genres") or []}, learned_,
+                                   films_mod.row(db, t.get("id")) or {}):
                 continue                        # too much like the films they refused
             f = films.get((norm_title(t.get("title") or ""), t.get("year") or "")) or \
                 films.get((norm_title(t.get("original_title") or ""), t.get("year") or ""))

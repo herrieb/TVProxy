@@ -406,7 +406,7 @@ PUBLIC_PATHS = {"/login", ""}
 # still signed in. The device token itself never appears in a URL.
 
 MEDIA_LINK_TTL = 6 * 3600
-_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+|/timeshift/\d+/stream|/adult/stream/\d+|/subtitles/\d+\.vtt"
+_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+|/timeshift/\d+/stream|/adult/(stream|file)/\d+|/subtitles/\d+\.vtt"
                               r"|/audio/live/\d+)$")
 _LINK_PARAMS = ("dev", "exp", "sig")
 
@@ -2059,6 +2059,56 @@ async def app_adult_stream(request: web.Request) -> web.StreamResponse:
     return out
 
 
+async def app_adult_download(request: web.Request) -> web.Response:
+    """POST /adult/download/<id>: fetch the video to the Pi. GET: how far it is.
+
+    The device downloads the file from the Pi afterwards (the address of the site is short
+    lived and the device does not have the key of the section)."""
+    if not _adult_unlocked(request):
+        return _error("LOCKED", "The Adult section is locked", 403)
+    item_id = int(request.match_info["id"])
+    service = _adult_service(request)
+    if request.method == "POST":
+        asyncio.create_task(service.start_download(item_id))
+        return web.json_response({"state": "downloading"})
+    return web.json_response(await service.download_state(item_id))
+
+
+async def app_adult_file(request: web.Request) -> web.StreamResponse:
+    """GET /adult/file/<id>: the video that was downloaded to the Pi (with Range)."""
+    item_id = int(request.match_info["id"])
+    service = _adult_service(request)
+    path = service.download_path(item_id)
+    if not path.exists() or path.stat().st_size == 0:
+        return _error("NOT_FOUND", "This video is not on the server (yet)", 404)
+    if not _adult_unlocked(request) and _signed_device_id(request, "/adult/file/%d" % item_id) is None:
+        return _error("LOCKED", "The Adult section is locked", 403)
+    size = path.stat().st_size
+    start = 0
+    rng = request.headers.get("Range") or ""
+    m = re.match(r"\s*bytes=(\d+)-", rng)
+    if m:
+        start = int(m.group(1))
+    headers = {"Accept-Ranges": "bytes", "Access-Control-Allow-Origin": "*"}
+    if start:
+        headers["Content-Range"] = "bytes %d-%d/%d" % (start, size - 1, size)
+    resp = web.StreamResponse(status=206 if start else 200, headers=headers)
+    resp.content_type = "video/mp4"
+    resp.content_length = size - start
+    await resp.prepare(request)
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            while True:
+                chunk = f.read(256 * 1024)
+                if not chunk:
+                    break
+                await resp.write(chunk)
+    except (ConnectionResetError, ConnectionError, asyncio.CancelledError):
+        pass
+    return resp
+
+
 def init_schema(db_path: str) -> None:
     ar.connect(db_path).close()                 # auto-record tables (also on servers without rules)
     adult_mod.init_schema(db_path)              # the Adult section
@@ -2178,6 +2228,8 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/adult/search", app_adult_search)
     r.add_post("/adult/refresh", app_adult_refresh)
     r.add_get("/adult/stream/{id}", app_adult_stream)
+    r.add_route("*", "/adult/download/{id}", app_adult_download)
+    r.add_get("/adult/file/{id}", app_adult_file)
     from . import more as more_mod
     more_mod.routes(r)
     r.add_get("/desktop/latest", desktop_latest)

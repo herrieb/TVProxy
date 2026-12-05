@@ -44,7 +44,7 @@ class PicksTest {
         assertEquals("https://www.youtube.com/watch?v=vKQi3bBA1y8", m.trailerUrl)
         assertEquals(listOf("Keanu Reeves", "Carrie-Anne Moss"), m.cast)
         assertNull(p.cards[1].age); assertNull(p.cards[1].vod)
-        assertEquals(TasteCounts(3, 1, 2, 6, false), p.counts)
+        assertEquals(TasteCounts(like = 3, dislike = 1, unknown = 2, total = 6, ready = false), p.counts)
         assertEquals(listOf("Horror"), p.taste.dislikes)
         assertEquals(20, p.readyAt); assertTrue(p.available)
         assertEquals(TasteCounts(like = 1, total = 1), json.decodeFromString(TasteAnswer.serializer(), """{"counts": {"like": 1, "total": 1}}""").counts)
@@ -59,7 +59,7 @@ class PicksTest {
         assertNull(Picks.swipe(10f, 200f))        // down is no vote
         assertEquals(PickVote.LIKE, Picks.swipe(50f, 0f, threshold = 40f))
         assertEquals(15f, Picks.tilt(1000f)); assertEquals(-15f, Picks.tilt(-1000f)); assertEquals(2f, Picks.tilt(40f))
-        assertEquals(listOf("like", "dislike", "unknown"), PickVote.entries.map { it.key })
+        assertEquals(listOf("like", "superlike", "dislike", "unknown"), PickVote.entries.map { it.key })
     }
 
     @Test fun roundVoteAndUndo() {
@@ -111,7 +111,7 @@ class PicksTest {
         val p = json.decodeFromString(TastePage.serializer(), page)
         assertEquals("1999 · 2 h 16 min · ★ 8.2 · 16+ · Action, Science Fiction", Picks.facts(p.cards[0]))
         assertEquals("1994", Picks.facts(p.cards[1]))
-        assertEquals("👍 3  👎 1  🤷 2", Picks.soFar(p.counts))
+        assertEquals("⭐ 0  👍 3  👎 1  🤷 2", Picks.soFar(p.counts))
         assertEquals("Berrie knows your taste after 20 likes or dislikes. So far: 4", Picks.known(p.counts, 20))
         assertEquals("Berrie knows your taste: your suggestions on Today use it.", Picks.known(TasteCounts(ready = true), 20))
         assertEquals("Berrie thinks you like: Action", Picks.likesLine(p.taste))

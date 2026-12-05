@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.27.0';
+  var VERSION = '1.28.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -3062,7 +3062,7 @@
     else api('DELETE', '/taste/' + last.id).then(function (r) { if (r && r.counts) P.counts = r.counts; }, function () {});
     render(); Nav.refresh('pk-like');
   }
-  var PICK_WORDS = { like: '👍', dislike: '👎', unknown: '🤷' };
+  var PICK_WORDS = { like: '👍', superlike: '⭐', dislike: '👎', unknown: '🤷' };
   /** "You told Berrie: more Comedy · less Horror · 1990– · Jim Carrey" (said on the phone or the desktop). */
   function steerLine(st) {
     if (!st || !st.on) return null;
@@ -3107,6 +3107,7 @@
     var facts = [c.year, c.runtime ? fmtDur(c.runtime * 60) : '', c.rating ? '★ ' + c.rating : '', c.age != null ? c.age + '+' : '',
       (c.genres || []).join(', ')].filter(Boolean).join(' · ');
     var actions = [
+      c.ask ? null : btn('⭐ ' + T('Super like'), function () { pickVote('superlike'); }, null, 'pk-superlike', true),
       btn('👍 ' + (c.ask ? T('Yes, more of this') : T('Like it')), function () { pickVote('like'); }, 'primary', 'pk-like', true),
       btn('🤷 ' + (c.ask ? T('No opinion') : T("Don't know it")), function () { pickVote('unknown'); }, null, 'pk-unknown'),
       btn('👎 ' + (c.ask ? T('Less of this') : T("Don't like it")), function () { pickVote('dislike'); }, null, 'pk-dislike'),
@@ -3116,7 +3117,7 @@
     return [c.backdrop ? h('div', { class: 'pk-backdrop' }, posterImg(c.backdrop)) : null,
       h('div', { class: 'row pk-head' }, h('div', { class: 'title grow', text: T('Berrie picks') }),
         h('div', { class: 'pk-count', text: (P.i + 1) + ' / ' + P.cards.length }),
-        h('div', { class: 'pk-sofar', text: '👍 ' + (n.like || 0) + '  👎 ' + (n.dislike || 0) + '  🤷 ' + (n.unknown || 0) })),
+        h('div', { class: 'pk-sofar', text: '⭐ ' + (n.superlike || 0) + '  👍 ' + (n.like || 0) + '  👎 ' + (n.dislike || 0) + '  🤷 ' + (n.unknown || 0) })),
       P.theme && P.theme.label ? h('div', { class: 'pk-theme', text: P.theme.label }) : null,
       steerLine(P.steer),
       h('div', { class: 'details pk-card' },

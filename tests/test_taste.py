@@ -7,7 +7,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from app import taste, tmdb
-from tests.test_today import API, H, add_channel, app, db  # noqa: F401  (the fixture)
+from tests.test_today import API, H, _films_db, add_channel, app, db  # noqa: F401  (the fixture)
 
 DRAMA, COMEDY, HORROR, ACTION, SCIFI, CRIME, ANIM, ROMANCE, WAR, DOC, FAMILY, WESTERN = \
     18, 35, 27, 28, 878, 80, 16, 10749, 10752, 99, 10751, 37
@@ -203,26 +203,36 @@ def test_note_column_added_to_an_old_table():
 # ---- what Berrie learned (app/taste_match.py) -----------------------------------------------------------------------
 
 def test_two_films_with_the_same_parts_are_similar():
-    from app import taste_match
-    a = taste_match.attrs({"genre_ids": [18, 80], "director": "Christopher Nolan", "cast": ["X"],
-                           "year": "2010", "language": "en", "runtime": 120, "overview": "a heist in Paris"})
-    b = taste_match.attrs({"genre_ids": [18, 80], "director": "Christopher Nolan", "cast": ["X"],
-                           "year": "2012", "language": "en", "runtime": 125, "overview": "a heist again"})
-    c = taste_match.attrs({"genre_ids": [27], "director": "Someone Else", "cast": ["Y"],
-                           "year": "1994", "language": "fr", "runtime": 90, "overview": "a monster in a forest"})
+    """The films are compared with the short rows of the table (app/films.py): the genres are a
+    bit mask, the people and the words are ids."""
+    from app import taste_match, films
+    a = taste_match.attrs({"genre_mask": films.genre_bits([878, 28]), "people": "1,2", "decade": 2010,
+                           "lang": 1, "words": "10,11", "runtime": 120})
+    b = taste_match.attrs({"genre_mask": films.genre_bits([878, 28]), "people": "1,2", "decade": 2010,
+                           "lang": 1, "words": "10,11", "runtime": 125})
+    c = taste_match.attrs({"genre_mask": films.genre_bits([27]), "people": "3", "decade": 1990,
+                           "lang": 5, "words": "12", "runtime": 90})
     assert taste_match.similarity(a, b) > 0.6
     assert taste_match.similarity(a, c) < 0.3
 
 
-def test_the_films_like_the_ones_they_liked_count_up_and_the_refused_count_down():
-    from app import taste_match
-    liked = taste_match.attrs({"genre_ids": [878, 28], "year": "1999", "language": "en"})
-    refused = taste_match.attrs({"genre_ids": [10749], "year": "2018", "language": "en"})
-    learned_ = {"like": [liked], "dislike": [refused]}
-    sci_fi = {"id": 1, "genres": [878, 28], "year": "2001", "language": "en", "overview": "a space ship"}
-    romance = {"id": 2, "genres": [10749], "year": "2019", "language": "en", "overview": "two lovers"}
-    assert taste_match.fit(sci_fi, learned_) > 0.4
-    assert taste_match.fit(romance, learned_) < 0
+def test_the_films_like_the_ones_they_liked_count_up_and_the_refused_count_down(tmp_path):
+    from app import taste_match, films
+    d = _films_db(tmp_path)
+    films.init_schema(d)
+    d.execute("INSERT INTO films (id, title, name, year, genre_mask, people, decade, lang, runtime, words, "
+              "updated_at) VALUES (1, 'x', 'X', '2001', ?, '1', 2000, 1, 120, '5', 1.0)",
+              (films.genre_bits([878, 28]),))
+    d.execute("INSERT INTO films (id, title, name, year, genre_mask, people, decade, lang, runtime, words, "
+              "updated_at) VALUES (2, 'y', 'Y', '2019', ?, '', 2010, 1, 100, '', 1.0)",
+              (films.genre_bits([10749]),))
+    d.commit()
+    vs = [vote(1, 1, [878, 28]), vote(2, -1, [10749])]
+    learned_ = taste_match.learned(d, vs)
+    sci_fi = {"id": 1, "genres": [878, 28], "year": "2001", "language": "en"}
+    romance = {"id": 2, "genres": [10749], "year": "2019", "language": "en"}
+    assert taste_match.fit(sci_fi, learned_, films.row(d, 1)) > 0.4
+    assert taste_match.fit(romance, learned_, films.row(d, 2)) < 0
 
 
 def test_what_they_said_counts_more_than_the_votes():

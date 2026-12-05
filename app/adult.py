@@ -23,6 +23,7 @@ import re
 import sqlite3
 import ssl
 import time
+from pathlib import Path
 from typing import Optional
 
 import aiohttp
@@ -37,6 +38,8 @@ PER_CATEGORY = 100
 REQUEST_GAP = 3.0
 REQUEST_TIMEOUT = 30
 STREAM_TTL = 3600
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 UNLOCK_TTL = 12 * 3600
 PIN_LENGTH = 4
 
@@ -63,6 +66,7 @@ CREATE TABLE IF NOT EXISTS adult_items (
     position     INTEGER NOT NULL DEFAULT 0,
     stream_url   TEXT NOT NULL DEFAULT '',
     stream_at    REAL NOT NULL DEFAULT 0,
+    download_state TEXT NOT NULL DEFAULT '',
     created_at   REAL NOT NULL,
     updated_at   REAL NOT NULL,
     UNIQUE(source, source_id)
@@ -89,6 +93,10 @@ def init_schema(db_path: str) -> None:
     conn = connect(db_path)
     try:
         conn.executescript(SCHEMA)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(adult_items)")}
+        if "download_state" not in cols:      # the downloads (the video on the Pi)
+            conn.execute("ALTER TABLE adult_items ADD COLUMN download_state TEXT NOT NULL DEFAULT ''")
+        conn.commit()
     finally:
         conn.close()
 
@@ -498,6 +506,69 @@ class AdultService:
                 report["categories"] += 1
                 report["videos"] += len(items)
         return report
+
+    # --- downloads: the video is fetched to the Pi first, the device gets it from here ---
+
+    def download_dir(self) -> Path:
+        """Where the downloaded videos are (next to the database)."""
+        d = Path(self.store.db_path).parent / "adult"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def download_path(self, item_id: int) -> Path:
+        return self.download_dir() / ("%d.mp4" % item_id)
+
+    async def download_state(self, item_id: int) -> dict:
+        """What is the state of the download of this video (the file, the size, the error)."""
+        item = await self.store.item(item_id)
+        if not item:
+            return {"state": "unknown"}
+        path = self.download_path(item_id)
+        if path.exists() and path.stat().st_size > 0:
+            return {"state": "done", "size": path.stat().st_size,
+                    "title": item.get("title") or "", "duration_s": item.get("duration_s") or 0}
+        state = item.get("download_state") or ""
+        if state in ("downloading", "failed"):
+            return {"state": state, "title": item.get("title") or ""}
+        return {"state": "", "title": item.get("title") or ""}
+
+    async def start_download(self, item_id: int) -> dict:
+        """Fetch the video to the Pi (the device downloads it from here later)."""
+        item = await self.store.item(item_id)
+        if not item:
+            return {"state": "unknown"}
+        path = self.download_path(item_id)
+        if path.exists() and path.stat().st_size > 0:
+            return {"state": "done", "size": path.stat().st_size}
+        url = await self.stream_url(item_id)
+        if not url:
+            return {"state": "failed", "error": "no stream"}
+        def _mark(state: str):
+            def _do(conn):
+                conn.execute("UPDATE adult_items SET download_state=? WHERE id=?", (state, item_id))
+                conn.commit()
+            return self.store._run(_do)
+        await _mark("downloading")
+        try:
+            await self._fetch(url, path)
+        except Exception as exc:
+            await _mark("failed")
+            return {"state": "failed", "error": "%s: %s" % (type(exc).__name__, exc)}
+        await _mark("done")
+        return {"state": "done", "size": path.stat().st_size if path.exists() else 0}
+
+    async def _fetch(self, url: str, path: Path) -> None:
+        """The video itself, to the disk (a few hundred MB)."""
+        timeout = aiohttp.ClientTimeout(total=3600, sock_connect=20, sock_read=120)
+        tmp = path.with_suffix(".part")
+        async with aiohttp.ClientSession(timeout=timeout) as s:
+            async with s.get(url, headers={"User-Agent": USER_AGENT}) as r:
+                if r.status != 200:
+                    raise RuntimeError("HTTP %s" % r.status)
+                with open(tmp, "wb") as f:
+                    async for chunk in r.content.iter_chunked(256 * 1024):
+                        f.write(chunk)
+        tmp.replace(path)
 
     async def stream_url(self, item_id: int) -> str:
         """Where the video is now. The address expires, so it is fetched again when it is old."""

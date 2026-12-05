@@ -212,6 +212,7 @@ private fun CardView(state: DesktopState, c: TasteCard, canUndo: Boolean, why: (
             if (c.tagline.isNotBlank()) Text("“" + c.tagline + "”", fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.primary)
             Text(c.overview, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp))
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (c.ask.isNullOrEmpty()) OutlinedButton(onClick = { state.picks.vote(PickVote.SUPERLIKE) }) { Text(Picks.label(PickVote.SUPERLIKE)) }
                 Button(onClick = { state.picks.vote(PickVote.LIKE) }) { Text(Picks.label(PickVote.LIKE, c.ask.isNotEmpty())) }
                 FilledTonalButton(onClick = { state.picks.vote(PickVote.UNKNOWN) }) { Text(Picks.label(PickVote.UNKNOWN, c.ask.isNotEmpty())) }
                 FilledTonalButton(onClick = { state.picks.vote(PickVote.DISLIKE) }) { Text(Picks.label(PickVote.DISLIKE, c.ask.isNotEmpty())) }

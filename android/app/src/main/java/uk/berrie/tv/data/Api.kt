@@ -373,6 +373,11 @@ class Api(
     suspend fun adultRefresh(category: String): AdultRefreshReport = send("POST", "/adult/refresh", AdultRefreshBody(category))
     /** The video itself (Range); needs the token and the Adult key as headers (mediaHeaders). */
     fun adultStreamUrl(id: Long) = "$apiRoot/adult/stream/$id"
+    /** Fetch the video to the Pi; the device downloads it from there afterwards. */
+    suspend fun adultDownload(id: Long) =
+        callNoBody(request("/adult/download/$id").post(ByteArray(0).toRequestBody()).build())
+    /** How far that is: "downloading", "done" (with the size), "failed". */
+    suspend fun adultDownloadState(id: Long): AdultDownloadState = get("/adult/download/$id")
 
     // --- details, subtitles, search, reminders, cast, song history (docs/MORE-FEATURES.md) ---
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")

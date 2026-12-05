@@ -267,3 +267,53 @@ async def test_change_the_pin_from_the_app(app):
     assert r.status == 200
     assert (await unlock(client, token, "5209"))[0] == 200
     assert (await unlock(client, token, "1234"))[0] == 403
+
+
+# ---- the downloads: the video is fetched to the Pi first -------------------------------------
+
+async def test_the_download_of_a_video_goes_to_the_server_first(store, tmp_path):
+    """The Pi fetches the video (the address of the site is short lived), the device gets it
+    from the Pi afterwards."""
+    import aiohttp
+
+    service = adult_mod.AdultService(store)
+    item = await store.upsert_items("98", [{"source_id": "s1", "title": "A title", "duration_s": 100,
+                                            "poster_url": "", "position": 0}])
+    row = await store.item(item[0]["id"] if isinstance(item, list) else item)
+
+    class _Resp:
+        status = 200
+        headers = {"Content-Type": "video/mp4"}
+
+        class content:
+            @staticmethod
+            async def iter_chunked(size):
+                yield b"hello "
+
+            @staticmethod
+            async def read(n=-1):
+                return b""
+
+    class _Session:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def get(self, url, headers=None, **kw): return _Resp()
+
+    async def fake_fetch(self, url, path):
+        with open(path, "wb") as f:
+            f.write(b"video bytes")
+        return None
+
+    def _async(v):
+        async def go(): return v
+        return go()
+
+    service._fetch = fake_fetch.__get__(service, adult_mod.AdultService)
+    service.site.resolve = lambda source_id: _async("http://site/video.mp4")
+
+    out = await service.start_download(row["id"])
+    assert out["state"] == "done" and out["size"] == len(b"video bytes")
+    assert service.download_path(row["id"]).exists()
+    # the state of a download that is done
+    st = await service.download_state(row["id"])
+    assert st["state"] == "done" and st["size"] == len(b"video bytes")

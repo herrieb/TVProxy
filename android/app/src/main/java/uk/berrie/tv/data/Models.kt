@@ -973,10 +973,20 @@ data class TasteCard(
 @Serializable
 data class TasteCounts(
     val like: Int = 0,
+    val superlike: Int = 0,
     val dislike: Int = 0,
     val unknown: Int = 0,
     val total: Int = 0,
     val ready: Boolean = false,
+)
+
+/** How far the download of a video of the Adult section is (the Pi fetches it first). */
+@Serializable
+data class AdultDownloadState(
+    val state: String = "",
+    val size: Long = 0,
+    val title: String = "",
+    val error: String = "",
 )
 
 /** What Berrie thinks so far: genre names. */

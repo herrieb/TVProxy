@@ -244,6 +244,12 @@ fun SubtitleLanguageDialog(state: AppState, subs: SubtitleList, onDismiss: () ->
 object DownloadPlay {
     fun play(ctx: Context, state: AppState, d: uk.berrie.tv.download.Downloads.Info) {
         val saved = d.meta.film()
+        if (d.meta.where == "adult") {
+            // a video of the Adult section: the device has it (the Pi fetched it first)
+            val item = uk.berrie.tv.data.AdultItem(id = d.meta.recordingId, title = d.meta.title)
+            PlayerActivity.adult(ctx, item)
+            return
+        }
         if (saved != null) {
             val f = state.films.value?.items?.firstOrNull { it.id == saved.id } ?: saved
             PlayerActivity.provider(ctx, f, uk.berrie.tv.data.Films.resumeAt(f) ?: 0.0, d.meta.showId)

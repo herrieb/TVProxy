@@ -15,7 +15,7 @@ import kotlin.math.abs
 
 /** A vote and the word the server knows it by. */
 enum class PickVote(val key: String, val emoji: String) {
-    LIKE("like", "👍"), DISLIKE("dislike", "👎"), UNKNOWN("unknown", "🤷");
+    LIKE("like", "👍"), SUPERLIKE("superlike", "⭐"), DISLIKE("dislike", "👎"), UNKNOWN("unknown", "🤷");
 }
 
 /**
@@ -134,7 +134,7 @@ object Picks {
     fun counter(s: PicksState): String = "${s.i + 1} / ${s.cards.size}"
 
     /** The totals so far: "👍 12  👎 4  🤷 3". */
-    fun soFar(n: TasteCounts): String = "👍 ${n.like}  👎 ${n.dislike}  🤷 ${n.unknown}"
+    fun soFar(n: TasteCounts): String = "⭐ ${n.superlike}  👍 ${n.like}  👎 ${n.dislike}  🤷 ${n.unknown}"
 
     /** The score of the round just done. */
     fun roundScore(s: PicksState): String =
@@ -154,6 +154,7 @@ object Picks {
     /** The button text of a vote. */
     fun label(v: PickVote, question: Boolean = false): String = v.emoji + " " + when (v) {
         PickVote.LIKE -> if (question) T("Yes, more of this") else T("Like it")
+        PickVote.SUPERLIKE -> T("Super like")
         PickVote.UNKNOWN -> if (question) T("No opinion") else T("Don't know it")
         PickVote.DISLIKE -> if (question) T("Less of this") else T("Don't like it")
     }
