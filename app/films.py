@@ -263,7 +263,9 @@ async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host
     from .streaming import parse_m3u_entries
     path = Path(local) if local else Path(db_path).parent / M3U_FILE
     if path.exists() and path.stat().st_size > 1_000_000:
+        logger.info("films: reading %s (%.1f MB)", path, path.stat().st_size / 1e6)
         body = path.read_text(errors="replace")
+        logger.info("films: the file is read")
     else:
         timeout = aiohttp.ClientTimeout(sock_connect=10, sock_read=300)
         headers = {"Authorization": auth_header} if auth_header else {}
@@ -276,6 +278,7 @@ async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host
         except OSError:
             pass
     entries = parse_m3u_entries(body, base_url)
+    logger.info("films: %d entries in the file", len(entries))
     db = sqlite3.connect(db_path, timeout=30)
     db.row_factory = sqlite3.Row
     try:
@@ -290,6 +293,7 @@ async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host
             except (TypeError, ValueError):
                 pass
         rows = parse_provider_movies(entries, channels, playable)
+        logger.info("films: %d movies to add", len(rows))
         n = store_movies(db, rows)
         logger.info("films: %d movies from the provider's M3U", n)
         return n
