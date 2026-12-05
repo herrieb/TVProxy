@@ -2068,10 +2068,13 @@ async def app_adult_download(request: web.Request) -> web.Response:
         return _error("LOCKED", "The Adult section is locked", 403)
     item_id = int(request.match_info["id"])
     service = _adult_service(request)
+    state = await service.download_state(item_id)
     if request.method == "POST":
+        if state.get("state") == "done":
+            return web.json_response(state)         # it is on the server already
         asyncio.create_task(service.start_download(item_id))
         return web.json_response({"state": "downloading"})
-    return web.json_response(await service.download_state(item_id))
+    return web.json_response(state)
 
 
 async def app_adult_file(request: web.Request) -> web.StreamResponse:

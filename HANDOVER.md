@@ -425,6 +425,9 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
   (+`|p<profile>`). Two bugs here kept the cache empty: the variable `key` was
   reused for the match groups, and the warm task used the viewer's
   `account_id` (null) instead of the account of its device.
+- **Never restart the Pi while a recording is running** (the user, 5 Dec): the
+  recording stops and the file is left half written. Check
+  `ps aux | grep ffmpeg` (or the `recordings` table) before a restart.
 - On the Pi, `sudo` locks the account after a few wrong tries ("Sorry, try
   again"): wait a few minutes, and never send the password through a command
   line with quotes that the shell eats (`sudo -S -p ""` and a pipe).
