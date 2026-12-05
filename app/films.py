@@ -243,7 +243,7 @@ def parse_provider_movies(entries: list[dict], channels: dict[str, int], playabl
         if "/movie/" not in url:
             continue
         name = e.get("display_name") or ""
-        group = (e.get("group") or "").split(":")[0].strip() or ""
+        group = (e.get("group") or "").split(":")[-1].strip() or ""   # 'Movies: Drama' -> 'Drama' 
         title, year = _title_year(name)
         ch = channels.get(provider_id(url), 0)
         poster = e.get("logo_url") or ""
@@ -382,7 +382,7 @@ async def run_searcher(db_path: str, every: float = 240.0) -> None:
                 if key:
                     rows = db.execute(
                         "SELECT pid, name, year, poster, channel_id, playable FROM provider_movies "
-                        "WHERE tmdb_id=0 AND name!='' ORDER BY pid LIMIT 40").fetchall()
+                        "WHERE tmdb_id=0 AND name!='' ORDER BY pid LIMIT 150").fetchall()
                     timeout = aiohttp.ClientTimeout(total=15)
                     async with aiohttp.ClientSession(timeout=timeout) as session:
                         client = tmdb.Client(key, session)
