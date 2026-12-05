@@ -245,10 +245,12 @@ def parse_provider_movies(entries: list[dict], channels: dict[str, int], playabl
         name = e.get("display_name") or ""
         group = (e.get("group") or "").split(":")[0].strip() or ""
         title, year = _title_year(name)
-        ch = channels.get(url) or 0
+        ch = channels.get(provider_id(url), 0)
         poster = e.get("logo_url") or ""
+        pid = provider_id(url)
         out.append({
-            "pid": provider_id(url),
+            "pid": pid,
+            "channel_id": channels.get(pid, 0),
             "id": ids.get(poster_key(poster), 0),
             "title": normalise(name),
             "name": name,
@@ -256,7 +258,6 @@ def parse_provider_movies(entries: list[dict], channels: dict[str, int], playabl
             "genre": group,
             "poster": poster,
             "fame": 0,
-            "channel_id": ch,
             "playable": 1 if ch and ch in playable else 0,
         })
     return out
@@ -340,8 +341,13 @@ async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host
     try:
         init_schema(db)
         load_attrs(db)
-        channels = {c["upstream_path"]: c["id"] for c in db.execute(
-            "SELECT id, upstream_path FROM channels WHERE enabled=1")}
+        # the channels are matched by the provider's own id (the urls of the provider's file and
+        # of our channels differ in the port and the extension)
+        channels = {}
+        for c in db.execute("SELECT id, upstream_path FROM channels WHERE enabled=1"):
+            pid = provider_id(c["upstream_path"] or "")
+            if pid:
+                channels[pid] = c["id"]
         playable = set()
         for row in db.execute("SELECT allowed_channels FROM viewers"):
             try:
