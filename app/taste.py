@@ -235,8 +235,9 @@ def _pool_from_cache(db) -> list[dict]:
 
 
 def genres_from_mask(mask: int) -> list[int]:
-    """The genre ids in the bit mask."""
-    return [bit + 1 for bit in range(63) if mask & (1 << bit)]
+    """The genre ids in the bit mask (the bits are the places of the TMDB's genre ids)."""
+    from . import films as films_mod
+    return films_mod.genres_from_mask(mask)
 
 
 def genre_ids(db) -> dict[int, str]:
