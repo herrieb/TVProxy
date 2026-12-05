@@ -30,6 +30,19 @@ import aiohttp
 logger = logging.getLogger("tvproxy.films")
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS provider_movies (
+    pid        INTEGER PRIMARY KEY,   -- the provider's own id (the number in the url)
+    title      TEXT NOT NULL,         -- the normalised title
+    name       TEXT NOT NULL DEFAULT '',
+    year       TEXT NOT NULL DEFAULT '',
+    genre      TEXT NOT NULL DEFAULT '',   -- the group of the M3U ('Drama')
+    poster     TEXT NOT NULL DEFAULT '',
+    channel_id INTEGER NOT NULL DEFAULT 0,  -- our channel (0 = none)
+    playable   INTEGER NOT NULL DEFAULT 0,  -- the viewer's subscription has it
+    tmdb_id    INTEGER NOT NULL DEFAULT 0,  -- the TMDB id (0 = we do not know it yet)
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS provider_movies_tmdb ON provider_movies(tmdb_id);
 CREATE TABLE IF NOT EXISTS films (
     id         INTEGER PRIMARY KEY,      -- the TMDB id
     title      TEXT NOT NULL,            -- the normalised title
@@ -84,6 +97,18 @@ def normalise(title: str) -> str:
     """'Fenerbahçe (2004)' -> 'fenerbahce 2004' (the same key as the catalogue)."""
     text = re.sub(r"[^a-z0-9 ]+", " ", (title or "").casefold())
     return re.sub(r"\s+", " ", text).strip()
+
+
+def provider_id(url: str) -> int:
+    """The provider's own id of a movie ('.../movie/xxx/yyy/360416.mkv' -> 360416)."""
+    name = url.rsplit("/", 1)[-1]
+    digits = ""
+    for ch in reversed(name):
+        if ch.isdigit():
+            digits = ch + digits
+        else:
+            break
+    return int(digits) if digits else 0
 
 
 def poster_key(url: str) -> str:
@@ -229,6 +254,7 @@ def parse_provider_movies(entries: list[dict], channels: dict[str, int], playabl
         ch = channels.get(url) or 0
         poster = e.get("logo_url") or ""
         out.append({
+            "pid": provider_id(url),
             "id": ids.get(poster_key(poster), 0),
             "title": normalise(name),
             "name": name,
@@ -252,23 +278,39 @@ def _title_year(name: str) -> tuple[str, str]:
 
 
 def store_movies(db, rows: list[dict]) -> int:
-    """The movies of the M3U in the table (the attributes TMDB knows are kept)."""
+    """The movies of the M3U in the tables: the provider's list (provider_movies) and the films we
+    know the TMDB id of (films).
+
+    What is already there stays as it is: the attributes TMDB filled in (the people, the words,
+    the length) must not be lost, and the list hardly changes."""
     now = time.time()
-    # the films that are already there stay as they are: what TMDB filled in (the people, the
-    # words, the length) must not be lost, and the list hardly changes
+    known = {r[0]: r[1] for r in db.execute("SELECT tmdb_id, pid FROM provider_movies WHERE tmdb_id>0")}
     have = {r[0] for r in db.execute("SELECT id FROM films")}
-    batch = []
+    provider_batch, film_batch = [], []
     for fame, r in enumerate(rows):
-        if not r["id"] or r["id"] in have:
+        pid = r["pid"]
+        if not pid:
+            continue
+        tmdb = r["id"] or known.get(pid, 0)
+        provider_batch.append((pid, r["title"], r["name"], r["year"], r["genre"], r["poster"],
+                               r["channel_id"], r["playable"], tmdb, now))
+        if not tmdb or tmdb in have:
             continue                      # no TMDB id, or we know it already
-        batch.append((r["id"], r["title"], r["name"], r["year"],
-                      genre_bits([genre_id(r["genre"])]) if r["genre"] else 0, r["poster"], fame,
-                      r["channel_id"], r["playable"], now))
+        film_batch.append((tmdb, r["title"], r["name"], r["year"],
+                           genre_bits([genre_id(r["genre"])]) if r["genre"] else 0, r["poster"], fame,
+                           r["channel_id"], r["playable"], now))
+    db.executemany(
+        "INSERT INTO provider_movies (pid, title, name, year, genre, poster, channel_id, playable, "
+        "tmdb_id, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(pid) DO UPDATE SET "
+        "title=excluded.title, name=excluded.name, year=excluded.year, genre=excluded.genre, "
+        "poster=excluded.poster, channel_id=excluded.channel_id, playable=excluded.playable, "
+        "tmdb_id=CASE WHEN provider_movies.tmdb_id=0 THEN excluded.tmdb_id ELSE provider_movies.tmdb_id END, "
+        "updated_at=excluded.updated_at", provider_batch)
     db.executemany(
         "INSERT OR IGNORE INTO films (id, title, name, year, genre_mask, poster, fame, channel_id, "
-        "playable, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)", batch)
+        "playable, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)", film_batch)
     db.commit()
-    return len(batch)
+    return len(film_batch)
 
 
 M3U_FILE = "provider.m3u"                 # the provider's file, kept next to the database
@@ -322,6 +364,48 @@ async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host
 
 
 # --- the attributes TMDB knows ---------------------------------------------------------------
+
+async def run_searcher(db_path: str, every: float = 240.0) -> None:
+    """Look up the films of the provider that we do not know the TMDB id of yet.
+
+    Every film that TMDB knows joins the table of app/films.py, so the pool Berrie judges grows:
+    first the films of your own playlist, then the rest of the provider's list."""
+    from . import tmdb
+    await asyncio.sleep(400)                   # the server starts first
+    while True:
+        try:
+            db = sqlite3.connect(db_path, timeout=30)
+            db.row_factory = sqlite3.Row
+            try:
+                init_schema(db)
+                key = tmdb.tmdb_key(db)
+                if key:
+                    rows = db.execute(
+                        "SELECT pid, name, year, poster, channel_id, playable FROM provider_movies "
+                        "WHERE tmdb_id=0 AND name!='' ORDER BY pid LIMIT 40").fetchall()
+                    timeout = aiohttp.ClientTimeout(total=15)
+                    async with aiohttp.ClientSession(timeout=timeout) as session:
+                        client = tmdb.Client(key, session)
+                        for r in rows:
+                            hit = await tmdb.lookup_movie(client, r["name"], r["year"] or "")
+                            if not hit or not hit.get("id"):
+                                continue
+                            poster = tmdb._poster((hit.get("poster_path") or "")) or r["poster"]
+                            db.execute("UPDATE provider_movies SET tmdb_id=? WHERE pid=?",
+                                       (int(hit["id"]), r["pid"]))
+                            db.execute(
+                                "INSERT OR IGNORE INTO films (id, title, name, year, genre_mask, poster, "
+                                "fame, channel_id, playable, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                (int(hit["id"]), normalise(r["name"]), r["name"], r["year"] or "", 0,
+                                 poster, 9000, r["channel_id"], r["playable"], time.time()))
+                            await asyncio.sleep(0.3)      # the TMDB is not built for a burst
+                    db.commit()
+            finally:
+                db.close()
+        except Exception:
+            logger.exception("the film search failed")
+        await asyncio.sleep(every)
+
 
 async def run_importer(db_path: str, every: float = 6 * 3600) -> None:
     """Keep the table of films up to date: the provider's M3U (all its movies) every few hours."""
