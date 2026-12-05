@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
-# Copy finished TV recordings from the Pi (tv-proxy) to the external HDD.
-# COPY ONLY: nothing is ever deleted or moved, on either side.
+# Copy finished TV recordings and the downloaded Adult videos from the Pi (tv-proxy) to the
+# external HDD. COPY ONLY: nothing is ever deleted or moved, on either side.
 #
 # Runs daily 04:00 Turkish time (tv-recordings-sync.timer) and stops at 08:00;
 # an interrupted file resumes the next night.
 #   --dry-run   show what would be copied (any time, copies nothing)
 #   --now       copy right away, for at most 1 hour (outside the night window)
 # Key ~/.ssh/tv_recordings_pull may only do read-only rsync of the Pi's
-# /var/lib/tv-proxy/recordings (rrsync -ro, from srv01's Tailscale IP).
+# /var/lib/tv-proxy/recordings (rrsync -ro, from srv01's Tailscale IP);
+# key ~/.ssh/tv_adult_pull the same for the Pi's /var/lib/tv-proxy/adult
+# (the videos of the Adult section that were downloaded there).
 set -uo pipefail
 PI=100.92.27.95                          # raspberrypi over Tailscale
 KEY=/home/twan/.ssh/tv_recordings_pull
+ADULT_KEY=/home/twan/.ssh/tv_adult_pull
 MOUNT=/mnt/data                          # WD 2 TB external HDD
 DEST=/mnt/data/tv/rec
+ADULT_DEST=/mnt/data/adult            # the folder /adult on the external disk
 ZONE=Europe/Istanbul
 STOP_AT=08:00
 BWLIMIT=${BWLIMIT:-3m}                   # 3 MiB/s ~ 25 Mbit/s: leaves room on the home line
@@ -22,7 +26,7 @@ case "${1:-}" in --dry-run) DRY="--dry-run" ;; --now) NOW=1 ;; "") ;; *) echo "u
 if ! mountpoint -q "$MOUNT"; then
     echo "ABORT: $MOUNT (external HDD) is not mounted - not copying to the system disk"; exit 1
 fi
-mkdir -p "$DEST"
+mkdir -p "$DEST" "$ADULT_DEST"
 now=$(date +%s); stop=$(TZ=$ZONE date -d "today $STOP_AT" +%s)
 if [ -n "$DRY" ]; then left=600
 elif [ -n "$NOW" ]; then left=3600
@@ -33,10 +37,13 @@ else
     fi
 fi
 SSH="ssh -i $KEY -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=30"
+ADULT_SSH="ssh -i $ADULT_KEY -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=30"
+
+# ---- the finished recordings -----------------------------------------------------------------
 # Finished recordings only: *.ts without "part" (part files are chunks of a
 # recording in progress, or leftovers of deleted recordings), plus their jump
 # points for the TV (*.markers.json, see app/markers.py).
-LIST=$(mktemp); trap 'rm -f "$LIST"' EXIT
+LIST=$(mktemp); trap 'rm -f "$LIST" "$LIST.adult" "$LIST.raw" "$LIST.adult.raw"' EXIT
 if ! rsync --list-only -e "$SSH" "twan@$PI:./" > "$LIST.raw" 2>&1; then
     echo "ABORT: cannot list recordings on the Pi:"; cat "$LIST.raw"; rm -f "$LIST.raw"; exit 2
 fi
@@ -53,4 +60,31 @@ case $rc in
   124) echo "stopped at $STOP_AT Turkish time; the rest continues tomorrow (partial file kept)"; rc=0 ;;
   *)   echo "rsync failed with code $rc" ;;
 esac
+
+# ---- the Adult videos that were downloaded on the Pi -----------------------------------------
+# The Pi fetches them (the address of the site is short lived), so they are copied here and the
+# TV can play them from the home disk.
+if [ -s "$ADULT_KEY" ]; then
+    if rsync --list-only -e "$ADULT_SSH" "twan@$PI:./" > "$LIST.adult.raw" 2>&1; then
+        awk '$1 ~ /^-/ {print $5}' "$LIST.adult.raw" | grep -E '\.mp4$' > "$LIST.adult" || true
+        rm -f "$LIST.adult.raw"
+        echo "the Adult videos on the Pi: $(wc -l < "$LIST.adult")"
+        if [ -s "$LIST.adult" ]; then
+            timeout --signal=TERM "$left" nice -n 10 ionice -c3 \
+              rsync -t --files-from="$LIST.adult" --partial --partial-dir=.rsync-partial \
+                    --bwlimit="$BWLIMIT" --timeout=300 --human-readable --out-format='  copied %n (%l bytes)' $DRY \
+                    -e "$ADULT_SSH" "twan@$PI:./" "$ADULT_DEST/"
+            arc=$?
+            # only the newest ones stay (they are big); the Pi keeps its own six as well
+            ls -1t "$ADULT_DEST"/*.mp4 2>/dev/null | tail -n +7 | while read -r old_file; do rm -f "$old_file"; done
+            case $arc in
+              0)   echo "done: $(ls "$ADULT_DEST" | grep -c '\.mp4$') Adult videos in $ADULT_DEST, $(du -sh "$ADULT_DEST" | cut -f1) in total" ;;
+              124) echo "stopped at $STOP_AT Turkish time; the rest continues tomorrow (partial file kept)"; rc=0 ;;
+              *)   echo "the Adult rsync failed with code $arc" ;;
+            esac
+        fi
+    else
+        echo "the Adult videos could not be listed on the Pi (the key ~/.ssh/tv_adult_pull?)"
+    fi
+fi
 exit $rc
