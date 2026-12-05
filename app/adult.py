@@ -597,6 +597,22 @@ class AdultService:
             try:
                 await self.refresh_categories()
                 await self.preload()
+                self.clean_downloads()
             except Exception:
                 pass
             await asyncio.sleep(every)
+
+    def clean_downloads(self, keep: int = 6) -> int:
+        """The downloaded videos on the Pi: only the newest few stay (they are big)."""
+        try:
+            files = sorted(self.download_dir().glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+        except OSError:
+            return 0
+        gone = 0
+        for p in files[keep:]:
+            try:
+                p.unlink()
+                gone += 1
+            except OSError:
+                pass
+        return gone
