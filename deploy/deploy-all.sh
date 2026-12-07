@@ -223,18 +223,19 @@ if [ "$REBOOT" = 1 ]; then
   if [ "$RECORDING" = 1 ] && [ "$REBOOT_ANYWAY" = 0 ]; then
     echo "   skipped: a recording is running (use --reboot-anyway to do it anyway)"
   else
-    if ssh_pi "shutdown -r now"; then
-      echo "   the Pi reboots; it is back in a minute or two"
-      for i in $(seq 1 24); do
-        sleep 10
-        if ssh -o ConnectTimeout=5 -o BatchMode=yes "$PI" "true" 2>/dev/null; then
-          echo "   the Pi is back (after $((i * 10)) s)"
-          break
-        fi
-      done
-    else
-      bad "the reboot"
-    fi
+    # the ssh connection drops when the Pi goes down: that is the success, not a failure
+    ssh_pi "shutdown -r now" >/dev/null 2>&1
+    echo "   the Pi reboots; it is back in a minute or two"
+    BACK=0
+    for i in $(seq 1 30); do
+      sleep 10
+      if ssh -o ConnectTimeout=5 -o BatchMode=yes "$PI" "true" 2>/dev/null; then
+        echo "   the Pi is back (after $((i * 10)) s)"
+        BACK=1
+        break
+      fi
+    done
+    [ "$BACK" = 1 ] || bad "the Pi did not come back"
   fi
 fi
 
