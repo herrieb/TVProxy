@@ -35,9 +35,9 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `54f3f8a` | — | Pi: `54f3f8a` (7 Dec 10:19) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
+| Server | `6fea31c` | — | Pi: `6fea31c` (7 Dec 13:04) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
 | webOS | 1.28.2 (`webos/app/appinfo.json`) | 1.28.2 (7 Dec 10:45) | **1.28.1 on the LG TV** (7 Dec 10:20) — 1.28.2 is built but the TV was off | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.31, code 31 | 2026.12.31 (7 Dec 09:14, sha256 006f9fee…) | **2026.12.31** (7 Dec 10:22) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Android | 2026.12.32, code 32 | 2026.12.32 (7 Dec 12:55, sha256 a1147ed5…) | **2026.12.32** (7 Dec 13:05) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
 | Windows | 2026.12.31 | 2026.12.31 (7 Dec 09:21) | **2026.12.31** (7 Dec 10:24) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
 | Ubuntu | 2026.12.31 | 2026.12.31 (7 Dec 09:19) | **2026.12.31** (7 Dec 10:25) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
@@ -499,6 +499,10 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
   and a recording that claims to record while nothing runs is cleared. A
   recording that overruns its end time (the F1 does) still blocks until ffmpeg
   is really done.
+- The **download of a video of the Adult section** is a job of the **AppState**
+  (`startAdultDownload`), not of the screen: in the screen it died when you left
+  it, so the phone never got to the file. The server logs a failed download
+  (`adult-download-failed`).
 - **Never reboot the Pi or the TV** (the user, 7 Dec): restart the *services*
   instead (`systemctl restart tv-proxy`), and only when nothing plays or
   records.
