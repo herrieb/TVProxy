@@ -560,12 +560,12 @@ class AdultService:
                 conn.execute("UPDATE adult_items SET download_state=? WHERE id=?", (state, item_id))
                 conn.commit()
             return self.store._run(_do)
-        def _progress(state: str):
+        async def _progress(state: str):
             def _do(conn):
                 conn.execute("UPDATE adult_items SET download_state=?, download_bytes=0, download_total=0 "
                              "WHERE id=?", (state, item_id))
                 conn.commit()
-            return self.store._run(_do)
+            await self.store._run(_do)
 
         await _progress("downloading")
         try:
@@ -588,7 +588,7 @@ class AdultService:
                 if r.status != 200:
                     raise RuntimeError("HTTP %s" % r.status)
                 total = int(r.headers.get("Content-Length") or 0)
-                self._progress(item_id, 0, total)
+                await self._progress(item_id, 0, total)
                 written = 0
                 last = 0.0
                 with open(tmp, "wb") as f:
@@ -598,11 +598,11 @@ class AdultService:
                         now = time.time()
                         if now - last > 1.0:       # the phone asks every second or so
                             last = now
-                            self._progress(item_id, written, total)
-                self._progress(item_id, written, total or written)
+                            await self._progress(item_id, written, total)
+                await self._progress(item_id, written, total or written)
         tmp.replace(path)
 
-    def _progress(self, item_id: int, written: int, total: int) -> None:
+    async def _progress(self, item_id: int, written: int, total: int) -> None:
         """How far the Pi is with the video (the phone shows it)."""
         if not item_id:
             return
@@ -610,7 +610,7 @@ class AdultService:
             conn.execute("UPDATE adult_items SET download_bytes=?, download_total=? WHERE id=?",
                          (written, total, item_id))
         try:
-            self.store._run(_do)
+            await self.store._run(_do)          # the store runs it in a thread: it must be awaited
         except Exception:
             pass
 
