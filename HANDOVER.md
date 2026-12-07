@@ -36,7 +36,7 @@ A home IPTV system for one family, branded **Berrie** (public names
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
 | Server | `54f3f8a` | — | Pi: `54f3f8a` (7 Dec 10:19) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.28.1 (`webos/app/appinfo.json`) | 1.28.1 (7 Dec 10:18) | **1.28.1 on the LG TV** (7 Dec 10:20) | `webos/dist/` (sideloaded, no store) |
+| webOS | 1.28.2 (`webos/app/appinfo.json`) | 1.28.2 (7 Dec 10:45) | **1.28.1 on the LG TV** (7 Dec 10:20) — 1.28.2 is built but the TV was off | `webos/dist/` (sideloaded, no store) |
 | Android | 2026.12.31, code 31 | 2026.12.31 (7 Dec 09:14, sha256 006f9fee…) | **2026.12.31** (7 Dec 10:22) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
 | Windows | 2026.12.31 | 2026.12.31 (7 Dec 09:21) | **2026.12.31** (7 Dec 10:24) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
 | Ubuntu | 2026.12.31 | 2026.12.31 (7 Dec 09:19) | **2026.12.31** (7 Dec 10:25) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
@@ -328,6 +328,28 @@ Then install into `/var/lib/tv-proxy/app/desktop/` on the Pi as printed;
 check the sha256 in `latest-*.json` and
 `GET /api/app/v1/desktop/latest?platform=windows` (200 with a device token).
 The apps check for updates every 6 h.
+
+### Everything at once (`deploy/deploy-all.sh`)
+
+One script that deploys everything the user wants to try: the server to the Pi, the
+webOS app to the TV, the Android APK and the desktop packages (Windows + Ubuntu).
+It raises the versions, builds, publishes and checks (the signing digest, the
+download on tv.berrie.uk, the health of the server).
+
+```bash
+./deploy/deploy-all.sh                 # everything
+./deploy/deploy-all.sh --server        # only the server (the Pi)
+./deploy/deploy-all.sh --tv            # only the webOS app (the LG TV)
+./deploy/deploy-all.sh --android       # only the Android APK
+./deploy/deploy-all.sh --desktop       # only Windows + Ubuntu
+./deploy/deploy-all.sh --publish       # only publish what is already built
+./deploy/deploy-all.sh --help
+```
+
+It never reboots the Pi or the TV. The server is only restarted when no recording
+is running (the script says so and leaves the code on the Pi for the next
+restart). The Pi password comes from `$TVPROXY_SUDO`, else from the user's own
+`~/.bash_history`, else the script asks for it.
 
 ### Server to the Pi (git bundle, fast-forward)
 ```bash
