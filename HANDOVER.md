@@ -329,6 +329,23 @@ check the sha256 in `latest-*.json` and
 `GET /api/app/v1/desktop/latest?platform=windows` (200 with a device token).
 The apps check for updates every 6 h.
 
+### The shortcuts (in `~/.bashrc`, the same text in `deploy/iptv-shortcuts.sh`)
+
+`iptv-help` lists them all:
+
+| shortcut | what it does |
+|---|---|
+| `iptv-deploy` | build and deploy everything (server, TV, Android, desktop) |
+| `iptv-deploy-server` / `-tv` / `-android` / `-desktop` | only that one |
+| `iptv-deploy-publish` | publish what is already built (no builds) |
+| `iptv-deploy-reboot` | deploy the server and reboot the Pi afterwards |
+| `iptv-deploy-help` | the options of the deploy script itself |
+| `iptv-build-webos` / `-android` / `-desktop` | build one app |
+| `iptv-test` | the tests of the server, webOS, Android and desktop |
+| `iptv-status` | the versions and what is running where |
+| `iptv-log` / `iptv-rec` | follow the log of the server / the recorder on the Pi |
+| `iptv-bump` / `iptv-commit` | raise the versions / commit them |
+
 ### Everything at once (`deploy/deploy-all.sh`)
 
 One script that deploys everything the user wants to try: the server to the Pi, the
@@ -346,10 +363,12 @@ download on tv.berrie.uk, the health of the server).
 ./deploy/deploy-all.sh --help
 ```
 
-It never reboots the Pi or the TV. The server is only restarted when no recording
-is running (the script says so and leaves the code on the Pi for the next
-restart). The Pi password comes from `$TVPROXY_SUDO`, else from the user's own
-`~/.bash_history`, else the script asks for it.
+It never reboots the TV (the LG has no shell; the app is installed and launched
+instead). The server is only restarted when no recording is running (the script
+says so and leaves the code on the Pi for the next restart). `--reboot` reboots
+the Pi at the end (skipped while a recording runs, unless `--reboot-anyway`).
+The Pi password comes from `$TVPROXY_SUDO`, else from the user's own
+`~/.bash_history` (the script tries the last few), else the script asks for it.
 
 ### Server to the Pi (git bundle, fast-forward)
 ```bash
