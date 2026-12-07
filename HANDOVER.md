@@ -35,11 +35,11 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `553bc71` | — | Pi: `553bc71` (3 Dec 23:05 CEST) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.28.0 (`webos/app/appinfo.json`) | 1.28.0 (5 Dec 10:52) | **1.28.0 on the LG TV** (5 Dec 10:53) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.30, code 30 | 2026.12.30 (5 Dec 07:25, sha256 c4b47377…) | **2026.12.30** (5 Dec 10:50) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.30 | 2026.12.30 (5 Dec 07:25) | **2026.12.30** (5 Dec 10:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.30 | 2026.12.30 (5 Dec 07:22) | **2026.12.30** (5 Dec 10:52) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Server | `54f3f8a` | — | Pi: `54f3f8a` (7 Dec 10:19) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
+| webOS | 1.28.1 (`webos/app/appinfo.json`) | 1.28.1 (7 Dec 10:18) | **1.28.1 on the LG TV** (7 Dec 10:20) | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.31, code 31 | 2026.12.31 (7 Dec 09:14, sha256 006f9fee…) | **2026.12.31** (7 Dec 10:22) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.31 | 2026.12.31 (7 Dec 09:21) | **2026.12.31** (7 Dec 10:24) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.31 | 2026.12.31 (7 Dec 09:19) | **2026.12.31** (7 Dec 10:25) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
@@ -59,6 +59,15 @@ again during the day) and **the timeshift of a recording that is being
 recorded** (a minute back/forward, pause, back to live; the server answers
 `?at=<moment>` with the bytes of that moment, from the index the recorder
 writes) — in webOS 1.27.0, Android 2026.12.29 and desktop 2026.12.29.
+The work of 5 Dec: the **super like** (a vote that counts twice, a button in all
+the apps), the **download of the Adult videos** (the Pi fetches the video first,
+the phone takes it from the Pi, both steps with a progress; the videos are also
+copied to srv01 in `/mnt/data/adult/`), the **films of the provider in one short
+row each** (`app/films.py`) so Berrie matches on numbers instead of strings, and
+a **finished recording no longer keeps the channel away from the TV** (the status
+is `processing` while the file is joined, and a recording that says it is
+recording while nothing is running is cleared) — in webOS 1.28.1, Android
+2026.12.31 and desktop 2026.12.31 (all three published).
 When you build, raise the version, fill in "Last built"; fill in
 "Published" only when it was really published or installed. A built but
 unpublished version is fine; say so in the table.
@@ -441,6 +450,17 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 - On the Pi, `sudo` locks the account after a few wrong tries ("Sorry, try
   again"): wait a few minutes, and never send the password through a command
   line with quotes that the shell eats (`sudo -S -p ""` and a pipe).
+- **A recording that is over must not block the TV** (the user, 5 Dec): while
+  the parts of a finished recording are joined (minutes for 2 GB) the status was
+  still `recording`, and the media service then refused the timeshift of *every*
+  channel ("this channel is being recorded"). Now the status becomes
+  `processing` as soon as ffmpeg is done (the provider's stream is free then)
+  and a recording that claims to record while nothing runs is cleared. A
+  recording that overruns its end time (the F1 does) still blocks until ffmpeg
+  is really done.
+- **Never reboot the Pi or the TV** (the user, 7 Dec): restart the *services*
+  instead (`systemctl restart tv-proxy`), and only when nothing plays or
+  records.
 
 - The Pi sudo password is not in this file, but it is in the user's own
   `~/.bash_history` (`sudo -S` lines). It works for the Pi from srv01.
