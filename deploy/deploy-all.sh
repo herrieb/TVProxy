@@ -8,12 +8,16 @@
 #   ./deploy/deploy-all.sh --desktop      # only the Windows and Ubuntu packages
 #   ./deploy/deploy-all.sh --publish      # only publish what is already built (no builds, no version bump)
 #   ./deploy/deploy-all.sh --no-server    # everything but the server
+#   ./deploy/deploy-all.sh --reboot      # everything and reboot the Pi at the end
+#   ./deploy/deploy-all.sh --reboot-anyway   # reboot the Pi even while a recording is running
 #
 # The Pi's sudo password: $TVPROXY_SUDO, else it is taken from your own ~/.bash_history
 # (the sudo -S lines), else the script asks for it.
 #
-# It never reboots the Pi or the TV. The server is only restarted when nothing is
-# recording or playing (the LG does not reconnect by itself).
+# It never reboots the TV (the LG has no shell; the app is installed and launched
+# instead). The server is only restarted when nothing is recording or playing (the
+# LG does not reconnect by itself). --reboot reboots the Pi at the end (skipped
+# while a recording runs, unless --reboot-anyway).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -24,7 +28,7 @@ DESKTOP_DIR=/var/lib/tv-proxy/app/desktop
 export JAVA_HOME=${JAVA_HOME:-$HOME/Android/jdk17}
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/sdk}
 
-DO_SERVER=1; DO_TV=1; DO_ANDROID=1; DO_DESKTOP=1; BUILD=1; BUMP=1
+DO_SERVER=1; DO_TV=1; DO_ANDROID=1; DO_DESKTOP=1; BUILD=1; BUMP=1; REBOOT=0; REBOOT_ANYWAY=0
 for arg in "$@"; do
   case "$arg" in
     --server) DO_TV=0; DO_ANDROID=0; DO_DESKTOP=0 ;;
@@ -37,6 +41,8 @@ for arg in "$@"; do
     --no-android) DO_ANDROID=0 ;;
     --no-desktop) DO_DESKTOP=0 ;;
     --no-bump) BUMP=0 ;;
+    --reboot|--reboot-pi) REBOOT=1 ;;
+    --reboot-anyway) REBOOT=1; REBOOT_ANYWAY=1 ;;
     --help|-h)
       sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
       exit 0 ;;
@@ -51,13 +57,16 @@ bad() { printf "   \033[31mFAILED\033[0m  %s\n" "$*"; }
 # ---- the Pi password -------------------------------------------------------------------------
 PW=""
 pw_works() { ssh -o ConnectTimeout=15 "$PI" "printf '%s\n' '$1' | sudo -S -p '' -k true" >/dev/null 2>&1; }
-if [ -n "${TVPROXY_SUDO:-}" ]; then PW=$TVPROXY_SUDO
+if [ -n "${TVPROXY_SUDO:-}" ]; then
+  PW=$TVPROXY_SUDO
 elif [ -r "$HOME/.bash_history" ]; then
-  # the password is in the user's own history (the sudo -S lines); take the last one without spaces
-  PW=$(grep -oE "echo ['\"][^'\"[:space:]]+['\"] *\| *sudo" "$HOME/.bash_history" 2>/dev/null | tail -1 \
-        | sed -E "s/^echo ['\"]//; s/['\"] *\| *sudo$//")
+  # the password is in the user's own history (the sudo -S lines); try them from the back
+  for cand in $(grep -oE "echo ['\"][^'\"[:space:]]+['\"] *\| *sudo" "$HOME/.bash_history" 2>/dev/null \
+                  | tail -12 | sed -E "s/^echo ['\"]//; s/['\"] *\| *sudo$//" | tac); do
+    if pw_works "$cand"; then PW=$cand; break; fi
+  done
 fi
-if [ -z "$PW" ] || ! pw_works "$PW"; then
+if [ -z "$PW" ]; then
   printf "the Pi's sudo password: "; read -r -s PW; echo
   pw_works "$PW" || { echo "that password does not work"; exit 1; }
 fi
@@ -96,9 +105,15 @@ if [ "$DO_SERVER" = 1 ]; then
   git bundle create "$B" "$BRANCH" >/dev/null 2>&1 || { bad "the bundle"; }
   scp -q "$B" "$PI:/tmp/deploy.bundle" && ok "the bundle is on the Pi" || bad "the upload"
   G="git -c safe.directory=/opt/tv-proxy -C /opt/tv-proxy"
-  OWNER=$(ssh -o ConnectTimeout=15 "$PI" "stat -c %U /opt/tv-proxy/.git" 2>/dev/null)
-  OWNER=${OWNER:-git}
-  ssh_pi "sudo -u $OWNER $G fetch -q /tmp/deploy.bundle $BRANCH && sudo -u $OWNER $G merge -q --ff-only FETCH_HEAD && echo '== ' && $G log --oneline -1" \
+  # the .git and the checkout can have different owners: fetch as the owner of .git (it writes
+  # FETCH_HEAD), merge as the owner of the files (it writes them)
+  GIT_OWNER=$(ssh -o ConnectTimeout=15 "$PI" "stat -c %U /opt/tv-proxy/.git" 2>/dev/null)
+  TREE_OWNER=$(ssh -o ConnectTimeout=15 "$PI" "stat -c %U /opt/tv-proxy" 2>/dev/null)
+  GIT_OWNER=${GIT_OWNER:-git}; TREE_OWNER=${TREE_OWNER:-tvproxy}
+  # the Pi's checkout is a deployment: put away the local changes (a file that was edited by
+  # hand there) so the merge can go through
+  ssh_pi "sudo -u $TREE_OWNER $G checkout -- . >/dev/null 2>&1 || true"
+  ssh_pi "sudo -u $GIT_OWNER $G fetch -q /tmp/deploy.bundle $BRANCH && sudo -u $TREE_OWNER $G merge -q --ff-only FETCH_HEAD && $G log --oneline -1" \
     && ok "the Pi is at $(git log -1 --format='%h')" || bad "the merge"
   if [ "$RECORDING" = 1 ]; then
     echo "   skipped: a recording is running (the server keeps the old code until the next restart)"
@@ -200,6 +215,26 @@ if [ "$DO_DESKTOP" = 1 ]; then
       && ok "published on the Pi ($NEW_DESKTOP)" || bad "the publish (see /tmp/deploy-desktop.log)"
   else
     bad "no desktop packages (the build failed?)"
+  fi
+fi
+
+if [ "$REBOOT" = 1 ]; then
+  say "rebooting the Pi"
+  if [ "$RECORDING" = 1 ] && [ "$REBOOT_ANYWAY" = 0 ]; then
+    echo "   skipped: a recording is running (use --reboot-anyway to do it anyway)"
+  else
+    if ssh_pi "shutdown -r now"; then
+      echo "   the Pi reboots; it is back in a minute or two"
+      for i in $(seq 1 24); do
+        sleep 10
+        if ssh -o ConnectTimeout=5 -o BatchMode=yes "$PI" "true" 2>/dev/null; then
+          echo "   the Pi is back (after $((i * 10)) s)"
+          break
+        fi
+      done
+    else
+      bad "the reboot"
+    fi
   fi
 fi
 
