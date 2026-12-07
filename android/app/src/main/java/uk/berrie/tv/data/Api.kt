@@ -89,7 +89,12 @@ class Api(
         val b = Request.Builder().url(apiRoot + path).header("Accept", "application/json")
         token?.let { b.header("Authorization", "Bearer $it") }
         profileHeader(profileId)?.let { b.header(PROFILE_HEADER, it) }
-        if (path.startsWith("/adult")) adultKey?.let { b.header(ADULT_KEY_HEADER, it) }
+        // the Adult key goes with every request of that section, also when it is asked for
+        // through another path ("/media-link?path=/adult/file/...", the path is encoded there)
+        val decoded = java.net.URLDecoder.decode(path, "UTF-8")
+        if (path.startsWith("/adult") || decoded.startsWith("/adult/") || decoded.contains("/adult/")) {
+            adultKey?.let { b.header(ADULT_KEY_HEADER, it) }
+        }
         return b
     }
 

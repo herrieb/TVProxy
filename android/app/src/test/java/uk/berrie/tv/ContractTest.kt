@@ -57,3 +57,19 @@ class ContractTest {
         assertEquals("VALIDATION_ERROR", json.decodeFromString<ApiErrorBody>(read("error")).error.code)
     }
 }
+
+/** The key of the Adult section goes with every request of that section. */
+class AdultKeyTest {
+    private fun api() = uk.berrie.tv.data.Api("https://tv.berrie.uk", "tok", java.io.File("/tmp"))
+
+    @org.junit.Test fun theKeyGoesWithEveryRequestOfTheAdultSection() {
+        val api = api()
+        api.adultKey = "thekey"
+        assertEquals("thekey", api.request("/adult/items").build().header("X-Adult-Key"))
+        // the media link for a file of that section goes through another path
+        assertEquals("thekey", api.request("/media-link?path=%2Fadult%2Ffile%2F7").build().header("X-Adult-Key"))
+        // and nowhere else
+        assertEquals(null, api.request("/today").build().header("X-Adult-Key"))
+        assertEquals(null, api.request("/media-link?path=%2Ffilms").build().header("X-Adult-Key"))
+    }
+}
