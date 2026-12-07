@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import html
 import json
+import logging
 import re
 import sqlite3
 import ssl
@@ -38,6 +39,8 @@ PER_CATEGORY = 100
 REQUEST_GAP = 3.0
 REQUEST_TIMEOUT = 30
 STREAM_TTL = 3600
+logger = logging.getLogger("tvproxy.adult")
+
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 UNLOCK_TTL = 12 * 3600
@@ -569,6 +572,7 @@ class AdultService:
             await self._fetch(url, path, item_id)
         except Exception as exc:
             await _progress("failed")
+            logger.warning("adult-download-failed id=%s %s: %s", item_id, type(exc).__name__, exc)
             return {"state": "failed", "error": "%s: %s" % (type(exc).__name__, exc)}
         await _mark("done")
         return {"state": "done", "size": path.stat().st_size if path.exists() else 0}

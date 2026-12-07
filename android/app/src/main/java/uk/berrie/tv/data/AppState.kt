@@ -53,6 +53,51 @@ class AppState(private val context: Context) {
     @Volatile var api: Api? = null
         private set
 
+    /** The download of a video of the Adult section (the Pi fetches it, then the device takes it). */
+    data class AdultDownload(val itemId: Long, val title: String, val step: Int, val bytes: Long,
+                              val total: Long, val error: String = "")
+
+    private val _adultDownload = MutableStateFlow<AdultDownload?>(null)
+    val adultDownload = _adultDownload.asStateFlow()
+
+    /** Forget the download (the dialog is closed). */
+    fun clearAdultDownload() { _adultDownload.value = null }
+
+    /**
+     * Fetch the video to the Pi and then download it to this device. The job lives here, not in the
+     * screen, so it keeps going when you leave the screen. [step] 1 = the Pi fetches it, 2 = the
+     * device takes it, -1 = it failed.
+     */
+    fun startAdultDownload(item: uk.berrie.tv.data.AdultItem) {
+        val api = api ?: return
+        _adultDownload.value = AdultDownload(item.id, item.title, 1, 0, 0)
+        scope.launch {
+            try {
+                api.adultDownload(item.id)
+                var st = api.adultDownloadState(item.id)
+                while (st.state == "downloading") {
+                    _adultDownload.value = AdultDownload(item.id, item.title, 1, st.bytes, st.total)
+                    delay(1500)
+                    st = api.adultDownloadState(item.id)
+                }
+                if (st.state != "done") {
+                    _adultDownload.value = AdultDownload(item.id, item.title, -1, st.bytes, st.total,
+                        st.error.ifBlank { st.state })
+                    say(T("The video could not be fetched: %s", st.error.ifBlank { st.state }))
+                    return@launch
+                }
+                _adultDownload.value = AdultDownload(item.id, item.title, 1, st.bytes, st.total)
+                val url = api.mediaLink("/adult/file/${item.id}")
+                say(uk.berrie.tv.download.Downloads.startAdult(context, this@AppState, item.id, item.title, url, st.size))
+                _adultDownload.value = AdultDownload(item.id, item.title, 2, st.size, st.size)
+            } catch (e: Exception) {
+                val msg = e.message ?: e::class.java.simpleName
+                _adultDownload.value = AdultDownload(item.id, item.title, -1, 0, 0, msg)
+                say(T("The video could not be fetched: %s", msg))
+            }
+        }
+    }
+
     private val _session = MutableStateFlow<SessionState>(SessionState.Loading)
     val session = _session.asStateFlow()
 

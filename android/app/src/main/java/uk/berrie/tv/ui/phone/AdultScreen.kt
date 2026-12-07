@@ -76,10 +76,6 @@ fun AdultScreen(state: AppState, back: () -> Unit) {
     val b = remember { AdultBrowser(state) }
     var unlock by remember { mutableStateOf(false) }
     var changePin by remember { mutableStateOf(false) }
-    var download by remember { mutableStateOf<AdultItem?>(null) }
-    var downloadStep by remember { mutableStateOf(0) }      // 1 = the Pi fetches it, 2 = the device takes it
-    var downloadBytes by remember { mutableStateOf(0L) }
-    var downloadTotal by remember { mutableStateOf(0L) }
     LaunchedEffect(Unit) { state.refreshAdult(); if (!state.adult.value.unlocked) unlock = true }
     val cats = info.categories
     LaunchedEffect(cats) { if (b.category == null || cats.none { it.id == b.category }) cats.firstOrNull()?.let { b.load(it.id) } }
@@ -115,12 +111,9 @@ fun AdultScreen(state: AppState, back: () -> Unit) {
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     gridItems(items, key = { it.id }) { item ->
-                        AdultCard(item, onDownload = {
-                            download = item; downloadStep = 1; downloadBytes = 0; downloadTotal = 0
-                            scope.launch { downloadAdult(state, ctx, item) { step, bytes, total ->
-                                downloadStep = step; downloadBytes = bytes; downloadTotal = total
-                            } }
-                        }) { PlayerActivity.adult(ctx, item) }
+                        AdultCard(item, onDownload = { state.startAdultDownload(item) }) {
+                            PlayerActivity.adult(ctx, item)
+                        }
                     }
                 }
             }
@@ -128,8 +121,9 @@ fun AdultScreen(state: AppState, back: () -> Unit) {
     }
     if (unlock) UnlockDialog(state, onUnlocked = { unlock = false }, onDismiss = { unlock = false })
     if (changePin) ChangePinDialog(state) { changePin = false }
-    download?.let { item ->
-        DownloadProgressDialog(item, downloadStep, downloadBytes, downloadTotal) { download = null; downloadStep = 0 }
+    val dl by state.adultDownload.collectAsState()
+    dl?.let { d ->
+        DownloadProgressDialog(d.itemId, d.title, d.step, d.bytes, d.total) { state.clearAdultDownload() }
     }
     androidx.activity.compose.BackHandler(onBack = back)
 }
@@ -139,15 +133,16 @@ fun AdultScreen(state: AppState, back: () -> Unit) {
  * and the device has no key of the section), then the device takes it from the Pi.
  */
 @Composable
-private fun DownloadProgressDialog(item: AdultItem, step: Int, bytes: Long, total: Long, onDismiss: () -> Unit) {
+private fun DownloadProgressDialog(itemId: Long, title: String, step: Int, bytes: Long, total: Long,
+                                onDismiss: () -> Unit) {
     val downloads by uk.berrie.tv.download.Downloads.items.collectAsState()
-    val info = downloads.values.firstOrNull { it.meta.recordingId == item.id }
+    val info = downloads.values.firstOrNull { it.meta.recordingId == itemId }
     AlertDialog(
         onDismissRequest = { if (step != 1) onDismiss() },
         title = { Text(T("Downloading…")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 if (step == 1) {
                     Text(T("The Pi is fetching the video…"))
                     LinearProgressIndicator(
@@ -195,25 +190,3 @@ private fun AdultCard(item: AdultItem, onDownload: () -> Unit, onClick: () -> Un
  * does not have the key of the section), then the device downloads it from the Pi. Both steps
  * show their progress.
  */
-private suspend fun downloadAdult(state: AppState, ctx: Context, item: AdultItem, onProgress: (Int, Long, Long) -> Unit) {
-    val api = state.api ?: return
-    onProgress(1, 0, 0)
-    api.adultDownload(item.id)
-    var st = api.adultDownloadState(item.id)
-    while (st.state == "downloading") {
-        onProgress(1, st.bytes, st.total)
-        delay(1500)
-        st = api.adultDownloadState(item.id)
-    }
-    if (st.state != "done") {
-        state.say(T("The video could not be fetched: %s", st.error.ifBlank { st.state }))
-        onProgress(-1, 0, 0)
-        return
-    }
-    onProgress(1, st.bytes, st.total)
-    val url = api.mediaLink("/adult/file/${item.id}")
-    val msg = uk.berrie.tv.download.Downloads.startAdult(ctx, state, item.id, item.title, url, st.size)
-    state.say(msg)
-    // the second step: the device pulls it from the Pi (the download manager shows it)
-    onProgress(2, 0, 0)
-}
