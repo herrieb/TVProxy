@@ -37,7 +37,7 @@ A home IPTV system for one family, branded **Berrie** (public names
 |---|---|---|---|---|
 | Server | `6fea31c` | — | Pi: `6fea31c` (7 Dec 13:04) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
 | webOS | 1.28.2 (`webos/app/appinfo.json`) | 1.28.2 (7 Dec 10:45) | **1.28.1 on the LG TV** (7 Dec 10:20) — 1.28.2 is built but the TV was off | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.32, code 32 | 2026.12.32 (7 Dec 12:55, sha256 a1147ed5…) | **2026.12.32** (7 Dec 13:05) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Android | 2026.12.33, code 33 | 2026.12.33 (7 Dec 14:37, sha256 b2d985f7…) | **2026.12.33** (7 Dec 14:50) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
 | Windows | 2026.12.31 | 2026.12.31 (7 Dec 09:21) | **2026.12.31** (7 Dec 10:24) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
 | Ubuntu | 2026.12.31 | 2026.12.31 (7 Dec 09:19) | **2026.12.31** (7 Dec 10:25) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
@@ -499,6 +499,11 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
   and a recording that claims to record while nothing runs is cleared. A
   recording that overruns its end time (the F1 does) still blocks until ffmpeg
   is really done.
+- The **Adult key** (`X-Adult-Key`) must go with **every** request of that
+  section, also when it is asked for through another path: the media link of a
+  file is `/media-link?path=/adult/file/<id>` (the path is url-encoded there).
+  The app only sent it when the path started with `/adult`, so the download
+  ended with "the Adult section is locked" from the server.
 - The **download of a video of the Adult section** is a job of the **AppState**
   (`startAdultDownload`), not of the screen: in the screen it died when you left
   it, so the phone never got to the file. The server logs a failed download
