@@ -268,6 +268,7 @@ data class Upcoming(
     val title: String,
     val channel: String = "",
     @SerialName("channel_id") val channelId: Long? = null,
+    @SerialName("radio_id") val radioId: Long? = null,
     val start: Double? = null,
     val end: Double? = null,
     val state: String = "scheduled",
@@ -295,7 +296,8 @@ data class CreateRecording(
 @Serializable
 data class CreatedRecording(val recording: RecordingRef, val note: String = "")
 
-/** POST /radio/<id>/record: a recording of a radio station (the song that was playing is in the title). */
+/** POST /radio/<id>/record: a recording of a radio station (the song that was playing is in the title).
+ *  An end of 0 means: keep recording until the user stops it. */
 @Serializable
 data class RadioRecordBody(val start: Double, val end: Double)
 
@@ -303,6 +305,7 @@ data class RadioRecordBody(val start: Double, val end: Double)
 data class RadioRecording(
     val recording: RadioRecordingRef = RadioRecordingRef(),
     val song: String = "",
+    @SerialName("until_stopped") val untilStopped: Boolean = false,
 )
 
 @Serializable
@@ -314,6 +317,10 @@ data class RadioRecordingRef(
     @SerialName("radio_id") val radioId: Long = 0,
     val station: String = "",
 )
+
+/** POST /recordings/<id>/stop: end a running recording and keep the file. */
+@Serializable
+data class StopRecording(val stopped: Long = 0, val kept: Boolean = false)
 
 @Serializable
 data class PatchRecording(val start: Double? = null, val end: Double? = null, val title: String? = null)

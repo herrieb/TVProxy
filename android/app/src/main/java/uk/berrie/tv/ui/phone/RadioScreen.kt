@@ -67,6 +67,7 @@ fun RadioScreen(state: AppState, back: () -> Unit) {
     val stations by state.radio.collectAsState()
     val settings by state.settings.collectAsState()
     val playing by RadioPlayer.station.collectAsState()
+    val upcoming by state.upcoming.collectAsState()
     val ctx = LocalContext.current
     LaunchedEffect(Unit) { state.refreshRadio() }
     val list = stations
@@ -122,23 +123,31 @@ fun RadioScreen(state: AppState, back: () -> Unit) {
                     Text(st.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
                         color = if (on) Color.White else MaterialTheme.colorScheme.onSurface)
-                    // record the station: the Pi takes the stream, the recording is named after the song
+                    // record the station: the Pi takes the stream and keeps recording until the user stops it
+                    val recording = Radio.recording(upcoming, st.id)
                     androidx.compose.material3.IconButton(
                         onClick = {
                             state.launch {
-                                val now = System.currentTimeMillis() / 1000.0
                                 val api = state.api
                                 if (api == null) return@launch
-                                runCatching { api.radioRecord(st.id, now, now + 3600) }
+                                val running = recording?.id
+                                runCatching {
+                                    if (running != null) api.stopRecording(running)
+                                    else api.radioRecord(st.id, System.currentTimeMillis() / 1000.0)
+                                }
                                     .onSuccess {
-                                        state.say(T("Recording %s for an hour", it.recording.station.ifBlank { st.name }))
+                                        state.say(if (running != null) T("Stopped recording %s", st.name)
+                                            else T("Recording %s until you stop it", st.name))
+                                        state.refreshUpcoming()
                                     }
                                     .onFailure { state.say(T("Could not record: %s", it.message ?: "?")) }
                             }
                         },
                         modifier = Modifier.size(28.dp)) {
-                        androidx.compose.material3.Icon(Icons.Filled.RadioButtonChecked, T("Record this station"),
-                            tint = MaterialTheme.colorScheme.primary,
+                        androidx.compose.material3.Icon(
+                            if (recording != null) Icons.Filled.Stop else Icons.Filled.RadioButtonChecked,
+                            if (recording != null) T("Stop recording") else T("Record this station"),
+                            tint = if (recording != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp))
                     }
                 }

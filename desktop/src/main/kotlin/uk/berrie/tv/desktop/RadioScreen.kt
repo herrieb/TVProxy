@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
@@ -138,9 +139,12 @@ fun RadioScreen(state: DesktopState) {
                     StationLogo(st, 96.dp)
                     Text(st.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                         modifier = Modifier.padding(top = 10.dp))
-                    // record the station: the Pi takes the stream, the recording is named after the song
+                    // record the station: the Pi takes the stream and keeps recording until the user stops it
+                    val recording = Radio.recording(state.upcoming, st.id)
                     IconButton(onClick = { state.recordRadio(st) }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Filled.RadioButtonChecked, T("Record this station"), tint = VRedLight, modifier = Modifier.size(20.dp))
+                        Icon(if (recording != null) Icons.Filled.Stop else Icons.Filled.RadioButtonChecked,
+                            if (recording != null) T("Stop recording") else T("Record this station"),
+                            tint = if (recording != null) VRedLight else VRedLight, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -193,7 +197,10 @@ fun RadioPlayer(state: DesktopState, r: RadioPlaying) {
                         IconButton(onClick = { state.stepRadio(-1) }) { Icon(Icons.Filled.SkipPrevious, T("Previous station (Page Down)"), tint = tint) }
                         IconButton(onClick = { state.stepRadio(1) }) { Icon(Icons.Filled.SkipNext, T("Next station (Page Up)"), tint = tint) }
                         IconButton(onClick = { state.recordRadio(r.station) }) {
-                            Icon(Icons.Filled.RadioButtonChecked, T("Record this station"), tint = VRedLight)
+                            Icon(if (Radio.recording(state.upcoming, r.station.id) != null) Icons.Filled.Stop
+                                else Icons.Filled.RadioButtonChecked,
+                                if (Radio.recording(state.upcoming, r.station.id) != null) T("Stop recording")
+                                else T("Record this station"), tint = VRedLight)
                         }
                         IconButton(onClick = { state.stepVisMode(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, T("Previous visualizer"), tint = tint) }
                         Text(T(mode.label), color = tint, style = MaterialTheme.typography.labelLarge)

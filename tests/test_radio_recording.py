@@ -9,6 +9,11 @@ import pytest
 from app import recorder as rec
 
 
+class FakeAudit:
+    async def add(self, *args, **kwargs):
+        pass
+
+
 class FakeStore:
     def __init__(self, rows=None, path=""):
         self.rows = rows or {}
@@ -263,3 +268,103 @@ async def test_the_parts_of_a_recording_keep_their_place_on_the_timeline(tmp_pat
     assert "-output_ts_offset" not in runs[0], "the first part starts at the beginning"
     assert "-output_ts_offset" in runs[1], "the second part continues the timeline"
     assert runs[1][runs[1].index("-output_ts_offset") + 1] == "100.000"
+
+
+async def test_a_radio_recording_goes_on_until_the_user_stops_it(tmp_path, monkeypatch):
+    """Without an end time the recording has no end: the user stops it (the end time is set)."""
+    from app import app_api
+    from app import radio as radio_mod
+
+    monkeypatch.setattr(radio_mod, "get", lambda db, sid: {
+        "id": sid, "name": "Radio 1", "enabled": 1,
+        "stream_url": "http://streams.example/radio1.mp3", "logo_url": ""})
+    async def fake_now_playing(url):
+        return "Artist - Song"
+    monkeypatch.setattr(radio_mod, "now_playing", fake_now_playing)
+
+    db_path = tmp_path / "m.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript("""
+        CREATE TABLE viewers (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE channels (id INTEGER PRIMARY KEY, display_name TEXT);
+        CREATE TABLE recordings (id INTEGER PRIMARY KEY AUTOINCREMENT, viewer_id INTEGER, channel_id INTEGER,
+            radio_id INTEGER, title TEXT, start_at REAL, end_at REAL, status TEXT);
+    """)
+    conn.commit()
+    conn.close()
+
+    class Req(dict):
+        method = "POST"
+        match_info = {"id": "7"}
+        config_dict = {"recordings": FakeStore(path=str(db_path))}
+
+        async def json(self):
+            return {"start": time.time()}
+
+    request = Req(viewer={"id": 1}, account={"role": "member"})
+    resp = await app_api.app_radio_record(request)
+    assert resp.status == 201
+    body = json.loads(resp.body)
+    assert body["until_stopped"] is True
+    # the end is far away: the recording goes on until the user stops it
+    assert body["recording"]["end"] - body["recording"]["start"] > 86400
+
+
+async def test_stopping_a_recording_ends_it_and_keeps_the_file(tmp_path, monkeypatch):
+    """POST /recordings/<id>/stop sets the end time: the recorder joins the parts and keeps them."""
+    from app import app_api
+
+    db_path = tmp_path / "m.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript("""
+        CREATE TABLE viewers (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE channels (id INTEGER PRIMARY KEY, display_name TEXT);
+        CREATE TABLE recordings (id INTEGER PRIMARY KEY AUTOINCREMENT, viewer_id INTEGER, channel_id INTEGER,
+            radio_id INTEGER, title TEXT, start_at REAL, end_at REAL, status TEXT, error TEXT);
+        INSERT INTO recordings (id, viewer_id, channel_id, radio_id, title, start_at, end_at, status, error)
+            VALUES (3, 1, 0, 7, 'Radio 1', 1000, 9999999999, 'recording', '');
+    """)
+    conn.commit()
+    conn.close()
+
+    class DbStore:
+        """The recordings in the database (the app reads them from there)."""
+
+        def __init__(self, path):
+            self.path = path
+
+        async def get(self, rid):
+            conn = sqlite3.connect(self.path)
+            try:
+                conn.row_factory = sqlite3.Row
+                row = conn.execute("SELECT * FROM recordings WHERE id=?", (rid,)).fetchone()
+                return dict(row) if row else None
+            finally:
+                conn.close()
+
+        async def update(self, rid, **fields):
+            conn = sqlite3.connect(self.path)
+            try:
+                for k, v in fields.items():
+                    conn.execute(f"UPDATE recordings SET {k}=? WHERE id=?", (v, rid))
+                conn.commit()
+            finally:
+                conn.close()
+
+    class Req(dict):
+        method = "POST"
+        match_info = {"id": "3"}
+        remote = "127.0.0.1"
+        config_dict = {"recordings": DbStore(str(db_path)), "audit": FakeAudit()}
+
+    request = Req(viewer={"id": 1}, account={"id": 1, "email": "a@b.c", "role": "member"})
+    resp = await app_api.app_recording_stop(request)
+    assert resp.status == 200
+    body = json.loads(resp.body)
+    assert body["stopped"] == 3 and body["kept"] is True
+
+    conn = sqlite3.connect(db_path)
+    row = conn.execute("SELECT end_at, status FROM recordings WHERE id=3").fetchone()
+    conn.close()
+    assert row[1] == "recording", "the recorder stops it and keeps the file"
+    assert row[0] <= time.time() + 5, "the end time is now"

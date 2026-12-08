@@ -53,6 +53,7 @@ EVENT_INTERVAL = 3           # seconds between checks in /events
 HEARTBEAT = 20               # seconds between keep-alive comments in /events
 MAX_GUIDE_SPAN = 7 * 86400
 LIVE_TAIL_BYTES = 8 * 1024 * 1024   # /live starts about this far behind the edge
+RADIO_UNTIL_STOPPED = 30 * 86400   # a radio recording without an end: the placeholder end time
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS app_devices (
@@ -1065,7 +1066,8 @@ async def app_upcoming(request: web.Request) -> web.Response:
             state = "waiting"
         items.append({
             "kind": "recording", "id": r["id"], "title": r["title"], "channel": r.get("channel") or "",
-            "channel_id": r["channel_id"], "start": r["start_at"], "end": r["end_at"], "state": state,
+            "channel_id": r["channel_id"], "radio_id": r.get("radio_id") or 0,
+            "start": r["start_at"], "end": r["end_at"], "state": state,
             "note": r.get("error") or "", "viewer": r.get("viewer") or "",
             "badges": _badges(r["title"] or "", r.get("error") or ""),
             "rule": {"id": lg["rule_id"], "name": lg["rule"], "key": lg["match_key"]} if lg else None,
@@ -1162,12 +1164,18 @@ async def app_recording_patch(request: web.Request) -> web.Response:
 
 async def app_recording_cancel(request: web.Request) -> web.Response:
     """Same as the admin Cancel button: a scheduled one is removed, a running one
-    is stopped by the recorder (partial file deleted); auto-record skips it."""
+    is stopped by the recorder (partial file deleted); auto-record skips it.
+
+    A radio recording is kept: it was started to keep the music, so cancelling it
+    only ends it (the file is joined and stays in the library)."""
     rec = await _own_recording(request)
     if rec["status"] not in ("scheduled", "recording"):
         return _error("INVALID_STATE", "Only scheduled or running recordings can be cancelled", 409)
-    skipped = await _run(_db_path(request), lambda db: ar.skip_recording(db, rec["id"], "cancelled in the app"))
     store = request.config_dict["recordings"]
+    if rec.get("radio_id"):
+        # a radio recording: stop it, but keep what was recorded
+        return await _stop_recording(request, rec, keep=True)
+    skipped = await _run(_db_path(request), lambda db: ar.skip_recording(db, rec["id"], "cancelled in the app"))
     if rec["status"] == "scheduled":
         await store.delete(rec["id"])
     else:
@@ -1176,6 +1184,28 @@ async def app_recording_cancel(request: web.Request) -> web.Response:
                                            "recording", rec["id"], json.dumps({"via": "app", "skipped": skipped}),
                                            request.remote or "")
     return web.json_response({"cancelled": rec["id"], "was": rec["status"], "autorecord_skipped": bool(skipped)})
+
+
+async def _stop_recording(request: web.Request, rec: dict, keep: bool = True) -> web.Response:
+    """End a running recording now: the recorder joins the parts and keeps the file."""
+    store = request.config_dict["recordings"]
+    if rec["status"] == "scheduled":
+        # it never ran: just remove it
+        await store.delete(rec["id"])
+        return web.json_response({"stopped": rec["id"], "was": rec["status"], "kept": False})
+    await store.update(rec["id"], end_at=time.time())
+    await request.config_dict["audit"].add("recording.stop", request["account"]["id"], request["account"]["email"],
+                                           "recording", rec["id"], json.dumps({"via": "app", "kept": keep}),
+                                           request.remote or "")
+    return web.json_response({"stopped": rec["id"], "was": rec["status"], "kept": keep})
+
+
+async def app_recording_stop(request: web.Request) -> web.Response:
+    """POST /recordings/{id}/stop: end a running recording now and keep the file."""
+    rec = await _own_recording(request)
+    if rec["status"] not in ("scheduled", "recording"):
+        return _error("INVALID_STATE", "Only a running recording can be stopped", 409)
+    return await _stop_recording(request, rec, keep=True)
 
 
 async def app_recording_delete(request: web.Request) -> web.Response:
@@ -1590,7 +1620,8 @@ async def app_radio_record(request: web.Request) -> web.Response:
 
     The recorder takes the station's own stream (the provider's limit of one stream at a time does
     not apply to the radio: it is a different stream). The recording is named after the song that
-    was playing."""
+    was playing. Without an end time the recording goes on until the user stops it
+    (POST /recordings/<id>/stop)."""
     from . import radio as radio_mod
     sid = _int(request.match_info["id"], 0)
     st = await _run(_db_path(request), radio_mod.get, sid)
@@ -1599,17 +1630,21 @@ async def app_radio_record(request: web.Request) -> web.Response:
     try:
         data = await request.json()
     except ValueError:
-        return _error("INVALID_JSON", "Request body must be JSON", 400)
+        data = {}
     now = time.time()
     start = _float(data.get("start"), now)
     end = _float(data.get("end"), 0)
-    if end <= start:
-        end = start + 3600
+    until_stopped = end <= start
+    if until_stopped:
+        # no end: the recording goes on until the user stops it. The end time here is only
+        # the placeholder that the recorder looks at; the stop sets the real one.
+        end = start + RADIO_UNTIL_STOPPED
     if end <= now:
         return _error("VALIDATION_ERROR", "That is in the past", 422)
-    limit = (24 if _is_manager(request) else 4) * 3600
-    if end - start > limit:
-        return _error("TOO_LONG", f"Recordings can be at most {limit // 3600} hours", 422)
+    if not until_stopped:
+        limit = (24 if _is_manager(request) else 4) * 3600
+        if end - start > limit:
+            return _error("TOO_LONG", f"Recordings can be at most {limit // 3600} hours", 422)
     from .conflicts import check as check_conflict
     clash = await asyncio.to_thread(check_conflict, _db_path(request), 0, start, end, None, sid)
     if clash and clash.blocking:
@@ -1623,7 +1658,7 @@ async def app_radio_record(request: web.Request) -> web.Response:
     return web.json_response(
         {"recording": {"id": row["id"], "title": row["title"], "start": row["start_at"],
                        "end": row["end_at"], "radio_id": sid, "station": st["name"]},
-         "song": song}, status=201)
+         "song": song, "until_stopped": until_stopped}, status=201)
 
 
 async def app_radio_now(request: web.Request) -> web.Response:
@@ -2252,6 +2287,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_patch("/recordings/{id}", app_recording_patch)
     r.add_delete("/recordings/{id}", app_recording_delete)
     r.add_post("/recordings/{id}/cancel", app_recording_cancel)
+    r.add_post("/recordings/{id}/stop", app_recording_stop)
     r.add_get("/recordings/{id}/file", app_recording_file)
     r.add_get("/recordings/{id}/live", app_recording_live)
     r.add_put("/progress/{id}", app_progress_put)

@@ -3,5 +3,7 @@
 %s min	%s min	%s dk
 # the radio recording (the phone, the TV and the desktop app)
 Record this station	Deze zender opnemen	Bu istasyonu kaydet
-Recording %s for an hour	Neemt %s een uur lang op	%s bir saat kaydediliyor
+Stop recording	Ophemen met opnemen	Kaydı durdur
+Recording %s until you stop it	Neemt %s op tot je stopt	%s durdurana kadar kaydediliyor
+Stopped recording %s	Het opnemen van %s is gestopt	%s kaydı durduruldu
 Could not record: %s	Opnemen lukte niet: %s	Kaydedilemedi: %s

@@ -1688,15 +1688,33 @@
     return st.logo ? h('img', { class: cls || 'st-logo', src: st.logo, alt: '' })
       : h('div', { class: (cls || 'st-logo') + ' st-initials', text: st.name.replace(/[^A-Za-z0-9ÇĞİÖŞÜçğıöşü% ]/g, '').split(' ').map(function (w) { return w.charAt(0); }).join('').slice(0, 3) });
   }
-  /** Record the station for an hour: the Pi takes the stream, the recording is named after the song. */
+  /** Record the station: the Pi takes the stream and keeps recording until the user stops it.
+   *  When the station is already being recorded, the recording is stopped instead. */
   function recordRadio(st) {
     if (!st) return;
-    var t = now();
-    api('POST', '/radio/' + st.id + '/record', { start: t, end: t + 3600 }).then(function () {
-      toast(T('Recording the station for an hour'));
+    var running = radioRecording(st.id);
+    if (running) {
+      api('POST', '/recordings/' + running.id + '/stop', {}).then(function () {
+        toast(T('Stopped recording the station'));
+        loadUpcoming();
+      }, function (e) { toast(e.message || String(e)); });
+      return;
+    }
+    api('POST', '/radio/' + st.id + '/record', { start: now(), end: 0 }).then(function () {
+      toast(T('Recording the station until you stop it'));
+      loadUpcoming();
     }, function (e) {
       toast(e.message || String(e));
     });
+  }
+  /** The running recording of the radio station [id] (null: it is not being recorded). */
+  function radioRecording(id) {
+    var items = S.upcoming || [];
+    for (var i = 0; i < items.length; i++) {
+      var u = items[i];
+      if (u.kind === 'recording' && u.radio_id === id && u.state !== 'skipped' && u.state !== 'conflict') return u;
+    }
+    return null;
   }
   function radioView() {
     var list = h('div', { class: 'scroll', style: { top: '240px' } }), tabsRow = null;
@@ -1830,6 +1848,7 @@
     clearInterval(nowTimer);
     loadNow(); nowTimer = setInterval(loadNow, 15000);
     loadHistory();
+    loadUpcoming();          // the RED key records the station: it must know if it is recording already
   }
   function loadNow() {
     var r = S.radio; if (!r) return;

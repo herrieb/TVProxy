@@ -373,15 +373,22 @@ test('radio: a relay stream that breaks: the same station again, straight from t
   assert.strictEqual(d.getElementById('radio-audio').src, 'https://station.example/a');
 });
 
-test('radio: the RED key records the station for an hour', async () => {
+test('radio: the RED key records the station, and stops it when it is recording already', async () => {
   const { d, w, calls } = bootRadio({});
   await startRadio(d);
   key(w, RED); await settle(); await settle();
   const post = calls.filter((c) => c.method === 'POST' && /\/radio\/1\/record$/.test(c.url));
   assert.strictEqual(post.length, 1, 'the station was not recorded');
-  assert.ok(post[0].body.end > post[0].body.start, 'the recording lasts');
-  assert.ok(post[0].body.end - post[0].body.start >= 3500, 'the recording lasts an hour');
-  assert.match(d.getElementById('toast').textContent, /Recording the station for an hour/);
+  assert.strictEqual(post[0].body.end, 0, 'no end: the recording goes on until the user stops it');
+  assert.match(d.getElementById('toast').textContent, /Recording the station until you stop it/);
+  // the station is being recorded now: the RED key stops it
+  const upcoming = { items: [{ kind: 'recording', id: 42, title: 'Radio 1', radio_id: 1, state: 'recording' }] };
+  const { d: d2, w: w2, calls: calls2 } = bootRadio({ '/upcoming': () => upcoming });
+  await startRadio(d2);
+  await settle();
+  key(w2, RED); await settle(); await settle();
+  const stop = calls2.filter((c) => c.method === 'POST' && /\/recordings\/42\/stop$/.test(c.url));
+  assert.strictEqual(stop.length, 1, 'the recording was not stopped');
 });
 
 test('radio: Dimmed (only the station and the song) pauses measuring; switching modes never reloads the stream', async () => {

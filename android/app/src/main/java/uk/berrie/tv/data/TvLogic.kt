@@ -70,6 +70,11 @@ object Radio {
 
     fun inCountry(items: List<RadioStation>, country: String) = items.filter { it.country.ifBlank { "Other" } == country }
 
+    /** The running recording of the radio station [stationId] (null: it is not being recorded). */
+    fun recording(upcoming: List<Upcoming>?, stationId: Long): Upcoming? =
+        upcoming?.firstOrNull { it.kind == "recording" && it.radioId == stationId &&
+            it.state != "skipped" && it.state != "conflict" }
+
     /** The station [step] places on from [current] (wraps round), for up/down and CH+/CH−. */
     fun step(items: List<RadioStation>, current: RadioStation, step: Int): RadioStation {
         if (items.isEmpty()) return current

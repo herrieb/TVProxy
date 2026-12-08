@@ -294,6 +294,14 @@ class RecorderWorker:
             if radio_id and self.radio_stations.get(radio_id) == row["id"]:
                 self.radio_stations.pop(radio_id, None)
 
+    async def _stopped(self, store, recording_id: int) -> bool:
+        """True when the end time of the recording has passed: the user stopped it."""
+        row = await store.get(recording_id)
+        if not row:
+            return False                    # no row (yet): the recording goes on
+        end = row.get("end_at") or 0
+        return end <= time.time()
+
     async def _record_inner(self, row: dict, resume: bool = False) -> None:
         store = self.stores["recordings"]
         recording_id = row["id"]
@@ -390,6 +398,15 @@ class RecorderWorker:
                     if size:
                         index.append([round(time.time(), 1), written + size])
                         _save_index(index_file, index)
+                    # The user stopped the recording (the app sets the end time): stop now
+                    # and keep what was recorded.
+                    if await self._stopped(store, recording_id):
+                        logger.warning("recording-stop id=%s: the user stopped it", recording_id)
+                        deadline = time.time()
+                        if process.returncode is None:
+                            process.kill()
+                            await process.wait()
+                        break
                 stderr = (await stderr_task).decode("utf-8", "replace")[-500:]
                 if chunk.exists() and chunk.stat().st_size:
                     chunks.append(chunk)

@@ -161,7 +161,8 @@ internal object I18nRows {
 
     private fun part1(): List<Array<String>> = listOf(
         arrayOf("   Back stop", "   Back stopt", "   Geri: durdur"),
-        arrayOf("Recording the station for an hour", "De zender wordt een uur opgenomen", "İstasyon bir saat kaydediliyor"),
+        arrayOf("Recording the station until you stop it", "De zender wordt opgenomen tot je stopt", "İstasyon durdurana kadar kaydediliyor"),
+        arrayOf("Stopped recording the station", "Het opnemen van de zender is gestopt", "İstasyon kaydı durduruldu"),
         arrayOf("  ·  tuning in…", "  ·  afstemmen…", "  ·  bağlanıyor…"),
         arrayOf("  ·  ⏸ paused", "  ·  ⏸ gepauzeerd", "  ·  ⏸ duraklatıldı"),
         arrayOf("No stations. Add them on the website: Admin → Radio.", "Geen zenders. Voeg ze toe op de website: Admin → Radio.", "İstasyon yok. Web sitesinden ekle: Admin → Radio."),
@@ -309,10 +310,10 @@ internal object I18nRows {
         arrayOf("Show", "Tonen", "Göster"),
         arrayOf("Hide", "Verbergen", "Gizle"),
         arrayOf("Show the locked Adult section in the menu. Until Berrie TV is closed: it is hidden again at the next start. Hide also locks it again", "Toon de vergrendelde volwassenensectie in het menu. Tot Berrie TV sluit: bij de volgende start is hij weer verborgen. Verbergen vergrendelt hem ook weer", "Kilitli Yetişkin bölümünü menüde göster. Berrie TV kapanana kadar: bir sonraki açılışta yine gizlenir. Gizle onu yeniden kilitler"),
-        arrayOf("This section is not switched on for this TV.", "Deze sectie staat niet aan voor deze tv.", "Bu bölüm bu TV için açık değil."),
     )
 
     private fun part2(): List<Array<String>> = listOf(
+        arrayOf("This section is not switched on for this TV.", "Deze sectie staat niet aan voor deze tv.", "Bu bölüm bu TV için açık değil."),
         arrayOf("Locked", "Vergrendeld", "Kilitli"),
         arrayOf("Enter the PIN", "Voer de pincode in", "PIN’i gir"),
         arrayOf("The PIN opens this section.", "De pincode opent deze sectie.", "PIN bu bölümü açar."),
@@ -462,10 +463,10 @@ internal object I18nRows {
         arrayOf("You told Berrie: ", "Je zei tegen Berrie: ", "Berrie'ye söylediğin: "),
         arrayOf("more ", "meer ", "daha çok "),
         arrayOf("less ", "minder ", "daha az "),
-        arrayOf("Berrie suggests recording", "Berrie raadt aan om op te nemen", "Berrie kaydetmeni öneriyor"),
     )
 
     private fun part3(): List<Array<String>> = listOf(
+        arrayOf("Berrie suggests recording", "Berrie raadt aan om op te nemen", "Berrie kaydetmeni öneriyor"),
         arrayOf("You recorded it before", "Je nam dit eerder op", "Bunu daha önce kaydettin"),
         arrayOf("Because you recorded ", "Omdat je opnam: ", "Kaydettiğin için: "),
         arrayOf("   ▲ buttons", "   ▲ knoppen", "   ▲ düğmeler"),
@@ -479,7 +480,8 @@ internal object I18nRows {
         arrayOf("%s h %s min", "%s u %s min", "%s sa %s dk"),
         arrayOf("%s min", "%s min", "%s dk"),
         arrayOf("Record this station", "Deze zender opnemen", "Bu istasyonu kaydet"),
-        arrayOf("Recording %s for an hour", "Neemt %s een uur lang op", "%s bir saat kaydediliyor"),
+        arrayOf("Recording %s until you stop it", "Neemt %s op tot je stopt", "%s durdurana kadar kaydediliyor"),
+        arrayOf("Stopped recording %s", "Het opnemen van %s is gestopt", "%s kaydı durduruldu"),
         arrayOf("Could not record: %s", "Opnemen lukte niet: %s", "Kaydedilemedi: %s"),
         arrayOf("Ask TV", "Vraag tv", "TV’ye sor"),
         arrayOf("Say what to watch", "Zeg wat je wilt kijken", "Ne izlemek istediğini söyle"),
@@ -614,11 +616,11 @@ internal object I18nRows {
         arrayOf("On this device", "Op dit apparaat", "Bu cihazda"),
         arrayOf("%s stations", "%s zenders", "%s istasyon"),
         arrayOf("Played before on %s", "Eerder gespeeld op %s", "Daha önce %s’de çalındı"),
-        arrayOf("30 seconds back", "30 seconden terug", "30 saniye geri"),
-        arrayOf("30 seconds forward", "30 seconden vooruit", "30 saniye ileri"),
     )
 
     private fun part4(): List<Array<String>> = listOf(
+        arrayOf("30 seconds back", "30 seconden terug", "30 saniye geri"),
+        arrayOf("30 seconds forward", "30 seconden vooruit", "30 saniye ileri"),
         arrayOf(" (you)", " (jij)", " (sen)"),
         arrayOf("Recording %s starts at %s", "Opname %s begint om %s", "%s kaydı saat %s’de başlıyor"),
         arrayOf("Channels, the guide, films, series and radio", "Zenders, de gids, films, series en radio", "Kanallar, rehber, filmler, diziler ve radyo"),
@@ -767,11 +769,11 @@ internal object I18nRows {
         arrayOf("No", "Nee", "Hayır"),
         arrayOf("Start", "Begin", "Başlangıç"),
         arrayOf("End", "Einde", "Bitiş"),
-        arrayOf("Download to this device", "Downloaden naar dit apparaat", "Bu cihaza indir"),
-        arrayOf("watch while it downloads", "kijk terwijl hij downloadt", "inerken izle"),
     )
 
     private fun part5(): List<Array<String>> = listOf(
+        arrayOf("Download to this device", "Downloaden naar dit apparaat", "Bu cihaza indir"),
+        arrayOf("watch while it downloads", "kijk terwijl hij downloadt", "inerken izle"),
         arrayOf("On this device (%s)", "Op dit apparaat (%s)", "Bu cihazda (%s)"),
         arrayOf("Plays without a connection · tap to delete it from this device", "Speelt zonder verbinding · tik om hem van dit apparaat te verwijderen", "Bağlantı olmadan oynar · bu cihazdan silmek için dokun"),
         arrayOf("Download failed", "Download mislukt", "İndirme başarısız"),
@@ -920,11 +922,11 @@ internal object I18nRows {
         arrayOf("Looking for your devices…", "Je apparaten zoeken…", "Cihazların aranıyor…"),
         arrayOf("No other device of yours is open right now. Open Berrie TV on the TV, a computer or another phone.", "Er is nu geen ander apparaat van je open. Open Berrie TV op de tv, een computer of een andere telefoon.", "Şu an açık başka bir cihazın yok. Berrie TV’yi TV’de, bir bilgisayarda veya başka bir telefonda aç."),
         arrayOf("Languages · the first one a film has is used", "Talen · de eerste die een film heeft wordt gebruikt", "Diller · filmde olan ilk dil kullanılır"),
-        arrayOf("By default", "Standaard", "Varsayılan olarak"),
-        arrayOf("Off (unless I choose)", "Uit (tenzij ik kies)", "Kapalı (ben seçmedikçe)"),
     )
 
     private fun part6(): List<Array<String>> = listOf(
+        arrayOf("By default", "Standaard", "Varsayılan olarak"),
+        arrayOf("Off (unless I choose)", "Uit (tenzij ik kies)", "Kapalı (ben seçmedikçe)"),
         arrayOf("On, first language", "Aan, eerste taal", "Açık, ilk dil"),
         arrayOf("Example subtitle", "Voorbeeld van een ondertitel", "Örnek altyazı"),
         arrayOf("Recording %s until %s", "Neemt %s op tot %s", "%s, %s saatine kadar kaydediliyor"),

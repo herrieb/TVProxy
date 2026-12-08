@@ -262,9 +262,13 @@ class Api(
     /** The radio stations (Admin → Radio on the website) and what one plays now. */
     suspend fun radio(): RadioList = getSynced("/radio", "radio", serializer())
     suspend fun radioNow(id: Long): RadioNow = get("/radio/$id/now")
-    /** Record the station for a while (the Pi takes the stream, the song is in the title). */
-    suspend fun radioRecord(id: Long, start: Double, end: Double): RadioRecording =
+    /** Record the station (the Pi takes the stream, the song is in the title).
+     *  An [end] of 0 means: keep recording until the user stops it. */
+    suspend fun radioRecord(id: Long, start: Double, end: Double = 0.0): RadioRecording =
         send("POST", "/radio/$id/record", RadioRecordBody(start, end))
+    /** End a running recording now and keep the file. */
+    suspend fun stopRecording(id: Long): StopRecording =
+        send("POST", "/recordings/$id/stop", NoteResult())
     suspend fun radioRelay(id: Long): RadioRelay = get("/radio/$id/relay")
     /** A path of this server ("/api/app/v1/...") as a full URL. */
     fun absolute(path: String) = baseUrl.trimEnd('/') + path
