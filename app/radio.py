@@ -577,6 +577,20 @@ def _noted(url: str, title: str, start: float) -> str:
     return title
 
 
+def recording_title(station: str, song: str) -> str:
+    """The title of a recording of [station]: the song that was playing.
+
+    Some stations put their own name in the song title ("NPO Radio 1 - Song"),
+    so the name is only added when it is not there yet."""
+    station = (station or "").strip()
+    song = (song or "").strip()
+    if not song:
+        return station
+    if station and song.casefold().startswith(station.casefold()):
+        return song
+    return f"{station} - {song}" if station else song
+
+
 async def now_playing(url: str) -> str:
     """read_now, kept NOW_TTL seconds per stream (one read for all listeners)."""
     hit = _NOW.get(url)

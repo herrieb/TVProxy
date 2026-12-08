@@ -118,7 +118,8 @@ if [ "$DO_SERVER" = 1 ]; then
   if [ "$RECORDING" = 1 ]; then
     echo "   skipped: a recording is running (the server keeps the old code until the next restart)"
   else
-    ssh_pi "systemctl restart tv-proxy tv-proxy-media" && sleep 18
+    # the recorder is a service of its own: it has to know the new code too (a radio recording)
+    ssh_pi "systemctl restart tv-proxy tv-proxy-media tv-proxy-recorder" && sleep 18
     H=$(ssh -o ConnectTimeout=20 "$PI" "curl -s -m 15 http://127.0.0.1:8080/health" 2>/dev/null)
     [ "$H" = "OK" ] && ok "the server is up (health OK)" || bad "the health check: $H"
   fi

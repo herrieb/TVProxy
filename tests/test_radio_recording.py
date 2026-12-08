@@ -198,3 +198,13 @@ def test_a_radio_recording_does_not_take_the_stream_of_a_tv_recording(tmp_path):
     # but two recordings of the same station do not go together
     assert check(str(path), 0, 1000, 5000, None, 4) is not None
     assert check(str(path), 0, 1000, 5000, None, 9) is None
+
+
+def test_the_recording_title_does_not_repeat_the_station_name():
+    """Some stations put their own name in the song title: it is not repeated."""
+    from app.radio import recording_title
+
+    assert recording_title("NPO Radio 1", "ABBA - SOS") == "NPO Radio 1 - ABBA - SOS"
+    assert recording_title("NPO Radio 1", "NPO Radio 1 - ABBA - SOS") == "NPO Radio 1 - ABBA - SOS"
+    assert recording_title("NPO Radio 1", "") == "NPO Radio 1"
+    assert recording_title("", "ABBA - SOS") == "ABBA - SOS"

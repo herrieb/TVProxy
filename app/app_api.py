@@ -1615,7 +1615,7 @@ async def app_radio_record(request: web.Request) -> web.Response:
     if clash and clash.blocking:
         return _error("RECORDING_CONFLICT", clash.message, 409)
     song = await radio_mod.now_playing(st["stream_url"])
-    title = f"{st['name']} - {song}" if song else st["name"]
+    title = radio_mod.recording_title(st["name"], song)
     viewer = request["viewer"]
     row = await request.config_dict["recordings"].create(
         viewer["id"], 0, title[:200], max(start, now), end,

@@ -420,7 +420,7 @@ class RecorderWorker:
                 from . import radio as radio_mod
                 song = await radio_mod.now_playing(station["stream_url"])
                 if song:
-                    await store.update(recording_id, title=f"{channel['display_name']} - {song}"[:200])
+                    await store.update(recording_id, title=radio_mod.recording_title(channel["display_name"], song)[:200])
             except Exception:
                 pass
         await asyncio.to_thread(self._write_markers, recording_id, local_path, index)
