@@ -38,8 +38,8 @@ A home IPTV system for one family, branded **Berrie** (public names
 | Server | `6fea31c` | — | Pi: `6fea31c` (7 Dec 13:04) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
 | webOS | 1.28.2 (`webos/app/appinfo.json`) | 1.28.2 (7 Dec 10:45) | **1.28.1 on the LG TV** (7 Dec 10:20) — 1.28.2 is built but the TV was off | `webos/dist/` (sideloaded, no store) |
 | Android | 2026.12.33, code 33 | 2026.12.33 (7 Dec 14:37, sha256 b2d985f7…) | **2026.12.33** (7 Dec 14:50) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.31 | 2026.12.31 (7 Dec 09:21) | **2026.12.31** (7 Dec 10:24) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.31 | 2026.12.31 (7 Dec 09:19) | **2026.12.31** (7 Dec 10:25) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Windows | 2026.12.33 | 2026.12.33 (8 Dec 17:20) | **2026.12.31** (7 Dec 10:24) — 2026.12.33 is built but not published yet | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.33 | 2026.12.33 (8 Dec 17:20) | **2026.12.31** (7 Dec 10:25) — 2026.12.33 is built but not published yet | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
@@ -499,6 +499,12 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
   and a recording that claims to record while nothing runs is cleared. A
   recording that overruns its end time (the F1 does) still blocks until ffmpeg
   is really done.
+- The **download of an adult video** is three things that all have to work:
+  the Pi fetches it (`POST /adult/download/<id>`, the state and the byte
+  counter come from `GET /adult/download/<id>`), the app asks for a signed
+  link (`GET /media-link?path=/adult/file/<id>`, **with the Adult key**),
+  and the download manager pulls the file from that link (the link is
+  signed, so it needs no key).
 - The **Adult key** (`X-Adult-Key`) must go with **every** request of that
   section, also when it is asked for through another path: the media link of a
   file is `/media-link?path=/adult/file/<id>` (the path is url-encoded there).
