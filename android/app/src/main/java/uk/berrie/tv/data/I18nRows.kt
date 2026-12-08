@@ -156,10 +156,12 @@ internal object I18nRows {
         arrayOf("The YouTube app could not be started", "De YouTube-app kon niet starten", "YouTube uygulaması başlatılamadı"),
         arrayOf("CH +/− station   ▲▼ ", "CH +/− zender   ▲▼ ", "CH +/− istasyon   ▲▼ "),
         arrayOf("   ◀▶ 30 s   OK pause", "   ◀▶ 30 s   OK pauze", "   ◀▶ 30 sn   OK duraklat"),
-        arrayOf("   Back stop", "   Back stopt", "   Geri: durdur"),
+        arrayOf("   ⏺ record", "   ⏺ opnemen", "   ⏺ kaydet"),
     )
 
     private fun part1(): List<Array<String>> = listOf(
+        arrayOf("   Back stop", "   Back stopt", "   Geri: durdur"),
+        arrayOf("Recording the station for an hour", "De zender wordt een uur opgenomen", "İstasyon bir saat kaydediliyor"),
         arrayOf("  ·  tuning in…", "  ·  afstemmen…", "  ·  bağlanıyor…"),
         arrayOf("  ·  ⏸ paused", "  ·  ⏸ gepauzeerd", "  ·  ⏸ duraklatıldı"),
         arrayOf("No stations. Add them on the website: Admin → Radio.", "Geen zenders. Voeg ze toe op de website: Admin → Radio.", "İstasyon yok. Web sitesinden ekle: Admin → Radio."),
@@ -308,11 +310,11 @@ internal object I18nRows {
         arrayOf("Hide", "Verbergen", "Gizle"),
         arrayOf("Show the locked Adult section in the menu. Until Berrie TV is closed: it is hidden again at the next start. Hide also locks it again", "Toon de vergrendelde volwassenensectie in het menu. Tot Berrie TV sluit: bij de volgende start is hij weer verborgen. Verbergen vergrendelt hem ook weer", "Kilitli Yetişkin bölümünü menüde göster. Berrie TV kapanana kadar: bir sonraki açılışta yine gizlenir. Gizle onu yeniden kilitler"),
         arrayOf("This section is not switched on for this TV.", "Deze sectie staat niet aan voor deze tv.", "Bu bölüm bu TV için açık değil."),
-        arrayOf("Locked", "Vergrendeld", "Kilitli"),
-        arrayOf("Enter the PIN", "Voer de pincode in", "PIN’i gir"),
     )
 
     private fun part2(): List<Array<String>> = listOf(
+        arrayOf("Locked", "Vergrendeld", "Kilitli"),
+        arrayOf("Enter the PIN", "Voer de pincode in", "PIN’i gir"),
         arrayOf("The PIN opens this section.", "De pincode opent deze sectie.", "PIN bu bölümü açar."),
         arrayOf("The PIN opens this section. It is asked for every time the app starts.", "De pincode opent deze sectie. Hij wordt elke keer gevraagd als de app start.", "PIN bu bölümü açar. Uygulama her açıldığında sorulur."),
         arrayOf("That PIN is not right", "Die pincode klopt niet", "Bu PIN yanlış"),
@@ -461,11 +463,11 @@ internal object I18nRows {
         arrayOf("more ", "meer ", "daha çok "),
         arrayOf("less ", "minder ", "daha az "),
         arrayOf("Berrie suggests recording", "Berrie raadt aan om op te nemen", "Berrie kaydetmeni öneriyor"),
-        arrayOf("You recorded it before", "Je nam dit eerder op", "Bunu daha önce kaydettin"),
-        arrayOf("Because you recorded ", "Omdat je opnam: ", "Kaydettiğin için: "),
     )
 
     private fun part3(): List<Array<String>> = listOf(
+        arrayOf("You recorded it before", "Je nam dit eerder op", "Bunu daha önce kaydettin"),
+        arrayOf("Because you recorded ", "Omdat je opnam: ", "Kaydettiğin için: "),
         arrayOf("   ▲ buttons", "   ▲ knoppen", "   ▲ düğmeler"),
         arrayOf("Stop", "Stoppen", "Durdur"),
         arrayOf("Did you like it?", "Vond je hem goed?", "Beğendin mi?"),
@@ -476,6 +478,9 @@ internal object I18nRows {
         arrayOf("Remote: GREEN like · YELLOW don't know · RED don't like", "Afstandsbediening: GROEN leuk · GEEL ken ik niet · ROOD niet leuk", "Kumanda: YEŞİL beğendim · SARI bilmiyorum · KIRMIZI beğenmedim"),
         arrayOf("%s h %s min", "%s u %s min", "%s sa %s dk"),
         arrayOf("%s min", "%s min", "%s dk"),
+        arrayOf("Record this station", "Deze zender opnemen", "Bu istasyonu kaydet"),
+        arrayOf("Recording %s for an hour", "Neemt %s een uur lang op", "%s bir saat kaydediliyor"),
+        arrayOf("Could not record: %s", "Opnemen lukte niet: %s", "Kaydedilemedi: %s"),
         arrayOf("Ask TV", "Vraag tv", "TV’ye sor"),
         arrayOf("Say what to watch", "Zeg wat je wilt kijken", "Ne izlemek istediğini söyle"),
         arrayOf("Not signed in", "Niet ingelogd", "Oturum açık değil"),
@@ -611,14 +616,14 @@ internal object I18nRows {
         arrayOf("Played before on %s", "Eerder gespeeld op %s", "Daha önce %s’de çalındı"),
         arrayOf("30 seconds back", "30 seconden terug", "30 saniye geri"),
         arrayOf("30 seconds forward", "30 seconden vooruit", "30 saniye ileri"),
+    )
+
+    private fun part4(): List<Array<String>> = listOf(
         arrayOf(" (you)", " (jij)", " (sen)"),
         arrayOf("Recording %s starts at %s", "Opname %s begint om %s", "%s kaydı saat %s’de başlıyor"),
         arrayOf("Channels, the guide, films, series and radio", "Zenders, de gids, films, series en radio", "Kanallar, rehber, filmler, diziler ve radyo"),
         arrayOf("Ask in words, or speak: what is on, record it, play it", "Vraag het in woorden of zeg het: wat er op is, opnemen, afspelen", "Yazarak ya da konuşarak sor: ne var, kaydet, oynat"),
         arrayOf("Listen to the radio stations, also with the screen off", "Luister naar de radiozenders, ook met het scherm uit", "Radyo istasyonlarını dinle, ekran kapalıyken de"),
-    )
-
-    private fun part4(): List<Array<String>> = listOf(
         arrayOf("Unlocked for this session", "Ontgrendeld voor deze sessie", "Bu oturum için kilidi açık"),
         arrayOf("Locked with a PIN", "Vergrendeld met een pincode", "PIN ile kilitli"),
         arrayOf("Switch viewer", "Andere kijker", "İzleyici değiştir"),
@@ -764,14 +769,14 @@ internal object I18nRows {
         arrayOf("End", "Einde", "Bitiş"),
         arrayOf("Download to this device", "Downloaden naar dit apparaat", "Bu cihaza indir"),
         arrayOf("watch while it downloads", "kijk terwijl hij downloadt", "inerken izle"),
+    )
+
+    private fun part5(): List<Array<String>> = listOf(
         arrayOf("On this device (%s)", "Op dit apparaat (%s)", "Bu cihazda (%s)"),
         arrayOf("Plays without a connection · tap to delete it from this device", "Speelt zonder verbinding · tik om hem van dit apparaat te verwijderen", "Bağlantı olmadan oynar · bu cihazdan silmek için dokun"),
         arrayOf("Download failed", "Download mislukt", "İndirme başarısız"),
         arrayOf("Tap to try again", "Tik om het opnieuw te proberen", "Tekrar denemek için dokun"),
         arrayOf("Waiting to download (Wi-Fi?)", "Wacht op downloaden (wifi?)", "İndirmeyi bekliyor (Wi-Fi?)"),
-    )
-
-    private fun part5(): List<Array<String>> = listOf(
         arrayOf("you can watch already", "je kunt al kijken", "şimdiden izleyebilirsin"),
         arrayOf("Swipe: right like · up don't know · left don't like", "Veeg: rechts leuk · omhoog ken ik niet · links niet leuk", "Kaydır: sağa beğendim · yukarı bilmiyorum · sola beğenmedim"),
         arrayOf("Pause", "Pauze", "Duraklat"),
@@ -917,14 +922,14 @@ internal object I18nRows {
         arrayOf("Languages · the first one a film has is used", "Talen · de eerste die een film heeft wordt gebruikt", "Diller · filmde olan ilk dil kullanılır"),
         arrayOf("By default", "Standaard", "Varsayılan olarak"),
         arrayOf("Off (unless I choose)", "Uit (tenzij ik kies)", "Kapalı (ben seçmedikçe)"),
+    )
+
+    private fun part6(): List<Array<String>> = listOf(
         arrayOf("On, first language", "Aan, eerste taal", "Açık, ilk dil"),
         arrayOf("Example subtitle", "Voorbeeld van een ondertitel", "Örnek altyazı"),
         arrayOf("Recording %s until %s", "Neemt %s op tot %s", "%s, %s saatine kadar kaydediliyor"),
         arrayOf("Could not record", "Opnemen lukte niet", "Kaydedilemedi"),
         arrayOf("Cancelled: %s. Auto-record will not add it again.", "Geannuleerd: %s. Automatisch opnemen voegt hem niet opnieuw toe.", "İptal edildi: %s. Otomatik kayıt onu tekrar eklemeyecek."),
-    )
-
-    private fun part6(): List<Array<String>> = listOf(
         arrayOf("Not an automatic recording", "Geen automatische opname", "Otomatik bir kayıt değil"),
         arrayOf("Will be planned again: %s", "Wordt weer gepland: %s", "Yeniden planlanacak: %s"),
         arrayOf("Skipped: %s", "Overgeslagen: %s", "Atlandı: %s"),

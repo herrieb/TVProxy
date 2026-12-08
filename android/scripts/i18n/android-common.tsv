@@ -1,3 +1,7 @@
 # ui/common/Format.kt and other shared bits
 %s h %s min	%s u %s min	%s sa %s dk
 %s min	%s min	%s dk
+# the radio recording (the phone, the TV and the desktop app)
+Record this station	Deze zender opnemen	Bu istasyonu kaydet
+Recording %s for an hour	Neemt %s een uur lang op	%s bir saat kaydediliyor
+Could not record: %s	Opnemen lukte niet: %s	Kaydedilemedi: %s

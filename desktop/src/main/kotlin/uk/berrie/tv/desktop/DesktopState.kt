@@ -1506,6 +1506,17 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         m.loadRadio(u, headersFor(u))
     }
 
+    /** Records the radio station for an hour (the Pi takes the stream; the song is in the title). */
+    fun recordRadio(st: RadioStation) = scope.launch {
+        val now = System.currentTimeMillis() / 1000.0
+        try {
+            val r = api?.radioRecord(st.id, now, now + 3600) ?: return@launch
+            say(T("Recording %s for an hour", r.recording.station.ifBlank { st.name }))
+        } catch (e: ApiException) {
+            say(T("Could not record: %s", e.message ?: "?"))
+        }
+    }
+
     private suspend fun loadRadioNow(st: RadioStation) {
         val n = guard(quiet = true) { it.radioNow(st.id) } ?: return
         if (radio?.station?.id == st.id) rsLiveTitle = n.title

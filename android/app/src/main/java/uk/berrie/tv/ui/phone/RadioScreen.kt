@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Forward30
@@ -120,6 +122,25 @@ fun RadioScreen(state: AppState, back: () -> Unit) {
                     Text(st.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
                         color = if (on) Color.White else MaterialTheme.colorScheme.onSurface)
+                    // record the station: the Pi takes the stream, the recording is named after the song
+                    androidx.compose.material3.IconButton(
+                        onClick = {
+                            state.launch {
+                                val now = System.currentTimeMillis() / 1000.0
+                                val api = state.api
+                                if (api == null) return@launch
+                                runCatching { api.radioRecord(st.id, now, now + 3600) }
+                                    .onSuccess {
+                                        state.say(T("Recording %s for an hour", it.recording.station.ifBlank { st.name }))
+                                    }
+                                    .onFailure { state.say(T("Could not record: %s", it.message ?: "?")) }
+                            }
+                        },
+                        modifier = Modifier.size(28.dp)) {
+                        androidx.compose.material3.Icon(Icons.Filled.RadioButtonChecked, T("Record this station"),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }

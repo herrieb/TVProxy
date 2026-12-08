@@ -295,6 +295,26 @@ data class CreateRecording(
 @Serializable
 data class CreatedRecording(val recording: RecordingRef, val note: String = "")
 
+/** POST /radio/<id>/record: a recording of a radio station (the song that was playing is in the title). */
+@Serializable
+data class RadioRecordBody(val start: Double, val end: Double)
+
+@Serializable
+data class RadioRecording(
+    val recording: RadioRecordingRef = RadioRecordingRef(),
+    val song: String = "",
+)
+
+@Serializable
+data class RadioRecordingRef(
+    val id: Long = 0,
+    val title: String = "",
+    val start: Double = 0.0,
+    val end: Double = 0.0,
+    @SerialName("radio_id") val radioId: Long = 0,
+    val station: String = "",
+)
+
 @Serializable
 data class PatchRecording(val start: Double? = null, val end: Double? = null, val title: String? = null)
 

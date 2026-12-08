@@ -127,7 +127,8 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 CREATE TABLE IF NOT EXISTS recordings (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     viewer_id   INTEGER NOT NULL REFERENCES viewers(id) ON DELETE CASCADE,
-    channel_id  INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    channel_id  INTEGER NOT NULL DEFAULT 0,     -- 0 for a radio station (radio_id)
+    radio_id    INTEGER NOT NULL DEFAULT 0,     -- the radio station (0 = a TV channel)
     title       TEXT NOT NULL DEFAULT '',
     start_at    REAL NOT NULL,
     end_at      REAL NOT NULL,
@@ -150,6 +151,53 @@ def _connect(path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+RECORDINGS_NEW = """CREATE TABLE IF NOT EXISTS recordings_new (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    viewer_id   INTEGER NOT NULL REFERENCES viewers(id) ON DELETE CASCADE,
+    channel_id  INTEGER NOT NULL DEFAULT 0,     -- 0 for a radio station (radio_id)
+    radio_id    INTEGER NOT NULL DEFAULT 0,     -- the radio station (0 = a TV channel)
+    title       TEXT NOT NULL DEFAULT '',
+    start_at    REAL NOT NULL,
+    end_at      REAL NOT NULL,
+    timezone    TEXT NOT NULL DEFAULT 'UTC',
+    status      TEXT NOT NULL DEFAULT 'scheduled',
+    local_path  TEXT NOT NULL DEFAULT '',
+    remote_path TEXT NOT NULL DEFAULT '',
+    error       TEXT NOT NULL DEFAULT '',
+    created_at  REAL NOT NULL,
+    updated_at  REAL NOT NULL
+)"""
+
+
+def _rebuild_recordings(conn) -> None:
+    """Rebuild the recordings table without the foreign key on channel_id.
+
+    A radio recording has no channel (radio_id instead), and SQLite cannot drop a
+    foreign key, so the table is copied into a new one. The rows keep their ids.
+    """
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN")
+        conn.execute(RECORDINGS_NEW)
+        conn.execute("""INSERT INTO recordings_new
+                        (id, viewer_id, channel_id, radio_id, title, start_at, end_at, timezone,
+                         status, local_path, remote_path, error, created_at, updated_at)
+                        SELECT id, viewer_id, channel_id, 0, title, start_at, end_at, timezone,
+                               status, local_path, remote_path, error, created_at, updated_at
+                          FROM recordings""")
+        conn.execute("DROP TABLE recordings")
+        conn.execute("ALTER TABLE recordings_new RENAME TO recordings")
+        conn.execute("COMMIT")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
 
 
 class _BaseStore:
@@ -182,6 +230,13 @@ class _BaseStore:
                 admin_cols = {r[1] for r in conn.execute("PRAGMA table_info(admin_users)")}
                 if "viewer_id" not in admin_cols:     # account -> the viewer it watches as (app login)
                     conn.execute("ALTER TABLE admin_users ADD COLUMN viewer_id INTEGER")
+                rec_cols = {r[1] for r in conn.execute("PRAGMA table_info(recordings)")}
+                if "radio_id" not in rec_cols:
+                    # a radio recording has no channel: the foreign key on channel_id has to go
+                    # (SQLite cannot drop one, so the table is rebuilt with the same rows)
+                    _rebuild_recordings(conn)
+                conn.execute("CREATE INDEX IF NOT EXISTS recordings_schedule_idx ON recordings(status, start_at)")
+                conn.execute("CREATE INDEX IF NOT EXISTS recordings_viewer_idx ON recordings(viewer_id, start_at DESC)")
                 conn.execute("UPDATE viewers SET short_code=lower(substr(hex(randomblob(3)),1,4)) WHERE short_code IS NULL")
                 self._initialized = True
             finally:
@@ -1004,17 +1059,17 @@ class ApiTokenStore(_BaseStore):
 
 class RecordingStore(_BaseStore):
     async def create(self, viewer_id: int, channel_id: int, title: str,
-                     start_at: float, end_at: float, timezone: str):
+                     start_at: float, end_at: float, timezone: str, radio_id: int = 0):
         now = time.time()
         def _do():
             conn = self._conn()
             try:
                 cur = conn.execute(
                     """INSERT INTO recordings
-                       (viewer_id, channel_id, title, start_at, end_at,
+                       (viewer_id, channel_id, radio_id, title, start_at, end_at,
                         timezone, status, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)""",
-                    (viewer_id, channel_id, title[:200], start_at, end_at,
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)""",
+                    (viewer_id, channel_id, radio_id, title[:200], start_at, end_at,
                      timezone[:64], now, now),
                 )
                 return cur.lastrowid

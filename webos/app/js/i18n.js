@@ -159,7 +159,9 @@
     // ---- radio
     ['CH +/− station   ▲▼ ', 'CH +/− zender   ▲▼ ', 'CH +/− istasyon   ▲▼ '],
     ['   ◀▶ 30 s   OK pause', '   ◀▶ 30 s   OK pauze', '   ◀▶ 30 sn   OK duraklat'],
+    ['   ⏺ record', '   ⏺ opnemen', '   ⏺ kaydet'],
     ['   Back stop', '   Back stopt', '   Geri: durdur'],
+    ['Recording the station for an hour', 'De zender wordt een uur opgenomen', 'İstasyon bir saat kaydediliyor'],
     ['  ·  tuning in…', '  ·  afstemmen…', '  ·  bağlanıyor…'],
     ['  ·  ⏸ paused', '  ·  ⏸ gepauzeerd', '  ·  ⏸ duraklatıldı'],
     ['No stations. Add them on the website: Admin → Radio.', 'Geen zenders. Voeg ze toe op de website: Admin → Radio.', 'İstasyon yok. Web sitesinden ekle: Admin → Radio.'],

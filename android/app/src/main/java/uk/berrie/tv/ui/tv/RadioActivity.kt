@@ -208,6 +208,17 @@ class RadioActivity : ComponentActivity() {
                 Text(T("CH +/− station   ▲▼ ") + mode.label + (if (shift.can) T("    ◀▶ 30 s    OK %s", if (shift.paused) T("play") else T("pause")) else "") +
                     T("   Back stop"), color = Palette.muted.copy(alpha = .7f), fontSize = 14.sp,
                     modifier = Modifier.padding(top = 6.dp))
+                // record the station: the Pi takes the stream, the recording is named after the song
+                TvButton(TvStyle.Secondary, {
+                    app.launch {
+                        val now = System.currentTimeMillis() / 1000.0
+                        val a = app.api
+                        if (a == null) return@launch
+                        runCatching { a.radioRecord(st.id, now, now + 3600) }
+                            .onSuccess { say(T("Recording %s for an hour", it.recording.station.ifBlank { st.name })) }
+                            .onFailure { say(T("Could not record: %s", it.message ?: "?")) }
+                    }
+                }) { Text("⏺ " + T("Record this station")) }
             }
         }
     }

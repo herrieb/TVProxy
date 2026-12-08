@@ -111,11 +111,25 @@ def _safe_name(value: str) -> str:
     return value[:100] or "recording"
 
 
+def _radio_station(radio_mod, db_path: str, radio_id: int) -> dict | None:
+    """The radio station [radio_id] from the database (the radio stations live in the same file)."""
+    if not db_path:
+        return None
+    db = sqlite3.connect(db_path, timeout=10)
+    try:
+        db.row_factory = sqlite3.Row
+        return radio_mod.get(db, radio_id)
+    finally:
+        db.close()
+
+
 class RecorderWorker:
     def __init__(self, stores: dict):
         self.stores = stores
         self.tasks: dict[int, asyncio.Task] = {}
         self.streaming: set[int] = set()    # recordings that hold the provider stream now
+        self.radio_streaming: set[int] = set()   # radio recordings (their own stream, not the provider's)
+        self.radio_stations: dict[int, int] = {}   # radio station id -> recording id
         self.waiting: set[int] = set()
         self.stopped = False
 
@@ -128,7 +142,11 @@ class RecorderWorker:
                 parts = _parts(Path(row["local_path"])) if row.get("local_path") else []
                 if row["end_at"] > time.time() or parts:
                     logger.warning("recording-resume id=%s parts=%d", row["id"], len(parts))
-                    self.streaming.add(row["id"])
+                    if row.get("radio_id"):
+                        self.radio_stations[row["radio_id"]] = row["id"]
+                        self.radio_streaming.add(row["id"])
+                    else:
+                        self.streaming.add(row["id"])
                     self.tasks[row["id"]] = asyncio.create_task(self._record(row, resume=True))
                 else:
                     await self.stores["recordings"].update(
@@ -145,12 +163,15 @@ class RecorderWorker:
             await asyncio.sleep(5)
 
     async def _start_due(self) -> None:
-        """Start due recordings, one at a time.
+        """Start due recordings, one TV channel at a time.
 
         The provider allows one stream: a second ffmpeg would knock the running
         one off and the two would keep fighting. A recording that is due while
         another one runs waits and records whatever is left once the stream is
-        free; if nothing is left it is marked failed."""
+        free; if nothing is left it is marked failed.
+
+        A radio recording is different: the station has its own stream, so it
+        runs next to a TV recording (one radio station at a time)."""
         store = self.stores["recordings"]
         now = time.time()
         await self._clear_stuck()
@@ -162,6 +183,20 @@ class RecorderWorker:
                 self.waiting.discard(rid)
                 await store.update(rid, status="failed",
                                    error="not recorded: the stream was in use by another recording")
+                continue
+            radio_id = row.get("radio_id") or 0
+            if radio_id:
+                # the station's own stream: it does not fight the provider's
+                if radio_id in self.radio_stations:
+                    if rid not in self.waiting:
+                        self.waiting.add(rid)
+                        logger.warning("recording-waiting id=%s: the station is already being recorded", rid)
+                        await store.update(rid, error="waiting: the station is already being recorded")
+                    continue
+                self.waiting.discard(rid)
+                self.radio_stations[radio_id] = rid
+                self.radio_streaming.add(rid)
+                self.tasks[rid] = asyncio.create_task(self._record(row))
                 continue
             if self.streaming:
                 if rid not in self.waiting:
@@ -242,14 +277,29 @@ class RecorderWorker:
             await (self._record_inner(row, resume=True) if resume else self._record_inner(row))
         finally:
             self.streaming.discard(row["id"])
+            self.radio_streaming.discard(row["id"])
+            radio_id = row.get("radio_id") or 0
+            if radio_id and self.radio_stations.get(radio_id) == row["id"]:
+                self.radio_stations.pop(radio_id, None)
 
     async def _record_inner(self, row: dict, resume: bool = False) -> None:
         store = self.stores["recordings"]
         recording_id = row["id"]
         viewer = await self.stores["viewers"].get(row["viewer_id"])
-        channel = await self.stores["channels"].get(row["channel_id"])
+        radio_id = row.get("radio_id") or 0
+        station = None
+        if radio_id:
+            # a radio station: the stream is the station's own url (no channel, no quality variants)
+            from . import radio as radio_mod
+            station = await asyncio.to_thread(_radio_station, radio_mod, getattr(store, "path", None), radio_id)
+            channel = {"display_name": (station or {}).get("name") or "Radio"}
+        else:
+            channel = await self.stores["channels"].get(row["channel_id"])
         if not viewer or not channel or viewer.get("disabled"):
             await store.update(recording_id, status="failed", error="viewer or channel unavailable")
+            return
+        if radio_id and not station:
+            await store.update(recording_id, status="failed", error="the radio station is gone")
             return
         if storage_status()["free_bytes"] <= DISK_RESERVE:
             await store.update(recording_id, status="disk_rejected", error="10 GB disk reserve would be breached")
@@ -264,12 +314,16 @@ class RecorderWorker:
             await store.update(recording_id, status="recording", local_path=str(local_path), error="")
         # Same channel in other qualities (FHD/HD/plain/SD...): used when the
         # current one keeps dropping. The requested channel is always first.
-        variants = channel_variants(channel, await self.stores["channels"].list_all(),
-                                    viewer.get("allowed_channel_ids") or [])
+        if radio_id:
+            variants = [channel]
+            url = station["stream_url"]
+        else:
+            variants = channel_variants(channel, await self.stores["channels"].list_all(),
+                                        viewer.get("allowed_channel_ids") or [])
+            url = _live_url(variants[0], viewer)
         current = 0
         short_failures = 0
         switch_notes: list[str] = []
-        url = _live_url(variants[current], viewer)
         chunks = []
         index: list[list[float]] = []       # [unix time, bytes written so far]
         written = 0                          # bytes in the chunks before the current one
@@ -344,6 +398,10 @@ class RecorderWorker:
                     stderr_task.cancel()
                     await asyncio.gather(stderr_task, return_exceptions=True)
         self.streaming.discard(recording_id)     # the stream is free; joining/upload follow
+        if radio_id:
+            self.radio_streaming.discard(recording_id)
+            if self.radio_stations.get(radio_id) == recording_id:
+                self.radio_stations.pop(radio_id, None)
         if not chunks:
             await store.update(recording_id, status="failed", error=last_error or "ffmpeg produced no recording")
             return
@@ -356,6 +414,15 @@ class RecorderWorker:
                     shutil.copyfileobj(part, output)
                 chunk.unlink(missing_ok=True)
         index_file.unlink(missing_ok=True)
+        if radio_id:
+            # a radio station: the recording is named after the song that was playing
+            try:
+                from . import radio as radio_mod
+                song = await radio_mod.now_playing(station["stream_url"])
+                if song:
+                    await store.update(recording_id, title=f"{channel['display_name']} - {song}"[:200])
+            except Exception:
+                pass
         await asyncio.to_thread(self._write_markers, recording_id, local_path, index)
         if LIBRARY_UPLOAD_URL and LIBRARY_UPLOAD_TOKEN:
             await store.update(recording_id, status="uploading")

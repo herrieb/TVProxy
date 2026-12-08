@@ -1688,6 +1688,16 @@
     return st.logo ? h('img', { class: cls || 'st-logo', src: st.logo, alt: '' })
       : h('div', { class: (cls || 'st-logo') + ' st-initials', text: st.name.replace(/[^A-Za-z0-9ÇĞİÖŞÜçğıöşü% ]/g, '').split(' ').map(function (w) { return w.charAt(0); }).join('').slice(0, 3) });
   }
+  /** Record the station for an hour: the Pi takes the stream, the recording is named after the song. */
+  function recordRadio(st) {
+    if (!st) return;
+    var t = now();
+    api('POST', '/radio/' + st.id + '/record', { start: t, end: t + 3600 }).then(function () {
+      toast(T('Recording the station for an hour'));
+    }, function (e) {
+      toast(e.message || String(e));
+    });
+  }
   function radioView() {
     var list = h('div', { class: 'scroll', style: { top: '240px' } }), tabsRow = null;
     if (!S.stations) list.appendChild(h('div', { class: 'sub', text: T('Loading…') }));
@@ -1889,7 +1899,7 @@
           (r.pausedAt !== undefined ? T('  ·  ⏸ paused') : '') + (rsBehind(r) >= 3 ? '  ·  ' + fmtBehind(rsBehind(r)) + T(' behind live') : '') }),
         h('div', { class: 'rc-title ellipsis', text: song[1] || (r.title ? r.title : T('Live')) }),
         h('div', { class: 'rc-artist ellipsis', text: song[0] || r.station.country || '' }),
-        h('div', { class: 'rc-hint', text: T('CH +/− station   ▲▼ ') + (viz ? T(viz.name()) : '') + (r.src ? T('   ◀▶ 30 s   OK pause') : '') + T('   Back stop') }))));
+        h('div', { class: 'rc-hint', text: T('CH +/− station   ▲▼ ') + (viz ? T(viz.name()) : '') + (r.src ? T('   ◀▶ 30 s   OK pause') : '') + T('   ⏺ record') + T('   Back stop') }))));
   }
   /** Dimmed: the logo and the song wander slowly over the screen (no burn-in). */
   function moveDim() {
@@ -2018,11 +2028,13 @@
   }
   function fmtBehind(s) { s = Math.round(s); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
 
-  /** The radio on the remote: CH +/- station, ▲▼ visualization, ◀▶ 30 s back / forward, OK pause / play.
+  /** The radio on the remote: CH +/- station, ▲▼ visualization, ◀▶ 30 s back / forward, OK pause / play,
+   * RED records the station for an hour.
    * (The media keys do the same where a remote has them.) */
   function radioKey(k) {
     if (k === K.CH_UP) { zapRadio(1); return true; }
     if (k === K.CH_DOWN) { zapRadio(-1); return true; }
+    if (k === K.RED) { recordRadio(S.radio && S.radio.station); return true; }
     if ((k === K.UP || k === K.DOWN) && viz) { store.set('vizMode', viz.next(k === K.UP ? 1 : -1)); vizModeChanged(); renderRadio(); toast(T(viz.name())); return true; }
     if (k === K.OK || k === K.PAUSE || k === K.PLAY) { if (radioAudio.paused || S.radio.pausedAt !== undefined) rsResume(); else rsPause(); return true; }
     if (k === K.LEFT || k === K.RIGHT || k === K.REW || k === K.FF) { rsSeek(k === K.LEFT || k === K.REW ? -RS_STEP : RS_STEP); return true; }

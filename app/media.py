@@ -487,12 +487,15 @@ def forced_busy(path: str, now: float | None = None) -> dict | None:
 
 
 def recording_has_priority(db_path: str, lead: int, now: float | None = None) -> dict | None:
-    """The recording that is running or starts within `lead` seconds, else None."""
+    """The recording that is running or starts within `lead` seconds, else None.
+
+    A radio recording (channel_id 0) has its own stream: it does not take the
+    provider's connection, so it never takes priority over what the TV watches."""
     now = time.time() if now is None else now
     rows = _recordings_query(
         db_path,
-        _REC_COLUMNS + " WHERE status = 'recording'"
-        "    OR (status = 'scheduled' AND start_at <= ? AND end_at > ?)"
+        _REC_COLUMNS + " WHERE COALESCE(channel_id, -1) <> 0 AND (status = 'recording'"
+        "    OR (status = 'scheduled' AND start_at <= ? AND end_at > ?))"
         " ORDER BY start_at LIMIT 1",
         (now + lead, now))
     return rows[0] if rows else None
@@ -505,7 +508,8 @@ def recording_warning(db_path: str, window: int, now: float | None = None) -> st
         db_path,
         "SELECT COALESCE(NULLIF(r.title, ''), 'a recording') AS title, r.start_at, r.status,"
         " COALESCE(c.display_name, '') AS channel FROM recordings r LEFT JOIN channels c ON c.id = r.channel_id"
-        " WHERE r.status = 'recording' OR (r.status = 'scheduled' AND r.start_at <= ? AND r.end_at > ?)"
+        " WHERE COALESCE(r.channel_id, -1) <> 0 AND (r.status = 'recording'"
+        "    OR (r.status = 'scheduled' AND r.start_at <= ? AND r.end_at > ?))"
         " ORDER BY r.start_at LIMIT 1",
         (now + window, now))
     if not rows or rows[0]["status"] == "recording":

@@ -373,6 +373,17 @@ test('radio: a relay stream that breaks: the same station again, straight from t
   assert.strictEqual(d.getElementById('radio-audio').src, 'https://station.example/a');
 });
 
+test('radio: the RED key records the station for an hour', async () => {
+  const { d, w, calls } = bootRadio({});
+  await startRadio(d);
+  key(w, RED); await settle(); await settle();
+  const post = calls.filter((c) => c.method === 'POST' && /\/radio\/1\/record$/.test(c.url));
+  assert.strictEqual(post.length, 1, 'the station was not recorded');
+  assert.ok(post[0].body.end > post[0].body.start, 'the recording lasts');
+  assert.ok(post[0].body.end - post[0].body.start >= 3500, 'the recording lasts an hour');
+  assert.match(d.getElementById('toast').textContent, /Recording the station for an hour/);
+});
+
 test('radio: Dimmed (only the station and the song) pauses measuring; switching modes never reloads the stream', async () => {
   const asked = [];
   const { d, w, calls } = bootRadio({ [RELAY + '/viz']: (b, p) => { asked.push(p); return { fps: 20, start: 0, levels: [], ended: false }; } });

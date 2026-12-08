@@ -834,12 +834,16 @@ async def app_guide_search(request: web.Request) -> web.Response:
 # ---------------------------------------------------------------------------
 
 def _status_db(db, now: float) -> dict:
-    running = db.execute("SELECT r.id, r.title, r.start_at, r.end_at, r.viewer_id, c.display_name AS channel "
+    running = db.execute("SELECT r.id, r.title, r.start_at, r.end_at, r.viewer_id, "
+                         "COALESCE(c.display_name, rs.name, '') AS channel "
                          "FROM recordings r LEFT JOIN channels c ON c.id=r.channel_id "
+                         "LEFT JOIN radio_stations rs ON rs.id=r.radio_id "
                          "WHERE r.status='recording' ORDER BY r.start_at LIMIT 1").fetchone()
-    upcoming = db.execute("SELECT r.id, r.title, r.start_at, r.end_at, r.viewer_id, c.display_name AS channel "
-                          "FROM recordings r LEFT JOIN channels c ON c.id=r.channel_id "
-                          "WHERE r.status='scheduled' AND r.end_at > ? ORDER BY r.start_at LIMIT 1",
+    upcoming = db.execute("SELECT r.id, r.title, r.start_at, r.end_at, r.viewer_id, "
+                           "COALESCE(c.display_name, rs.name, '') AS channel "
+                           "FROM recordings r LEFT JOIN channels c ON c.id=r.channel_id "
+                           "LEFT JOIN radio_stations rs ON rs.id=r.radio_id "
+                           "WHERE r.status='scheduled' AND r.end_at > ? ORDER BY r.start_at LIMIT 1",
                           (now,)).fetchone()
     names = {r[0]: r[1] for r in db.execute("SELECT id, display_name FROM channels WHERE id IN "
                                             "(SELECT channel_id FROM recordings WHERE status IN "
@@ -950,6 +954,16 @@ def _library_db(db, viewer_id: int, account_id: int):
     rows = [dict(r) for r in db.execute(
         "SELECT r.*, c.display_name AS channel FROM recordings r LEFT JOIN channels c ON c.id=r.channel_id "
         "WHERE r.viewer_id=? AND r.status='completed' ORDER BY r.start_at DESC", (viewer_id,))]
+    # a radio recording has no channel: the station's name is shown instead
+    names = {}
+    try:
+        for r in db.execute("SELECT id, name FROM radio_stations"):
+            names[r["id"]] = r["name"]
+    except sqlite3.OperationalError:
+        pass
+    for r in rows:
+        if r.get("radio_id") and not r.get("channel"):
+            r["channel"] = names.get(r["radio_id"], "")
     ids = [r["id"] for r in rows]
     marks = markers_mod.load_db(db, ids)
     ads = adskip_mod.load(db, ids)
@@ -1005,15 +1019,27 @@ async def app_library(request: web.Request) -> web.Response:
 
 
 def _upcoming_db(db, viewer_id: int, all_viewers: bool, now: float):
-    sql = ("SELECT r.id, r.title, r.channel_id, r.start_at, r.end_at, r.status, r.error, r.viewer_id, "
-           "c.display_name AS channel, v.name AS viewer FROM recordings r "
-           "LEFT JOIN channels c ON c.id=r.channel_id LEFT JOIN viewers v ON v.id=r.viewer_id "
+    sql = ("SELECT r.id, r.title, r.channel_id, r.radio_id, r.start_at, r.end_at, r.status, r.error, r.viewer_id, "
+           "c.display_name AS channel, rs.name AS radio_station, v.name AS viewer FROM recordings r "
+           "LEFT JOIN channels c ON c.id=r.channel_id "
+           "LEFT JOIN radio_stations rs ON rs.id=r.radio_id "
+           "LEFT JOIN viewers v ON v.id=r.viewer_id "
            "WHERE r.status IN ('scheduled','recording','cancelling') AND r.end_at > ?")
     params: list = [now]
     if not all_viewers:
         sql += " AND r.viewer_id=?"
         params.append(viewer_id)
-    recs = [dict(r) for r in db.execute(sql + " ORDER BY r.start_at", params)]
+    try:
+        recs = [dict(r) for r in db.execute(sql + " ORDER BY r.start_at", params)]
+    except sqlite3.OperationalError:        # the radio stations table is not here (no radio on this server)
+        sql = ("SELECT r.id, r.title, r.channel_id, r.radio_id, r.start_at, r.end_at, r.status, r.error, r.viewer_id, "
+               "c.display_name AS channel, v.name AS viewer FROM recordings r "
+               "LEFT JOIN channels c ON c.id=r.channel_id LEFT JOIN viewers v ON v.id=r.viewer_id "
+               "WHERE r.status IN ('scheduled','recording','cancelling') AND r.end_at > ?")
+        recs = [dict(r) for r in db.execute(sql + " ORDER BY r.start_at", params)]
+    for r in recs:
+        if r.get("radio_id") and not r.get("channel"):
+            r["channel"] = r.get("radio_station") or ""
     try:
         logs = {r["recording_id"]: dict(r) for r in db.execute(
             "SELECT l.recording_id, l.rule_id, l.match_key, r.name AS rule FROM autorecord_log l "
@@ -1125,7 +1151,8 @@ async def app_recording_patch(request: web.Request) -> web.Response:
     limit = (24 if _is_manager(request) else 4) * 3600
     if end <= start or end - start > limit or end <= time.time():
         return _error("VALIDATION_ERROR", f"End must be after start, in the future, at most {limit // 3600} h", 422)
-    clash = await asyncio.to_thread(check_conflict, _db_path(request), rec["channel_id"], start, end, rec["id"])
+    clash = await asyncio.to_thread(check_conflict, _db_path(request), rec["channel_id"], start, end, rec["id"],
+                                    rec.get("radio_id") or 0)
     if clash and clash.blocking:
         return _error("RECORDING_CONFLICT", clash.message, 409)
     await request.config_dict["recordings"].update(rec["id"], start_at=start, end_at=end,
@@ -1556,6 +1583,47 @@ async def app_radio_relay(request: web.Request) -> web.Response:
         return _error("NOT_FOUND", "Unknown station", 404)
     sig = gcast_mod.sign(_db_path(request), f"radio/{sid}")
     return web.json_response({"id": sid, "path": f"/api/app/v1/cg/{sig}/radio/{sid}"})
+
+
+async def app_radio_record(request: web.Request) -> web.Response:
+    """POST /radio/<id>/record {"start": unix, "end": unix} -> record the station.
+
+    The recorder takes the station's own stream (the provider's limit of one stream at a time does
+    not apply to the radio: it is a different stream). The recording is named after the song that
+    was playing."""
+    from . import radio as radio_mod
+    sid = _int(request.match_info["id"], 0)
+    st = await _run(_db_path(request), radio_mod.get, sid)
+    if not st or not st["enabled"]:
+        return _error("NOT_FOUND", "Unknown station", 404)
+    try:
+        data = await request.json()
+    except ValueError:
+        return _error("INVALID_JSON", "Request body must be JSON", 400)
+    now = time.time()
+    start = _float(data.get("start"), now)
+    end = _float(data.get("end"), 0)
+    if end <= start:
+        end = start + 3600
+    if end <= now:
+        return _error("VALIDATION_ERROR", "That is in the past", 422)
+    limit = (24 if _is_manager(request) else 4) * 3600
+    if end - start > limit:
+        return _error("TOO_LONG", f"Recordings can be at most {limit // 3600} hours", 422)
+    from .conflicts import check as check_conflict
+    clash = await asyncio.to_thread(check_conflict, _db_path(request), 0, start, end, None, sid)
+    if clash and clash.blocking:
+        return _error("RECORDING_CONFLICT", clash.message, 409)
+    song = await radio_mod.now_playing(st["stream_url"])
+    title = f"{st['name']} - {song}" if song else st["name"]
+    viewer = request["viewer"]
+    row = await request.config_dict["recordings"].create(
+        viewer["id"], 0, title[:200], max(start, now), end,
+        str(data.get("time_zone") or "Europe/Amsterdam"), radio_id=sid)
+    return web.json_response(
+        {"recording": {"id": row["id"], "title": row["title"], "start": row["start_at"],
+                       "end": row["end_at"], "radio_id": sid, "station": st["name"]},
+         "song": song}, status=201)
 
 
 async def app_radio_now(request: web.Request) -> web.Response:
@@ -2119,6 +2187,12 @@ async def app_adult_file(request: web.Request) -> web.StreamResponse:
 def init_schema(db_path: str) -> None:
     ar.connect(db_path).close()                 # auto-record tables (also on servers without rules)
     adult_mod.init_schema(db_path)              # the Adult section
+    from . import radio as radio_mod
+    rdb = sqlite3.connect(db_path, timeout=10)
+    try:
+        radio_mod.ensure(rdb)                   # the radio stations (and their table)
+    finally:
+        rdb.close()
     db = sqlite3.connect(db_path, timeout=10)
     try:
         db.executescript(SCHEMA)
@@ -2185,6 +2259,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/films", app_films)
     r.add_get("/radio", app_radio)
     r.add_get("/radio/{id}/now", app_radio_now)
+    r.add_post("/radio/{id}/record", app_radio_record)
     r.add_get("/lyrics", app_lyrics)
     from . import follow as follow_mod
     follow_mod.routes(r)
