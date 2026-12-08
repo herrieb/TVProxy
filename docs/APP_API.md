@@ -175,11 +175,12 @@ SOS"; a station that already puts its own name in the song title is not
 repeated). The Pi takes the station's **own** stream, so this does **not** take
 the provider's connection: a TV recording goes on at the same time. The
 recording has no channel (`radio_id` instead of `channel_id`). **Without an
-`end` the recording goes on until the user stops it** (see
-`POST /recordings/{id}/stop` below); with an `end` it stops then (`422
-TOO_LONG` when it is longer than 4 h for a viewer account, 24 h for
-owner/admin). `409 RECORDING_CONFLICT` (the same station is already being
-recorded), `404 NOT_FOUND` (no such station).
+`end` the recording stops after an hour** (the standard); with an `end` it
+stops then (`422 TOO_LONG` when it is longer than 4 h for a viewer account,
+24 h for owner/admin). `{"until_stopped": true}` records until the user stops
+it (no end). The user can stop it sooner with
+`POST /recordings/{id}/stop` (below). `409 RECORDING_CONFLICT` (the same
+station is already being recorded), `404 NOT_FOUND` (no such station).
 
 ### `POST /recordings/{id}/stop` — **end a running recording, keep the file**
 `{"stopped": 42, "was": "recording", "kept": true}`. The recorder stops

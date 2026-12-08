@@ -212,16 +212,17 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
   takes the station's own stream — it does **not** take the provider's
   connection, so a TV recording goes on at the same time — and the recording
   is named after the song that was playing ("NPO Radio 1 - Langs de Lijn …").
-  The recording **goes on until the user stops it** (the button turns into
-  "Stop recording"; cancelling it stops it but keeps the file). A radio
+  The recording has a **stop time: an hour is the standard** (the apps show
+  when it stops; the user can stop it sooner — the button turns into "Stop
+  recording", and cancelling it stops it but keeps the file). A radio
   recording has no channel: the `recordings` table got a `radio_id` column
   and its foreign key on `channel_id` had to go (the table is rebuilt with the
   same rows). **Tested on the Pi** (NPO Radio 1: started, ran on, stopped
   after four minutes — the file plays, has the right length and is in the
-  library with the song in the title). **Not tested yet on the phones, the Mi
-  Box or a PC** — the buttons are there but nobody has pressed them. The
-  webOS app is built (1.28.4) but **not** on the TV (the user asked not to
-  touch the TV).
+  library with the song in the title; a second test showed the stop time an
+  hour later). **Not tested yet on the phones, the Mi Box or a PC** — the
+  buttons are there but nobody has pressed them. The webOS app is built
+  (1.28.5) but **not** on the TV (the user asked not to touch the TV).
 
 ## Tests (30 Nov, evening)
 
