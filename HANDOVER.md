@@ -35,11 +35,11 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `6fea31c` | — | Pi: `6fea31c` (7 Dec 13:04) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.28.2 (`webos/app/appinfo.json`) | 1.28.2 (7 Dec 10:45) | **1.28.1 on the LG TV** (7 Dec 10:20) — 1.28.2 is built but the TV was off | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.33, code 33 | 2026.12.33 (7 Dec 14:37, sha256 b2d985f7…) | **2026.12.33** (7 Dec 14:50) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.33 | 2026.12.33 (8 Dec 17:04) | **2026.12.33** (8 Dec 18:26) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.33 | 2026.12.33 (8 Dec 17:02) | **2026.12.33** (8 Dec 18:27) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Server | `5bd8a82` | — | Pi: `5bd8a82` (8 Dec 20:37) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
+| webOS | 1.28.3 (`webos/app/appinfo.json`) | 1.28.3 (8 Dec 20:36) | **1.28.3 on the LG TV** (8 Dec 20:36) | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.34, code 34 | 2026.12.34 (8 Dec 20:37) | **2026.12.34** (8 Dec 20:38) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.34 | 2026.12.34 (8 Dec 20:38) | **2026.12.34** (8 Dec 20:39) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.34 | 2026.12.34 (8 Dec 20:38) | **2026.12.34** (8 Dec 20:39) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
@@ -68,6 +68,16 @@ a **finished recording no longer keeps the channel away from the TV** (the statu
 is `processing` while the file is joined, and a recording that says it is
 recording while nothing is running is cleared) — in webOS 1.28.1, Android
 2026.12.31 and desktop 2026.12.31 (all three published).
+The work of 8 Dec: the **radio can be recorded** — a button in the phone, the
+TV and the desktop app (on the LG TV the RED key while the radio plays); the
+Pi takes the station's own stream (it does not take the provider's connection,
+so a TV recording goes on at the same time) and the recording is named after
+the song that was playing ("NPO Radio 1 - Langs de Lijn …"). The station's
+name is not repeated when the station already puts it in the song title. A
+radio recording has no channel: the recordings table got a `radio_id` column
+and its foreign key on `channel_id` had to go (SQLite cannot drop one, so the
+table is rebuilt with the same rows — see the pitfalls) — in webOS 1.28.3,
+Android 2026.12.34 and desktop 2026.12.34 (all three published).
 When you build, raise the version, fill in "Last built"; fill in
 "Published" only when it was really published or installed. A built but
 unpublished version is fine; say so in the table.
@@ -517,6 +527,22 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 - **Never reboot the Pi or the TV** (the user, 7 Dec): restart the *services*
   instead (`systemctl restart tv-proxy`), and only when nothing plays or
   records.
+- The **recorder is a service of its own** (`tv-proxy-recorder`), so
+  `systemctl restart tv-proxy` alone leaves it with the old code: the
+  deploy script restarts all three (`tv-proxy`, `tv-proxy-media`,
+  `tv-proxy-recorder`).
+- **A radio recording has no channel**, so the `recordings` table got a
+  `radio_id` column — and the **foreign key on `channel_id` had to go**
+  (SQLite cannot drop one, so `app/stores.py:_rebuild_recordings` copies the
+  table into a new one and renames it; the rows keep their ids). A radio
+  recording also does **not** take the provider's connection: it has its own
+  stream, so it runs next to a TV recording (`app/conflicts.py` and
+  `app/media.py` skip the radio rows when they look for a clash).
+- **Every ffmpeg run starts its clock at 0**, so when the recorder had to
+  start it again (the stream dropped) the parts each began at 0: the
+  recording's own timestamps were wrong and a three-minute radio recording
+  showed as nine seconds. The next part now gets `-output_ts_offset` with
+  the time already in the file (`app/recorder.py:_media_seconds`).
 
 - The Pi sudo password is not in this file, but it is in the user's own
   `~/.bash_history` (`sudo -S` lines). It works for the Pi from srv01.

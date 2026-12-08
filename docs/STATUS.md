@@ -207,6 +207,17 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
       votes count 0.8).
     - **The 10 films of a round are new**: the films that were on the table
       (and not judged) do not come back the same day (table `taste_shown`).
+- **The radio can be recorded** (8 Dec): a button in the phone, the TV and
+  the desktop app (on the LG TV the RED key while the radio plays). The Pi
+  takes the station's own stream — it does **not** take the provider's
+  connection, so a TV recording goes on at the same time — and the recording
+  is named after the song that was playing ("NPO Radio 1 - Langs de Lijn …").
+  A radio recording has no channel: the `recordings` table got a `radio_id`
+  column and its foreign key on `channel_id` had to go (the table is rebuilt
+  with the same rows). **Tested on the Pi** (NPO Radio 1, three minutes, the
+  file plays and is in the library with the song in the title). **Not tested
+  yet on the phones, the Mi Box or a PC** — the buttons are there but nobody
+  has pressed them.
 
 ## Tests (30 Nov, evening)
 
