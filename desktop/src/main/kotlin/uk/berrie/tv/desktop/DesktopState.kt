@@ -1506,8 +1506,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         m.loadRadio(u, headersFor(u))
     }
 
-    /** Records the radio station (the Pi takes the stream; the song is in the title) — or stops the
-     *  recording that is running, when the station is already being recorded. */
+    /** Records the radio station (the Pi takes the stream; the song is in the title; it stops after
+     *  an hour) — or stops the recording that is running, when the station is already being recorded. */
     fun recordRadio(st: RadioStation) = scope.launch {
         val running = uk.berrie.tv.data.Radio.recording(upcoming, st.id)
         try {
@@ -1516,7 +1516,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                 say(T("Stopped recording %s", st.name))
             } else {
                 val r = api?.radioRecord(st.id, System.currentTimeMillis() / 1000.0) ?: return@launch
-                say(T("Recording %s until you stop it", r.recording.station.ifBlank { st.name }))
+                say(T("Recording %s until %s", r.recording.station.ifBlank { st.name }, Fmt.time(r.recording.end)))
             }
             refreshUpcoming()
         } catch (e: ApiException) {

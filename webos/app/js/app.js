@@ -1688,8 +1688,8 @@
     return st.logo ? h('img', { class: cls || 'st-logo', src: st.logo, alt: '' })
       : h('div', { class: (cls || 'st-logo') + ' st-initials', text: st.name.replace(/[^A-Za-z0-9ÇĞİÖŞÜçğıöşü% ]/g, '').split(' ').map(function (w) { return w.charAt(0); }).join('').slice(0, 3) });
   }
-  /** Record the station: the Pi takes the stream and keeps recording until the user stops it.
-   *  When the station is already being recorded, the recording is stopped instead. */
+  /** Record the station: the Pi takes the stream, the recording stops after an hour (the user can
+   *  stop it sooner). When the station is already being recorded, it is stopped instead. */
   function recordRadio(st) {
     if (!st) return;
     var running = radioRecording(st.id);
@@ -1700,8 +1700,8 @@
       }, function (e) { toast(e.message || String(e)); });
       return;
     }
-    api('POST', '/radio/' + st.id + '/record', { start: now(), end: 0 }).then(function () {
-      toast(T('Recording the station until you stop it'));
+    api('POST', '/radio/' + st.id + '/record', { start: now() }).then(function (x) {
+      toast(T('Recording the station until ') + (x && x.recording ? fmtTime(x.recording.end) : ''));
       loadUpcoming();
     }, function (e) {
       toast(e.message || String(e));
@@ -1912,13 +1912,15 @@
         return h('div', { class: 'rh-row' }, h('span', { class: 'rh-time', text: fmtTime(x.at) }),
           h('span', { class: 'rh-song ellipsis', text: x.artist ? x.artist + ' – ' + x.title : x.title }));
       })));
+    var rec = radioRecording(r.station.id);
     box.appendChild(h('div', { class: 'radio-card' }, stationLogo(r.station, 'rc-logo'),
       h('div', { class: 'grow' },
         h('div', { class: 'rc-station', text: r.station.name + (loading ? T('  ·  tuning in…') : '') +
           (r.pausedAt !== undefined ? T('  ·  ⏸ paused') : '') + (rsBehind(r) >= 3 ? '  ·  ' + fmtBehind(rsBehind(r)) + T(' behind live') : '') }),
         h('div', { class: 'rc-title ellipsis', text: song[1] || (r.title ? r.title : T('Live')) }),
         h('div', { class: 'rc-artist ellipsis', text: song[0] || r.station.country || '' }),
-        h('div', { class: 'rc-hint', text: T('CH +/− station   ▲▼ ') + (viz ? T(viz.name()) : '') + (r.src ? T('   ◀▶ 30 s   OK pause') : '') + T('   ⏺ record') + T('   Back stop') }))));
+        h('div', { class: 'rc-hint', text: T('CH +/− station   ▲▼ ') + (viz ? T(viz.name()) : '') + (r.src ? T('   ◀▶ 30 s   OK pause') : '') +
+          (rec ? T('   ⏹ stop until ') + fmtTime(rec.end) : T('   ⏺ record')) + T('   Back stop') }))));
   }
   /** Dimmed: the logo and the song wander slowly over the screen (no burn-in). */
   function moveDim() {

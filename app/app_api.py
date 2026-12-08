@@ -54,6 +54,7 @@ HEARTBEAT = 20               # seconds between keep-alive comments in /events
 MAX_GUIDE_SPAN = 7 * 86400
 LIVE_TAIL_BYTES = 8 * 1024 * 1024   # /live starts about this far behind the edge
 RADIO_UNTIL_STOPPED = 30 * 86400   # a radio recording without an end: the placeholder end time
+RADIO_STANDARD_SECONDS = 3600      # a radio recording lasts an hour (the user can stop it sooner)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS app_devices (
@@ -1634,11 +1635,13 @@ async def app_radio_record(request: web.Request) -> web.Response:
     now = time.time()
     start = _float(data.get("start"), now)
     end = _float(data.get("end"), 0)
-    until_stopped = end <= start
+    until_stopped = bool(data.get("until_stopped"))
     if until_stopped:
         # no end: the recording goes on until the user stops it. The end time here is only
         # the placeholder that the recorder looks at; the stop sets the real one.
         end = start + RADIO_UNTIL_STOPPED
+    elif end <= start:
+        end = start + RADIO_STANDARD_SECONDS     # the standard: an hour
     if end <= now:
         return _error("VALIDATION_ERROR", "That is in the past", 422)
     if not until_stopped:

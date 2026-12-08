@@ -208,25 +208,31 @@ class RadioActivity : ComponentActivity() {
                 Text(T("CH +/− station   ▲▼ ") + mode.label + (if (shift.can) T("    ◀▶ 30 s    OK %s", if (shift.paused) T("play") else T("pause")) else "") +
                     T("   Back stop"), color = Palette.muted.copy(alpha = .7f), fontSize = 14.sp,
                     modifier = Modifier.padding(top = 6.dp))
-                // record the station: the Pi takes the stream and keeps recording until the user stops it
+                // record the station: the Pi takes the stream, the recording stops after an hour
+                // (the user can stop it sooner)
                 val recording = uk.berrie.tv.data.Radio.recording(app.upcoming.value, st.id)
+                val stopAt = recording?.end
                 TvButton(TvStyle.Secondary, {
                     app.launch {
                         val a = app.api
                         if (a == null) return@launch
                         val running = recording?.id
                         runCatching {
-                            if (running != null) a.stopRecording(running)
-                            else a.radioRecord(st.id, System.currentTimeMillis() / 1000.0)
+                            if (running != null) { a.stopRecording(running); null }
+                            else a.radioRecord(st.id, System.currentTimeMillis() / 1000.0).recording.end
                         }
-                            .onSuccess {
+                            .onSuccess { end ->
                                 say(if (running != null) T("Stopped recording %s", st.name)
-                                    else T("Recording %s until you stop it", st.name))
+                                    else T("Recording %s until %s", st.name,
+                                        uk.berrie.tv.ui.common.Fmt.time(end ?: 0.0)))
                                 app.refreshUpcoming()
                             }
                             .onFailure { say(T("Could not record: %s", it.message ?: "?")) }
                     }
-                }) { Text(if (recording != null) "⏹ " + T("Stop recording") else "⏺ " + T("Record this station")) }
+                }) {
+                    if (stopAt != null) Text("⏹ " + T("Stop recording") + " · " + uk.berrie.tv.ui.common.Fmt.time(stopAt))
+                    else Text("⏺ " + T("Record this station (1 hour)"))
+                }
             }
         }
     }

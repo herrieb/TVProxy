@@ -123,8 +123,10 @@ fun RadioScreen(state: AppState, back: () -> Unit) {
                     Text(st.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
                         color = if (on) Color.White else MaterialTheme.colorScheme.onSurface)
-                    // record the station: the Pi takes the stream and keeps recording until the user stops it
+                    // record the station: the Pi takes the stream, the recording stops after an hour
+                    // (the user can stop it sooner)
                     val recording = Radio.recording(upcoming, st.id)
+                    val stopAt = recording?.end
                     androidx.compose.material3.IconButton(
                         onClick = {
                             state.launch {
@@ -132,12 +134,13 @@ fun RadioScreen(state: AppState, back: () -> Unit) {
                                 if (api == null) return@launch
                                 val running = recording?.id
                                 runCatching {
-                                    if (running != null) api.stopRecording(running)
-                                    else api.radioRecord(st.id, System.currentTimeMillis() / 1000.0)
+                                    if (running != null) { api.stopRecording(running); null }
+                                    else api.radioRecord(st.id, System.currentTimeMillis() / 1000.0).recording.end
                                 }
-                                    .onSuccess {
+                                    .onSuccess { end ->
                                         state.say(if (running != null) T("Stopped recording %s", st.name)
-                                            else T("Recording %s until you stop it", st.name))
+                                            else T("Recording %s until %s", st.name,
+                                                uk.berrie.tv.ui.common.Fmt.time(end ?: 0.0)))
                                         state.refreshUpcoming()
                                     }
                                     .onFailure { state.say(T("Could not record: %s", it.message ?: "?")) }
@@ -146,10 +149,14 @@ fun RadioScreen(state: AppState, back: () -> Unit) {
                         modifier = Modifier.size(28.dp)) {
                         androidx.compose.material3.Icon(
                             if (recording != null) Icons.Filled.Stop else Icons.Filled.RadioButtonChecked,
-                            if (recording != null) T("Stop recording") else T("Record this station"),
+                            if (recording != null) T("Stop recording") else T("Record this station (1 hour)"),
                             tint = if (recording != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp))
                     }
+                    // when it is recording: the time it stops
+                    if (stopAt != null) Text(T("until %s", uk.berrie.tv.ui.common.Fmt.time(stopAt)),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1)
                 }
             }
         }

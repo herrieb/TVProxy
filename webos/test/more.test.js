@@ -379,8 +379,8 @@ test('radio: the RED key records the station, and stops it when it is recording 
   key(w, RED); await settle(); await settle();
   const post = calls.filter((c) => c.method === 'POST' && /\/radio\/1\/record$/.test(c.url));
   assert.strictEqual(post.length, 1, 'the station was not recorded');
-  assert.strictEqual(post[0].body.end, 0, 'no end: the recording goes on until the user stops it');
-  assert.match(d.getElementById('toast').textContent, /Recording the station until you stop it/);
+  assert.ok(!post[0].body.end, 'no end: the server stops it after an hour');
+  assert.match(d.getElementById('toast').textContent, /Recording the station until/);
   // the station is being recorded now: the RED key stops it
   const upcoming = { items: [{ kind: 'recording', id: 42, title: 'Radio 1', radio_id: 1, state: 'recording' }] };
   const { d: d2, w: w2, calls: calls2 } = bootRadio({ '/upcoming': () => upcoming });

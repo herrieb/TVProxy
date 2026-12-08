@@ -270,8 +270,8 @@ async def test_the_parts_of_a_recording_keep_their_place_on_the_timeline(tmp_pat
     assert runs[1][runs[1].index("-output_ts_offset") + 1] == "100.000"
 
 
-async def test_a_radio_recording_goes_on_until_the_user_stops_it(tmp_path, monkeypatch):
-    """Without an end time the recording has no end: the user stops it (the end time is set)."""
+async def test_a_radio_recording_lasts_an_hour_by_default(tmp_path, monkeypatch):
+    """Without an end time the recording stops after an hour (the user can stop it sooner)."""
     from app import app_api
     from app import radio as radio_mod
 
@@ -305,9 +305,9 @@ async def test_a_radio_recording_goes_on_until_the_user_stops_it(tmp_path, monke
     resp = await app_api.app_radio_record(request)
     assert resp.status == 201
     body = json.loads(resp.body)
-    assert body["until_stopped"] is True
-    # the end is far away: the recording goes on until the user stops it
-    assert body["recording"]["end"] - body["recording"]["start"] > 86400
+    assert body["until_stopped"] is False
+    # the standard: an hour (the user can stop it sooner)
+    assert 3500 < body["recording"]["end"] - body["recording"]["start"] < 3700
 
 
 async def test_stopping_a_recording_ends_it_and_keeps_the_file(tmp_path, monkeypatch):

@@ -92,6 +92,7 @@ import kotlinx.coroutines.launch
 import uk.berrie.tv.data.Radio
 import uk.berrie.tv.data.RadioStation
 import uk.berrie.tv.data.VisMode
+import uk.berrie.tv.ui.common.Fmt
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -139,13 +140,17 @@ fun RadioScreen(state: DesktopState) {
                     StationLogo(st, 96.dp)
                     Text(st.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                         modifier = Modifier.padding(top = 10.dp))
-                    // record the station: the Pi takes the stream and keeps recording until the user stops it
+                    // record the station: the Pi takes the stream, the recording stops after an hour
+                    // (the user can stop it sooner)
                     val recording = Radio.recording(state.upcoming, st.id)
+                    val stopAt = recording?.end
                     IconButton(onClick = { state.recordRadio(st) }, modifier = Modifier.size(30.dp)) {
                         Icon(if (recording != null) Icons.Filled.Stop else Icons.Filled.RadioButtonChecked,
-                            if (recording != null) T("Stop recording") else T("Record this station"),
-                            tint = if (recording != null) VRedLight else VRedLight, modifier = Modifier.size(20.dp))
+                            if (recording != null) T("Stop recording") else T("Record this station (1 hour)"),
+                            tint = VRedLight, modifier = Modifier.size(20.dp))
                     }
+                    if (stopAt != null) Text(T("until %s", Fmt.time(stopAt)), style = MaterialTheme.typography.labelSmall,
+                        color = VRedLight, maxLines = 1)
                 }
             }
         }
@@ -197,10 +202,10 @@ fun RadioPlayer(state: DesktopState, r: RadioPlaying) {
                         IconButton(onClick = { state.stepRadio(-1) }) { Icon(Icons.Filled.SkipPrevious, T("Previous station (Page Down)"), tint = tint) }
                         IconButton(onClick = { state.stepRadio(1) }) { Icon(Icons.Filled.SkipNext, T("Next station (Page Up)"), tint = tint) }
                         IconButton(onClick = { state.recordRadio(r.station) }) {
-                            Icon(if (Radio.recording(state.upcoming, r.station.id) != null) Icons.Filled.Stop
-                                else Icons.Filled.RadioButtonChecked,
-                                if (Radio.recording(state.upcoming, r.station.id) != null) T("Stop recording")
-                                else T("Record this station"), tint = VRedLight)
+                            val stopAt = Radio.stopAt(state.upcoming, r.station.id)
+                            Icon(if (stopAt != null) Icons.Filled.Stop else Icons.Filled.RadioButtonChecked,
+                                if (stopAt != null) T("Stop recording") else T("Record this station (1 hour)"),
+                                tint = VRedLight)
                         }
                         IconButton(onClick = { state.stepVisMode(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, T("Previous visualizer"), tint = tint) }
                         Text(T(mode.label), color = tint, style = MaterialTheme.typography.labelLarge)

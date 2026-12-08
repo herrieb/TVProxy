@@ -75,6 +75,9 @@ object Radio {
         upcoming?.firstOrNull { it.kind == "recording" && it.radioId == stationId &&
             it.state != "skipped" && it.state != "conflict" }
 
+    /** The stop time of the recording of the radio station [stationId] (null: it is not recording). */
+    fun stopAt(upcoming: List<Upcoming>?, stationId: Long): Double? = recording(upcoming, stationId)?.end
+
     /** The station [step] places on from [current] (wraps round), for up/down and CH+/CH−. */
     fun step(items: List<RadioStation>, current: RadioStation, step: Int): RadioStation {
         if (items.isEmpty()) return current
