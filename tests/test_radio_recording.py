@@ -208,3 +208,58 @@ def test_the_recording_title_does_not_repeat_the_station_name():
     assert recording_title("NPO Radio 1", "NPO Radio 1 - ABBA - SOS") == "NPO Radio 1 - ABBA - SOS"
     assert recording_title("NPO Radio 1", "") == "NPO Radio 1"
     assert recording_title("", "ABBA - SOS") == "ABBA - SOS"
+
+
+async def test_the_parts_of_a_recording_keep_their_place_on_the_timeline(tmp_path, monkeypatch):
+    """Every ffmpeg run starts its clock at 0: the next part gets an offset, so the
+    recording's own timestamps (and so its length) stay right."""
+    runs = []
+
+    class FakeProcess:
+        returncode = 0
+
+        def __init__(self, args):
+            self.stderr = self
+            open(args[-1], "wb").write(b"audio" * 100)
+
+        async def read(self):
+            return b""
+
+        async def wait(self):
+            return 0
+
+    async def fake_exec(*args, **kwargs):
+        runs.append(list(args))
+        return FakeProcess(args)
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(rec, "RECORDING_DIR", tmp_path)
+    monkeypatch.setattr(rec, "storage_status", lambda: {"free_bytes": 10 ** 15})
+    monkeypatch.setattr(rec.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(rec.asyncio, "sleep", no_sleep)
+    # every part is 100 s long
+    monkeypatch.setattr(rec, "_media_seconds", lambda path: 100.0)
+
+    from app import radio as radio_mod
+    monkeypatch.setattr(radio_mod, "get", lambda db, sid: {
+        "id": sid, "name": "Radio 1", "enabled": 1,
+        "stream_url": "http://streams.example/radio1.mp3", "logo_url": ""})
+    async def fake_now_playing(url):
+        return "Artist - Song"
+    monkeypatch.setattr(radio_mod, "now_playing", fake_now_playing)
+
+    viewer = {"id": 1, "token": "tok", "allowed_channel_ids": []}
+    recordings = FakeStore(path=str(tmp_path / "m.db"))
+    worker = rec.RecorderWorker({"recordings": recordings,
+                                "viewers": FakeStore({1: viewer}),
+                                "channels": FakeStore({})})
+    row = {"id": 6, "viewer_id": 1, "channel_id": 0, "radio_id": 7, "title": "Radio 1",
+           "start_at": time.time(), "end_at": time.time() + 0.05}
+    await worker._record(row)
+
+    assert len(runs) >= 2, "ffmpeg was not started again"
+    assert "-output_ts_offset" not in runs[0], "the first part starts at the beginning"
+    assert "-output_ts_offset" in runs[1], "the second part continues the timeline"
+    assert runs[1][runs[1].index("-output_ts_offset") + 1] == "100.000"

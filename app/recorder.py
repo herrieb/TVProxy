@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -121,6 +122,17 @@ def _radio_station(radio_mod, db_path: str, radio_id: int) -> dict | None:
         return radio_mod.get(db, radio_id)
     finally:
         db.close()
+
+
+def _media_seconds(path: Path) -> float:
+    """The length of a recorded part (the time its own timestamps show)."""
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                              "-of", "csv=p=0", str(path)],
+                             capture_output=True, timeout=30)
+        return float((out.stdout or b"").decode().strip() or 0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0.0
 
 
 class RecorderWorker:
@@ -329,11 +341,13 @@ class RecorderWorker:
         written = 0                          # bytes in the chunks before the current one
         last_error = ""
         attempt = 0
+        media_offset = 0.0                   # the seconds already in the parts (their own clock)
         index_file = local_path.with_suffix(".index.json")
         if resume:                           # after a restart: the parts so far, and the index kept next to them
             for n, part in _parts(local_path):
                 chunks.append(part)
                 written += part.stat().st_size
+                media_offset += _media_seconds(part)
                 attempt = n + 1
             try:
                 index = json.loads(index_file.read_text())
@@ -351,13 +365,20 @@ class RecorderWorker:
             chunk = local_path.with_suffix(f".part{attempt}.ts")
             attempt += 1
             started = time.monotonic()
+            # Every part starts its clock at 0, so the parts are put back on the timeline with
+            # an offset: without it the recording's own timestamps (and so its length) are
+            # wrong when ffmpeg had to be started again.
+            args = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-y",
+                    "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+                    # a stream that stalls without closing counts as a failure after 20 s
+                    "-rw_timeout", str(STALL_TIMEOUT * 1_000_000),
+                    "-i", url, "-map", "0", "-c", "copy", "-t", str(remaining),
+                    "-f", "mpegts"]
+            if media_offset > 0:
+                args += ["-output_ts_offset", f"{media_offset:.3f}"]
+            args.append(str(chunk))
             process = await asyncio.create_subprocess_exec(
-                "ffmpeg", "-hide_banner", "-loglevel", "warning", "-y",
-                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
-                # a stream that stalls without closing counts as a failure after 20 s
-                "-rw_timeout", str(STALL_TIMEOUT * 1_000_000),
-                "-i", url, "-map", "0", "-c", "copy", "-t", str(remaining),
-                "-f", "mpegts", str(chunk),
+                *args,
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             )
             stderr_task = asyncio.create_task(process.stderr.read())
@@ -373,6 +394,7 @@ class RecorderWorker:
                 if chunk.exists() and chunk.stat().st_size:
                     chunks.append(chunk)
                     written += chunk.stat().st_size
+                    media_offset += _media_seconds(chunk)
                 last_error = stderr or f"ffmpeg exited with code {process.returncode}"
                 if time.time() < deadline:
                     logger.warning("recording-retry id=%s attempt=%s returncode=%s remaining=%ss stderr=%s", recording_id, attempt, process.returncode, remaining, last_error)
