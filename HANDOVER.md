@@ -35,11 +35,11 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `5bd8a82` | — | Pi: `5bd8a82` (8 Dec 20:37) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.28.3 (`webos/app/appinfo.json`) | 1.28.3 (8 Dec 20:36) | **1.28.3 on the LG TV** (8 Dec 20:36) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.34, code 34 | 2026.12.34 (8 Dec 20:37) | **2026.12.34** (8 Dec 20:38) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.34 | 2026.12.34 (8 Dec 20:38) | **2026.12.34** (8 Dec 20:39) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.34 | 2026.12.34 (8 Dec 20:38) | **2026.12.34** (8 Dec 20:39) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Server | `ffd58f7` | — | Pi: `ffd58f7` (8 Dec 21:46) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
+| webOS | 1.28.4 (`webos/app/appinfo.json`) | 1.28.4 (8 Dec 21:52) | **1.28.3 on the LG TV** (8 Dec 20:36) — 1.28.4 is built but **not** on the TV (the user, 8 Dec: do not touch the TV) | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.35, code 35 | 2026.12.35 (8 Dec 21:53) | **2026.12.35** (8 Dec 21:54) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.35 | 2026.12.35 (8 Dec 21:54) | **2026.12.35** (8 Dec 21:55) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.35 | 2026.12.35 (8 Dec 21:54) | **2026.12.35** (8 Dec 21:55) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
@@ -76,8 +76,11 @@ the song that was playing ("NPO Radio 1 - Langs de Lijn …"). The station's
 name is not repeated when the station already puts it in the song title. A
 radio recording has no channel: the recordings table got a `radio_id` column
 and its foreign key on `channel_id` had to go (SQLite cannot drop one, so the
-table is rebuilt with the same rows — see the pitfalls) — in webOS 1.28.3,
-Android 2026.12.34 and desktop 2026.12.34 (all three published).
+table is rebuilt with the same rows — see the pitfalls). The recording **goes
+on until the user stops it** (`POST /recordings/{id}/stop`; the button then
+says "Stop recording", and cancelling a radio recording stops it but keeps the
+file) — in webOS 1.28.4 (built, **not** on the TV), Android 2026.12.35 and
+desktop 2026.12.35 (both published).
 When you build, raise the version, fill in "Last built"; fill in
 "Published" only when it was really published or installed. A built but
 unpublished version is fine; say so in the table.
@@ -527,6 +530,15 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 - **Never reboot the Pi or the TV** (the user, 7 Dec): restart the *services*
   instead (`systemctl restart tv-proxy`), and only when nothing plays or
   records.
+- **Do not touch the TV without being asked** (the user, 8 Dec): the webOS app
+  is *built* (`npm run package`) but not installed or launched. The deploy
+  script does the TV when it is not told otherwise: use
+  `deploy/deploy-all.sh --no-tv`.
+- A radio recording **goes on until the user stops it**, so it has no end
+  time of its own: the end is a placeholder (`RADIO_UNTIL_STOPPED`, 30 days)
+  and the real end comes when the app calls `POST /recordings/{id}/stop`.
+  The recorder looks at the end time every 10 s (`app/recorder.py:_stopped`)
+  and stops ffmpeg, joins the parts and keeps the file.
 - The **recorder is a service of its own** (`tv-proxy-recorder`), so
   `systemctl restart tv-proxy` alone leaves it with the old code: the
   deploy script restarts all three (`tv-proxy`, `tv-proxy-media`,

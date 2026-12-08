@@ -169,15 +169,23 @@ follows the user from phone to TV.
 ### `GET /radio/{id}/now` → `{"id", "title", "at"}` (the song that plays now)
 ### `GET /radio/{id}/history` → the songs the station played (the last 50)
 ### `POST /radio/{id}/record {"start", "end"}` — **record the station**
-`201` → `{"recording": {"id", "title", "start", "end", "radio_id", "station"}, "song": "…"}`.
+`201` → `{"recording": {"id", "title", "start", "end", "radio_id", "station"}, "song": "…", "until_stopped": true}`.
 The title is the station and the song that was playing ("NPO Radio 1 - ABBA -
 SOS"; a station that already puts its own name in the song title is not
 repeated). The Pi takes the station's **own** stream, so this does **not** take
 the provider's connection: a TV recording goes on at the same time. The
-recording has no channel (`radio_id` instead of `channel_id`). `end` may be
-omitted: an hour is recorded then. `409 RECORDING_CONFLICT` (the same station
-is already being recorded), `422 TOO_LONG` (viewer accounts 4 h, owner/admin
-24 h), `404 NOT_FOUND` (no such station).
+recording has no channel (`radio_id` instead of `channel_id`). **Without an
+`end` the recording goes on until the user stops it** (see
+`POST /recordings/{id}/stop` below); with an `end` it stops then (`422
+TOO_LONG` when it is longer than 4 h for a viewer account, 24 h for
+owner/admin). `409 RECORDING_CONFLICT` (the same station is already being
+recorded), `404 NOT_FOUND` (no such station).
+
+### `POST /recordings/{id}/stop` — **end a running recording, keep the file**
+`{"stopped": 42, "was": "recording", "kept": true}`. The recorder stops
+ffmpeg (within 10 s), joins the parts and keeps the recording in the library.
+Cancelling a radio recording (`POST /recordings/{id}/cancel`) does the same:
+the music that was recorded is kept.
 
 ## The locked section (Adult)
 
