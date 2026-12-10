@@ -6,7 +6,8 @@
 #
 # srv01 runs the same code as the Pi with its own /etc/tv-proxy.env, database
 # and provider. The checkout lives in /opt/tv-proxy-src (owned by twan, origin
-# twan@raspberrypi:/opt/tv-proxy); only app/ is copied to /opt/tv-proxy/app.
+# twan@raspberrypi:/opt/tv-proxy); app/ and the website (site/) are
+# copied to /opt/tv-proxy.
 set -euo pipefail
 SRC=/opt/tv-proxy-src
 DEST=/opt/tv-proxy
@@ -21,7 +22,7 @@ COMMIT=$(git -C $SRC -c safe.directory=$SRC log -1 --format="%h %s")
 echo "== $COMMIT"
 
 echo "== tests"
-T=$(mktemp -d); cp -r $SRC/app $SRC/tests $SRC/pytest.ini $T/
+T=$(mktemp -d); cp -r $SRC/app $SRC/site $SRC/tests $SRC/pytest.ini $T/
 if [ -x $SRC/.venv-test/bin/python ]; then
   (cd $T && $SRC/.venv-test/bin/python -m pytest -p no:cacheprovider -p no:warnings 2>&1 | grep -E "passed|failed|error" | tail -1)
 else
@@ -34,6 +35,7 @@ TS=$(date +%Y%m%d-%H%M%S)
 cp -a $DEST/app $DEST/app.bak-$TS
 sudo -u tvproxy $DEST/venv/bin/python -c "import sqlite3,os; p=os.environ.get('TVPROXY_DB_PATH','/var/lib/tv-proxy/mappings.db'); s=sqlite3.connect(p); d=sqlite3.connect(p+'.bak-$TS'); s.backup(d)"
 rsync -a --delete --exclude __pycache__ --chown=root:tvproxy --chmod=D755,F644 $SRC/app/ $DEST/app/
+rsync -a --delete --exclude tools --exclude README.md --chown=root:tvproxy --chmod=D755,F644 $SRC/site/ $DEST/site/
 echo "$COMMIT" > $DEST/VERSION
 echo "   backup: $DEST/app.bak-$TS and mappings.db.bak-$TS"
 
