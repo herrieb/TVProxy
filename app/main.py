@@ -47,6 +47,8 @@ import logging
 import os
 import socket
 import sys
+import hashlib
+import hmac
 import time
 from typing import Optional
 from urllib.parse import quote, urljoin
@@ -163,7 +165,7 @@ async def handle_health(request: web.Request) -> web.Response:
 
 async def handle_guide_data(request: web.Request) -> web.Response:
     viewer = await request.app["viewers"].get_by_token(request.query.get("token", ""))
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.json_response({"error": "forbidden"}, status=403)
     def viewer_ids(value, fallback):
         if isinstance(value, list):
@@ -203,7 +205,7 @@ async def handle_guide_data(request: web.Request) -> web.Response:
 async def handle_guide(request: web.Request) -> web.Response:
     token = request.query.get("token", "")
     viewer = await request.app["viewers"].get_by_token(token)
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.Response(status=403, text="A valid viewer token is required")
     page = """<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>
 <title>Berrie TV Guide</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/brand/berrie-icon.svg"><link rel="apple-touch-icon" href="/brand/berrie-icon-180.png"><style>body{font:15px system-ui;background:#071426;color:#eaf7ff;max-width:1000px;margin:auto;padding:1rem}article{background:#102943;border:1px solid #4385ad;border-radius:8px;padding:.8rem;margin:.6rem 0}button{padding:.45rem .7rem;background:#168bd0;color:white;border:0;border-radius:5px;cursor:pointer}.muted{color:#9fc0d4}</style>
@@ -215,7 +217,7 @@ async def handle_guide(request: web.Request) -> web.Response:
 async def handle_guide_slick(request: web.Request) -> web.Response:
     token = request.query.get("token", "")
     viewer = await request.app["viewers"].get_by_token(token)
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.Response(status=403, text="A valid viewer token is required")
     safe_token = json.dumps(token)
     page = r'''<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -231,7 +233,7 @@ async def handle_guide_slick(request: web.Request) -> web.Response:
 async def handle_guide_calendar(request: web.Request) -> web.Response:
     token = request.query.get("token", "")
     viewer = await request.app["viewers"].get_by_token(token)
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.Response(status=403, text="A valid viewer token is required")
     safe_token = json.dumps(token)
     page = r'''<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -306,7 +308,7 @@ async def handle_guide_all(request: web.Request) -> web.Response:
 
 async def handle_guide_record(request: web.Request) -> web.Response:
     viewer = await request.app["viewers"].get_by_token(request.query.get("token", ""))
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.json_response({"error": "forbidden"}, status=403)
     try:
         data = await request.json()
@@ -356,7 +358,7 @@ async def handle_player(request: web.Request) -> web.Response:
     """Serve the browser player without exposing provider URLs."""
     token = request.query.get("token", "")
     viewer = await request.app["viewers"].get_by_token(token) if token else None
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.Response(status=403, text="A valid viewer token is required",
                             content_type="text/plain")
     page_html = r'''<!doctype html>
@@ -397,7 +399,7 @@ document.getElementById('search').oninput=render;document.getElementById('fullsc
 async def _record_page_classic(request: web.Request) -> web.Response:
     token = request.query.get("token", "") or request.match_info.get("token", "")
     viewer = await request.app["viewers"].get_by_token(token)
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.Response(status=403, text="A valid viewer token is required.")
     zone_name = "Europe/Amsterdam"
     next_hour = (datetime.now(ZoneInfo(zone_name)).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1))
@@ -419,7 +421,7 @@ async def _record_page_classic(request: web.Request) -> web.Response:
 async def _record_page_soft(request: web.Request) -> web.Response:
     token = request.query.get("token", "") or request.match_info.get("token", "")
     viewer = await request.app["viewers"].get_by_token(token)
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.Response(status=403, text="A valid viewer token is required.")
     message = request.query.get("message", "")
     initial_tab = request.query.get("tab") or "plan"
@@ -572,7 +574,7 @@ async def handle_record_page(request: web.Request) -> web.Response:
 
 async def handle_record_channels(request: web.Request) -> web.Response:
     viewer = await request.app["viewers"].get_by_token(request.query.get("token", ""))
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.json_response({"error": "forbidden"}, status=403)
     allowed = set(viewer.get("allowed_channel_ids") or [])
     channels = await request.app["channels"].list_all()
@@ -583,7 +585,7 @@ async def handle_record_channels(request: web.Request) -> web.Response:
 
 async def handle_favorites(request: web.Request) -> web.Response:
     viewer = await request.app["viewers"].get_by_token(request.query.get("token", ""))
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.json_response({"error": "forbidden"}, status=403)
     channels = await request.app["channels"].list_all()
     if request.method == "GET":
@@ -599,21 +601,22 @@ async def handle_favorites(request: web.Request) -> web.Response:
 
 async def handle_viewer_recordings(request: web.Request) -> web.Response:
     viewer = await request.app["viewers"].get_by_token(request.query.get("token", ""))
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.json_response({"error": "forbidden"}, status=403)
     rows = await request.app["recordings"].list_all(viewer["id"])
-    try:
-        requested_ids = {int(value) for value in (await request.json()).get("ids", [])}
-    except (TypeError, ValueError, json.JSONDecodeError):
-        requested_ids = set()
     return web.json_response([{"id": r["id"], "title": r.get("title") or f"Recording {r['id']}"}
                              for r in rows if r.get("status") == "completed" and r.get("local_path") and os.path.isfile(r["local_path"])])
 
 
 async def handle_viewer_recordings_delete_all(request: web.Request) -> web.Response:
     viewer = await request.app["viewers"].get_by_token(request.query.get("token", ""))
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.json_response({"error": "forbidden"}, status=403)
+    # optional {"ids": [...]}: delete only those; no body (or no ids) deletes them all
+    try:
+        requested_ids = {int(value) for value in ((await request.json()) or {}).get("ids", [])}
+    except (TypeError, ValueError, AttributeError, json.JSONDecodeError):
+        requested_ids = set()
     rows = await request.app["recordings"].list_all(viewer["id"])
     deleted = 0
     for row in rows:
@@ -643,7 +646,7 @@ async def handle_record_create(request: web.Request) -> web.Response:
         end = datetime.fromisoformat(str(data.get("end_at"))).replace(tzinfo=zone).timestamp()
         channel = await request.app["channels"].get(channel_id)
         allowed = (viewer or {}).get("allowed_channel_ids") or []
-        if not viewer or viewer.get("disabled") or not channel or (allowed and channel_id not in allowed):
+        if not _viewer_ok(viewer) or not channel or (allowed and channel_id not in allowed):
             raise ValueError("channel is not available to this viewer")
         if start < time.time():
             raise ValueError("start time cannot be in the past")
@@ -716,7 +719,7 @@ def _guess_mime(path: str) -> str:
 async def handle_movie_list(request: web.Request) -> web.Response:
     token = request.query.get("token") or ""
     viewer = await request.app["viewers"].get_by_token(token)
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.json_response({"error": "forbidden"}, status=403)
     movie_root = (await request.app["settings_store"].get("movie_dir")) or ""
     files = await _scan_movies(movie_root)
@@ -729,7 +732,7 @@ async def handle_movie_list(request: web.Request) -> web.Response:
 async def handle_movie_file(request: web.Request) -> web.StreamResponse:
     token = request.query.get("token") or ""
     viewer = await request.app["viewers"].get_by_token(token)
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.Response(status=403, text="Forbidden")
     try:
         movie_id = int(request.match_info["id"])
@@ -794,7 +797,7 @@ def _format_ts_for_input(ts: float, timezone_name: str) -> str:
 async def _schedule_resolve(request: web.Request) -> Optional[dict]:
     token = request.query.get("token") or request.match_info.get("token", "")
     viewer = await request.app["viewers"].get_by_token(token)
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return None
     return viewer
 
@@ -1178,7 +1181,7 @@ async def _open_upstream(request, session, upstream_url, headers, timeout, viewe
             await resp.release()
 
     proxy_base = f"{str(request.scheme)}://{request.host}/proxy"
-    rewritten = rewrite_playlist(body, str(resp.url), proxy_base, token)
+    rewritten = rewrite_playlist(body, str(resp.url), proxy_base, token, _proxy_signer(request))
 
     # Record session: mark this viewer as currently active.
     sessions = request.app["sessions"]
@@ -1191,6 +1194,25 @@ async def _open_upstream(request, session, upstream_url, headers, timeout, viewe
     )
 
 
+def _viewer_ok(viewer) -> bool:
+    """A viewer that exists, is not disabled and has not expired: the check every viewer route needs."""
+    if not viewer or viewer.get("disabled"):
+        return False
+    expires_at = viewer.get("expires_at")
+    return not (expires_at and expires_at < time.time())
+
+
+def _proxy_signer(request: web.Request):
+    """sign(token, upstream) for the /proxy URLs written into a viewer's playlist."""
+    from .admin import server_secret
+    key = server_secret(request.app["recordings"].path)
+
+    def sign(token: str, upstream: str) -> str:
+        msg = b"proxy|" + token.encode() + b"|" + upstream.encode()
+        return hmac.new(key, msg, hashlib.sha256).hexdigest()[:32]
+    return sign
+
+
 async def handle_segment(request: web.Request, session: aiohttp.ClientSession):
     viewers = request.app["viewers"]
     token = request.query.get("token") or ""
@@ -1198,12 +1220,18 @@ async def handle_segment(request: web.Request, session: aiohttp.ClientSession):
     if token:
         viewer = await viewers.get_by_token(token)
 
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.json_response({"error": "forbidden"}, status=403)
 
     target = request.query.get("upstream", "")
     if not target:
         return web.json_response({"error": "missing-upstream"}, status=400)
+
+    # Only addresses this server wrote into this viewer's playlist (so the viewer's channel
+    # list is respected and /proxy cannot be used to fetch anything else from the provider).
+    sign = _proxy_signer(request)
+    if not hmac.compare_digest(sign(token, target), request.query.get("sig", "")):
+        return web.json_response({"error": "bad-signature"}, status=403)
 
     # Verify target's host is in one of the connection allowlists.
     target_host = safe_host(target)
@@ -1254,7 +1282,7 @@ async def handle_segment(request: web.Request, session: aiohttp.ClientSession):
         if looks_like_playlist(target, ctype):
             body = await resp.text()
             proxy_base = f"{str(request.scheme)}://{request.host}/proxy"
-            rewritten = rewrite_playlist(body, str(resp.url), proxy_base, token)
+            rewritten = rewrite_playlist(body, str(resp.url), proxy_base, token, sign)
             return web.Response(
                 text=rewritten,
                 content_type="application/vnd.apple.mpegurl",
@@ -1288,7 +1316,7 @@ async def handle_playlist_m3u(request: web.Request):
     token = request.query.get("token") or ""
     short_code = request.match_info.get("code") or ""
     viewer = await viewers.get_by_token(token) if token else await viewers.get_by_short_code(short_code)
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.Response(text="#EXTM3U\n", content_type="audio/x-mpegurl")
     if viewer.get("expires_at") and viewer["expires_at"] < time.time():
         return web.Response(text="#EXTM3U\n", content_type="audio/x-mpegurl")
@@ -1327,7 +1355,7 @@ async def handle_playlist_m3u(request: web.Request):
 async def handle_recording_file(request: web.Request):
     token = request.query.get("token") or ""
     viewer = await request.app["viewers"].get_by_token(token)
-    if not viewer or viewer.get("disabled"):
+    if not _viewer_ok(viewer):
         return web.Response(status=403, text="Forbidden")
     try:
         recording_id = int(request.match_info["id"])

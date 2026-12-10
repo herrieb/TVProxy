@@ -147,6 +147,8 @@ async def app(full_app):
     data = await seed()
     await stores["admin_users"].create("twan@x.nl", "Twan", "geheim1", "owner")
     admin_mod.LOGIN_FAILURES.clear()
+    from app import app_api
+    app_api._ADULT_WRONG.clear()
     r = await client.post(f"{API}/login", json={"email": "twan@x.nl", "password": "geheim1",
                                                 "device_name": "LG TV (webOS)", "platform": "tv"})
     body = await r.json()
@@ -267,6 +269,50 @@ async def test_change_the_pin_from_the_app(app):
     assert r.status == 200
     assert (await unlock(client, token, "5209"))[0] == 200
     assert (await unlock(client, token, "1234"))[0] == 403
+
+
+# ---- security regressions (docs/security/security-audit-2026-12.md S2, S3) ---------------------
+
+async def test_the_stream_needs_the_key_or_a_signed_link(app):
+    """S2: /adult/stream was the one adult route without the lock."""
+    client, stores, data, token = app
+    await prepare(client, stores, token)
+    r = await client.get(f"{API}/adult/stream/1", headers=H(token))
+    assert r.status == 403 and (await r.json())["error"]["code"] == "LOCKED"
+    r = await client.get(f"{API}/adult/stream/1", headers=H(token, "1.deadbeef"))
+    assert r.status == 403
+    _, body = await unlock(client, token)
+    signed = (await (await client.get(f"{API}/media-link?path=/adult/stream/1",
+                                      headers=H(token, body["key"]))).json())["url"]
+    path = signed[signed.index("/api/app/v1"):]
+    tampered = path.replace("/adult/stream/1", "/adult/stream/2")
+    r = await client.get(tampered)
+    assert r.status in (401, 403)
+
+
+async def test_wrong_pins_are_rate_limited(app):
+    """S3: a 4-digit PIN must not be guessable by trying all 10,000."""
+    client, stores, data, token = app
+    await prepare(client, stores, token)
+    for _ in range(5):
+        assert (await unlock(client, token, "0000"))[0] == 403
+    status, body = await unlock(client, token, "1234")        # even the right PIN waits now
+    assert status == 429 and body["error"]["code"] == "PIN_LOCKED"
+    r = await client.post(f"{API}/adult/pin", json={"old": "1234", "new": "5209"}, headers=H(token))
+    assert r.status == 429
+
+
+async def test_only_a_manager_changes_the_pin(app):
+    """S3: a viewer-role account must not be able to reset the PIN and lock the owner out."""
+    client, stores, data, token = app
+    await prepare(client, stores, token)
+    await stores["admin_users"].create("kid@x.nl", "Kid", "geheim1", "viewer", data["viewer"]["id"])
+    r = await client.post(f"{API}/login", json={"email": "kid@x.nl", "password": "geheim1",
+                                                "device_name": "Phone", "platform": "phone"})
+    viewer_token = (await r.json())["token"]
+    r = await client.post(f"{API}/adult/pin", json={"old": "1234", "new": "5209"}, headers=H(viewer_token))
+    assert r.status == 403
+    assert (await unlock(client, token, "1234"))[0] == 200
 
 
 # ---- the downloads: the video is fetched to the Pi first -------------------------------------

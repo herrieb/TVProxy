@@ -53,3 +53,6 @@ desktop.ini
 # Project runtime files
 .ssh/
 .cookies/
+# editor/backup copies (app/*.bak-<date>)
+*.bak
+*.bak-*

@@ -447,7 +447,7 @@ class AdultStore:
         salt = await self.setting("pin_salt")
         if not stored or not salt:
             return False
-        return verify_password(pin, stored, salt)
+        return await asyncio.to_thread(verify_password, pin, stored, salt)   # bcrypt: off the event loop
 
     async def pin_set(self) -> bool:
         return bool(await self.setting("pin_hash"))

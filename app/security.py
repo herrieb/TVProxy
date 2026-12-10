@@ -51,6 +51,9 @@ def ip_is_public(addr: str) -> bool:
         or ip.is_multicast
         or ip.is_reserved
         or ip.is_unspecified
+        # is_global also excludes shared/CGNAT space (100.64.0.0/10, where Tailscale lives),
+        # 192.0.0.0/24 and 198.18.0.0/15, which is_private does not cover
+        or not ip.is_global
     ):
         return False
     return True
