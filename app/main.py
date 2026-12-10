@@ -136,11 +136,12 @@ def _configure_logging() -> None:
 
 async def handle_root(request: web.Request) -> web.Response:
     from .admin import _authenticate, _is_browser
+    from .setup import needs_setup
     user = await _authenticate(request, request.app["admin_users"])
     if user:
         raise web.HTTPFound("/admin/dashboard")
     if _is_browser(request):
-        raise web.HTTPFound("/admin/login")
+        raise web.HTTPFound("/setup" if await needs_setup(request) else "/admin/login")
     return web.Response(
         text="Berrie TV\nStatus: running\n",
         content_type="text/plain",
@@ -1460,6 +1461,8 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app.on_response_prepare.append(_live_cors)
 
     app.router.add_get("/", handle_root)
+    from . import setup as setup_mod
+    setup_mod.add_public_routes(app)                 # the first run: /setup, open only while there is no account
     app.router.add_get("/health", handle_health)
     app.router.add_get("/favicon.ico", handle_brand)
     app.router.add_get("/brand/{name}", handle_brand)
@@ -1589,6 +1592,9 @@ async def _run() -> None:
     from .today import warm_today
     warm_task = asyncio.create_task(warm_today(DB_PATH, stores["settings"]))   # Today stays warm (the Pi is slow)
     app = _make_app(stores, session)
+    if await stores["admin_users"].count() == 0:     # a fresh install: the setup code in the log (and setup-code.txt)
+        from .setup import setup_code
+        setup_code(DB_PATH)
     from . import channel_check
     check_task = asyncio.create_task(channel_check.run(DB_PATH, app.get("stream_hub")))  # the channel health check
     from . import films as films_mod

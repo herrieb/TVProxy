@@ -74,3 +74,18 @@ Network-relevant variables:
 | `TVPROXY_INTERNAL_URL` | `http://127.0.0.1:8081` | unchanged (used by the recorder) |
 | `MEDIA_HOST` | `0.0.0.0` | the LAN address, or `127.0.0.1` if only nginx needs it |
 | `MEDIA_ALLOWED_NETWORKS` | loopback + RFC1918 + `100.64.0.0/10` | without loopback once nginx passes the real client IP (audit S9) |
+
+## The website and the first run
+
+- `site/` is the public website: `index.html` (the landing page), `setup.html`
+  (the setup guide) and `style.css`, plain HTML without a build step. The
+  screenshots in `site/img/` are of the real webOS app with demo data
+  (`site/tools/`). How to change and regenerate it: `site/README.md`.
+- `deploy/install.sh` installs a fresh server; `app/setup.py` is the first-run
+  page (`/setup`, then `/admin/setup`) with its one-time setup code.
+- **Rule: big changes also update the website.** A new feature, screen,
+  theme, platform or setup step changes `site/` in the same piece of work; a
+  change to `deploy/install.sh` or `app/setup.py` always changes
+  `site/setup.html` in the same commit. If the TV looks different, take the
+  screenshots again.
+

@@ -1,0 +1,36 @@
+[Unit]
+Description=TVProxy IPTV/HLS reverse proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tvproxy
+Group=tvproxy
+WorkingDirectory=/opt/tv-proxy
+EnvironmentFile=/etc/tv-proxy.env
+ExecStart=/opt/tv-proxy/venv/bin/python -m app.main
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+
+# Hardening (still permits outbound HTTP/HTTPS for fetching upstream).
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/tv-proxy /var/lib/tv-proxy
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

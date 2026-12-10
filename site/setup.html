@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set up Berrie TV</title>
+<meta name="claude:search" content="The setup guide of Berrie TV, a self-hosted TV server: install it on a Raspberry Pi or Linux machine with one script, finish the first-run setup page with its one-time code, make it reachable from outside with a Cloudflare Tunnel, and install the apps on LG webOS, Android, Windows and Ubuntu. A dark documentation page with commands to copy and screenshots of each step.">
+<meta name="description" content="Install Berrie TV on a Raspberry Pi or Linux machine, finish the first-run setup and connect your TV, phone and computer.">
+<link rel="icon" type="image/svg+xml" href="img/berrie-icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="nav"><div class="in">
+  <a class="logo" href="index.html"><img src="img/berrie-icon.svg" alt="">Berrie TV</a>
+  <nav class="links" aria-label="Sections"><a href="index.html#screens">Features</a><a href="index.html#themes">Themes</a><a href="index.html#apps">Apps</a><a href="setup.html" aria-current="page">Set up</a><a href="index.html#download">Download</a></nav>
+  <a class="gh" href="https://github.com/herrieb/TVProxy"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg><span>GitHub</span></a>
+</div></header>
+
+<main class="in">
+<div class="page-head">
+  <h1>Set up Berrie TV</h1>
+  <p>From a bare Raspberry Pi to live TV on your screens: install the server, finish the setup page, then sign in on each device.</p>
+</div>
+
+<div class="guide">
+  <nav class="toc" aria-label="On this page"><a href="#need">What you need</a><a href="#install">1. Install</a><a href="#first-run">2. First run</a><a href="#outside">3. From outside</a><a href="#apps">4. The apps</a><a href="#update">Updating</a><a href="#help">Problems</a></nav>
+  <div class="doc">
+
+  <section id="need">
+    <h2>What you need</h2>
+    <ul>
+      <li>A Raspberry Pi 4 or 5, or any machine with Debian, Ubuntu or Raspberry Pi OS. Python 3.10 or newer comes with the system.</li>
+      <li>An IPTV subscription with an M3U link (the link that starts with <code>http</code> and ends in something like <code>type=m3u_plus</code>).</li>
+      <li>A disk with room for recordings, if you want to record. A USB disk on the Pi is fine.</li>
+      <li>Optional: a domain on Cloudflare, to watch away from home.</li>
+    </ul>
+  </section>
+
+  <section id="install">
+    <h2>1. Install the server</h2>
+    <p>On the machine, as a user that can use <code>sudo</code>:</p>
+    <div class="code"><pre><code>git clone https://github.com/herrieb/TVProxy.git
+cd TVProxy
+sudo bash deploy/install.sh</code></pre><button class="copy" type="button">Copy</button></div>
+    <p style="margin-top:16px">The script installs Python's packages and ffmpeg, creates the user <code>tvproxy</code>, puts the server in <code>/opt/tv-proxy</code> with its data in <code>/var/lib/tv-proxy</code>, and starts it on port 8081. It ends with the address of the setup page and a one-time code:</p>
+    <div class="code"><pre><code>Berrie TV is running.
+  Open      http://192.168.1.20:8081/setup
+  Code      QVXH-4YC7</code></pre></div>
+    <div class="note"><p>Only want it reachable through a tunnel or nginx? Install with <code>sudo TVPROXY_LOCAL_ONLY=1 bash deploy/install.sh</code> and it listens on 127.0.0.1 only.</p></div>
+  </section>
+
+  <section id="first-run">
+    <h2>2. The first-run setup page</h2>
+    <p>Open the address in a browser on the same network. The page appears once, on a server without accounts, and asks for four things.</p>
+    <div class="wiz">
+      <figure><img src="img/setup-account.webp" alt="Step 1: the setup code and the owner account" loading="lazy"><figcaption>1. The setup code and your owner account</figcaption></figure>
+      <figure><img src="img/setup-server.webp" alt="Step 2: the server's public address" loading="lazy"><figcaption>2. The address the apps use</figcaption></figure>
+      <figure><img src="img/setup-provider.webp" alt="Step 3: the provider's M3U link" loading="lazy"><figcaption>3. Your provider's M3U link</figcaption></figure>
+      <figure><img src="img/setup-apps.webp" alt="Step 4: how to connect the apps" loading="lazy"><figcaption>4. Connecting the apps</figcaption></figure>
+    </div>
+    <h3>Why a code?</h3>
+    <p>Until the first account exists, whoever opens the page first could claim the server. The code is only in the server's own log and in a file only the server can read, so only someone with access to the machine can finish the setup. It is deleted once the account is made.</p>
+    <h3>Lost the code?</h3>
+    <div class="code"><pre><code>sudo cat /var/lib/tv-proxy/setup-code.txt</code></pre><button class="copy" type="button">Copy</button></div>
+  </section>
+
+  <section id="outside">
+    <h2>3. Watch away from home (optional)</h2>
+    <p>A Cloudflare Tunnel makes the server reachable on your own domain with https, without opening a port on your router.</p>
+    <ol>
+      <li>In the Cloudflare dashboard, open <b>Zero Trust → Networks → Tunnels</b> and create a tunnel. Run the install command it shows on the server.</li>
+      <li>Add a public hostname, for example <code>tv.example.com</code>, with the service <code>http://localhost:8081</code>.</li>
+      <li>In the admin, under <b>Settings</b>, set the public address to <code>https://tv.example.com</code>.</li>
+      <li>Then keep the server off the network: set <code>TVPROXY_LISTEN_HOST=127.0.0.1</code> in <code>/etc/tv-proxy.env</code> and run <code>sudo systemctl restart tv-proxy</code>.</li>
+    </ol>
+  </section>
+
+  <section id="apps">
+    <h2>4. Install the apps</h2>
+    <p>Every app asks for the server's address and your account. The server hands out the Android, Windows and Ubuntu apps itself once they are published on it.</p>
+
+    <h3>Android TV and phones</h3>
+    <p>On the device, open <code>your-server/dl</code> in a browser, or in the Downloader app on a TV box, and install the APK. Or download it under <b>Apps</b> in the admin.</p>
+
+    <h3>Windows and Ubuntu</h3>
+    <p>Under <b>Apps</b> in the admin. The Windows installer needs no administrator; on Ubuntu, <code>sudo apt install ./tvproxy_*.deb</code> also installs mpv, the player. Both update themselves from your server.</p>
+
+    <h3>Building and publishing the apps</h3>
+    <p>Not on your server yet? Build them from the repository on a computer with a JDK and the Android SDK, and publish them to the server in one go:</p>
+    <div class="code"><pre><code>TVPROXY_PI=you@your-server ./deploy/deploy-all.sh --android --desktop</code></pre><button class="copy" type="button">Copy</button></div>
+
+    <h3 id="webos">LG webOS TV</h3>
+    <ol>
+      <li>Create a free account at <a href="https://webostv.developer.lge.com">webostv.developer.lge.com</a>.</li>
+      <li>On the TV, install <b>Developer Mode</b> from the LG Content Store, sign in, switch on <b>Dev Mode Status</b> (the TV restarts) and then <b>Key Server</b>. Note the TV's IP address and passphrase.</li>
+      <li>On a computer on the same network, with Node.js:</li>
+    </ol>
+    <div class="code"><pre><code>cd TVProxy/webos && npm install
+npx ares-setup-device -a tv -i "host=TV-IP" -i "port=9922" -i "username=prisoner"
+npx ares-novacom --device tv --getkey
+npm run package && npm run install-tv && npm run launch-tv</code></pre><button class="copy" type="button">Copy</button></div>
+    <div class="note"><p>Developer mode switches itself off after 50 hours unless you press <b>Extend</b> in the Developer Mode app on the TV. The app stops opening when it does.</p></div>
+
+    <h3>Any other player</h3>
+    <p>Under <b>Viewers</b> in the admin, every viewer has a personal M3U link for VLC, Kodi or TiviMate.</p>
+  </section>
+
+  <section id="update">
+    <h2>Updating</h2>
+    <p>Pull the new version and run the install script again. Your accounts, recordings and settings stay where they are.</p>
+    <div class="code"><pre><code>cd TVProxy && git pull && sudo bash deploy/install.sh</code></pre><button class="copy" type="button">Copy</button></div>
+    <p style="margin-top:16px">A restart stops whatever is playing or recording, so update when nobody is watching.</p>
+  </section>
+
+  <section id="help">
+    <h2>Problems</h2>
+    <h3>The setup page does not open</h3>
+    <p>Check that the server runs and see its last messages:</p>
+    <div class="code"><pre><code>systemctl status tv-proxy
+sudo journalctl -u tv-proxy -n 50</code></pre><button class="copy" type="button">Copy</button></div>
+    <h3>No channels after the setup</h3>
+    <p>The import runs in the background and can take a minute for a large list. Under <b>Connections</b> in the admin you can test the link and import again.</p>
+    <h3>Something else</h3>
+    <p>Open an issue on <a href="https://github.com/herrieb/TVProxy/issues">GitHub</a> with what you did and the log lines.</p>
+  </section>
+
+  </div>
+</div>
+</main>
+
+<footer><div class="in">
+  <div>Berrie TV · Screenshots show demo channels and films.</div>
+  <nav aria-label="Footer"><a href="index.html">Home</a><a href="https://github.com/herrieb/TVProxy">GitHub</a><a href="https://github.com/herrieb/TVProxy/tree/main/docs">Documentation</a><a href="https://github.com/herrieb/TVProxy/issues">Report a problem</a></nav>
+</div></footer>
+
+<script>
+{
+  document.querySelectorAll('.copy').forEach((b) => b.onclick = async () => {
+    const text = b.parentElement.querySelector('code').textContent;
+    try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch (e) { b.textContent = 'Select and copy'; }
+    setTimeout(() => { b.textContent = 'Copy'; }, 1800);
+  });
+}
+</script>
+</body>
+</html>

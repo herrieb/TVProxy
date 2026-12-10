@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Berrie TV</title>
+<meta name="claude:search" content="The website of Berrie TV, a self-hosted TV server with apps for LG webOS, Android TV, phones, Windows and Ubuntu. It shows the real app on a large TV in ten themes, its live TV, guide, recordings, films and profiles, how to set it up and where to download it. A dark product page in the style of a TV maker's showroom.">
+<meta name="description" content="Berrie TV is a self-hosted TV server for your own IPTV subscription, with apps for LG webOS, Android TV, phones, Windows and Ubuntu.">
+<link rel="icon" type="image/svg+xml" href="img/berrie-icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="nav"><div class="in">
+  <a class="logo" href="#top"><img src="img/berrie-icon.svg" alt="">Berrie TV</a>
+  <nav class="links" aria-label="Sections"><a href="#screens">Features</a><a href="#themes">Themes</a><a href="#apps">Apps</a><a href="setup.html">Set up</a><a href="#download">Download</a></nav>
+  <a class="gh" href="https://github.com/herrieb/TVProxy"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg><span>GitHub</span></a>
+</div></header>
+
+<main id="top">
+<section class="hero">
+  <div class="room" id="room"></div>
+  <div class="in">
+    <div class="head">
+      <h1>Your own TV server, on every screen in the house</h1>
+      <div>
+        <p class="lede">Berrie TV runs on a Raspberry Pi or any Linux box and turns your IPTV subscription into live TV, a programme guide, recordings and a film library, with apps for your TV, phone and computer.</p>
+        <div class="btns"><a class="btn red" href="setup.html">Set it up</a><a class="btn line" href="https://github.com/herrieb/TVProxy">View on GitHub</a></div>
+      </div>
+    </div>
+    <div class="tv">
+      <div class="bezel"><div class="screen" id="screen">
+        <img class="on" src="img/theme-berrie.webp" alt="Berrie TV's live TV page in the Berrie theme" data-name="Berrie" data-glow="229,37,33">
+        <img src="img/theme-psv.webp" alt="The live TV page in the PSV theme" data-name="PSV" data-glow="226,20,40" loading="lazy">
+        <img src="img/theme-galatasaray.webp" alt="The live TV page in the Galatasaray theme" data-name="Galatasaray" data-glow="246,170,30" loading="lazy">
+        <img src="img/theme-ocean.webp" alt="The live TV page in the Ocean theme" data-name="Ocean" data-glow="20,130,220" loading="lazy">
+        <img src="img/theme-aurora.webp" alt="The live TV page in the Aurora theme" data-name="Aurora" data-glow="40,210,160" loading="lazy">
+      </div></div>
+      <div class="stand"></div><div class="floor"></div>
+    </div>
+    <div class="now"><span>Theme: <b id="tname">Berrie</b></span><div class="dots" id="dots"></div></div>
+    <div class="platforms"><span><i></i>LG webOS TV</span><span><i></i>Android TV</span><span><i></i>Android phones</span><span><i></i>Windows</span><span><i></i>Ubuntu</span><span><i></i>VLC, Kodi, TiviMate</span></div>
+  </div>
+</section>
+
+<section class="band" id="screens"><div class="in">
+  <div class="intro"><h2>Built for the big screen first</h2><p>Every screen here is the real TV app, made for a remote control and a 4K set. The phone and desktop apps share the same server, account and recordings.</p></div>
+
+  <div class="row">
+    <div class="shot"><img src="img/guide-noir.webp" alt="The programme guide for one channel, with the next days as tabs" loading="lazy"></div>
+    <div><h3>Live TV and the guide</h3><p>Favourites first, now and next on every channel, and a guide per channel or as a grid, days ahead.</p>
+      <ul><li>The best version of a channel picked for you: 4K, FHD, HD or SD</li><li>Record a programme straight from the guide</li><li>Search across channels, programmes and films</li></ul></div>
+  </div>
+  <div class="row">
+    <div class="shot"><img src="img/recordings-ocean.webp" alt="The recordings library with progress and markers" loading="lazy"></div>
+    <div><h3>Recordings that keep up with you</h3><p>The server records while every screen is off. Pick up on another device where you stopped.</p>
+      <ul><li>Rules that record a series or a team by themselves</li><li>Markers to jump straight to kick-off</li><li>Upcoming recordings and free disk space at a glance</li></ul></div>
+  </div>
+  <div class="row">
+    <div class="shot"><img src="img/films-velvet.webp" alt="The film library with posters, years and ratings" loading="lazy"></div>
+    <div><h3>One film library</h3><p>Your provider's films and series next to the films on your own disks, with posters, ratings and progress.</p>
+      <ul><li>Continue watching, also on the phone</li><li>Follow a series and see new episodes on the Today page</li><li>Films at home play straight from your network</li></ul></div>
+  </div>
+  <div class="row">
+    <div class="shot"><img src="img/profiles.webp" alt="Who's watching: four profiles, one of them a kids profile" loading="lazy"></div>
+    <div><h3>A profile for everyone</h3><p>"Who's watching?" on every TV: everyone their own favourites, language, theme and continue-watching list.</p>
+      <ul><li>Kids profiles with an age limit and minutes per day</li><li>A parent PIN for the grown-up profiles and settings</li><li>Dutch, English and Turkish, each profile its own language</li></ul></div>
+  </div>
+</div></section>
+
+<section class="band themes" id="themes">
+  <div class="in"><div class="top">
+    <div><h2>Ten themes, one for each of you</h2><p>Each profile picks its own. Rendered at 3840 × 2160, so they stay sharp on a 77-inch screen.</p></div>
+    <div class="arrows"><button type="button" id="prev" aria-label="Previous theme">←</button><button type="button" id="next" aria-label="Next theme">→</button></div>
+  </div></div>
+  <div class="strip" id="strip" tabindex="0" aria-label="The ten themes"></div>
+</section>
+
+<section class="band" id="apps"><div class="in">
+  <div class="intro"><h2>Every screen in the house</h2><p>One server, one account. Sign in once per device; the apps find each other's recordings and progress.</p></div>
+  <div class="grid">
+    <div class="card"><h3>LG webOS TV</h3><p>The full app for the remote: live TV, guide, recordings, films, profiles and themes. Installed in developer mode.</p></div>
+    <div class="card"><h3>Android TV and phones</h3><p>The same app on a TV box and in your pocket, with downloads for the road and a five-minute reminder before a match.</p></div>
+    <div class="card"><h3>Windows and Ubuntu</h3><p>A desktop app with its own window and mpv as the player. It updates itself from your server.</p></div>
+    <div class="card"><h3>Any IPTV player</h3><p>Every viewer gets a personal M3U link for VLC, Kodi or TiviMate, so nothing you already use stops working.</p></div>
+  </div>
+</div></section>
+
+<section class="band trust"><div class="in">
+  <div class="intro"><h2>Your subscription stays yours</h2><p>The provider link lives on your server only. The apps never see it.</p></div>
+  <div class="grid">
+    <div><h3>Signed stream links</h3><p>Every link the server hands out is signed for one viewer and one stream, so it is useless to anyone else.</p></div>
+    <div><h3>Per-device sign-in</h3><p>Each TV and phone gets its own token. Lose a phone, revoke that one device in the admin.</p></div>
+    <div><h3>A setup code on first run</h3><p>A fresh server can only be claimed with the one-time code in its own log, even when it is already online.</p></div>
+    <div><h3>Open source</h3><p>Read every line on GitHub, run it on hardware you own, change what you like.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="setup"><div class="in split">
+  <div>
+    <h2>Running in ten minutes</h2>
+    <ol class="steps">
+      <li><div><b>Install the server</b><p>One script on a Raspberry Pi 4 or 5, or any Debian or Ubuntu machine.</p></div></li>
+      <li><div><b>Open the setup page</b><p>Enter the code it printed, create your account and paste your provider's M3U link.</p></div></li>
+      <li><div><b>Sign in on your screens</b><p>Install the apps and sign in with the same account.</p></div></li>
+    </ol>
+    <div class="code"><pre><code>git clone https://github.com/herrieb/TVProxy.git
+cd TVProxy && sudo bash deploy/install.sh</code></pre><button class="copy" type="button">Copy</button></div>
+    <div class="btns" style="margin-top:28px"><a class="btn red" href="setup.html">Read the setup guide</a></div>
+  </div>
+  <div class="shot"><img src="img/setup-account.webp" alt="The first-run setup page: the setup code, your name, email and password" loading="lazy" style="aspect-ratio:1280/860"></div>
+</div></section>
+
+<section class="band" id="download" style="padding-top:0"><div class="in">
+  <div class="intro"><h2>Download</h2><p>The server comes from GitHub. Once it runs, it hands out the apps itself, so every device gets the version that matches your server.</p></div>
+  <div class="grid">
+    <div class="card"><h3>Server</h3><p>Python, for Raspberry Pi OS, Debian and Ubuntu.</p><a class="tag" href="https://github.com/herrieb/TVProxy">github.com/herrieb/TVProxy →</a></div>
+    <div class="card"><h3>Android</h3><p>On the TV box or phone, open <code>your-server/dl</code> in a browser or the Downloader app.</p><a class="tag" href="setup.html#apps">How to install →</a></div>
+    <div class="card"><h3>Windows and Ubuntu</h3><p>The installer and the .deb are under Apps in your server's admin.</p><a class="tag" href="setup.html#apps">How to install →</a></div>
+    <div class="card"><h3>LG webOS</h3><p>Build the .ipk from the <code>webos</code> folder and install it in developer mode.</p><a class="tag" href="setup.html#webos">How to install →</a></div>
+  </div>
+</div></section>
+
+<section class="band close"><div class="in">
+  <h2>Bring your own subscription. Keep everything else.</h2>
+  <p>Berrie TV does not sell or include TV channels. It makes the subscription you already have work on every screen you own.</p>
+  <div class="btns"><a class="btn red" href="setup.html">Set it up</a><a class="btn line" href="https://github.com/herrieb/TVProxy">View on GitHub</a></div>
+</div></section>
+</main>
+
+<footer><div class="in">
+  <div>Berrie TV · Screenshots show demo channels and films.</div>
+  <nav aria-label="Footer"><a href="setup.html">Setup guide</a><a href="https://github.com/herrieb/TVProxy">GitHub</a><a href="https://github.com/herrieb/TVProxy/tree/main/docs">Documentation</a><a href="https://github.com/herrieb/TVProxy/issues">Report a problem</a></nav>
+</div></footer>
+
+<script>
+{
+  const THEMES = [['berrie','Berrie','The house style'],['psv','PSV','Red and white stripes'],['galatasaray','Galatasaray','Gold and red'],['noir','Noir','Black and gold'],['aurora','Aurora','Northern lights'],['ocean','Ocean','Deep blue'],['sunset','Sunset','Warm evening'],['emerald','Emerald','Green satin'],['velvet','Velvet','Purple velvet'],['graphite','Graphite','Quiet grey']];
+  const strip = document.getElementById('strip');
+  strip.innerHTML = THEMES.map(([id, name, sub]) => `<figure><img src="img/theme-${id}-sm.webp" srcset="img/theme-${id}-sm.webp 960w, img/theme-${id}.webp 1920w" sizes="(max-width:600px) 78vw, 640px" alt="The live TV page in the ${name} theme" loading="lazy"><figcaption>${name}<span>${sub}</span></figcaption></figure>`).join('');
+  const step = (d) => { const f = strip.querySelector('figure'); strip.scrollBy({ left: d * (f.offsetWidth + 20), behavior: 'smooth' }); };
+  document.getElementById('prev').onclick = () => step(-1);
+  document.getElementById('next').onclick = () => step(1);
+  strip.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); } if (e.key === 'ArrowRight') { e.preventDefault(); step(1); } });
+
+  // the TV: one theme after another, the room glowing in its colour
+  const imgs = [...document.querySelectorAll('#screen img')], dots = document.getElementById('dots');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let at = 0, timer = null;
+  dots.innerHTML = imgs.map((im, i) => `<button type="button" aria-label="Show the ${im.dataset.name} theme" aria-pressed="${i === 0}"></button>`).join('');
+  const show = (i) => {
+    at = (i + imgs.length) % imgs.length;
+    imgs.forEach((im, k) => im.classList.toggle('on', k === at));
+    [...dots.children].forEach((b, k) => b.setAttribute('aria-pressed', String(k === at)));
+    document.documentElement.style.setProperty('--glow', imgs[at].dataset.glow);
+    document.getElementById('tname').textContent = imgs[at].dataset.name;
+  };
+  const play = () => { clearInterval(timer); if (!reduce) timer = setInterval(() => show(at + 1), 4500); };
+  [...dots.children].forEach((b, i) => b.onclick = () => { show(i); play(); });
+  play();
+
+  document.querySelectorAll('.copy').forEach((b) => b.onclick = async () => {
+    const text = b.parentElement.querySelector('code').textContent;
+    try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch (e) { b.textContent = 'Select and copy'; }
+    setTimeout(() => { b.textContent = 'Copy'; }, 1800);
+  });
+}
+</script>
+</body>
+</html>

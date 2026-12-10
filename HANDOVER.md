@@ -157,6 +157,12 @@ These are standing rules from the user, also kept in Claude's memory
 8. Answer in plain, short English; the user asks "eta?" often.
 9. **Keep HANDOVER.md current** (see the top), including the Versions
    table; not every build gets published.
+10. **Big changes also update the website** (`site/`, see `site/README.md`):
+   a new feature, screen, theme, platform or setup step changes the landing
+   page, the setup guide (`site/setup.html`) and, when the TV looks different,
+   the screenshots (`site/tools/shoot.js`, on the workstation, never on srv01
+   or the Pi). A change to installing or the first run (`deploy/install.sh`,
+   `app/setup.py`) always updates `site/setup.html` in the same commit.
 
 ## 5. Architecture
 

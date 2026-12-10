@@ -14,7 +14,8 @@ Provides:
   /admin/logs (list)
   /admin/system (status + restart buttons)
 
-The first admin can be created via POST /admin/admins/bootstrap when zero
+The first admin is made on /setup (app/setup.py), or via POST /admin/admins/bootstrap
+(with the setup code from the log) when zero
 admins exist.  Subsequent admin creation requires owner role.
 """
 
@@ -572,6 +573,8 @@ def make_admin_subapp(stores: dict) -> web.Application:
     sub.router.add_post("/admins/{id}/delete", admin_admins_delete)
     sub.router.add_post("/admins/{id}/password", admin_admins_change_password)
     sub.router.add_post("/admins/bootstrap", admin_admins_bootstrap)
+    from . import setup as setup_mod
+    setup_mod.add_admin_routes(sub)                  # /admin/setup: the rest of the first run
     sub.router.add_post("/devices/{id}/revoke", admin_device_revoke)
 
     sub.router.add_get("/settings", admin_settings_get)
@@ -686,6 +689,8 @@ def _login_html(error: Optional[str] = None, next_path: str = "/admin/") -> str:
 
 
 async def admin_login_get(request: web.Request) -> web.Response:
+    if await request.app["admin_users"].count() == 0:
+        raise web.HTTPFound("/setup")                # a fresh install: nobody to sign in yet
     nxt = request.query.get("next") or "/admin/"
     if not nxt.startswith("/admin") or nxt.startswith("//"):
         nxt = "/admin/"
@@ -2366,6 +2371,11 @@ async def admin_admins_bootstrap(request: web.Request) -> web.Response:
         return web.Response(status=403, text="Bootstrap closed",
                             content_type="text/plain")
     data = await request.post()
+    from .setup import check_code, forget_code
+    if not check_code(request.app["admin_users"].path, str(data.get("setup_code") or "")):
+        _login_failed(request.remote or "")
+        return web.Response(status=403, text="The setup code (in the server log) is required",
+                            content_type="text/plain")
     email = (data.get("email") or "").strip()
     name = (data.get("display_name") or "").strip()
     password = data.get("password") or ""
@@ -2379,6 +2389,7 @@ async def admin_admins_bootstrap(request: web.Request) -> web.Response:
         target_type="admin_user", target_id=None,
         details="{}", ip=request.remote or "",
     )
+    forget_code(request.app["admin_users"].path)
     raise web.HTTPFound("/admin/login")
 
 

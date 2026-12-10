@@ -56,3 +56,7 @@ desktop.ini
 # editor/backup copies (app/*.bak-<date>)
 *.bak
 *.bak-*
+site/tools/out/
+site/tools/demo/
+site/tools/setup/
+site/tools/node_modules/

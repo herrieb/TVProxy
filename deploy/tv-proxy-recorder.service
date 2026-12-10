@@ -1,0 +1,23 @@
+[Unit]
+Description=TVProxy recorder and OneDrive uploader
+After=network-online.target tv-proxy.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tvproxy
+Group=tvproxy
+WorkingDirectory=/opt/tv-proxy
+EnvironmentFile=-/etc/tv-proxy.env
+ExecStart=/opt/tv-proxy/venv/bin/python -m app.recorder
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/tv-proxy
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

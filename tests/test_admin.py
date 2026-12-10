@@ -77,7 +77,8 @@ async def client(stores):
 
 
 class TestLogin:
-    async def test_login_get_renders_form(self, client):
+    async def test_login_get_renders_form(self, client, stores):
+        await stores["admin_users"].create("a@x.com", "Alice", "secret", "owner")
         resp = await client.get("/admin/login")
         assert resp.status == 200
         body = await resp.text()
@@ -144,12 +145,24 @@ class TestAuthRequired:
         assert resp.status in (302, 401)
 
 
+def _code(stores):
+    from app.setup import setup_code
+    return setup_code(stores["admin_users"].path)
+
+
 class TestAdminBootstrap:
+    async def test_bootstrap_needs_the_setup_code(self, client, stores):
+        for code in ("", "AAAA-AAAA"):
+            resp = await client.post("/admin/admins/bootstrap", allow_redirects=False,
+                                     data={"email": "x@x.com", "password": "pw1234", "setup_code": code})
+            assert resp.status == 403
+        assert await stores["admin_users"].count() == 0
+
     async def test_bootstrap_creates_first_admin(self, client, stores):
         resp = await client.post(
             "/admin/admins/bootstrap",
             data={"email": "first@x.com", "password": "pw1234",
-                  "display_name": "First"},
+                  "display_name": "First", "setup_code": _code(stores)},
             allow_redirects=False,
         )
         assert resp.status == 302
@@ -168,11 +181,11 @@ class TestAdminBootstrap:
         )
         assert resp.status == 403
 
-    async def test_bootstrap_does_not_require_csrf(self, client):
+    async def test_bootstrap_does_not_require_csrf(self, client, stores):
         """Bootstrap has no session cookie by definition.  Must work."""
         resp = await client.post(
             "/admin/admins/bootstrap",
-            data={"email": "x@x.com", "password": "pw1234"},
+            data={"email": "x@x.com", "password": "pw1234", "setup_code": _code(stores)},
             allow_redirects=False,
         )
         assert resp.status == 302

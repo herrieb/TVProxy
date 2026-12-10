@@ -76,7 +76,10 @@ async def test_record_page_style_setting(full_app):
 
 
 async def test_root_sends_browsers_to_admin(full_app):
-    client, _, _ = full_app
+    client, stores, _ = full_app
+    r = await client.get("/", headers={"User-Agent": MAC}, allow_redirects=False)
+    assert r.status == 302 and r.headers["Location"] == "/setup"           # a fresh server: the first run
+    await stores["admin_users"].create("a@x.com", "A", "secret", "owner")
     r = await client.get("/", headers={"User-Agent": MAC}, allow_redirects=False)
     assert r.status == 302 and r.headers["Location"] == "/admin/login"
     r = await client.get("/", headers={"User-Agent": "BerrieWorld-Monitor/0.1"})
