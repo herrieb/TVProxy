@@ -36,7 +36,7 @@ A home IPTV system for one family, branded **Berrie** (public names
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
 | Server | `c8926f6` | — | Pi: `c8926f6` (8 Dec 21:44) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.28.5 (`webos/app/appinfo.json`) | 1.28.5 (8 Dec 21:49) | **1.28.5 on the LG TV** (10 Dec, the user: "you can install on tv") | `webos/dist/` (sideloaded, no store) |
+| webOS | 1.28.5 (`webos/app/appinfo.json`) | 1.28.5 (8 Dec 21:49) | **1.29.0 on the LG TV** (10 Dec 17:45; the Pi server is NOT yet updated: themes cannot be saved until it is) | `webos/dist/` (sideloaded, no store) |
 | Android | 2026.12.36, code 36 | 2026.12.36 (8 Dec 21:48) | **2026.12.36** (8 Dec 21:49) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
 | Windows | 2026.12.36 | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
 | Ubuntu | 2026.12.36 | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
