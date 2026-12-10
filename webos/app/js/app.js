@@ -10,7 +10,7 @@
 
   // Family profiles (app/family.py): these settings are kept per profile on this TV; the rest is the TV's own.
   var PERSONAL = ['askLog', 'recent', 'watch', 'watchHours', 'subSettings', 'subLang', 'seriesSeason', 'lastChannel', 'lastStation', 'vizMode',
-    'toldEpisodes', 'filmGenre', 'hiddenGroups', 'startLast', 'eqMode', 'liveTab', 'radioTab', 'lang'];
+    'toldEpisodes', 'filmGenre', 'hiddenGroups', 'startLast', 'eqMode', 'liveTab', 'radioTab', 'lang', 'theme'];
   var PROFILE = null;
   try { PROFILE = JSON.parse(localStorage.getItem('tvproxy.profile') || 'null'); } catch (e) { PROFILE = null; }
   function skey(k) { return 'tvproxy.' + (PROFILE && PROFILE.id && PERSONAL.indexOf(k) >= 0 ? 'p' + PROFILE.id + '.' : '') + k; }
@@ -20,9 +20,27 @@
   };
   // The language (i18n.js): the profile's, kept on this TV too so the app starts in it before the server answers.
   T.set(store.get('lang', 'en'));
+
+  // The theme (css/themes.css), per person: kept on the server with the profile (GET/PUT /theme) and on this TV,
+  // so the app starts in it before the server answers. Ids as app/family.py THEMES.
+  var THEMES = ['berrie', 'psv', 'galatasaray', 'noir', 'aurora', 'ocean', 'sunset', 'emerald', 'velvet', 'graphite'];
+  var THEME_NAMES = { berrie: 'Berrie', psv: 'PSV', galatasaray: 'Galatasaray', noir: 'Noir', aurora: 'Aurora',
+    ocean: 'Ocean', sunset: 'Sunset', emerald: 'Emerald', velvet: 'Velvet', graphite: 'Graphite' };
+  function applyTheme(id) {
+    id = THEMES.indexOf(id) >= 0 ? id : 'berrie';
+    var b = document.body;
+    if (b) b.className = (b.className.replace(/(^|\s)theme-\S+/g, '') + ' theme-' + id).replace(/^\s+/, '');
+    store.set('theme', id);
+    return id;
+  }
+  applyTheme(store.get('theme', 'berrie'));
   function profileLang() {
     var p = S.profile || (S.profiles || []).filter(function (x) { return x.id === 0; })[0];
     return (p && p.lang) || store.get('lang', 'en');
+  }
+  function profileTheme() {
+    var p = S.profile || (S.profiles || []).filter(function (x) { return x.id === 0; })[0];
+    return (p && p.theme) || store.get('theme', 'berrie');
   }
   /** Use the profile's language; true when it changed (the caller draws again). */
   function applyLang() {
@@ -876,6 +894,30 @@
     var p = (S.profiles || []).filter(function (x) { return x.id === id; })[0];
     return p ? p.name : (S.me && S.me.account && (S.me.account.name || S.me.account.email)) || T('Me');
   }
+  /** Settings > Theme: ten cards; choosing one shows it at once and keeps it for this person on the server. */
+  function themeDialog() {
+    var cur = profileTheme();
+    function choose(id) {
+      var was = cur;
+      applyTheme(id); closeDialog(); render();
+      api('PUT', '/theme', { theme: id }).then(function () {
+        var p = S.profile || (S.profiles || []).filter(function (x) { return x.id === 0; })[0];
+        if (p) p.theme = id;
+        if (S.profile) store.set('profile', S.profile);
+        toast(T('Theme: ') + THEME_NAMES[id]);
+      }, function () { applyTheme(was); render(); toast(T('The theme could not be saved')); });
+    }
+    dialog(T('Choose a theme'), h('div', { class: 'themes' }, THEMES.map(function (id) {
+      return h('div', { class: 'theme-card f' + (id === cur ? ' on' : ''), 'data-id': 'theme-' + id, 'data-autofocus': id === cur || null,
+        onclick: function () { choose(id); } },
+        h('img', { src: 'img/themes/' + id + '-card.jpg', alt: '' }),
+        id === cur ? h('div', { class: 'tc-tick', text: '✓' }) : null,
+        h('div', { class: 'tc-name', text: THEME_NAMES[id] }));
+    })), [btn(T('Close'), closeDialog, null, 'theme-close')]);
+    var all = document.querySelectorAll('#overlay .dialog');
+    if (all.length) all[all.length - 1].className += ' dialog-themes';
+  }
+
   function loadProfiles(atStart) {
     return api('GET', '/profiles').then(function (r) {
       S.profiles = r.items || []; S.pinSet = !!r.pin_set;
@@ -885,6 +927,7 @@
         S.profile = PROFILE = mine; store.set('profile', mine);
       }
       startUsage();
+      applyTheme(profileTheme());
       if (applyLang()) render();
       changed(null);
       if (atStart && S.profiles.length > 1 && !isKid()) profilePicker();
@@ -907,7 +950,7 @@
         onclick: function () { pick(p); } },
         h('div', { class: 'profile-face' + (p.kind === 'kid' ? ' kid' : ''), text: p.kind === 'kid' ? '🧸' : (p.name || '?').charAt(0).toUpperCase() }),
         h('div', { class: 'profile-name ellipsis', text: p.name }));
-    })), []);
+    })), [btn(T('Choose a theme…'), function () { closeDialog(); themeDialog(); }, null, 'prof-theme')]);   // also for a kid (no Settings)
   }
   /** Another profile on this TV: its own settings and lists (the server answers for it from now on). */
   function applyProfile(p) {
@@ -922,6 +965,7 @@
     S.today = null; S.cont = null; S.seriesShow = null; S.details = null; S.timeLeft = null; S.timeWarned = false;
     hideAdult();
     applyLang();
+    applyTheme(profileTheme());
     loadCopies().then(function () { changed(null); });
     loadAll(); startUsage(); openToday();
     toast(PROFILE ? T('Watching as ') + PROFILE.name : T('Watching as ') + profileName(0));
@@ -2129,6 +2173,8 @@
            btn(T('Off'), function () { S.startLast = false; store.set('startLast', false); render(); }, !S.startLast ? 'on primary' : '', 'sl-off')]),
         row(T('Equal volume'), T('Evens out loud adverts and quiet speech (Web Audio on this TV). Even: a little; Night: strongly, quieter peaks. Off: the sound as broadcast. Also in the player options (RED)'),
           Logic.EQ_MODES.map(function (m) { return btn(T(Logic.eqLabel(m)), function () { store.set('eqMode', m); render(); }, eqMode() === m ? 'on primary' : '', 'eqs-' + m); })),
+        row(T('Theme'), THEME_NAMES[profileTheme()] + T(' · your own colours and background; everyone in the family can have their own'),
+          [btn(T('Choose a theme…'), themeDialog, null, 'theme')]),
         row(T('Subtitles'), subSummary(), [btn(T('Subtitle settings…'), function () { subSettingsDialog(); }, null, 'subs-settings')]),
         profilesRow(row),
         S.adult.available ? row(T('Adult section'), T('Show the locked Adult section in the menu. Until Berrie TV is closed: it is hidden again at the next start. Hide also locks it again'),
