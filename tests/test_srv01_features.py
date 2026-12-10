@@ -75,13 +75,20 @@ async def test_record_page_style_setting(full_app):
     assert "My Recordings" in soft and "Upcoming recordings" in soft
 
 
-async def test_root_sends_browsers_to_admin(full_app):
+async def test_root_shows_the_website(full_app):
     client, stores, _ = full_app
     r = await client.get("/", headers={"User-Agent": MAC}, allow_redirects=False)
     assert r.status == 302 and r.headers["Location"] == "/setup"           # a fresh server: the first run
     await stores["admin_users"].create("a@x.com", "A", "secret", "owner")
     r = await client.get("/", headers={"User-Agent": MAC}, allow_redirects=False)
-    assert r.status == 302 and r.headers["Location"] == "/admin/login"
+    assert r.status == 200 and "Your own TV server" in await r.text()        # the website
+    r = await client.get("/login", allow_redirects=False)
+    assert r.status == 302 and r.headers["Location"] == "/admin/dashboard"
+    for path, kind in (("/setup.html", "text/html"), ("/style.css", "text/css"), ("/img/berrie-icon.svg", "image/svg+xml")):
+        r = await client.get(path)
+        assert r.status == 200 and r.headers["Content-Type"].startswith(kind), path
+    assert (await client.get("/img/..%2F..%2Fapp%2Fmain.py")).status == 404
+    assert (await client.get("/img/nothing.webp")).status == 404
     r = await client.get("/", headers={"User-Agent": "BerrieWorld-Monitor/0.1"})
     assert "Status: running" in await r.text()
 

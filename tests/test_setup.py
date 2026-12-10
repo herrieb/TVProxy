@@ -73,7 +73,7 @@ async def test_the_right_code_makes_the_owner_and_signs_in(client, stores):  # n
     r = await client.post("/setup", data=_form(code, email="b@example.com"), allow_redirects=False)
     assert r.status == 302 and await stores["admin_users"].count() == 1
     r = await client.get("/", headers=BROWSER, allow_redirects=False)
-    assert r.headers["Location"] == "/admin/login"          # no longer /setup
+    assert r.status == 200                                  # the website, no longer /setup
 
 
 async def test_a_short_password_is_refused(client, stores):  # noqa: F811

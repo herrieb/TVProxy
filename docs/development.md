@@ -81,6 +81,11 @@ Network-relevant variables:
   (the setup guide) and `style.css`, plain HTML without a build step. The
   screenshots in `site/img/` are of the real webOS app with demo data
   (`site/tools/`). How to change and regenerate it: `site/README.md`.
+- The server serves the website itself: `/` is `site/index.html` for browsers
+  (a monitor or script still gets the plain `Status: running` line), plus
+  `/setup.html`, `/style.css` and `/img/…` (`handle_root`, `handle_site` in
+  `app/main.py`). `/login` goes to the admin dashboard, which asks to sign in
+  first. On a server without accounts `/` goes to `/setup` instead.
 - `deploy/install.sh` installs a fresh server; `app/setup.py` is the first-run
   page (`/setup`, then `/admin/setup`) with its one-time setup code.
 - **Rule: big changes also update the website.** A new feature, screen,

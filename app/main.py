@@ -135,17 +135,45 @@ def _configure_logging() -> None:
 
 
 async def handle_root(request: web.Request) -> web.Response:
-    from .admin import _authenticate, _is_browser
+    """The website (site/) for browsers, a status line for monitors and scripts.
+    A fresh server, with no account yet, sends the browser to the first-run page."""
+    from .admin import _is_browser
     from .setup import needs_setup
-    user = await _authenticate(request, request.app["admin_users"])
-    if user:
-        raise web.HTTPFound("/admin/dashboard")
     if _is_browser(request):
-        raise web.HTTPFound("/setup" if await needs_setup(request) else "/admin/login")
+        if await needs_setup(request):
+            raise web.HTTPFound("/setup")
+        return _site_file("index.html")
     return web.Response(
         text="Berrie TV\nStatus: running\n",
         content_type="text/plain",
     )
+
+
+async def handle_login_shortcut(request: web.Request) -> web.Response:
+    """/login: the admin dashboard, which asks to sign in first when needed."""
+    raise web.HTTPFound("/admin/dashboard")
+
+
+SITE_DIR = Path(__file__).resolve().parent.parent / "site"
+_SITE_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+               ".webp": "image/webp", ".svg": "image/svg+xml", ".png": "image/png"}
+
+
+def _site_file(rel: str) -> web.FileResponse:
+    path = (SITE_DIR / rel).resolve()
+    if SITE_DIR not in path.parents or path.suffix not in _SITE_TYPES or not path.is_file():
+        raise web.HTTPNotFound()
+    cache = "no-cache" if path.suffix in (".html", ".css") else "public, max-age=86400"
+    return web.FileResponse(path, headers={"Content-Type": _SITE_TYPES[path.suffix], "Cache-Control": cache,
+                                           "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"})
+
+
+async def handle_site(request: web.Request) -> web.Response:
+    """The website's other pages and pictures (site/), next to / ."""
+    name = request.match_info.get("name") or request.path.lstrip("/")
+    if request.path.startswith("/img/"):
+        name = "img/" + request.match_info["name"]
+    return _site_file(name)
 
 
 _BRAND = {"favicon.ico": "image/x-icon", "berrie-icon.svg": "image/svg+xml", "berrie-icon-180.png": "image/png"}
@@ -1461,6 +1489,10 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app.on_response_prepare.append(_live_cors)
 
     app.router.add_get("/", handle_root)
+    app.router.add_get("/login", handle_login_shortcut)  # short link to the admin dashboard
+    for page in ("index.html", "setup.html", "style.css"):  # the website (site/), / is its landing page
+        app.router.add_get("/" + page, handle_site)
+    app.router.add_get("/img/{name}", handle_site)
     from . import setup as setup_mod
     setup_mod.add_public_routes(app)                 # the first run: /setup, open only while there is no account
     app.router.add_get("/health", handle_health)
