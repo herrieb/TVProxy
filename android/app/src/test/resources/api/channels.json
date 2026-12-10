@@ -12,7 +12,7 @@
    "quality_rank": 0,
    "slug": "nl-espn-1-fhd",
    "streams": {
-    "direct": "https://tv.berrie.uk/live/nl-espn-1-fhd.m3u8?token=yTu3uyZvjyTWNdlks4G-xDx9RxG_KY7z2PGjlvJdm7A",
+    "direct": "https://tv.berrie.uk/live/nl-espn-1-fhd.m3u8?token=TEST",
     "ts": "https://tv.berrie.uk/tv/8WsQ/nl-espn-1-fhd.ts"
    }
   },
@@ -28,7 +28,7 @@
    "quality_rank": 1,
    "slug": "nl-espn-1-hd",
    "streams": {
-    "direct": "https://tv.berrie.uk/live/nl-espn-1-hd.m3u8?token=yTu3uyZvjyTWNdlks4G-xDx9RxG_KY7z2PGjlvJdm7A",
+    "direct": "https://tv.berrie.uk/live/nl-espn-1-hd.m3u8?token=TEST",
     "ts": "https://tv.berrie.uk/tv/8WsQ/nl-espn-1-hd.ts"
    }
   },
@@ -44,7 +44,7 @@
    "quality_rank": 2,
    "slug": "nl-npo-1",
    "streams": {
-    "direct": "https://tv.berrie.uk/live/nl-npo-1.m3u8?token=yTu3uyZvjyTWNdlks4G-xDx9RxG_KY7z2PGjlvJdm7A",
+    "direct": "https://tv.berrie.uk/live/nl-npo-1.m3u8?token=TEST",
     "ts": "https://tv.berrie.uk/tv/8WsQ/nl-npo-1.ts"
    }
   }

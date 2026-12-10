@@ -1022,7 +1022,7 @@ async def _run_m3u_import(app: web.Application, job_id: str, conn_id: int,
                 await app["channels"].update(channel["id"], channel["slug"], channel["display_name"], channel.get("description", ""), channel.get("logo_url", ""), conn_id, channel["upstream_path"], False)
         if viewer_name:
             _, _, viewer = await app["viewers"].create(
-                viewer_name, "Imported connection user", channel_ids, 1, None
+                viewer_name, "Imported connection user", sorted(seen_ids), 1, None
             )
             public_url = (await app["settings_store"].get("public_url")) or "https://tv.berrie.uk"
             job["playlist_url"] = f"{public_url}/playlist.m3u?token={viewer['token']}"

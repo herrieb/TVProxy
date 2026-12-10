@@ -37,6 +37,7 @@ import aiohttp
 from .groups import display_group
 from . import autorecord as ar
 from . import adult as adult_mod
+from . import family
 from . import errors as errors_mod
 from . import home_media
 from . import radio as radio_mod
@@ -2036,15 +2037,34 @@ async def app_adult(request: web.Request) -> web.Response:
     })
 
 
+# Wrong adult PINs, across all devices: the PIN is one setting for the whole server, so a
+# per-device limit would let an attacker spread guesses over devices. 5 per 10 minutes.
+_ADULT_WRONG: list[float] = []
+ADULT_WRONG_MAX, ADULT_WRONG_WINDOW = 5, 600
+
+
+async def _adult_check_pin(request: web.Request, pin: str, message: str) -> web.Response | None:
+    """None when the PIN is right; else the error answer (WRONG_PIN, or PIN_LOCKED when rate limited)."""
+    now = time.time()
+    _ADULT_WRONG[:] = [t for t in _ADULT_WRONG if now - t < ADULT_WRONG_WINDOW]
+    if len(_ADULT_WRONG) >= ADULT_WRONG_MAX:
+        return _error("PIN_LOCKED", "Too many wrong PINs: try again in 10 minutes", 429)
+    if await _adult_store(request).check_pin(pin):
+        return None
+    _ADULT_WRONG.append(time.time())
+    return _error("WRONG_PIN", message, 403)
+
+
 async def app_adult_unlock(request: web.Request) -> web.Response:
     """POST /adult/unlock {"pin": "1234"} -> the key this device keeps."""
     try:
         data = await request.json()
     except ValueError:
         return _error("INVALID_JSON", "The request body must be JSON", 400)
-    pin = str(data.get("pin") or "")
-    if not await _adult_store(request).check_pin(pin):
-        return _error("WRONG_PIN", "That PIN is not right", 403)
+    if family._from_kid(request):
+        return _error("FORBIDDEN", "Not from a kids profile", 403)
+    if bad := await _adult_check_pin(request, str(data.get("pin") or ""), "That PIN is not right"):
+        return bad
     key = adult_mod.make_unlock_key(_db_path(request), request["device"]["id"])
     return web.json_response({"key": key, "expires": int(key.split(".")[0])})
 
@@ -2055,9 +2075,12 @@ async def app_adult_pin(request: web.Request) -> web.Response:
         data = await request.json()
     except ValueError:
         return _error("INVALID_JSON", "The request body must be JSON", 400)
+    if not _is_manager(request) or family._from_kid(request):
+        return _error("FORBIDDEN", "Only an owner or admin can change the PIN", 403)
     store = _adult_store(request)
-    if await store.pin_set() and not await store.check_pin(str(data.get("old") or "")):
-        return _error("WRONG_PIN", "The current PIN is not right", 403)
+    if await store.pin_set():
+        if bad := await _adult_check_pin(request, str(data.get("old") or ""), "The current PIN is not right"):
+            return bad
     if not await store.set_pin(str(data.get("new") or "")):
         return _error("BAD_PIN", "The new PIN must be %d digits" % adult_mod.PIN_LENGTH, 400)
     return web.json_response({"ok": True})
@@ -2115,7 +2138,7 @@ async def app_adult_refresh(request: web.Request) -> web.Response:
             return _error("NOT_FOUND", "Unknown category", 404)
         ids = [category_id]
     else:
-        if not _require_manager(request):
+        if not _is_manager(request):
             return _error("FORBIDDEN", "Only an owner or admin can refresh everything", 403)
         ids = [c["id"] for c in await store.categories(enabled_only=True)]
     service = _adult_service(request)
@@ -2131,6 +2154,8 @@ async def app_adult_refresh(request: web.Request) -> web.Response:
 async def app_adult_stream(request: web.Request) -> web.StreamResponse:
     """GET /adult/stream/<id>: the video itself, with Range so the TV can seek."""
     item_id = int(request.match_info["id"])
+    if not _adult_unlocked(request) and _signed_device_id(request, "/adult/stream/%d" % item_id) is None:
+        return _error("LOCKED", "The Adult section is locked", 403)
     service = _adult_service(request)
     url = await service.stream_url(item_id)
     if not url:

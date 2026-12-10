@@ -253,6 +253,13 @@
     ['Subtitles: ', 'Ondertiteling: ', 'Altyazı: '],
     ['Subtitle settings', 'Ondertitel-instellingen', 'Altyazı ayarları'],
     ['Subtitle settings…', 'Ondertitel-instellingen…', 'Altyazı ayarları…'],
+    // ---- themes (Settings > Theme)
+    ['Theme', 'Thema', 'Tema'],
+    ['Choose a theme…', 'Kies een thema…', 'Tema seç…'],
+    ['Choose a theme', 'Kies een thema', 'Tema seç'],
+    [' · your own colours and background; everyone in the family can have their own', ' · je eigen kleuren en achtergrond; iedereen in het gezin kan een eigen thema hebben', ' · kendi renklerin ve arka planın; ailede herkesin kendi teması olabilir'],
+    ['Theme: ', 'Thema: ', 'Tema: '],
+    ['The theme could not be saved', 'Het thema kon niet worden bewaard', 'Tema kaydedilemedi'],
     ['Off', 'Uit', 'Kapalı'],
     ['On', 'Aan', 'Açık'],
     ['Off by default', 'Standaard uit', 'Varsayılan kapalı'],

@@ -6,7 +6,7 @@ Pure (no I/O) so they are easy to unit test.
 from __future__ import annotations
 
 import re
-from typing import Optional
+from typing import Callable, Optional
 from urllib.parse import urljoin, urlparse, urlencode, quote
 from .groups import display_group
 
@@ -139,6 +139,7 @@ def rewrite_playlist(
     base_url: str,
     proxy_base_url: str,
     token: Optional[str],
+    sign: Optional[Callable[[str, str], str]] = None,
 ) -> str:
     """Rewrite an HLS playlist so every URI passes through the proxy.
 
@@ -149,6 +150,9 @@ def rewrite_playlist(
       - .ts / .m4s segments
       - EXT-X-KEY URI="..."  (and other URI= attributes)
       - EXT-X-MAP URI="..."
+
+    ``sign(token, upstream)``, when given, adds ``sig=`` to every proxied URL so that
+    /proxy only fetches addresses this server wrote into the viewer's playlist.
     """
     out_lines: list[str] = []
     for raw_line in body.splitlines():
@@ -159,31 +163,38 @@ def rewrite_playlist(
             continue
         if stripped.startswith("#EXT"):
             out_lines.append(
-                _rewrite_attribute_line(stripped, base_url, proxy_base_url, token)
+                _rewrite_attribute_line(stripped, base_url, proxy_base_url, token, sign)
             )
             continue
-        out_lines.append(_rewrite_uri_line(stripped, base_url, proxy_base_url, token))
+        out_lines.append(_rewrite_uri_line(stripped, base_url, proxy_base_url, token, sign))
     return "\n".join(out_lines) + ("\n" if body.endswith("\n") else "")
 
 
+def _proxy_query(absolute: str, token: Optional[str], sign: Optional[Callable[[str, str], str]]) -> str:
+    params = {"upstream": absolute, "token": token or ""}
+    if sign is not None:
+        params["sig"] = sign(token or "", absolute)
+    return urlencode(params)
+
+
 def _rewrite_uri_line(
-    uri: str, base_url: str, proxy_base_url: str, token: Optional[str]
+    uri: str, base_url: str, proxy_base_url: str, token: Optional[str],
+    sign: Optional[Callable[[str, str], str]] = None,
 ) -> str:
     absolute = urljoin(base_url, uri)
-    proxy_qs = urlencode({"upstream": absolute, "token": token or ""})
-    return f"{proxy_base_url}?{proxy_qs}"
+    return f"{proxy_base_url}?{_proxy_query(absolute, token, sign)}"
 
 
 def _rewrite_attribute_line(
-    line: str, base_url: str, proxy_base_url: str, token: Optional[str]
+    line: str, base_url: str, proxy_base_url: str, token: Optional[str],
+    sign: Optional[Callable[[str, str], str]] = None,
 ) -> str:
     if "URI=\"" not in line:
         return line
     prefix, rest = line.split("URI=\"", 1)
     uri, after = rest.split("\"", 1)
     absolute = urljoin(base_url, uri)
-    proxy_qs = urlencode({"upstream": absolute, "token": token or ""})
-    new_uri = f"{proxy_base_url}?{proxy_qs}"
+    new_uri = f"{proxy_base_url}?{_proxy_query(absolute, token, sign)}"
     return f"{prefix}URI=\"{new_uri}\"{after}"
 
 

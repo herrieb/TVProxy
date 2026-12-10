@@ -13,6 +13,8 @@ Kids content:
   series  the Series list's shows with a known TMDB age rating at or below it
 
 GET    /profiles                  {"items": [...], "pin_set"}  (id 0: the main profile)
+GET    /theme                     {theme, themes}: the TV theme of whoever is watching (X-Profile, else the main profile)
+PUT    /theme                     {theme}: choose it (no PIN: a kid may pick their own colours)
 POST   /profiles                  {name, kind: adult|kid, max_age, minutes_per_day, lang, pin}
 PUT    /profiles/<id>             the same fields (+ pin when one is set); id 0, the main profile: only {name, lang, pin}
 DELETE /profiles/<id>?pin=        (pin when one is set)
@@ -68,6 +70,8 @@ CREATE TABLE IF NOT EXISTS app_parent_pin (
 
 AGES = (3, 6, 9, 12, 14, 16)
 LANGS = ("en", "nl", "tr")                   # the TV app's languages (webos/app/js/i18n.js)
+# The TV themes (webos/app/css/themes.css), per person; "" = the standard look ("berrie").
+THEMES = ("berrie", "psv", "galatasaray", "noir", "aurora", "ocean", "sunset", "emerald", "velvet", "graphite")
 MAX_PROFILES = 8
 KIDS_GROUP = re.compile(r"\b(kids?|kinder(en)?|kinderfilms?|family|famil(ie|y)|barn|børn|lapset|enfants?|bambini|"
                         r"çocuk|cocuk|animation|animatie|tekenfilm)\b", re.I)
@@ -83,8 +87,13 @@ KIDS_TTL = 600
 
 def ensure(db) -> None:
     db.executescript(SCHEMA)
-    if "lang" not in {r[1] for r in db.execute("PRAGMA table_info(app_profiles)")}:
+    cols = {r[1] for r in db.execute("PRAGMA table_info(app_profiles)")}
+    if "lang" not in cols:
         db.execute("ALTER TABLE app_profiles ADD COLUMN lang TEXT NOT NULL DEFAULT ''")
+    if "theme" not in cols:
+        db.execute("ALTER TABLE app_profiles ADD COLUMN theme TEXT NOT NULL DEFAULT ''")
+    if "theme" not in {r[1] for r in db.execute("PRAGMA table_info(app_main_profile)")}:
+        db.execute("ALTER TABLE app_main_profile ADD COLUMN theme TEXT NOT NULL DEFAULT ''")
 
 
 def today_key(now: float | None = None) -> str:
@@ -258,7 +267,7 @@ def time_json(p: dict, used: float, extra: float) -> dict:
 
 
 def profile_json(p: dict, used: float = 0.0, extra: float = 0.0) -> dict:
-    return {"id": p["id"], "name": p["name"], "kind": p["kind"], "lang": p.get("lang") or "",
+    return {"id": p["id"], "name": p["name"], "kind": p["kind"], "lang": p.get("lang") or "", "theme": p.get("theme") or "",
             "max_age": p["max_age"] if p["kind"] == "kid" else None,
             "minutes_per_day": p["minutes_per_day"] if p["kind"] == "kid" else 0, **time_json(p, used, extra)}
 
@@ -269,12 +278,17 @@ def main_profile(db, account_id: int) -> tuple[str, str]:
     return (r[0], r[1]) if r else ("", "")
 
 
+def main_theme(db, account_id: int) -> str:
+    r = db.execute("SELECT theme FROM app_main_profile WHERE account_id=?", (account_id,)).fetchone()
+    return (r[0] or "") if r else ""
+
+
 def listing(db, account: dict) -> dict:
     ensure(db)
     db.row_factory = sqlite3.Row
     main_name, main_lang = main_profile(db, account["id"])
     items = [{"id": 0, "name": main_name or account.get("display_name") or account.get("email", "").split("@")[0] or "Me",
-              "kind": "adult", "lang": main_lang, "max_age": None, "minutes_per_day": 0, "used_s": 0, "limit_s": 0, "left_s": None}]
+              "kind": "adult", "lang": main_lang, "theme": main_theme(db, account["id"]), "max_age": None, "minutes_per_day": 0, "used_s": 0, "limit_s": 0, "left_s": None}]
     for r in db.execute("SELECT * FROM app_profiles WHERE account_id=? ORDER BY id", (account["id"],)):
         p = dict(r)
         items.append(profile_json(p, *usage(db, p["id"])))
@@ -396,7 +410,8 @@ async def app_profile_update(request: web.Request) -> web.Response:
         def main(db):
             ensure(db)
             name = str(data["name"]).strip()[:30] if data.get("name") is not None else main_profile(db, request["account"]["id"])[0]
-            db.execute("INSERT OR REPLACE INTO app_main_profile (account_id, name, lang) VALUES (?,?,?)",
+            db.execute("INSERT INTO app_main_profile (account_id, name, lang) VALUES (?,?,?) "
+                       "ON CONFLICT(account_id) DO UPDATE SET name=excluded.name, lang=excluded.lang",   # keeps the theme
                        (request["account"]["id"], name, lang))
             db.commit()
             return listing(db, request["account"])["items"][0]
@@ -491,7 +506,50 @@ async def app_extra(request: web.Request) -> web.Response:
     return web.json_response(got) if got else _error("NOT_FOUND", "Unknown profile", 404)
 
 
+def theme_of(db, account_id: int, profile_id: int | None) -> str:
+    ensure(db)
+    if profile_id:
+        r = db.execute("SELECT theme FROM app_profiles WHERE id=? AND account_id=?", (profile_id, account_id)).fetchone()
+        return (r[0] or "") if r else ""
+    return main_theme(db, account_id)
+
+
+def set_theme(db, account_id: int, profile_id: int | None, theme: str) -> None:
+    ensure(db)
+    if profile_id:
+        db.execute("UPDATE app_profiles SET theme=? WHERE id=? AND account_id=?", (theme, profile_id, account_id))
+    else:
+        db.execute("INSERT INTO app_main_profile (account_id, theme) VALUES (?,?) "
+                   "ON CONFLICT(account_id) DO UPDATE SET theme=excluded.theme", (account_id, theme))
+    db.commit()
+
+
+def _profile_id(request) -> int | None:
+    p = request.get("profile")
+    return p["id"] if p else None
+
+
+async def app_theme(request: web.Request) -> web.Response:
+    from .app_api import _db_path, _run
+    theme = await _run(_db_path(request), theme_of, request["account"]["id"], _profile_id(request))
+    return web.json_response({"theme": theme or THEMES[0], "themes": list(THEMES)})
+
+
+async def app_theme_set(request: web.Request) -> web.Response:
+    from .app_api import _db_path, _error, _run
+    try:
+        theme = str((await request.json()).get("theme") or "")
+    except (ValueError, AttributeError):
+        return _error("INVALID_JSON", "The request body must be JSON", 400)
+    if theme not in THEMES:
+        return _error("VALIDATION_ERROR", f"theme is one of {', '.join(THEMES)}", 422)
+    await _run(_db_path(request), set_theme, request["account"]["id"], _profile_id(request), theme)
+    return web.json_response({"theme": theme, "themes": list(THEMES)})
+
+
 def routes(r) -> None:
+    r.add_get("/theme", app_theme)
+    r.add_put("/theme", app_theme_set)
     r.add_get("/profiles", app_profiles)
     r.add_post("/profiles", app_profile_create)
     r.add_put("/profiles/pin", app_pin)

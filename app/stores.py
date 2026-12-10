@@ -508,17 +508,22 @@ def generate_viewer_short_code() -> str:
     return secrets.token_urlsafe(3).replace("_", "A").replace("-", "B")[:4]
 
 
+def _bcrypt_input(password: str, salt_hex: str) -> bytes:
+    """The bytes bcrypt hashes. bcrypt only ever used the first 72 bytes; bcrypt 4 cut the rest
+    silently, bcrypt 5 raises ValueError instead. Cutting here keeps every stored hash valid and
+    lets passwords longer than 39 characters (72 minus the salt prefix) be set and checked."""
+    return (salt_hex + ":" + password).encode("utf-8")[:72]
+
+
 def hash_password(password: str, salt_hex: str) -> str:
-    salted = (salt_hex + ":" + password).encode("utf-8")
-    return bcrypt.hashpw(salted, bcrypt.gensalt(rounds=10)).decode("utf-8")
+    return bcrypt.hashpw(_bcrypt_input(password, salt_hex), bcrypt.gensalt(rounds=10)).decode("utf-8")
 
 
 def verify_password(password: str, password_hash: str, salt_hex: str) -> bool:
     if not password_hash or not salt_hex:
         return False
-    salted = (salt_hex + ":" + password).encode("utf-8")
     try:
-        return bcrypt.checkpw(salted, password_hash.encode("utf-8"))
+        return bcrypt.checkpw(_bcrypt_input(password, salt_hex), password_hash.encode("utf-8"))
     except (ValueError, TypeError):
         return False
 
