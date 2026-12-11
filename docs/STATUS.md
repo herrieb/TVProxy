@@ -253,6 +253,8 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
 
 ## How we work (agreed)
 
+- **Never change a password, key or login unless the user explicitly says so**
+  (11 Dec). When one looks exposed: tell the user and wait.
 - **No desktop apps, players or screenshot tests on the servers** (srv01, the
   Pi), not even on a virtual screen. On 30 Nov a test left an mpv window open
   on srv01's screen. The servers only compile, run unit tests and build

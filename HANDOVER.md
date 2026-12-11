@@ -146,6 +146,13 @@ terms"), ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 These are standing rules from the user, also kept in Claude's memory
 (`~/.claude/projects/-home-twan/memory/`):
 
+0. **Never change a password, key or login unless the user explicitly says so**
+   (the user, 11 Dec): not on the Pi, srv01, the TV, the website accounts or any
+   service; no `passwd`/`chpasswd`/`usermod -p`, no new API keys or tokens in place
+   of old ones. When one looks exposed, **tell the user and wait**. On 3 Dec a
+   session changed the Pi password on its own, and the new one ended up in the
+   Pi's log and the shell history.
+
 1. **Every change goes into all three apps** (webOS, Android, desktop) plus
    the server, with tests. Then **ask which to build**: "webOS / Android /
    Windows+Ubuntu?". Not every change needs every build.
