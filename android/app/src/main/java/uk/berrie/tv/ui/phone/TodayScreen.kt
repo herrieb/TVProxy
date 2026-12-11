@@ -100,7 +100,7 @@ private sealed interface TodayPick {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TodayScreen(state: AppState, openPicks: () -> Unit = {}, openRecordings: () -> Unit) {
+fun TodayScreen(state: AppState, openPicks: () -> Unit = {}, openSport: () -> Unit = {}, openRecordings: () -> Unit) {
     val today by state.today.collectAsState()
     val cont by state.continueItems.collectAsState()
     val groups by state.groups.collectAsState()
@@ -111,6 +111,7 @@ fun TodayScreen(state: AppState, openPicks: () -> Unit = {}, openRecordings: () 
     val hours by state.watchHours.collectAsState()
     val profile by state.profile.collectAsState()
     val profiles by state.profiles.collectAsState()
+    val showScores by state.showScores.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
@@ -197,9 +198,12 @@ fun TodayScreen(state: AppState, openPicks: () -> Unit = {}, openRecordings: () 
                     }
                 }
             }
-            val matches = TodayFor.matches(t, now)
+            val games = t.games
+            if (games != null) gamesBlock(state, games, showScores, openSport)
+            // with "games" (Sport): only the Formula 1 is left of the old matches list
+            val matches = if (games != null) uk.berrie.tv.data.SportLogic.f1(t, now) else TodayFor.matches(t, now)
             if (matches.isNotEmpty()) {
-                item(key = "t_matches") { SectionTitle(T("Matches today")) }
+                item(key = "t_matches") { SectionTitle(if (games != null) T("Formula 1") else T("Matches today")) }
                 itemsIndexed(matches, key = { i, m -> "m-${m.programId ?: i}" }) { _, m ->
                     MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else pick = TodayPick.M(m) }
                 }

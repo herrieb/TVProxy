@@ -102,6 +102,8 @@ class PhoneActivity : ComponentActivity() {
         const val ASK = 9
         /** Berrie picks: opened from More and from its card on Today. */
         const val PICKS = 10
+        /** Sport: opened from More and from "Games of today" on Today. */
+        const val SPORT = 11
     }
     private var startTab by mutableIntStateOf(0)
     private var startUpcoming by mutableStateOf(false)
@@ -151,6 +153,7 @@ class PhoneActivity : ComponentActivity() {
             "radio" -> startTab = RADIO
             "search" -> startTab = SEARCH
             "picks" -> startTab = PICKS
+            "sport" -> startTab = SPORT
             "update" -> { updateRequest++; return }
             "ask" -> {
                 startTab = ASK
@@ -273,7 +276,7 @@ class PhoneActivity : ComponentActivity() {
                         // (in place of the flat indicator) so the layout stays the same
                         val shown by animateFloatAsState(if (tab == i) 1f else 0f, label = "nav")
                         NavigationBarItem(
-                            selected = tab == i || ((tab == RADIO || tab == ADULT || tab == SEARCH || tab == ASK || tab == PICKS) && i == dests.lastIndex), onClick = { tab = i },
+                            selected = tab == i || ((tab == RADIO || tab == ADULT || tab == SEARCH || tab == ASK || tab == PICKS || tab == SPORT) && i == dests.lastIndex), onClick = { tab = i },
                             alwaysShowLabel = false,     // six destinations: the label of the chosen one
                             icon = {
                                 Icon(if (tab == i) d.selected else d.unselected, d.label,
@@ -306,7 +309,7 @@ class PhoneActivity : ComponentActivity() {
                 }
                 Box(Modifier.weight(1f)) {
                     when (tab) {
-                        TODAY -> TodayScreen(state, openPicks = { tab = PICKS }) { tab = RECORDINGS }
+                        TODAY -> TodayScreen(state, openPicks = { tab = PICKS }, openSport = { tab = SPORT }) { tab = RECORDINGS }
                         LIVE -> LiveScreen(state) { g -> guideKey = g.key; tab = GUIDE }
                         GUIDE -> GuideScreen(state, guideKey)
                         RECORDINGS -> RecordingsScreen(state, startUpcoming)
@@ -316,8 +319,9 @@ class PhoneActivity : ComponentActivity() {
                         SEARCH -> SearchScreen(state, back = { tab = MORE })
                         ASK -> AskScreen(state) { tab = MORE }
                         PICKS -> PicksScreen(state, back = { tab = MORE }, openToday = { tab = TODAY })
+                        SPORT -> SportScreen(state) { tab = MORE }
                         else -> MoreScreen(state, openRadio = { tab = RADIO }, openAdult = { tab = ADULT }, openSearch = { tab = SEARCH }, openAsk = { tab = ASK },
-                            openPicks = { tab = PICKS })
+                            openPicks = { tab = PICKS }, openSport = { state.sport.openDay(); tab = SPORT })
                     }
                 }
                 // §12: what a Cast device plays (tap: the full remote)

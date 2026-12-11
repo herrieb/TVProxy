@@ -246,6 +246,8 @@ internal sealed interface TvPage {
     data class ShowP(val id: String) : TvPage
     /** Berrie picks, opened from its card on Today. */
     data object PicksP : TvPage
+    /** Sport, opened from "Games of today" on Today (a match, a table or the day). */
+    data object SportP : TvPage
 }
 
 class TvActivity : ComponentActivity() {
@@ -315,7 +317,7 @@ private fun TvMain(state: AppState) {
     val kid = profile?.kid == true
     // the tabs; the locked Adult section only when the server offers it AND it was switched on in Settings;
     // "Profile" (who is watching) when there is more than one profile
-    val tabs = listOfNotNull("Today", "Channels", "Guide", if (kid) null else "Recordings", if (kid) null else "Upcoming", "Films", "Radio", "Search", "Ask Berrie", "Berrie picks",
+    val tabs = listOfNotNull("Today", "Channels", "Guide", if (kid) null else "Recordings", if (kid) null else "Upcoming", "Films", "Radio", "Search", "Ask Berrie", "Berrie picks", "Sport",
         if (!kid && adult.available && adultShown) "Adult" else null, if ((profiles?.items?.size ?: 0) > 1) "Profile" else null,
         if (kid) null else "Settings")
     val tab = tabs.indexOf(tabName).coerceAtLeast(0)
@@ -357,6 +359,7 @@ private fun TvMain(state: AppState) {
                     "Search" -> TvSearchTab(state) { page = it }
                     "Ask Berrie" -> TvAskTab(state) { page = it }
                     "Berrie picks" -> TvPicks(state, autoFocus = false) { tabName = "Today" }
+                    "Sport" -> TvSport(state)
                     "Adult" -> AdultTab(state)
                     "Profile" -> ProfileTab(state)
                     else -> SettingsTab(state)
@@ -370,12 +373,13 @@ private fun TvMain(state: AppState) {
             is TvPage.TonightP -> TonightPage(state, p.f) { page = TvPage.Main }
             is TvPage.ShowP -> ShowPage(state, p.id) { page = TvPage.Main }
             TvPage.PicksP -> TvPicks(state, autoFocus = true) { page = TvPage.Main; tabName = "Today" }
+            TvPage.SportP -> TvSport(state) { page = TvPage.Main }
         }
         message?.let {
             Text(it, color = Color.Black, modifier = Modifier.align(Alignment.BottomCenter).background(Palette.cyan, RoundedCornerShape(8.dp)).padding(12.dp))
         }
     }
-    if (page != TvPage.Main) BackHandler { page = TvPage.Main }
+    if (page != TvPage.Main && page != TvPage.SportP) BackHandler { page = TvPage.Main }
     uk.berrie.tv.ui.common.ErrorReportsDialog(state)
     // family profiles: who is watching, a profile's settings, the parent PIN, "Time's up"
     uk.berrie.tv.ui.common.FamilyDialogs(state) { sel, label, click -> TvChoice(sel, label, click) }

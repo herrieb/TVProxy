@@ -331,6 +331,11 @@ class Api(
     suspend fun continueWatching(): ContinueList = get("/continue")
     /** The competitions this person wants to see (the matches of Today). */
     suspend fun leagues(): Leagues = get("/leagues")
+    /** Sport (app/sport.py): the matches of a day per league ([date] null: today), the table, a match. */
+    suspend fun sportDay(date: String?, all: Boolean): SportDay =
+        get("/sport/day?" + (if (date != null) "date=" + enc(date) + "&" else "") + "all=" + (if (all) "1" else "0"))
+    suspend fun sportTable(league: String): SportTable = get("/sport/table/" + enc(league))
+    suspend fun sportMatch(id: String, lang: String): SportMatch = get("/sport/match/" + enc(id) + "?lang=" + enc(lang))
     suspend fun putLeagues(ids: List<String>): Leagues = send("PUT", "/leagues", LeaguesBody(ids))
 
     // --- Berrie picks (app/taste.py) ---

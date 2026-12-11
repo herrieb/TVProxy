@@ -266,6 +266,13 @@ class AppState(private val context: Context) {
     /** The round of Berrie picks of the profile watching, kept while the app runs. */
     val picks = PicksModel(scope, { api }, { _lang.value }, { say(it) })
 
+    // --- Sport (app/sport.py; webOS loadSport … sportMatchView) -------------------------------------------------
+    /** The Sport screen: the day, a table, a match page (kept while the app runs). */
+    val sport = SportModel(scope, { api }, { _lang.value }, { say(it) })
+    /** "Show scores" of the profile watching (hidden by default, kept per profile). */
+    val showScores: StateFlow<Boolean> = sessions.personalFlow("show_scores").map { it == "1" }.stateIn(scope, SharingStarted.Eagerly, false)
+    fun toggleScores() { val on = !showScores.value; launch { sessions.setPersonal("show_scores", if (on) "1" else null) } }
+
     /** Rate after watching (app/ratings.py): what this profile answered already. */
     val ratings = RatingsModel(scope, { api }, { say(it) })
 
@@ -354,7 +361,7 @@ class AppState(private val context: Context) {
         showAdult(false)
         _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
         _series.value = null; _today.value = null; _continue.value = null; todayAt = 0
-        picks.clear(); ratings.clear()
+        picks.clear(); ratings.clear(); sport.clear()
         _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
         _watch.value = runCatching { sessions.watch() }.getOrDefault(emptyMap())
         updateLang()
@@ -593,7 +600,7 @@ class AppState(private val context: Context) {
         api = null
         _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
         _series.value = null; _today.value = null; _continue.value = null; _adult.value = AdultInfo(); todayAt = 0
-        picks.clear(); ratings.clear()
+        picks.clear(); ratings.clear(); sport.clear()
         _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
         usageJob?.cancel(); usageJob = null
         _profiles.value = null; _timeLeft.value = null; _timeUp.value = false; _familyAsk.value = null
@@ -788,9 +795,11 @@ class AppState(private val context: Context) {
 
     /** Marks programme [programId] of the Today page as planned/cancelled at once (before the next /today). */
     fun markTodayRecording(programId: Long, rec: ItemRecording?) {
+        sport.markRecording(programId, rec)
         val t = _today.value ?: return
         _today.value = t.copy(
             matches = t.matches.map { if (it.programId == programId) it.copy(recording = rec) else it },
+            games = t.games?.let { SportLogic.markGames(it, programId, rec) },
             films = t.films.map { if (it.programId == programId) it.copy(recording = rec) else it },
             recordTips = t.recordTips.map { if (it.programId == programId) it.copy(recording = rec) else it },
         )

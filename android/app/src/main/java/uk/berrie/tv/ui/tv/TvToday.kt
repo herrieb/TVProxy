@@ -132,6 +132,7 @@ private sealed interface RecentCard {
 @Composable
 internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
     val today by state.today.collectAsState()
+    val showScores by state.showScores.collectAsState()
     val cont by state.continueItems.collectAsState()
     val groups by state.groups.collectAsState()
     val watch by state.watch.collectAsState()
@@ -213,7 +214,11 @@ internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
                 }
             }
         }
-        todayRow("matches", T("Matches today"), TodayFor.matches(t, now), { i, m -> "m-${m.programId ?: i}" }) { m ->
+        val games = t.games
+        if (games != null) tvGamesBlock(state, games, showScores) { open(TvPage.SportP) }
+        // with "games" (Sport): only the Formula 1 is left of the old matches list
+        todayRow("matches", if (games != null) T("Formula 1") else T("Matches today"),
+            if (games != null) uk.berrie.tv.data.SportLogic.f1(t, now) else TodayFor.matches(t, now), { i, m -> "m-${m.programId ?: i}" }) { m ->
             MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else open(TvPage.MatchP(m)) }
         }
         todayRow("nathigh", T("Highlights: the national teams"), t.nationalHighlights, { i, m -> "nh-${m.programId ?: i}" }) { m ->

@@ -17,6 +17,7 @@ object TodayEdit {
         matches = t.matches.map { if (it.programId == programId) it.copy(recording = rec) else it },
         films = t.films.map { if (it.programId == programId) it.copy(recording = rec) else it },
         recordTips = t.recordTips.map { if (it.programId == programId) it.copy(recording = rec) else it },
+        games = t.games?.let { uk.berrie.tv.data.SportLogic.markGames(it, programId, rec) },
     )
 }
 

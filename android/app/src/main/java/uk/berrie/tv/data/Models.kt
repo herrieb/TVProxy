@@ -607,6 +607,8 @@ data class Today(
     @SerialName("record_tips") val recordTips: List<TonightFilm> = emptyList(),
     /** The competitions the person wants to see and the ones there are (GET/PUT /leagues). */
     val leagues: Leagues = Leagues(),
+    /** Sport: the leagues with matches today (as GET /sport/day "leagues"); null from an older server. */
+    val games: List<SportLeague>? = null,
 )
 
 @Serializable

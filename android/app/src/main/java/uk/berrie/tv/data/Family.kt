@@ -30,6 +30,8 @@ object Family {
         "last_station", "series_seasons", "subtitle_prefs", "subtitle_lang", "equal_volume", "watch_time",
         // for the next groups (Today, Ask Berrie, languages): keep them per profile from the start
         "watch_hours", "recent", "ask_log", "told_episodes", "lang",
+        // Sport: the scores shown or hidden
+        "show_scores",
     )
 
     /** The store key of setting [name] for profile [profileId]: "p<id>.<name>" for a personal one of another profile. */
