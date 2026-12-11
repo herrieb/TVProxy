@@ -160,6 +160,10 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     var updateBanner by mutableStateOf<DesktopRelease?>(null)
     /** Berrie picks of the profile watching (GET /taste), kept while the app runs. */
     val picks = uk.berrie.tv.data.PicksModel(scope, { api }, { lang }, { say(it) })
+    /** Sport (app/sport.py): the day, a table, a match page, kept while the app runs. */
+    val sport = uk.berrie.tv.data.SportModel(scope, { api }, { lang }, { say(it) })
+    /** Sport: Show scores / Hide scores (per profile, hidden by default). */
+    fun toggleScores() = updateSettings { it.copy(showScores = !it.showScores) }
 
     /** Rate after watching (app/ratings.py): what this profile answered already. */
     val ratings = uk.berrie.tv.data.RatingsModel(scope, { api }, { say(it) })
@@ -303,7 +307,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         reminders = emptyList(); remindersAvailable = false; castAvailable = false
         usageJob?.cancel(); usageJob = null
         profiles = null; timeLeft = null; timeUp = false; familyAsk = null
-        picks.clear(); ratings.clear()
+        picks.clear(); ratings.clear(); sport.clear()
     }
 
     /**
@@ -507,7 +511,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         useProfile(a, p)
         if (familyAsk == FamilyAsk.Who) familyAsk = null
         askProfile = null; askLog = emptyList(); askChosen = false
-        picks.clear(); ratings.clear()
+        picks.clear(); ratings.clear(); sport.clear()
         timeLeft = null; timeUp = false; timeWarned = false
         showAdult(false)
         library = null; upcoming = null; films = null; stations = null; series = null; today = null; continueItems = null; todayAt = 0
@@ -809,6 +813,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun recordProgramme(programId: Long, title: String) = scope.launch {
         guard { it.record(CreateRecording(programId = programId, timeZone = ZoneId.systemDefault().id)) }?.let { r ->
             today = today?.let { TodayEdit.mark(it, programId, ItemRecording(r.recording.id, "planned")) }
+            sport.markRecording(programId, ItemRecording(r.recording.id, "planned"))
             say(listOf(T("Scheduled: ") + title, r.note).filter { s -> s.isNotBlank() }.joinToString(" · ")); refreshUpcoming()
         }
     }
@@ -818,6 +823,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         val id = rec.id ?: return@launch
         guard { it.cancel(id); true }?.let {
             today = today?.let { t -> TodayEdit.mark(t, programId, null) }
+            sport.markRecording(programId, null)
             say(T("“%s” will not be recorded", title)); refreshUpcoming(); refreshStatus()
         }
     }

@@ -48,6 +48,7 @@ object Nav {
     const val RADIO = "radio"
     const val ASK = "ask"
     const val PICKS = "picks"
+    const val SPORT = "sport"
     const val ADULT = "adult"
     const val SETTINGS = "settings"
 
@@ -56,7 +57,7 @@ object Nav {
      * Adult or Settings (as on webOS); the profile is switched with the Profile item at the bottom.
      */
     fun sections(adultAvailable: Boolean, kid: Boolean = false): List<String> =
-        listOfNotNull(TODAY, SEARCH, LIVE, GUIDE, RECORDINGS.takeIf { !kid }, FILMS, RADIO, ASK, PICKS,
+        listOfNotNull(TODAY, SEARCH, LIVE, GUIDE, RECORDINGS.takeIf { !kid }, FILMS, RADIO, ASK, PICKS, SPORT,
             ADULT.takeIf { adultAvailable && !kid }, SETTINGS.takeIf { !kid })
 
     /** The section shown: [wanted] while it is there, else Today (the Adult section went away, a kids profile). */

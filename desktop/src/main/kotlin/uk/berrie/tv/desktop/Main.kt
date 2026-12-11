@@ -109,6 +109,8 @@ import androidx.compose.ui.window.Notification
 import androidx.compose.ui.window.Tray
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
@@ -248,6 +250,7 @@ private val DESTS = mapOf(
     Nav.RADIO to Dest("Radio", Icons.Filled.Radio, Icons.Outlined.Radio),
     Nav.ASK to Dest("Ask Berrie", Icons.Filled.QuestionAnswer, Icons.Outlined.QuestionAnswer),
     Nav.PICKS to Dest("Berrie picks", Icons.Filled.ThumbUp, Icons.Outlined.ThumbUp),
+    Nav.SPORT to Dest("Sport", Icons.Filled.SportsSoccer, Icons.Outlined.SportsSoccer),
     Nav.ADULT to Dest("Adult", Icons.Filled.Lock, Icons.Outlined.Lock),
     Nav.SETTINGS to Dest("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 )
@@ -312,7 +315,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
             ) {
                 sections.filter { it != Nav.SETTINGS }.forEach { key ->
                     val d = DESTS.getValue(key)
-                    RailItem(selected = tab == key && !expanded, onClick = { wanted = key; expanded = false },
+                    RailItem(selected = tab == key && !expanded, onClick = { if (key == Nav.SPORT) state.sport.openDay(); wanted = key; expanded = false },
                         icon = if (tab == key) d.on else d.off, description = T(d.label), label = T(d.label))
                 }
                 Spacer(Modifier.weight(1f))
@@ -331,7 +334,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                 if (!videoOnly) state.updateBanner?.let { rel -> key(lang) { UpdateBanner(state, rel) } }
                 Box(Modifier.weight(1f).fillMaxWidth().then(if (videoShown) Modifier.background(Color.Black) else Modifier)) {
                     if (!videoShown) key(lang) { when (tab) {
-                        Nav.TODAY -> TodayScreen(state, openPicks = { wanted = Nav.PICKS }) { wanted = Nav.RECORDINGS }
+                        Nav.TODAY -> TodayScreen(state, openPicks = { wanted = Nav.PICKS }, openSport = { wanted = Nav.SPORT }) { wanted = Nav.RECORDINGS }
                         Nav.SEARCH -> SearchScreen(state)
                         Nav.LIVE -> LiveScreen(state) { g -> guideFor = g; wanted = Nav.GUIDE }
                         Nav.GUIDE -> GuideScreen(state, guideFor)
@@ -340,6 +343,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                         Nav.RADIO -> RadioScreen(state)
                         Nav.ASK -> AskScreen(state)
                         Nav.PICKS -> PicksScreen(state) { wanted = Nav.TODAY }
+                        Nav.SPORT -> SportScreen(state)
                         Nav.ADULT -> AdultScreen(state)
                         else -> SettingsScreen(state, fullscreen, setFullscreen)
                     } }

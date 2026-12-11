@@ -122,7 +122,7 @@ private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
  * /today when it opens (when due) and every 5 minutes while it is open; /continue each time it opens.
  */
 @Composable
-fun TodayScreen(state: DesktopState, openPicks: () -> Unit = {}, openRecordings: () -> Unit) {
+fun TodayScreen(state: DesktopState, openPicks: () -> Unit = {}, openSport: () -> Unit = {}, openRecordings: () -> Unit) {
     val scope = rememberCoroutineScope()
     var pick by remember { mutableStateOf<TodayPick?>(null) }
     var show by remember { mutableStateOf<SeriesShow?>(null) }
@@ -191,7 +191,9 @@ fun TodayScreen(state: DesktopState, openPicks: () -> Unit = {}, openRecordings:
                     t.weather?.let { WeatherCard(it) }
                 }
             }
-            val matches = TodayFor.matches(t, now)
+            val games = t.games
+            // with "games" (Sport): only the Formula 1 is left of the old matches list
+            val matches = if (games != null) uk.berrie.tv.data.SportLogic.f1(t, now) else TodayFor.matches(t, now)
             val leagues = t.leagues
             if (leagues.all.isNotEmpty()) {
                 item(key = "t:leagues") { SectionTitle(T("Competitions")) }
@@ -208,8 +210,9 @@ fun TodayScreen(state: DesktopState, openPicks: () -> Unit = {}, openRecordings:
                     }
                 }
             }
+            if (games != null) gamesBlock(state, games, openSport)
             if (matches.isNotEmpty()) {
-                item(key = "t:matches") { SectionTitle(T("Matches today"), "${matches.size}") }
+                item(key = "t:matches") { SectionTitle(if (games != null) T("Formula 1") else T("Matches today"), "${matches.size}") }
                 itemsIndexed(matches, key = { i, m -> "m:${m.programId ?: "i$i"}" }) { _, m ->
                     MatchRow(m, Modifier.padding(vertical = 4.dp)) { if (m.live) state.watchChannels(m.channelIds) else pick = TodayPick.M(m) }
                 }
