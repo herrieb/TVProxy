@@ -35,7 +35,7 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `290f3c5` (Sport: app/sport.py) | — | Pi: `9e2e674` with Sport (11 Dec 18:24) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
+| Server | `290f3c5` (Sport: app/sport.py) | — | Pi: `a5b16d0` (11 Dec: Sport, films with converted sound as MPEG-TS) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
 | webOS | 1.30.0 (`webos/app/appinfo.json`, Sport) | 1.30.0 (11 Dec) | **1.30.0 on the LG TV** (11 Dec) | `webos/dist/` (sideloaded, no store) |
 | Android | 2026.12.37, code 37 (Sport, not built yet) | 2026.12.36 (8 Dec 21:48) | **2026.12.36** (8 Dec 21:49) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
 | Windows | 2026.12.37 (Sport, not built yet) | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
