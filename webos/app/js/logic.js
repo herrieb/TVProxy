@@ -328,6 +328,7 @@
    *  scores are hidden): the live results taken out again, the places as they were (rank + move). */
   function tableAsShown(rows, live) {
     if (live) return rows;
+    var zones = rows.slice().sort(function (a, b) { return a.rank - b.rank; }).map(function (r) { return r.zone; });   // the zones go with the place
     return rows.map(function (r) {
       var o = {}; for (var k in r) o[k] = r[k];
       if (r.live) {
@@ -338,7 +339,7 @@
       }
       o.rank = r.rank + (r.move || 0); o.move = 0; o.gd = o.gf - o.ga;
       return o;
-    }).sort(function (a, b) { return a.rank - b.rank; });
+    }).sort(function (a, b) { return a.rank - b.rank; }).map(function (o, i) { o.zone = zones[i] || null; return o; });
   }
   /** Sport: the starting eleven in lines, from the keeper to the attack: '4-3-3' -> [[GK], [4], [3], [3]]. */
   function formationRows(formation, starters) {

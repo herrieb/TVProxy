@@ -86,6 +86,8 @@ test('logic: the table without the live matches, the lineup in lines', () => {
   const rows = TABLE().groups[0].rows;
   const before = Logic.tableAsShown(rows, false);
   assert.deepStrictEqual(before.map((r) => [r.team, r.rank, r.points, r.played, r.gf]), [['PSV', 1, 35, 15, 50], ['Ajax', 2, 33, 15, 38]]);
+  assert.strictEqual(before[0].zone.label, 'Champions League', 'the zone stays with first place');
+  assert.strictEqual(before[1].zone, null);
   assert.strictEqual(Logic.tableAsShown(rows, true), rows);
   const ps = Array.from({ length: 11 }, (_, i) => ({ name: 'P' + (i + 1), place: i + 1 }));
   assert.deepStrictEqual(Logic.formationRows('4-2-3-1', ps).map((l) => l.length), [1, 4, 2, 3, 1]);
