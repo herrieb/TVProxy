@@ -35,8 +35,8 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `a04d028` | — | Pi: `a04d028` (10 Dec 22:47: themes, security fixes, the website at /) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
-| webOS | 1.29.0 (`webos/app/appinfo.json`) | 1.29.0 (10 Dec 17:44) | **1.29.0 on the LG TV** (10 Dec 17:45) | `webos/dist/` (sideloaded, no store) |
+| Server | `290f3c5` (Sport: app/sport.py) | — | Pi: `a04d028` (10 Dec 22:47) — **Sport is not on the Pi yet** (11 Dec: the user deploys, `deploy/deploy-all.sh --server`) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
+| webOS | 1.30.0 (`webos/app/appinfo.json`, Sport) | 1.29.0 (10 Dec 17:44) | **1.29.0 on the LG TV** (10 Dec 17:45) | `webos/dist/` (sideloaded, no store) |
 | Android | 2026.12.36, code 36 | 2026.12.36 (8 Dec 21:48) | **2026.12.36** (8 Dec 21:49) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
 | Windows | 2026.12.36 | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
 | Ubuntu | 2026.12.36 | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
