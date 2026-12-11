@@ -1,6 +1,6 @@
 {
     "id": "uk.berrie.tvproxy",
-    "version": "1.29.0",
+    "version": "1.30.0",
     "vendor": "Berrie TV",
     "type": "web",
     "main": "index.html",

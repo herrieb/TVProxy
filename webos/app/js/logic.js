@@ -324,7 +324,36 @@
     return null;
   }
 
-  var L = { adAt: adAt, shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
+  /** Sport: the table as it is shown. With the live matches (live true): as the server sends it. Without (the
+   *  scores are hidden): the live results taken out again, the places as they were (rank + move). */
+  function tableAsShown(rows, live) {
+    if (live) return rows;
+    return rows.map(function (r) {
+      var o = {}; for (var k in r) o[k] = r[k];
+      if (r.live) {
+        var g = String(r.live.score || '').split('-'), gf = +g[0] || 0, ga = +g[1] || 0, res = r.live.result;
+        o.played -= 1; o.gf -= gf; o.ga -= ga;
+        if (res === 'W') { o.won -= 1; o.points -= 3; } else if (res === 'D') { o.drawn -= 1; o.points -= 1; } else o.lost -= 1;
+        o.live = null;
+      }
+      o.rank = r.rank + (r.move || 0); o.move = 0; o.gd = o.gf - o.ga;
+      return o;
+    }).sort(function (a, b) { return a.rank - b.rank; });
+  }
+  /** Sport: the starting eleven in lines, from the keeper to the attack: '4-3-3' -> [[GK], [4], [3], [3]]. */
+  function formationRows(formation, starters) {
+    var ps = (starters || []).slice().sort(function (a, b) { return (a.place || 99) - (b.place || 99); });
+    if (!ps.length) return [];
+    var nums = String(formation || '').split('-').map(Number).filter(function (n) { return n > 0; });
+    var total = nums.reduce(function (a, b) { return a + b; }, 0);
+    if (total !== ps.length - 1) nums = [4, 4, 2].slice(0);
+    var out = [[ps[0]]], i = 1;
+    nums.forEach(function (n) { if (i < ps.length) { out.push(ps.slice(i, i + n)); i += n; } });
+    if (i < ps.length) out.push(ps.slice(i));
+    return out;
+  }
+
+  var L = { tableAsShown: tableAsShown, formationRows: formationRows, adAt: adAt, shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, finished: finished, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
     orderFavourites: orderFavourites, addRecent: addRecent, greeting: greeting, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey,

@@ -10,7 +10,7 @@
 
   // Family profiles (app/family.py): these settings are kept per profile on this TV; the rest is the TV's own.
   var PERSONAL = ['askLog', 'recent', 'watch', 'watchHours', 'subSettings', 'subLang', 'seriesSeason', 'lastChannel', 'lastStation', 'vizMode',
-    'toldEpisodes', 'filmGenre', 'hiddenGroups', 'startLast', 'eqMode', 'liveTab', 'radioTab', 'lang', 'theme'];
+    'toldEpisodes', 'filmGenre', 'hiddenGroups', 'startLast', 'eqMode', 'liveTab', 'radioTab', 'lang', 'theme', 'showScores'];
   var PROFILE = null;
   try { PROFILE = JSON.parse(localStorage.getItem('tvproxy.profile') || 'null'); } catch (e) { PROFILE = null; }
   function skey(k) { return 'tvproxy.' + (PROFILE && PROFILE.id && PERSONAL.indexOf(k) >= 0 ? 'p' + PROFILE.id + '.' : '') + k; }
@@ -55,7 +55,7 @@
     me: null, view: 'today', recTab: 'library', groups: [], channels: [], nowNext: {}, status: {}, library: null,
     upcoming: null, homeOk: {}, playing: null, guideKey: null, guideDay: 0, guideItems: null, lastKey: null,
     quality: store.get('quality', 'auto'), followId: null, warned: store.get('warned', []),
-    askLog: store.get('askLog', []), askChosen: false, hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: [], remShown: [],
+    askLog: store.get('askLog', []), askChosen: false, sport: { date: null, sub: null }, showScores: store.get('showScores', false), hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: [], remShown: [],
     watch: store.get('watch', {}), filmQ: '', liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), filmGenre: store.get('filmGenre', '*'), clTab: null,
     guideTab: 'channel', searchQ: '', searchItems: null, gridFilter: 'fav', gridItems: {}, gridLoaded: null,
     adult: { available: false, shown: false, unlocked: false, categories: [], items: null, category: '', q: '', key: null },
@@ -356,6 +356,7 @@
     else if (S.view === 'search') page = searchView();
     else if (S.view === 'ask') page = askView();
     else if (S.view === 'picks') page = picksView();
+    else if (S.view === 'sport') page = sportView();
     else if (S.view === 'details' && S.details) page = detailsView();
     else if (S.view === 'guide') page = guideView();
     else if (S.view === 'recordings') page = recordingsView();
@@ -397,11 +398,12 @@
           if (view === 'films') sync('series');                      // a quick "anything new?" (usually 304)
           if (view === 'recordings') loadUpcoming(); // the page that changes most: always checked
           if (view === 'picks' && (!S.picks || S.picks.error)) loadPicks();
+          if (view === 'sport') { S.sport.sub = null; loadSport(S.sport.date); }
         } }, h('span', { class: 'ic', text: icon }), h('span', { class: 'lb', text: label }));
     }
     var kid = isKid();
     var links = [item('today', T('Today'), '☀'), item('live', T('Live TV'), '📺'), item('guide', T('Guide'), '📅'),
-      item('search', T('Search'), '🔍'), item('ask', T('Ask Berrie'), '💬'), item('picks', T('Berrie picks'), '👍'),
+      item('search', T('Search'), '🔍'), item('ask', T('Ask Berrie'), '💬'), item('picks', T('Berrie picks'), '👍'), item('sport', T('Sport'), '⚽'),
       kid ? null : item('recordings', T('Recordings'), '⏺'), item('films', T('Films'), '🎬'), item('radio', T('Radio'), '📻')];
     // only after Settings → Adult section → Show; never remembered: hidden again when Berrie TV starts
     if (!kid && S.adult.available && S.adult.shown) links.push(item('adult', T('Adult'), '🔒'));
@@ -961,7 +963,8 @@
     S.watch = store.get('watch', {}); S.watchHours = null; S.hidden = store.get('hiddenGroups', []); S.startLast = store.get('startLast', false);
     S.filmGenre = store.get('filmGenre', '*'); S.liveTab = store.get('liveTab', ''); S.radioTab = store.get('radioTab', '');
     copies = {}; S.channels = []; S.groups = []; S.nowNext = {}; S.films = null; S.series = null; S.library = null;
-    S.askLog = store.get('askLog', []); S.askChosen = false; S.picks = null; S.rated = null;
+    S.askLog = store.get('askLog', []); S.askChosen = false; S.picks = null;
+    S.sport = { date: null, sub: null }; S.showScores = store.get('showScores', false); S.rated = null;
     S.today = null; S.cont = null; S.seriesShow = null; S.details = null; S.timeLeft = null; S.timeWarned = false;
     hideAdult();
     applyLang();
@@ -1601,7 +1604,10 @@
     todayRow(list, 'continue', T('Continue watching'), S.cont, contCard);
     var tip = tipCard(TD); if (tip) list.appendChild(tip);
     var leagues = leagueRow(); if (leagues) list.appendChild(leagues);
-    todayRow(list, 'matches', T('Matches today'), notOver(TD.matches), matchCard);
+    if (TD.games) {
+      gamesBlock(list, TD.games);
+      todayRow(list, 'matches', T('Formula 1'), notOver((TD.matches || []).filter(function (m) { return m.competition_id === 'f1'; })), matchCard);
+    } else todayRow(list, 'matches', T('Matches today'), notOver(TD.matches), matchCard);
     todayRow(list, 'nathigh', T('Highlights: the national teams'), TD.national_highlights, matchCard);
     var favs = S.groups.filter(function (g) { return g.favorite; }), live = [];
     Logic.orderFavourites(favs, S.watch, now()).forEach(function (p) { live = live.concat(p.items); });
@@ -3211,6 +3217,252 @@
           h('div', { class: 'overview d-overview', text: c.overview || '' }),
           h('div', { class: 'd-actions' }, actions),
           h('div', { class: 'sub pk-keys', text: T('Remote: GREEN like · YELLOW don\'t know · RED don\'t like') })))];
+  }
+
+  // --- Sport (app/sport.py): the matches per league and day, the live table, a page per match ----------------------
+  // The scores are hidden until "Show scores" (per profile); so are the goals, the stats, the commentary and the live
+  // table, they give the score away.
+  function loadSport(date, quiet) {
+    var P = S.sport;
+    if (!quiet) { P.loading = true; if (S.view === 'sport') render(); }
+    return api('GET', '/sport/day?' + (date ? 'date=' + date + '&' : '') + (P.all ? 'all=1' : 'all=0')).then(function (r) {
+      P.loading = false; P.day = r; P.date = r.date; P.error = null;
+      if (S.view === 'sport' && !S.playing && !P.sub) { render(); if (!quiet) Nav.refresh('sp-day-' + r.date); }
+    }, function (e) { P.loading = false; P.error = e.message; if (S.view === 'sport' && !S.playing) render(); });
+  }
+  function openSportMatch(m) {
+    var P = S.sport; S.view = 'sport'; P.sub = 'match'; P.matchId = m.id; P.match = null; P.matchStub = m;
+    render(); Nav.refresh('sm-back');
+    loadSportMatch(false);
+  }
+  function loadSportMatch(quiet) {
+    var P = S.sport, id = P.matchId;
+    return api('GET', '/sport/match/' + id + '?lang=' + T.lang()).then(function (r) {
+      if (P.matchId !== id) return;
+      P.match = r;
+      if (S.view === 'sport' && P.sub === 'match' && !S.playing) { var keep = Nav.currentId(); render(); Nav.refresh(quiet ? keep : 'sm-watch'); }
+    }, function (e) { if (!quiet) toast(e.message); });
+  }
+  function openSportTable(league, name) {
+    var P = S.sport; S.view = 'sport'; P.sub = 'table'; P.league = league; P.leagueName = name; P.table = null;
+    render(); Nav.refresh('st-back');
+    api('GET', '/sport/table/' + encodeURIComponent(league)).then(function (r) {
+      if (P.league !== league) return;
+      P.table = r; if (S.view === 'sport' && P.sub === 'table' && !S.playing) { render(); Nav.refresh('st-back'); }
+    }, function (e) { toast(e.message); });
+  }
+  function toggleScores() {
+    S.showScores = !S.showScores; store.set('showScores', S.showScores);
+    var keep = Nav.currentId(); render(); Nav.refresh(keep);
+  }
+  function scoresButton(id) {
+    return btn(S.showScores ? '🙈 ' + T('Hide scores') : '👁 ' + T('Show scores'), toggleScores, S.showScores ? 'on' : '', id || 'sp-scores');
+  }
+  // every 30 s while something is live: the clock, the score, the table
+  setInterval(function () {
+    var P = S.sport; if (!P || S.view !== 'sport' || S.playing || document.querySelector('#overlay .scrim')) return;
+    if (P.sub === 'match' && P.match && P.match.state === 'in') loadSportMatch(true);
+    else if (!P.sub && P.day && P.day.leagues.some(function (l) { return l.live; })) loadSport(P.date, true);
+    else if (P.sub === 'table' && P.table && P.table.live_matches) openSportTableQuiet();
+  }, 30000);
+  function openSportTableQuiet() {
+    var P = S.sport, league = P.league;
+    api('GET', '/sport/table/' + encodeURIComponent(league)).then(function (r) {
+      if (P.league === league && P.sub === 'table' && S.view === 'sport' && !S.playing) { P.table = r; var keep = Nav.currentId(); render(); Nav.refresh(keep); }
+    }, function () {});
+  }
+  function sportDayName(iso, todayIso) {
+    var d = new Date(iso + 'T12:00:00'), t = new Date(todayIso + 'T12:00:00');
+    var diff = Math.round((d - t) / 86400000);
+    if (diff === 0) return T('Today');
+    if (diff === -1) return T('Yesterday');
+    if (diff === 1) return T('Tomorrow');
+    return d.toLocaleDateString(T.locale(), { weekday: 'short', day: 'numeric' });
+  }
+  function teamLogo(t, cls) { return h('div', { class: 'sp-crest' + (cls ? ' ' + cls : '') }, t.logo ? h('img', { src: t.logo }) : h('span', { text: (t.short || t.name || '?').slice(0, 3) })); }
+  /** "20:45", "● 67'" or "FT" (the clock is no spoiler, the score is). */
+  function matchClock(m) {
+    if (m.state === 'in') return h('span', { class: 'sp-live', text: '● ' + (m.clock || T('LIVE')) });
+    if (m.state === 'post') return h('span', { class: 'sp-ft', text: m.status || T('FT') });
+    if (/postp|cancel|susp/i.test(m.status || '')) return h('span', { class: 'sp-ft', text: m.status });
+    return h('span', { class: 'sp-ko', text: fmtTime(m.kickoff) });
+  }
+  function scoreText(m) {
+    if (m.state === 'pre' || m.home.score == null) return T('vs');
+    return S.showScores ? m.home.score + ' – ' + m.away.score : '? – ?';
+  }
+  /** A match in a league row (Today) */
+  function gameCard(m) {
+    return h('div', { class: 'tcard game f' + (m.state === 'in' ? ' live' : ''), 'data-id': 'g-' + m.id, onclick: function () { openSportMatch(m); } },
+      h('div', { class: 'row' }, matchClock(m), h('div', { class: 'grow' }), recMark(m)),
+      h('div', { class: 'g-teams' },
+        h('div', { class: 'g-team' }, teamLogo(m.home), h('div', { class: 'ellipsis', text: m.home.name })),
+        h('div', { class: 'g-score' + (m.state !== 'pre' && !S.showScores ? ' hidden' : ''), text: scoreText(m) }),
+        h('div', { class: 'g-team' }, teamLogo(m.away), h('div', { class: 'ellipsis', text: m.away.name }))),
+      h('div', { class: 'sub ellipsis', text: m.channels && m.channels.length ? '📺 ' + matchChannels(m) : T('Not in your channels') }));
+  }
+  /** Today: "Games of today", one row per league; the scores button with them. */
+  function gamesBlock(list, leagues) {
+    if (!leagues || !leagues.length) return;
+    list.appendChild(h('div', { class: 'row sp-head' }, h('div', { class: 'section grow', text: T('Games of today') }),
+      scoresButton('tg-scores'), btn('⚽ ' + T('All sport'), function () { S.view = 'sport'; S.sport.sub = null; loadSport(null); }, null, 'tg-sport')));
+    leagues.forEach(function (lg) {
+      list.appendChild(h('div', { class: 'row sp-league' }, lg.logo ? h('img', { class: 'sp-lglogo', src: lg.logo }) : null,
+        h('div', { class: 'grow', text: lg.name + (lg.live ? '  ·  ● ' + lg.live + ' ' + T('live') : '') })));
+      var cards = lg.matches.map(gameCard);
+      if (lg.table) cards.push(h('div', { class: 'tcard game-table f', 'data-id': 'gt-' + lg.id, onclick: function () { S.view = 'sport'; openSportTable(lg.id, lg.name); } },
+        h('div', { class: 'gt-ic', text: '📊' }), h('div', { text: lg.live ? T('Live table') : T('Table') })));
+      list.appendChild(h('div', { class: 'trow', 'data-scroll': true, 'data-row': 'g-' + lg.id }, cards));
+    });
+  }
+  function sportView() {
+    var P = S.sport;
+    if (P.sub === 'match') return sportMatchView();
+    if (P.sub === 'table') return sportTableView();
+    var head = h('div', { class: 'row' }, h('div', { class: 'title grow', text: T('Sport') }), scoresButton(),
+      btn(P.all ? T('My competitions') : T('All competitions'), function () { P.all = !P.all; loadSport(P.date); }, P.all ? 'on' : '', 'sp-all'));
+    if (!P.day) return [head, h('div', { class: 'sub', text: P.error || T('Loading…') })];
+    var D = P.day;
+    var days = h('div', { class: 'tabs sp-days' }, D.days.map(function (d) {
+      return btn(sportDayName(d.date, D.today) + (d.count ? ' · ' + d.count : ''), function () { loadSport(d.date); },
+        d.date === D.date ? 'on' : '', 'sp-day-' + d.date, d.date === D.date);
+    }));
+    var list = h('div', { class: 'scroll sp-list', style: { top: '250px' } });
+    if (!D.leagues.length) list.appendChild(h('div', { class: 'sub', text: P.loading ? T('Loading…') : T('No matches of your competitions on this day') }));
+    D.leagues.forEach(function (lg) {
+      list.appendChild(h('div', { class: 'row sp-league' }, lg.logo ? h('img', { class: 'sp-lglogo', src: lg.logo }) : null,
+        h('div', { class: 'grow', text: lg.name + (lg.live ? '  ·  ● ' + lg.live + ' ' + T('live') : '') }),
+        lg.table ? btn('📊 ' + (lg.live ? T('Live table') : T('Table')), function () { openSportTable(lg.id, lg.name); }, null, 'sp-t-' + lg.id) : null));
+      lg.matches.forEach(function (m) {
+        list.appendChild(h('div', { class: 'sp-row f' + (m.state === 'in' ? ' live' : ''), 'data-id': 'sp-' + m.id, onclick: function () { openSportMatch(m); } },
+          h('div', { class: 'sp-when' }, matchClock(m)),
+          h('div', { class: 'sp-side home' }, h('span', { class: 'ellipsis', text: m.home.name }), teamLogo(m.home, 'small')),
+          h('div', { class: 'sp-mid' + (m.state !== 'pre' && !S.showScores ? ' hidden' : ''), text: scoreText(m) }),
+          h('div', { class: 'sp-side away' }, teamLogo(m.away, 'small'), h('span', { class: 'ellipsis', text: m.away.name })),
+          h('div', { class: 'sp-ch ellipsis', text: m.channels && m.channels.length ? '📺 ' + matchChannels(m) : '' }),
+          recMark(m)));
+      });
+    });
+    return [head, days, list];
+  }
+  /** The table; with the scores hidden a live table is shown as it was before the live matches. */
+  function sportTableView() {
+    var P = S.sport, t = P.table;
+    var head = h('div', { class: 'row' }, h('div', { class: 'title grow', text: (P.leagueName || '') + ' · ' + T('Table') }),
+      t && t.live ? h('span', { class: 'sp-live big', text: '● ' + T('LIVE') }) : null, scoresButton('st-scores'),
+      btn(T('◀ Back'), function () { P.sub = null; render(); Nav.refresh('sp-t-' + P.league); }, null, 'st-back', true));
+    if (!t) return [head, h('div', { class: 'sub', text: T('Loading…') })];
+    var showLive = t.live && S.showScores;
+    var list = h('div', { class: 'scroll', style: { top: '140px' } });
+    if (t.live && !S.showScores) list.appendChild(h('div', { class: 'sub', style: { margin: '0 0 12px 8px' }, text: T('Matches are being played: this is the table before them. Show scores for the live table.') }));
+    (t.groups || []).forEach(function (g, gi) {
+      if (g.name && t.groups.length > 1) list.appendChild(h('div', { class: 'section', text: g.name }));
+      list.appendChild(h('div', { class: 'st-row st-headrow' }, ['#', '', T('Team'), T('P'), T('W'), T('D'), T('L'), T('Goals'), '+/-', T('Pts'), showLive ? T('Now') : ''].map(function (x, i) {
+        return h('div', { class: 'st-c c' + i, text: x }); })));
+      Logic.tableAsShown(g.rows, showLive).forEach(function (r, i) {
+        var z = r.zone && r.zone.color;
+        list.appendChild(h('div', { class: 'st-row f' + (r.live && showLive ? ' live' : ''), 'data-id': 'st-' + gi + '-' + i },
+          h('div', { class: 'st-c c0', style: z ? { borderLeft: '6px solid ' + z } : {}, text: String(r.rank) }),
+          h('div', { class: 'st-c c1' }, r.logo ? h('img', { src: r.logo }) : null),
+          h('div', { class: 'st-c c2 ellipsis', text: r.team }),
+          h('div', { class: 'st-c c3', text: String(r.played) }), h('div', { class: 'st-c c4', text: String(r.won) }),
+          h('div', { class: 'st-c c5', text: String(r.drawn) }), h('div', { class: 'st-c c6', text: String(r.lost) }),
+          h('div', { class: 'st-c c7', text: r.gf + ':' + r.ga }), h('div', { class: 'st-c c8', text: (r.gd > 0 ? '+' : '') + r.gd }),
+          h('div', { class: 'st-c c9', text: String(r.points) }),
+          h('div', { class: 'st-c c10' }, showLive && r.live ? [h('span', { class: 'st-now ' + r.live.result, text: r.live.score }),
+            r.move ? h('span', { class: 'st-move ' + (r.move > 0 ? 'up' : 'down'), text: (r.move > 0 ? '▲' : '▼') + Math.abs(r.move) }) : null] : null)));
+      });
+      var zones = []; g.rows.forEach(function (r) { if (r.zone && r.zone.label && !zones.some(function (z) { return z.label === r.zone.label; })) zones.push(r.zone); });
+      if (zones.length) list.appendChild(h('div', { class: 'st-zones' }, zones.map(function (z) {
+        return h('span', { class: 'st-zone' }, h('i', { style: { background: z.color } }), z.label); })));
+    });
+    return [head, list];
+  }
+  function statBar(st) {
+    var tot = (+st.home) + (+st.away) || 1, hp = Math.round(100 * st.home / tot);
+    var unit = st.pct ? '%' : '';
+    return h('div', { class: 'sm-stat' }, h('div', { class: 'row' }, h('b', { text: st.home + unit }), h('div', { class: 'grow sm-stat-l', text: T(st.label) }), h('b', { text: st.away + unit })),
+      h('div', { class: 'sm-bar' }, h('i', { class: 'h', style: { width: hp + '%' } }), h('i', { class: 'a', style: { width: (100 - hp) + '%' } })));
+  }
+  var EVENT_ICONS = { goal: '⚽', own_goal: '⚽', penalty: '⚽', penalty_missed: '✖', yellow: '🟨', red: '🟥', sub: '🔁', halftime: '⏸', fulltime: '🏁' };
+  function pitch(lu, side) {
+    var rows = Logic.formationRows(lu.formation, lu.starters);
+    return h('div', { class: 'sm-pitch ' + side },
+      h('div', { class: 'sm-formation', text: lu.formation || '' }),
+      rows.map(function (line) {
+        return h('div', { class: 'sm-line' }, line.map(function (p) {
+          return h('div', { class: 'sm-player' }, h('div', { class: 'sm-shirt', text: p.number || '' }),
+            h('div', { class: 'sm-pname ellipsis', text: p.name.split(' ').slice(-1)[0] }));
+        }));
+      }));
+  }
+  function predBar(p, label) {
+    return h('div', { class: 'sm-pred' }, h('div', { class: 'sub', text: label }),
+      h('div', { class: 'sm-bar three' }, h('i', { class: 'h', style: { width: p.home + '%' }, text: p.home + '%' }),
+        h('i', { class: 'd', style: { width: p.draw + '%' }, text: p.draw + '%' }), h('i', { class: 'a', style: { width: p.away + '%' }, text: p.away + '%' })));
+  }
+  function sportMatchView() {
+    var P = S.sport, m = P.match || P.matchStub, D = (P.match && P.match.details) || {};
+    if (!m) return [h('div', { class: 'sub', text: T('Loading…') })];
+    var item = { program_id: m.program_id, start: m.kickoff, end: m.kickoff + 2 * 3600, title: m.home.name + ' – ' + m.away.name, recording: m.recording, channels: m.channels };
+    var actions = [];
+    if (m.channels && m.channels.length) actions.push(btn('▶ ' + T('Watch') + ' · ' + m.channels[0].name.replace(/^[A-Z]{2}:\s*/, ''), function () { watchChannel(matchIds(m)); }, 'primary', 'sm-watch'));
+    recordButtons(item, false).forEach(function (b) { b.setAttribute('data-id', 'sm-rec'); actions.push(b); });
+    var rb = reminderButton(item); if (rb) { rb.setAttribute('data-id', 'sm-remind'); actions.push(rb); }
+    if (m.state !== 'pre') actions.push(scoresButton('sm-scores'));
+    if (P.match && P.match.has_table) actions.push(btn('📊 ' + T('Table'), function () { openSportTable(m.league, P.match.league_name); }, null, 'sm-table'));
+    actions.push(btn(T('◀ Back'), function () { P.sub = null; render(); Nav.refresh('sp-' + m.id); }, null, 'sm-back', !actions.length));
+    var hidden = m.state !== 'pre' && !S.showScores;
+    var hero = h('div', { class: 'sm-hero' + (m.state === 'in' ? ' live' : '') },
+      h('div', { class: 'sm-team' }, teamLogo(m.home, 'big'), h('div', { class: 'sm-tname', text: m.home.name }),
+        P.match && P.match.table_rows && P.match.table_rows.home ? h('div', { class: 'sub', text: '#' + P.match.table_rows.home.rank }) : null),
+      h('div', { class: 'sm-center' },
+        h('div', { class: 'sub', text: [(P.match && P.match.league_name) || '', fmtDay(m.kickoff) + ' ' + fmtTime(m.kickoff)].filter(Boolean).join(' · ') }),
+        h('div', { class: 'sm-score' + (hidden ? ' hidden' : ''), text: scoreText(m) }),
+        h('div', {}, matchClock(m)),
+        m.note ? h('div', { class: 'sub', text: m.note }) : null),
+      h('div', { class: 'sm-team' }, teamLogo(m.away, 'big'), h('div', { class: 'sm-tname', text: m.away.name }),
+        P.match && P.match.table_rows && P.match.table_rows.away ? h('div', { class: 'sub', text: '#' + P.match.table_rows.away.rank }) : null));
+    var blocks = [];
+    function block(id, title, body) { if (body) blocks.push(h('div', { class: 'sm-block f', 'data-id': 'sb-' + id }, h('div', { class: 'section', text: title }), body)); }
+    if (m.channels && m.channels.length) block('ch', T('Where to watch'), h('div', { class: 'sub', text: matchChannelsWithTime(m) }));
+    else block('ch', T('Where to watch'), h('div', { class: 'sub', text: T('This match is not in your channels (not in the guide)') }));
+    if (P.match) {
+      var M = P.match;
+      if (M.prediction || D.odds) block('pred', T('Who wins?'), h('div', {},
+        M.prediction ? predBar(M.prediction, T('Berrie thinks: ') + M.prediction.score + ' · ' + M.home.short + ' / ' + T('draw') + ' / ' + M.away.short) : null,
+        D.odds ? predBar(D.odds, T('The bookmakers') + (D.odds.source ? ' (' + D.odds.source + ')' : '')) : null));
+      if (M.facts && M.facts.length) block('facts', T('Good to know'), h('ul', { class: 'sm-facts' }, M.facts.map(function (f) { return h('li', { text: f }); })));
+      if (D.form && (D.form.home || D.form.away)) block('form', T('Form: the last 5'), h('div', { class: 'sm-form' }, ['home', 'away'].map(function (sd) {
+        return h('div', { class: 'row' }, h('div', { class: 'sm-form-team ellipsis', text: M[sd].name }), (D.form[sd] || []).map(function (g) {
+          return h('span', { class: 'sm-wdl ' + g.result, title: g.opponent, text: g.result }); }),
+          h('div', { class: 'sub ellipsis grow', text: (D.form[sd] || []).map(function (g) { return (g.at === '@' ? '@ ' : '') + g.opponent + ' ' + g.score; }).slice(-3).join(' · ') }));
+      })));
+      if (hidden && (D.events || []).length) block('hidden', T('Goals, cards and stats'), h('div', { class: 'sub', text: T('Hidden, so the score is not spoiled. Press “Show scores”.') }));
+      if (!hidden) {
+        var evs = (D.events || []).filter(function (e) { return e.kind !== 'halftime' && e.kind !== 'fulltime'; });
+        if (evs.length) block('events', T('Timeline'), h('div', { class: 'sm-events' }, evs.map(function (e) {
+          return h('div', { class: 'sm-ev ' + e.team }, h('span', { class: 'sm-min', text: e.minute }), h('span', { text: (EVENT_ICONS[e.kind] || '•') + ' ' }),
+            h('span', { text: e.player + (e.kind === 'sub' && e.other ? ' ⇄ ' + e.other : e.other && e.kind !== 'sub' ? ' (' + e.other + ')' : '') + (e.kind === 'own_goal' ? ' (' + T('own goal') + ')' : e.kind === 'penalty' ? ' (' + T('penalty') + ')' : '') }));
+        })));
+        if ((D.stats || []).length) block('stats', T('Stats'), h('div', { class: 'sm-stats' }, D.stats.map(statBar)));
+        if ((D.commentary || []).length) block('comm', m.state === 'in' ? T('Live commentary') : T('Commentary'), h('div', { class: 'sm-comm' }, D.commentary.slice(0, 8).map(function (c) {
+          return h('div', {}, h('b', { text: c.minute ? c.minute + ' ' : '' }), c.text); })));
+      }
+      if ((D.lineups || []).length) {
+        var lh = D.lineups.filter(function (l) { return l.team === 'home'; })[0], la = D.lineups.filter(function (l) { return l.team === 'away'; })[0];
+        block('lineups', T('Lineups'), h('div', { class: 'row sm-pitches' }, lh ? pitch(lh, 'home') : null, la ? pitch(la, 'away') : null));
+      }
+      if (D.h2h && D.h2h.games && D.h2h.games.length) block('h2h', T('Head to head'), h('div', {},
+        D.h2h.summary ? h('div', { class: 'sub', text: D.h2h.summary }) : null,
+        D.h2h.games.filter(function (g) { return !hidden || g.date !== new Date(m.kickoff * 1000).toISOString().slice(0, 10); }).map(function (g) {
+          return h('div', { class: 'sm-h2h' }, h('span', { class: 'sub', text: g.date }), h('span', { text: g.home + '  ' + g.score + '  ' + g.away })); })));
+      var info = [D.venue ? '🏟 ' + D.venue + (D.city ? ', ' + D.city : '') : '', D.referee ? T('Referee: ') + D.referee : '',
+        D.attendance && !hidden ? '👥 ' + D.attendance : ''].filter(Boolean);
+      if (info.length) block('info', T('The match'), h('div', { class: 'sub', text: info.join(' · ') }));
+    } else block('wait', T('Loading…'), h('div', { class: 'sub', text: '' }));
+    var scroll = h('div', { class: 'scroll sm-scroll', style: { top: '420px' } }, blocks);
+    return [hero, h('div', { class: 'tabs sm-actions' }, actions), scroll];
   }
 
   function detailsView() {
