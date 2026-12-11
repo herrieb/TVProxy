@@ -2,7 +2,7 @@
 the sound converted to AC3 5.1 (Dolby Digital, which every TV plays) on the fly.
 
 GET /vod/<id>/info               -> {"audio": "dts", "duration_s": 5913.8, "convert": true}   (probed once, kept)
-GET /vod/<id>?audio=ac3&start=S  -> Matroska from second S (no byte ranges: the TV seeks by asking again with
+GET /vod/<id>?audio=ac3&start=S  -> MPEG-TS from second S (no byte ranges: the TV seeks by asking again with
                                     another start, its clock starts at 0 there; app.js keeps the offset)
 A Pi 2 does this about 4 times faster than real time (measured: 60 s of a DTS 5.1 film in 15 s).
 """
@@ -62,7 +62,10 @@ def convert_args(url: str, headers: dict, start: float) -> list[str]:
     seek = ["-ss", f"{start:.3f}"] if start > 0 else []
     return [ffmpeg_path(), "-hide_banner", "-loglevel", "error", *header_args(headers), *seek, "-i", url,
             "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-c:a", "ac3", "-b:a", "448k",
-            "-f", "matroska", "-live", "1", "pipe:1"]
+            # MPEG-TS, like the recordings and live channels: from a "live" Matroska stream the LG TV played
+            # only the sound (11 Dec, Bio-Dome: H.264 + DTS 2.0)
+            "-avoid_negative_ts", "make_zero", "-muxdelay", "0", "-muxpreload", "0",
+            "-f", "mpegts", "pipe:1"]
 
 
 def _cached(db, url: str):
@@ -115,7 +118,7 @@ async def info(request: web.Request, url: str, headers: dict, db_path: str) -> w
 
 
 async def converted(request: web.Request, url: str, headers: dict) -> web.StreamResponse:
-    """The film from `start` with AC3 sound, as one Matroska stream (ends when the TV stops reading)."""
+    """The film from `start` with AC3 sound, as one MPEG-TS stream (ends when the TV stops reading)."""
     from . import audio as audio_mod
     try:
         start = max(0.0, float(request.query.get("start", "0")))
@@ -124,7 +127,7 @@ async def converted(request: web.Request, url: str, headers: dict) -> web.Stream
     proc = await asyncio.create_subprocess_exec(
         *convert_args(url, headers, start), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE, env=media_libs.env())
-    out = web.StreamResponse(headers={"Content-Type": "video/x-matroska", "Cache-Control": "no-store",
+    out = web.StreamResponse(headers={"Content-Type": "video/mp2t", "Cache-Control": "no-store",
                                       "Access-Control-Allow-Origin": "*"})
     sent = 0
     try:
