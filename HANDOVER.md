@@ -37,9 +37,9 @@ A home IPTV system for one family, branded **Berrie** (public names
 |---|---|---|---|---|
 | Server | `290f3c5` (Sport: app/sport.py) | — | Pi: `a04d028` (10 Dec 22:47) — **Sport is not on the Pi yet** (11 Dec: the user deploys, `deploy/deploy-all.sh --server`) · srv01: older (see STATUS) | Pi `/opt/tv-proxy` |
 | webOS | 1.30.0 (`webos/app/appinfo.json`, Sport) | 1.30.0 (11 Dec) | **1.30.0 on the LG TV** (11 Dec) — needs the Pi with Sport (not deployed yet) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.36, code 36 | 2026.12.36 (8 Dec 21:48) | **2026.12.36** (8 Dec 21:49) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.36 | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.36 | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Android | 2026.12.37, code 37 (Sport, not built yet) | 2026.12.36 (8 Dec 21:48) | **2026.12.36** (8 Dec 21:49) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.37 (Sport, not built yet) | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.37 (Sport, not built yet) | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
@@ -82,6 +82,13 @@ show when it stops, and the user can stop it sooner with the button (which
 then says "Stop recording"; cancelling a radio recording stops it but keeps
 the file) — in webOS 1.28.5 (built, **not** on the TV), Android 2026.12.36 and
 desktop 2026.12.36 (both published).
+The work of 11 Dec: **Sport** (`app/sport.py`, webOS 1.30.0) is also in the
+Android (phone: More → Sport; Android TV: the Sport tab) and desktop (the rail)
+code, version 2026.12.37 (not built). The rules and the API models are shared in
+`android/.../data/Sport.kt` (`SportLogic`, `SportModel`; in desktop `syncShared`);
+the screens are `ui/phone/SportScreen.kt`, `ui/tv/TvSport.kt`, `ui/common/SportUi.kt`
+and `desktop/.../SportScreen.kt`. "Show scores" is personal (`show_scores` in
+`Family.PERSONAL`; desktop `DesktopSettings.showScores`).
 When you build, raise the version, fill in "Last built"; fill in
 "Published" only when it was really published or installed. A built but
 unpublished version is fine; say so in the table.
