@@ -2262,6 +2262,8 @@ def init_schema(db_path: str) -> None:
         db.execute(markers_mod.DB_SCHEMA)
         db.executescript(errors_mod.SCHEMA)
         tmdb_mod.init_schema(db)
+        from . import sport as sport_mod
+        sport_mod.ensure(db)
         from . import more as more_mod
         more_mod.init_schema(db)
         db.commit()
@@ -2333,6 +2335,8 @@ def make_app_api(stores: dict) -> web.Application:
     assistant_mod.routes(r)
     from . import taste as taste_mod
     taste_mod.routes(r)
+    from . import sport as sport_mod
+    sport_mod.routes(r)
     from . import ratings as ratings_mod
     ratings_mod.routes(r)
     from . import taste_talk as taste_talk_mod

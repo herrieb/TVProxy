@@ -1621,6 +1621,8 @@ async def _run() -> None:
     tips_task = asyncio.create_task(rec_tips_daily(DB_PATH))  # recording tips from past recordings, at 05:00
     from .fixtures import run_daily as fixtures_daily
     fx_task = asyncio.create_task(fixtures_daily(DB_PATH))    # the football fixtures of today (ESPN)
+    from . import sport as sport_mod
+    sport_task = asyncio.create_task(sport_mod.run(DB_PATH))  # Sport: the matches per league and day, the tables
     from .today import warm_today
     warm_task = asyncio.create_task(warm_today(DB_PATH, stores["settings"]))   # Today stays warm (the Pi is slow)
     app = _make_app(stores, session)
@@ -1650,10 +1652,10 @@ async def _run() -> None:
         tmdb_task.cancel()
         adult_task.cancel()
         subs_task.cancel()
-        ads_task.cancel(); tips_task.cancel(); fx_task.cancel(); warm_task.cancel(); check_task.cancel()
+        ads_task.cancel(); tips_task.cancel(); fx_task.cancel(); sport_task.cancel(); warm_task.cancel(); check_task.cancel()
         films_task.cancel(); search_task.cancel()
         await asyncio.gather(epg_task, poster_task, tmdb_task, adult_task, subs_task, ads_task, tips_task,
-                             fx_task, warm_task, check_task, films_task, search_task, return_exceptions=True)
+                             fx_task, sport_task, warm_task, check_task, films_task, search_task, return_exceptions=True)
         await adult_service.site.close()
         await runner.cleanup()
         await session.close()

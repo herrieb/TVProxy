@@ -753,7 +753,7 @@ async def test_today_shape(app, monkeypatch):
     await stores["settings"].set_many({"weather_name": "Weert", "weather_lat": "51.25", "weather_lon": "5.7"})
     out = await (await client.get(f"{API}/today", headers=H(token))).json()
     assert set(out) == {"date", "generated_at", "weather", "tip", "matches", "films", "highlight", "highlights", "new_recordings",
-                        "new_episodes", "suggestions", "record_tips", "national_highlights", "leagues"}
+                        "new_episodes", "suggestions", "record_tips", "national_highlights", "leagues", "games"}
     assert out["date"] == "2026-12-01" and out["generated_at"] == int(now)
     assert out["weather"]["place"] == "Weert" and out["weather"]["code"] == 61
     assert [m["title"] for m in out["matches"]] == ["Ajax – PSV"]
