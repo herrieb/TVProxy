@@ -1,0 +1,165 @@
+package uk.berrie.tv.ui.common
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import uk.berrie.tv.data.Chances
+import uk.berrie.tv.data.ClockKind
+import uk.berrie.tv.data.Lineup
+import uk.berrie.tv.data.MatchStat
+import uk.berrie.tv.data.SportLogic
+import uk.berrie.tv.data.SportMatch
+import uk.berrie.tv.data.SportModel
+import uk.berrie.tv.data.SportTeam
+import uk.berrie.tv.data.T
+
+// The pieces of the Sport screens the phone and the Android TV share (crests, the clock, bars, the pitch).
+
+object SportColors {
+    val live = Color(0xFFFF5A5F)
+    val home = Color(0xFF4FC3F7)
+    val away = Color(0xFFFFB74D)
+    val draw = Color(0xFF9E9E9E)
+    val win = Color(0xFF43A047)
+    val loss = Color(0xFFE53935)
+    val pitch = Color(0xFF2E7D32)
+    val pitchLine = Color(0x55FFFFFF)
+
+    fun result(r: String): Color = when (r) { "W" -> win; "D" -> draw; "L" -> loss; else -> draw }
+    fun of(hex: String?): Color? = hex?.let { SportLogic.argb(it) }?.let { Color(it) }
+}
+
+/** A team's crest, or its short name in a circle. */
+@Composable
+fun Crest(t: SportTeam, size: Dp = 28.dp) = CrestImage(t.logo, t.short.ifBlank { t.name }, size)
+
+@Composable
+fun CrestImage(logo: String, name: String, size: Dp = 28.dp) {
+    if (logo.isNotBlank()) AsyncImage(logo, contentDescription = name, contentScale = ContentScale.Fit, modifier = Modifier.size(size))
+    else Box(Modifier.size(size).background(Color(0x33FFFFFF), CircleShape), contentAlignment = Alignment.Center) {
+        Text3(name.take(3), (size.value / 3).sp)
+    }
+}
+
+@Composable
+private fun Text3(s: String, size: TextUnit) = androidx.compose.material3.Text(s, fontSize = size, fontWeight = FontWeight.Bold, maxLines = 1)
+
+/** "20:45", a pulsing "● 67'" or "FT". */
+@Composable
+fun MatchClockText(m: SportMatch, fontSize: TextUnit = 14.sp, color: Color = Color.Unspecified) {
+    val c = SportLogic.clock(m)
+    if (c.kind == ClockKind.LIVE) {
+        val pulse = rememberInfiniteTransition(label = "live")
+        val a by pulse.animateFloat(1f, .45f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "liveA")
+        androidx.compose.material3.Text(c.text, color = SportColors.live, fontWeight = FontWeight.Bold, fontSize = fontSize, modifier = Modifier.alpha(a), maxLines = 1)
+    } else androidx.compose.material3.Text(c.text, fontSize = fontSize, color = if (c.kind == ClockKind.OVER) Color(0xFF9E9E9E) else color, maxLines = 1,
+        fontWeight = if (c.kind == ClockKind.KICKOFF) FontWeight.SemiBold else FontWeight.Normal)
+}
+
+/** The score, "vs" or the dimmed "? – ?". */
+@Composable
+fun ScoreText(m: SportMatch, show: Boolean, fontSize: TextUnit = 16.sp, modifier: Modifier = Modifier, color: Color = Color.Unspecified) {
+    val hidden = SportLogic.hidden(m, show)
+    androidx.compose.material3.Text(SportLogic.scoreText(m, show), fontSize = fontSize, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, color = color,
+        maxLines = 1, modifier = modifier.alpha(if (hidden) .55f else 1f))
+}
+
+/** A stat: the two numbers with the label between, and a two-colour bar. */
+@Composable
+fun StatBar(s: MatchStat, textColor: Color = Color.Unspecified) {
+    val hp = SportLogic.statHomePct(s)
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.Text(SportLogic.statValue(s.home, s.pct), fontWeight = FontWeight.Bold, color = textColor)
+            androidx.compose.material3.Text(T(s.label), textAlign = TextAlign.Center, color = textColor, modifier = Modifier.weight(1f), maxLines = 1)
+            androidx.compose.material3.Text(SportLogic.statValue(s.away, s.pct), fontWeight = FontWeight.Bold, color = textColor)
+        }
+        Row(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
+            if (hp > 0) Box(Modifier.weight(hp.toFloat()).height(6.dp).background(SportColors.home))
+            if (hp < 100) Box(Modifier.weight((100 - hp).toFloat()).height(6.dp).background(SportColors.away))
+        }
+    }
+}
+
+/** Home / draw / away in percent, as one bar with the numbers in it. */
+@Composable
+fun ChancesBar(label: String, p: Chances, labelColor: Color = Color.Unspecified) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        androidx.compose.material3.Text(label, fontSize = 13.sp, color = labelColor, modifier = Modifier.padding(bottom = 4.dp))
+        Row(Modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(6.dp))) {
+            listOf(p.home to SportColors.home, p.draw to SportColors.draw, p.away to SportColors.away).forEach { (v, c) ->
+                if (v > 0) Box(Modifier.weight(v.toFloat()).height(22.dp).background(c), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.Text("$v%", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** A W/D/L chip of the form. */
+@Composable
+fun WdlChip(r: String) {
+    Box(Modifier.padding(end = 4.dp).size(22.dp).background(SportColors.result(r), RoundedCornerShape(4.dp)), contentAlignment = Alignment.Center) {
+        androidx.compose.material3.Text(r, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** A team's starting eleven on a green pitch, keeper at the bottom: the shirt number and the surname. */
+@Composable
+fun Pitch(lu: Lineup, modifier: Modifier = Modifier) {
+    val rows = SportLogic.formationRows(lu.formation, lu.starters)
+    val shirt = if (lu.team == "away") SportColors.away else SportColors.home
+    Column(modifier.background(SportColors.pitch, RoundedCornerShape(12.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (lu.formation.isNotBlank()) androidx.compose.material3.Text(lu.formation, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        rows.reversed().forEach { line ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                line.forEach { p ->
+                    Column(Modifier.width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(26.dp).background(shirt, CircleShape), contentAlignment = Alignment.Center) {
+                            androidx.compose.material3.Text(p.number, color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        androidx.compose.material3.Text(SportLogic.surname(p.name), color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Every 30 s while the Sport page shows: whatever is live on it (the day, the match, the table). */
+@Composable
+fun SportLiveRefresh(model: SportModel) {
+    LaunchedEffect(model) { while (true) { delay(30_000); model.refreshLive() } }
+}
