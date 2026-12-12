@@ -55,7 +55,12 @@ class SecondScreen(
     private var watchJob: Job? = null
     private var retried = false
 
-    val active get() = group != null
+    /** A recording as the second screen (no provider stream; SplitRec in data/Split.kt), and its position. */
+    var rec by mutableStateOf<uk.berrie.tv.data.RecPick?>(null); private set
+    var recState by mutableStateOf<uk.berrie.tv.data.RecScreen?>(null); private set
+    private var recJob: Job? = null
+
+    val active get() = group != null || rec != null
 
     private val prefs get() = ctx.getSharedPreferences("split", Context.MODE_PRIVATE)
 
@@ -82,8 +87,88 @@ class SecondScreen(
         }
     }
 
+    /**
+     * Opens recording [r] as the second screen: from disk, no stream check needed (it always works). A finished one
+     * from where it was left, one still being recorded from its start.
+     */
+    fun openRecording(r: uk.berrie.tv.data.RecPick) {
+        val a = app.api ?: return
+        release()
+        group = null; channelId = null; match = null
+        val src = if (r.live) a.liveUrl(r.id, true) else r.recording?.let { app.orderedSources(it).firstOrNull()?.url }
+        if (src == null) { onFail(T("This recording is not available from here")); return }
+        state = SplitLogic.fromPrefs(app.splitPrefs.value)
+        rec = r
+        val resume = if (r.live) 0.0 else r.recording?.resumeAt ?: 0.0
+        recState = uk.berrie.tv.data.RecScreen(r.id, resume, r.recording?.durationS ?: 0.0)
+        val p = Players.create(ctx, live = r.live, bufferS = app.settings.value.bufferSeconds)
+        player = p
+        bind()
+        val s = SecondStart(System.currentTimeMillis())
+        start = s
+        p.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() { s.picture() }
+            override fun onPlayerError(error: PlaybackException) { if (!s.started) s.error(error.errorCodeName + ": " + (error.message ?: "")) else onFail(T("The second screen stopped")) }
+            override fun onPlaybackStateChanged(st: Int) {
+                if (st == Player.STATE_ENDED) recState?.let { recState = uk.berrie.tv.data.SplitRec.end(it); saveRec() }
+            }
+        })
+        p.setMediaSource(Players.source(app.api, src, live = r.live), (resume * 1000).toLong())
+        applyVolumes()
+        p.prepare(); p.play()
+        watchJob = scope.launch {
+            while (true) {
+                delay(1000)
+                val why = s.verdict(System.currentTimeMillis()) ?: if (s.started) return@launch else continue
+                fail(why)
+                return@launch
+            }
+        }
+        // the position (for the seek keys and the progress, saved every 30 s like normal playback)
+        recJob = scope.launch {
+            while (true) {
+                delay(1000)
+                val pl = player ?: break
+                val cur = recState ?: break
+                if (cur.ended) continue
+                val dur = pl.duration.takeIf { it > 0 }?.div(1000.0) ?: 0.0
+                val (n, due) = uk.berrie.tv.data.SplitRec.tick(cur, pl.currentPosition / 1000.0, dur, System.currentTimeMillis())
+                recState = n
+                if (due) saveRec()
+            }
+        }
+    }
+
+    /** Saves the recording screen's progress (not for one still being recorded). */
+    private fun saveRec() {
+        val r = rec ?: return
+        if (r.live) return
+        val body = recState?.let { uk.berrie.tv.data.SplitRec.progress(it) } ?: return
+        app.launch { app.attempt { it.saveProgress(r.id, body) } }
+    }
+
+    /** The seek keys on the recording screen: [deltaS] seconds. */
+    fun seek(deltaS: Double) {
+        val p = player ?: return
+        val r = recState ?: return
+        val to = uk.berrie.tv.data.SplitRec.seekTo(p.currentPosition / 1000.0, deltaS, r.durationS)
+        if (r.ended) { recState = r.copy(ended = false); p.play() }
+        p.seekTo((to * 1000).toLong())
+    }
+
+    /** Play / pause the recording screen. */
+    fun togglePlay() { player?.let { it.playWhenReady = !it.playWhenReady } }
+
+    /** "Ended" → Replay: the recording from its start. */
+    fun replay() {
+        val p = player ?: return
+        recState = recState?.let { uk.berrie.tv.data.SplitRec.replay(it) }
+        p.seekTo(0); p.play()
+    }
+
     private fun start(g: ChannelGroup, cid: Long?, m: SportMatch?) {
         release()
+        rec = null; recState = null
         val v = g.variants.firstOrNull { it.id == cid } ?: g.pick(app.settings.value.preferQuality, app.isMetered())
         val url = v.streams.ts.ifBlank { v.streams.direct }
         if (url.isBlank()) { onFail(T("This channel has no stream")); return }
@@ -163,6 +248,9 @@ class SecondScreen(
     }
 
     private fun release() {
+        // a recording screen: its progress saved where it is now
+        if (rec != null) { recState = recState?.let { if (it.ended) it else it.copy(positionS = (player?.currentPosition ?: 0L) / 1000.0) }; saveRec() }
+        recJob?.cancel(); recJob = null
         watchJob?.cancel(); watchJob = null
         start = null
         view?.player = null
@@ -174,7 +262,7 @@ class SecondScreen(
     /** Closes the second screen (Back, leaving the player, the app to the background): the slot is given back. */
     fun close() {
         release()
-        group = null; channelId = null; match = null
+        group = null; channelId = null; match = null; rec = null; recState = null
         first()?.volume = 1f
     }
 

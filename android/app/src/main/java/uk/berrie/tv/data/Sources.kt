@@ -26,7 +26,9 @@ enum class Avail {
 }
 
 /** [ok]: selecting it opens it; [reason]: the one short line under the channel (empty for a free one). */
-data class Playable(val avail: Avail, val reason: String = "", val badge: String = "") {
+data class Playable(val avail: Avail, val reason: String = "", val badge: String = "",
+                    /** Not playable, and selecting it goes to the recordings instead ("Choose a recording instead"). */
+                    val toRecordings: Boolean = false) {
     val ok: Boolean get() = avail == Avail.FREE || avail == Avail.SHARED || avail == Avail.UNKNOWN
 }
 

@@ -674,6 +674,19 @@ internal object I18nRows {
         arrayOf("Which channel next to this one?", "Welke zender ernaast?", "Yanına hangi kanal?"),
         arrayOf("Choose a channel…", "Kies een zender…", "Kanal seç…"),
         arrayOf("Pause and rewind are not available for %s channels", "Pauzeren en terugspoelen kan niet bij zenders van %s", "%s kanallarında duraklatma ve geri sarma yok"),
+        arrayOf("Choose a recording instead", "Kies liever een opname", "Bunun yerine bir kayıt seç"),
+        arrayOf("A recording instead…", "Liever een opname…", "Bunun yerine bir kayıt…"),
+        arrayOf("Live channels", "Live zenders", "Canlı kanallar"),
+        arrayOf("From the recording: no stream needed", "Uit de opname: geen stream nodig", "Kayıttan: yayın gerekmez"),
+        arrayOf("No stream free for a live channel", "Geen stream vrij voor een live zender", "Canlı kanal için boş yayın yok"),
+        arrayOf("Which recording next to this one?", "Welke opname ernaast?", "Yanına hangi kayıt?"),
+        arrayOf(" · ◀ ▶ 1 min on the selected recording · OK other screen · Back closes", " · ◀ ▶ 1 min in de gekozen opname · OK ander scherm · Terug sluit", " · ◀ ▶ seçili kayıtta 1 dk · OK diğer ekran · Geri kapatır"),
+        arrayOf("Ended", "Afgelopen", "Bitti"),
+        arrayOf("Replay", "Opnieuw", "Yeniden oynat"),
+        arrayOf("OK replays (select it first) · Back closes it", "OK speelt opnieuw (kies dit scherm eerst) · Terug sluit het", "OK yeniden oynatır (önce bu ekranı seç) · Geri kapatır"),
+        arrayOf("The second screen is live: it stays live", "Het tweede scherm is live: dat blijft live", "İkinci ekran canlı: canlı kalır"),
+        arrayOf("Other screen", "Ander scherm", "Diğer ekran"),
+        arrayOf("Change second screen", "Tweede scherm wijzigen", "İkinci ekranı değiştir"),
         arrayOf("%s h %s min", "%s u %s min", "%s sa %s dk"),
         arrayOf("%s min", "%s min", "%s dk"),
         arrayOf("Record this station", "Deze zender opnemen", "Bu istasyonu kaydet"),
@@ -756,6 +769,9 @@ internal object I18nRows {
         arrayOf("Could not cast: %s", "Casten lukte niet: %s", "Yansıtılamadı: %s"),
         arrayOf("Could not connect to the Cast device", "Kon geen verbinding maken met het Cast-apparaat", "Cast cihazına bağlanılamadı"),
         arrayOf("Google Cast", "Google Cast", "Google Cast"),
+    )
+
+    private fun part5(): List<Array<String>> = listOf(
         arrayOf("Cast to", "Casten naar", "Şuraya yansıt"),
         arrayOf("Connected to %s", "Verbonden met %s", "%s cihazına bağlı"),
         arrayOf("Looking for Nest Hub, Chromecast and speakers on this Wi-Fi…", "Zoeken naar Nest Hub, Chromecast en speakers op deze wifi…", "Bu Wi-Fi’de Nest Hub, Chromecast ve hoparlörler aranıyor…"),
@@ -769,9 +785,6 @@ internal object I18nRows {
         arrayOf("Not enough space on this device: %s needed, %s free", "Niet genoeg ruimte op dit apparaat: %s nodig, %s vrij", "Bu cihazda yeterli yer yok: %s gerekli, %s boş"),
         arrayOf("Download waits for Wi-Fi (setting: download only on Wi-Fi)", "Download wacht op wifi (instelling: alleen downloaden via wifi)", "İndirme Wi-Fi bekliyor (ayar: sadece Wi-Fi’de indir)"),
         arrayOf("Downloading from srv01 (home); you can start watching right away", "Downloaden van srv01 (thuis); je kunt meteen beginnen met kijken", "srv01’den (ev) indiriliyor; hemen izlemeye başlayabilirsin"),
-    )
-
-    private fun part5(): List<Array<String>> = listOf(
         arrayOf("Downloading from the server; you can start watching right away", "Downloaden van de server; je kunt meteen beginnen met kijken", "Sunucudan indiriliyor; hemen izlemeye başlayabilirsin"),
         arrayOf("Downloading while it records; watch it from the start with a growing buffer", "Downloaden terwijl hij opneemt; kijk vanaf het begin met een groeiende buffer", "Kaydederken indiriliyor; büyüyen bir arabellekle baştan izle"),
         arrayOf("Downloading “%s”; see More → Downloads", "“%s” wordt gedownload; zie Meer → Downloads", "“%s” indiriliyor; bak: Daha fazla → İndirilenler"),
@@ -909,6 +922,9 @@ internal object I18nRows {
         arrayOf("Add the Quick Settings tile", "De tegel voor Snelle instellingen toevoegen", "Hızlı Ayarlar kutucuğunu ekle"),
         arrayOf("Stream status in the notification shade", "Streamstatus in het meldingenpaneel", "Bildirim panelinde yayın durumu"),
         arrayOf("TV stream", "Tv-stream", "TV yayını"),
+    )
+
+    private fun part6(): List<Array<String>> = listOf(
         arrayOf("The app checks the server every 15 minutes in the background.", "De app kijkt elke 15 minuten op de achtergrond bij de server.", "Uygulama sunucuyu arka planda her 15 dakikada bir kontrol eder."),
         arrayOf("Privacy", "Privacy", "Gizlilik"),
         arrayOf("Send error reports", "Foutmeldingen sturen", "Hata raporları gönder"),
@@ -922,9 +938,6 @@ internal object I18nRows {
         arrayOf("Downloads wait for Wi-Fi instead of using mobile data", "Downloads wachten op wifi in plaats van mobiele data te gebruiken", "İndirmeler mobil veri kullanmak yerine Wi-Fi bekler"),
         arrayOf(" · on this device · %s · tap to play", " · op dit apparaat · %s · tik om af te spelen", " · bu cihazda · %s · oynatmak için dokun"),
         arrayOf("Failed", "Mislukt", "Başarısız"),
-    )
-
-    private fun part6(): List<Array<String>> = listOf(
         arrayOf(" · while it records", " · terwijl hij opneemt", " · kaydederken"),
         arrayOf("Delete from this device", "Verwijderen van dit apparaat", "Bu cihazdan sil"),
         arrayOf("Download a film, an episode or a recording from its page to watch it without a connection, or with a big buffer.", "Download een film, aflevering of opname vanaf de pagina ervan om hem zonder verbinding te kijken, of met een grote buffer.", "Bir filmi, bölümü veya kaydı bağlantısız ya da büyük bir arabellekle izlemek için sayfasından indir."),
@@ -1062,6 +1075,9 @@ internal object I18nRows {
         arrayOf("   ◀ ▶ 30 s · OK play/pause", "   ◀ ▶ 30 s · OK afspelen/pauze", "   ◀ ▶ 30 sn · OK oynat/duraklat"),
         arrayOf("⏮ Start", "⏮ Begin", "⏮ Baş"),
         arrayOf("⏪ 30 s", "⏪ 30 s", "⏪ 30 sn"),
+    )
+
+    private fun part7(): List<Array<String>> = listOf(
         arrayOf("▶ Start", "▶ Begin", "▶ Baş"),
         arrayOf("⏭ Skip ads", "⏭ Reclame overslaan", "⏭ Reklamları atla"),
         arrayOf("● Recording “%s” on %s is starting", "● Opname “%s” op %s begint nu", "● “%s” kaydı %s kanalında başlıyor"),
@@ -1075,9 +1091,6 @@ internal object I18nRows {
         arrayOf("Keep watching", "Blijven kijken", "İzlemeye devam et"),
         arrayOf("This channel starts again by itself when the recording ends.", "Deze zender start vanzelf weer als de opname klaar is.", "Kayıt bitince bu kanal kendiliğinden yeniden başlar."),
         arrayOf("Watch “%s” live from the recording", "“%s” live kijken vanuit de opname", "“%s” kanalını kayıttan canlı izle"),
-    )
-
-    private fun part7(): List<Array<String>> = listOf(
         arrayOf("the recording", "de opname", "kayıt"),
         arrayOf("Jump to", "Springen naar", "Atla"),
         arrayOf("Play on another device", "Afspelen op een ander apparaat", "Başka bir cihazda oynat"),
@@ -1127,6 +1140,8 @@ internal object I18nRows {
         arrayOf("You recorded this match: the score stays hidden", "Je hebt deze wedstrijd opgenomen: de stand blijft verborgen", "Bu maçı kaydettin: skor gizli kalıyor"),
         arrayOf("No events yet", "Nog geen gebeurtenissen", "Henüz olay yok"),
         arrayOf("Not for %s channels", "Niet bij zenders van %s", "%s kanallarında yok"),
+        arrayOf("This recording is playing already", "Deze opname speelt al", "Bu kayıt zaten oynatılıyor"),
+        arrayOf("No recordings yet", "Nog geen opnames", "Henüz kayıt yok"),
         arrayOf("Channel, programme, film, series, radio…", "Zender, programma, film, serie, radio…", "Kanal, program, film, dizi, radyo…"),
         arrayOf("Type at least 2 letters", "Typ minstens 2 letters", "En az 2 harf yaz"),
         arrayOf("Nothing found for “%s”", "Niets gevonden voor “%s”", "“%s” için bir şey bulunamadı"),
@@ -1213,6 +1228,9 @@ internal object I18nRows {
         arrayOf("Could not skip", "Overslaan lukte niet", "Atlanamadı"),
         arrayOf("Could not delete", "Verwijderen lukte niet", "Silinemedi"),
         arrayOf("All", "Alles", "Tümü"),
+    )
+
+    private fun part8(): List<Array<String>> = listOf(
         arrayOf("Not watched", "Niet gekeken", "İzlenmedi"),
         arrayOf("Football", "Voetbal", "Futbol"),
         arrayOf("Stopping…", "Stoppen…", "Durduruluyor…"),
@@ -1228,9 +1246,6 @@ internal object I18nRows {
         arrayOf("New PIN again", "Nieuwe pincode nog een keer", "Yeni PIN tekrar"),
         arrayOf("Which viewer does this device watch as?", "Als welke kijker kijkt dit apparaat?", "Bu cihaz hangi izleyici olarak izliyor?"),
         arrayOf("Server address", "Serveradres", "Sunucu adresi"),
-    )
-
-    private fun part8(): List<Array<String>> = listOf(
         arrayOf("The Pi and srv01 each have their own accounts and recordings.", "De Pi en srv01 hebben elk hun eigen accounts en opnames.", "Pi ve srv01’in her birinin kendi hesapları ve kayıtları var."),
         arrayOf("If something goes wrong, Berrie TV can send the error to your server, so we can see a clear list of what is going wrong. It sends the kind of error, the message with its stack trace, the app version, the device model and the Android version. Nothing else: no passwords, no tokens, no viewing history. You can change this in the settings.", "Als er iets misgaat, kan Berrie TV de fout naar je server sturen, zodat we een duidelijk overzicht hebben van wat er misgaat. Hij stuurt het soort fout, de melding met de stacktrace, de app-versie, het apparaatmodel en de Android-versie. Verder niets: geen wachtwoorden, geen tokens, geen kijkgeschiedenis. Je kunt dit wijzigen in de instellingen.", "Bir şey ters giderse Berrie TV hatayı sunucuna gönderebilir, böylece neyin ters gittiğini net bir listede görürüz. Hata türünü, yığın izli mesajı, uygulama sürümünü, cihaz modelini ve Android sürümünü gönderir. Başka hiçbir şey: şifre yok, token yok, izleme geçmişi yok. Bunu ayarlardan değiştirebilirsin."),
         arrayOf("Yes, send them", "Ja, stuur ze", "Evet, gönder"),

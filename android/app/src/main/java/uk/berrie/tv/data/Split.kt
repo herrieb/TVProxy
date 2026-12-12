@@ -381,3 +381,121 @@ class SecondStart(private val openedAt: Long) {
             Regex("decod|codec|MediaCodec|insufficient|NO_MEMORY|hardware|surface|renderer", RegexOption.IGNORE_CASE).containsMatchIn(message)
     }
 }
+
+// ---- a recording as a screen of the split screen ---------------------------------------------------------------------
+// A recording comes from disk (the Pi's, or srv01's for a partner one): it takes no provider stream, so it can always be
+// the second screen (or the first, when the split screen starts from a recording). It keeps its own position: the
+// seek keys act on the selected screen (the one with the sound), its progress is saved like normal playback, and at
+// its end it shows "Ended" with Replay / Close.
+
+/** One recording the picker offers: a finished one of the library, or one still being recorded ([live]). */
+data class RecPick(
+    val id: Long,
+    val title: String,
+    val start: Double,
+    val end: Double,
+    val channel: String = "",
+    val source: String = SourceLogic.LOCAL,
+    /** Still being recorded: played from its start out of the growing file. */
+    val live: Boolean = false,
+    /** A match of today (the picker puts these first). */
+    val match: Boolean = false,
+    val recording: Recording? = null,
+)
+
+/** The picker's two parts. */
+enum class PickTab { LIVE, RECORDINGS }
+
+/** A recording screen's position, for the progress and the "Ended" card. */
+data class RecScreen(
+    val id: Long,
+    val positionS: Double = 0.0,
+    val durationS: Double = 0.0,
+    val ended: Boolean = false,
+    /** When the progress was saved last (ms; 0: never). */
+    val savedAtMs: Long = 0,
+)
+
+object SplitRec {
+    /** The progress of a recording screen is saved this often while it plays (and when it closes or ends). */
+    const val SAVE_EVERY_MS = 30_000L
+
+    private val VERSUS = Regex("""\s(-|–|—|vs\.?|v)\s""", RegexOption.IGNORE_CASE)
+
+    /** A match: its title is one of today's matches ([matchTitles]) or reads "A – B". */
+    fun looksLikeMatch(title: String, matchTitles: Collection<String> = emptyList()): Boolean =
+        matchTitles.any { it.isNotBlank() && title.contains(it, ignoreCase = true) } || VERSUS.containsMatchIn(title)
+
+    private fun day(t: Double, zone: java.time.ZoneId): java.time.LocalDate =
+        java.time.Instant.ofEpochMilli((t * 1000).toLong()).atZone(zone).toLocalDate()
+
+    /**
+     * The recordings to offer: today's matches first, then the ones still being recorded, then the most recent first.
+     * [excludeId]: the recording playing in the other screen.
+     */
+    fun picks(
+        library: List<Recording>, upcoming: List<Upcoming>, now: Double, matchTitles: Collection<String> = emptyList(),
+        excludeId: Long? = null, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    ): List<RecPick> {
+        val today = day(now, zone)
+        val running = upcoming.filter { it.state == "recording" && it.id != null && it.radioId == null }.map { u ->
+            RecPick(u.id!!, u.title, u.start ?: now, u.end ?: now, u.channel, u.source, live = true,
+                match = looksLikeMatch(u.title, matchTitles))
+        }
+        val done = library.filter { it.sources.isNotEmpty() }.map { r ->
+            RecPick(r.id, r.title, r.start, r.end, r.channel, r.source, live = false,
+                match = day(r.start, zone) == today && looksLikeMatch(r.title, matchTitles), recording = r)
+        }
+        val all = (running + done.filter { d -> running.none { it.id == d.id } }).filter { it.id != excludeId }
+        return all.sortedWith(compareBy<RecPick>({ if (it.match && (it.live || day(it.start, zone) == today)) 0 else if (it.live) 1 else 2 }, { -it.start }))
+    }
+
+    /** A recording in the picker: always playable (no stream needed). */
+    fun playable(r: RecPick): Playable =
+        Playable(Avail.FREE, T("From the recording: no stream needed"), SourceLogic.recordingBadge(r.source))
+
+    /**
+     * A live channel that cannot open while there are recordings to offer: the reason line ends with "Choose a
+     * recording instead" and selecting it goes to the recordings.
+     */
+    fun hint(p: Playable, hasRecordings: Boolean): Playable =
+        if (!p.ok && hasRecordings && p.avail in setOf(Avail.BUSY, Avail.ONE_STREAM, Avail.UNREACHABLE))
+            p.copy(reason = p.reason + " · " + T("Choose a recording instead"), toRecordings = true)
+        else p
+
+    /** The tab the picker opens on: live channels, unless none of them can open and there are recordings. */
+    fun firstTab(live: List<Playable>, hasRecordings: Boolean): PickTab =
+        if (hasRecordings && live.isNotEmpty() && live.none { it.ok }) PickTab.RECORDINGS else PickTab.LIVE
+
+    /** The seek keys: the selected screen (with the sound) when it is a recording ([isRec] of stream 0 / 1), else null. */
+    fun seekTarget(s: SplitState, isRec: (Int) -> Boolean): Int? = s.main.takeIf { isRec(it) }
+
+    /** Where a seek of [deltaS] lands in a recording of [durationS] (0 = unknown length). */
+    fun seekTo(positionS: Double, deltaS: Double, durationS: Double): Double {
+        val t = (positionS + deltaS).coerceAtLeast(0.0)
+        return if (durationS > 0) t.coerceAtMost((durationS - 1).coerceAtLeast(0.0)) else t
+    }
+
+    /** Watched: at the end, or past 95 % (as the normal player). */
+    fun watched(r: RecScreen): Boolean = r.ended || (r.durationS > 0 && r.positionS >= r.durationS * 0.95)
+
+    /** The position moved ([nowMs]): the new state, and whether the progress is due to be saved now. */
+    fun tick(r: RecScreen, positionS: Double, durationS: Double, nowMs: Long): Pair<RecScreen, Boolean> {
+        val n = r.copy(positionS = positionS, durationS = if (durationS > 0) durationS else r.durationS)
+        val due = positionS >= 5 && nowMs - r.savedAtMs >= SAVE_EVERY_MS
+        return (if (due) n.copy(savedAtMs = nowMs) else n) to due
+    }
+
+    /** The recording reached its end: "Ended" (Replay / Close) and its progress saved as watched. */
+    fun end(r: RecScreen): RecScreen = r.copy(ended = true, positionS = if (r.durationS > 0) r.durationS else r.positionS)
+
+    /** Replay: from the start, not ended. */
+    fun replay(r: RecScreen): RecScreen = r.copy(ended = false, positionS = 0.0)
+
+    /** The progress to send (null: nothing worth saving yet). */
+    fun progress(r: RecScreen): ProgressBody? {
+        val w = watched(r)
+        if (r.positionS < 5 && !w) return null
+        return ProgressBody(r.positionS, 0, r.durationS, w)
+    }
+}

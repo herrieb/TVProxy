@@ -201,6 +201,8 @@ class PlayerActivity : ComponentActivity() {
     private var film by mutableStateOf<uk.berrie.tv.data.Film?>(null)
     /** Finished recordings and films: seekable, with progress. */
     private val vod get() = mode == "recording" || mode == "film" || mode == "adult"
+    /** The split screen can be on: live TV, or a recording (finished or still being recorded) in the first screen. */
+    private val splitMode get() = mode == "live" || mode == "recording" || mode == "reclive"
     /** The show of the episode playing (the next one follows at the end), null for other films. */
     private var showId: String? = null
     /** The next episode, counting down [nextLeft] seconds before it starts (Back cancels). */
@@ -804,6 +806,7 @@ class PlayerActivity : ComponentActivity() {
     // --- recordings ---------------------------------------------------------------
 
     private fun playRecording(r: Recording, resume: Boolean) {
+        firstEnded = false
         mode = "recording"; recording = r; film = null; liveRec = null; group = null; busyRec = null; error = null
         title = r.title
         sources = app.orderedSources(r)
@@ -975,6 +978,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun playRecordingLive(r: RecordingRef, fromStart: Boolean) {
         tsDrop()
+        firstEnded = false
         mode = "reclive"; liveRec = r; recording = null; film = null; group = null; busyRec = null; error = null
         title = r.title.ifBlank { T("Recording") } + " · " + T("live")
         val api = app.api ?: return
@@ -1077,6 +1081,11 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onPlaybackStateChanged(state: Int) {
             buffering = state == Player.STATE_BUFFERING
+            if (state == Player.STATE_ENDED && second.active && (mode == "recording" || mode == "reclive")) {
+                if (mode == "recording") saveProgress(ended = true)
+                firstEnded = true                      // the split screen stays: "Ended" with Replay / Close
+                return
+            }
             if (state == Player.STATE_ENDED) {
                 val rating = mode != "live" && offerRate(ended = true)
                 if (mode != "live" && !rating) offerDelete()
@@ -1178,13 +1187,25 @@ class PlayerActivity : ComponentActivity() {
                     if (e.action == KeyEvent.ACTION_UP) { if (!infoLongPress) showOptions = true; infoLongPress = false }
                     return true
                 }
-                KeyEvent.KEYCODE_PROG_GREEN -> if (second.active) { if (down) second.update(uk.berrie.tv.data.SplitLogic.cycle(second.state)); return true }
-                KeyEvent.KEYCODE_PROG_YELLOW -> if (second.active) { if (down) second.update(uk.berrie.tv.data.SplitLogic.switchSound(second.state)); return true }
+            }
+        }
+        // the split screen (live TV or a recording first): green the layout, yellow the sound
+        if (second.active && splitMode && !showList && !showOptions && !showSplitSettings && askRate == null) {
+            val down = e.action == KeyEvent.ACTION_DOWN
+            when (e.keyCode) {
+                KeyEvent.KEYCODE_PROG_GREEN -> { if (down) second.update(uk.berrie.tv.data.SplitLogic.cycle(second.state)); return true }
+                KeyEvent.KEYCODE_PROG_YELLOW -> { if (down) second.update(uk.berrie.tv.data.SplitLogic.switchSound(second.state)); return true }
             }
             // Android TV, two pictures: ◀ ▶ select the other picture (it gets the sound), ▲ the split screen's buttons
-            if (isTv && second.active && down && !info.state.value.open && !splitBar && !tvButtons) when (e.keyCode) {
+            if (isTv && down && !info.state.value.open && !splitBar && !tvButtons) when (e.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { splitSelect(1 - second.state.main); return true }
                 KeyEvent.KEYCODE_DPAD_UP -> { splitBarShow(); return true }
+            }
+            // the seek keys act on the selected screen: the second one's recording when it has the sound
+            if (second.state.main == 1) when (e.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) splitSeek(-10.0); return true }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) splitSeek(30.0); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (second.rec != null) { if (down) second.togglePlay(); return true }
             }
             if (isTv && splitBar && down) splitBarShow()
         }
@@ -1254,7 +1275,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** Opens [g] as the second screen (the status check first; a failure ends in [splitFailed]). */
     private fun openSecond(g: ChannelGroup, channelId: Long?, m: uk.berrie.tv.data.SportMatch?) {
-        if (mode != "live") return
+        if (!splitMode) return
         if (g.key == group?.key) { Toast.makeText(this, T("This channel is playing already"), Toast.LENGTH_SHORT).show(); return }
         Toast.makeText(this, T("Opening the second screen…"), Toast.LENGTH_SHORT).show()
         second.open(g, channelId, m)
@@ -1264,6 +1285,23 @@ class PlayerActivity : ComponentActivity() {
                 val d = runCatching { app.api?.sportDay(null, true) }.getOrNull()
                 second.match = d?.let { uk.berrie.tv.data.LiveMatchLogic.findMatch(it.leagues, g.ids, Fmt.now()) }
             }
+        }
+    }
+
+    /** Opens recording [r] as the second screen (no stream needed: it always works). */
+    private fun openSecondRec(r: uk.berrie.tv.data.RecPick) {
+        if (!splitMode) return
+        if (r.id == recording?.id || r.id == liveRec?.id) { Toast.makeText(this, T("This recording is playing already"), Toast.LENGTH_SHORT).show(); return }
+        second.openRecording(r)
+    }
+
+    /** The seek keys / buttons of the split screen: on the selected screen (the one with the sound). */
+    private fun splitSeek(deltaS: Double) {
+        val target = uk.berrie.tv.data.SplitRec.seekTarget(second.state) { i -> if (i == 1) second.rec != null else vod || mode == "reclive" }
+        when (target) {
+            1 -> second.seek(deltaS)
+            0 -> player?.let { p -> if (mode == "reclive") recLiveSeek(deltaS) else p.seekTo((p.currentPosition + (deltaS * 1000).toLong()).coerceAtLeast(0)) }
+            else -> if (second.state.main == 0 && mode == "live" && liveOk()) tsSeek(if (deltaS < 0) -Timeshift.STEP else Timeshift.STEP)
         }
     }
 
@@ -1292,8 +1330,19 @@ class PlayerActivity : ComponentActivity() {
         val keep = uk.berrie.tv.data.SplitLogic.keep(second.state)
         val g = second.group
         val cid = second.channelId
+        val rec = second.rec
+        val at = second.recState
         second.close()
         if (keep == 1 && g != null) playLive(g, g.variants.firstOrNull { it.id == cid })
+        // a recording in the second screen moves into the first player (from where it was)
+        if (keep == 1 && rec != null) {
+            if (rec.live) playRecordingLive(uk.berrie.tv.data.RecordingRef(rec.id, rec.title), fromStart = true)
+            else rec.recording?.let { r ->
+                tsDrop()
+                startByte = 0; baseOffset = 0.0
+                playRecording(r.copy(progress = uk.berrie.tv.data.Progress(positionS = at?.positionS ?: 0.0)), resume = at?.ended != true)
+            }
+        }
     }
 
     /** About once a second while the blurred backdrop shows: a tiny copy of the picture with the sound. */
@@ -1376,7 +1425,7 @@ class PlayerActivity : ComponentActivity() {
         val show by app.showScores.collectAsState()
         val panelOn = infoSt.open && mode == "live" && !inPip
         val portrait = !isTv && androidx.compose.ui.platform.LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
-        val split = second.active && mode == "live" && !inPip
+        val split = second.active && splitMode && !inPip
         // the first picture: movable, so its PlayerView (and the picture) stays when the panel or the split screen opens
         val firstVideo = remember {
             androidx.compose.runtime.movableContentOf { m: Modifier ->
@@ -1482,7 +1531,16 @@ class PlayerActivity : ComponentActivity() {
             uk.berrie.tv.ui.common.GoalBannerBar(app.follow, Modifier.align(Alignment.TopCenter), big = isTv)
             // the split screen's buttons; the info panel / second screen buttons of live TV
             if (split && (splitBar || (!isTv && controllerVisible))) SplitBar(Modifier.align(Alignment.TopCenter))
-            else if (mode == "live" && !isTv && controllerVisible && busyRec == null && error == null) MatchButtons(current != null, Modifier.align(Alignment.TopEnd))
+            else if (splitMode && !isTv && controllerVisible && busyRec == null && error == null) MatchButtons(current != null && mode == "live", Modifier.align(Alignment.TopEnd))
+            // a recording screen at its end: "Ended" with Replay / Close (the split screen stays)
+            if (split) {
+                val r2 = second.recState
+                if (r2?.ended == true) EndedCard(second.rec?.title ?: "", if (second.state.first == 1) Alignment.TopStart else Alignment.TopEnd,
+                    onReplay = { second.replay() }, onClose = { second.update(second.state.copy(main = 0)); closeSecond() })
+                if (firstEnded) EndedCard(title, if (second.state.first == 0) Alignment.TopStart else Alignment.TopEnd,
+                    onReplay = { firstEnded = false; player?.seekTo(0); player?.play() },
+                    onClose = { firstEnded = false; second.update(second.state.copy(main = 1)); closeSecond() })
+            }
             if (showSecondPicker) SecondPicker(infoSt.day, current?.id, show)
             if (showSplitSettings) SplitSettingsDialog()
             splitMessage?.let { SplitMessage(it, current != null) }
@@ -1492,6 +1550,23 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private var showSecondPicker by mutableStateOf(false)
+    /** The first screen's recording ended while the split screen is on. */
+    private var firstEnded by mutableStateOf(false)
+
+    /** "Ended" over a recording screen of the split screen: Replay / Close. */
+    @Composable
+    private fun androidx.compose.foundation.layout.BoxScope.EndedCard(what: String, at: Alignment, onReplay: () -> Unit, onClose: () -> Unit) {
+        val focus = remember { FocusRequester() }
+        Column(Modifier.align(at).padding(if (isTv) 32.dp else 12.dp).background(Palette.surface.copy(alpha = .94f), RoundedCornerShape(14.dp)).padding(14.dp)) {
+            Text(T("Ended"), color = Palette.cyan, fontWeight = FontWeight.Bold)
+            if (what.isNotBlank()) Text(what, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(220.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                Button(onClick = onReplay, modifier = Modifier.focusRequester(focus)) { Text("↺ " + T("Replay")) }
+                OutlinedButton(onClick = onClose) { Text("✕ " + T("Close"), color = Color.White) }
+            }
+        }
+        LaunchedEffect(Unit) { if (isTv) runCatching { focus.requestFocus() } }
+    }
 
     /** Phone, live TV with the controls up: "Match info" (when the channel has a match) and "Second screen". */
     @Composable
@@ -1516,6 +1591,11 @@ class PlayerActivity : ComponentActivity() {
             item { B("▦ " + uk.berrie.tv.data.SplitLogic.shown(s, portraitPhone()).label, focus = true) { second.update(uk.berrie.tv.data.SplitLogic.cycle(s)) } }
             item { B("🔊 " + uk.berrie.tv.data.SplitLogic.sound(s).label) { second.update(uk.berrie.tv.data.SplitLogic.switchSound(s)) } }
             item { B("⇄ " + T("Swap")) { second.update(s.copy(swapped = !s.swapped)) } }
+            // the selected screen is a recording: seek it
+            if ((s.main == 1 && second.rec != null) || (s.main == 0 && (vod || mode == "reclive"))) {
+                item { B("⏪ 10 s") { splitSeek(-10.0) } }
+                item { B("30 s ⏩") { splitSeek(30.0) } }
+            }
             item { B("⚙ " + T("Split screen…")) { showSplitSettings = true } }
             if (info.current.value != null) item { B("ℹ " + T("Match info")) { togglePanel() } }
             item { B("✕ " + T("Close second screen")) { splitBar = false; closeSecond() } }
@@ -1548,17 +1628,26 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /**
-     * "Second screen": the other live matches with a channel, then every channel; each says whether it can open now
-     * (its own server has a free stream, docs/API_SPLIT.md 7) or why not, with its source badge. The playable ones
-     * come first. "Free now: Turkey (1) · Netherlands (0)" on top; refreshed every 15 s while open.
+     * "Second screen": two parts. Live channels: the other live matches with a channel, then every channel; each says
+     * whether it can open now (its own server has a free stream, docs/API_SPLIT.md 7) or why not, with its source
+     * badge, the playable ones first, "Free now: Turkey (1) · Netherlands (0)" on top, refreshed every 15 s.
+     * Recordings: today's matches first, then the most recent; always free (from disk, no stream needed). A live
+     * channel that cannot open says "Choose a recording instead" and goes to the recordings.
      */
     @Composable
     private fun SecondPicker(day: uk.berrie.tv.data.SportDay?, currentId: String?, show: Boolean) {
         PickStatusLoop()
         val st = pickStatus
         val cannot = remember { second.deviceCannot() }
-        val playing = group?.ids ?: emptyList()
-        fun avail(g: ChannelGroup) = uk.berrie.tv.data.SourceLogic.availability(st, g, cannot, playing)
+        val playing = if (mode == "live") group?.ids ?: emptyList() else emptyList()
+        val lib by app.library.collectAsState()
+        val upc by app.upcoming.collectAsState()
+        val recs = remember(lib, upc, day) {
+            uk.berrie.tv.data.SplitRec.picks(lib ?: emptyList(), upc ?: emptyList(), Fmt.now(),
+                day?.leagues?.flatMap { it.matches }?.map { it.title } ?: emptyList(), excludeId = recording?.id ?: liveRec?.id)
+        }
+        val hasRecs = recs.isNotEmpty()
+        fun avail(g: ChannelGroup) = uk.berrie.tv.data.SplitRec.hint(uk.berrie.tv.data.SourceLogic.availability(st, g, cannot, playing), hasRecs)
         val lines = uk.berrie.tv.data.LiveMatchLogic.others(day?.leagues ?: emptyList(), currentId, show) { app.groupOf(it) != null }
             .filter { it.channelId != null }
             .mapNotNull { o -> app.groupOf(o.channelId!!)?.let { g -> Triple(o, g, avail(g)) } }
@@ -1566,31 +1655,58 @@ class PlayerActivity : ComponentActivity() {
         val hidden = app.settings.value.hiddenGroups
         val channels = uk.berrie.tv.data.SourceLogic.playableFirst(
             app.groups.collectAsState().value.filter { it.group !in hidden }.sortedBy { if (it.favorite) 0 else 1 }) { avail(it) }
+        var chosenTab by remember { mutableStateOf<uk.berrie.tv.data.PickTab?>(null) }
+        val tab = chosenTab ?: if (st == null) uk.berrie.tv.data.PickTab.LIVE
+            else uk.berrie.tv.data.SplitRec.firstTab(channels.map { it.second }, hasRecs)
+        val live = tab == uk.berrie.tv.data.PickTab.LIVE
+        fun choose(g: ChannelGroup, cid: Long?, m: uk.berrie.tv.data.SportMatch?, p: uk.berrie.tv.data.Playable) {
+            if (p.toRecordings) chosenTab = uk.berrie.tv.data.PickTab.RECORDINGS else pickSecond(g, cid, m, p)
+        }
         val focus = remember { FocusRequester() }
         Dialog(onDismissRequest = { showSecondPicker = false }) {
             Surface(shape = RoundedCornerShape(16.dp), color = Palette.surface) {
                 LazyColumn(Modifier.padding(20.dp).width(if (isTv) 560.dp else 340.dp).heightIn(max = if (isTv) 600.dp else 560.dp)) {
                     item {
                         Section(T("Second screen"))
-                        uk.berrie.tv.ui.common.FreeNowLine(st?.let { uk.berrie.tv.data.SourceLogic.freeLine(it) } ?: T("Checking the streams…"))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(selected = live, onClick = { chosenTab = uk.berrie.tv.data.PickTab.LIVE },
+                                label = { Text(T("Live channels"), color = if (live) Palette.cyan else Color.White) },
+                                modifier = if (live) Modifier.focusRequester(focus) else Modifier)
+                            FilterChip(selected = !live, onClick = { chosenTab = uk.berrie.tv.data.PickTab.RECORDINGS },
+                                label = { Text(T("Recordings") + " (${recs.size})", color = if (!live) Palette.cyan else Color.White) },
+                                modifier = if (!live) Modifier.focusRequester(focus) else Modifier)
+                        }
+                        if (live) uk.berrie.tv.ui.common.FreeNowLine(st?.let { uk.berrie.tv.data.SourceLogic.freeLine(it) } ?: T("Checking the streams…"))
+                        else uk.berrie.tv.ui.common.FreeNowLine(T("From the recording: no stream needed"))
                     }
-                    if (lines.isEmpty()) item { Text(T("No other live matches on your channels"), color = Palette.muted, modifier = Modifier.padding(8.dp)) }
-                    else items(lines.size) { i ->
-                        val (o, g, p) = lines[i]
-                        uk.berrie.tv.ui.common.PickRow(o.match.home.name + " " + o.score + " " + o.match.away.name + " · " + o.clock, g.name, p,
-                            { pickSecond(g, o.channelId, o.match, p) }, if (i == 0) Modifier.focusRequester(focus) else Modifier, big = isTv)
-                    }
-                    item { Section(T("Channels")) }
-                    items(channels.size, key = { "c" + channels[it].first.key }) { i ->
-                        val (g, p) = channels[i]
-                        uk.berrie.tv.ui.common.PickRow("${g.number}  ${g.name}", app.nowFor(g)?.now?.title, p,
-                            { pickSecond(g, null, null, p) }, if (lines.isEmpty() && i == 0) Modifier.focusRequester(focus) else Modifier, big = isTv)
+                    if (live) {
+                        if (lines.isEmpty() && mode == "live") item { Text(T("No other live matches on your channels"), color = Palette.muted, modifier = Modifier.padding(8.dp)) }
+                        else items(lines.size) { i ->
+                            val (o, g, p) = lines[i]
+                            uk.berrie.tv.ui.common.PickRow(o.match.home.name + " " + o.score + " " + o.match.away.name + " · " + o.clock, g.name, p,
+                                { choose(g, o.channelId, o.match, p) }, big = isTv)
+                        }
+                        item { Section(T("Channels")) }
+                        items(channels.size, key = { "c" + channels[it].first.key }) { i ->
+                            val (g, p) = channels[i]
+                            uk.berrie.tv.ui.common.PickRow("${g.number}  ${g.name}", app.nowFor(g)?.now?.title, p,
+                                { choose(g, null, null, p) }, big = isTv)
+                        }
+                    } else {
+                        if (recs.isEmpty()) item { Text(T("No recordings yet"), color = Palette.muted, modifier = Modifier.padding(8.dp)) }
+                        items(recs.size, key = { "r" + recs[it].id }) { i ->
+                            val r = recs[i]
+                            val p = uk.berrie.tv.data.SplitRec.playable(r)
+                            uk.berrie.tv.ui.common.PickRow((if (r.live) "● " else "") + r.title,
+                                listOf(Fmt.dayTime(r.start), r.channel).filter { it.isNotBlank() }.joinToString(" · "), p,
+                                { showSecondPicker = false; openSecondRec(r) }, big = isTv)
+                        }
                     }
                     item { Opt("⚙ " + T("Split screen…")) { showSecondPicker = false; showSplitSettings = true } }
                 }
             }
         }
-        LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+        LaunchedEffect(tab) { runCatching { focus.requestFocus() } }
     }
 
     /** The split screen settings (per profile), as in Settings. */
@@ -1761,6 +1877,7 @@ class PlayerActivity : ComponentActivity() {
                 B(if (paused) T("▶ Play") else T("⏸ Pause"), focus = true) { togglePlay() }
                 B(T("1 min ⏩")) { recLiveSeek(60.0) }
                 B(T("● Live")) { recLiveLive() }
+                B("⧉ " + T("Second screen")) { tvButtons = false; showSecondPicker = true }
             } else {
                 B("⏪") { player?.seekBack() }
                 B(if (paused) T("▶ Play") else T("⏸ Pause"), focus = true) { togglePlay() }
@@ -1771,6 +1888,9 @@ class PlayerActivity : ComponentActivity() {
                     saveProgress(); tvButtons = false; nextUp = show to next; playNext()
                 }
                 if (mode == "recording") recording?.markers?.forEach { m -> B("▶ ${m.label}") { jump(m.byte, Players.offsetOf(recording!!, m)) } }
+                if (mode == "recording") B("⧉ " + if (second.active) T("Close second screen") else T("Second screen")) {
+                    tvButtons = false; if (second.active) closeSecond() else showSecondPicker = true
+                }
             }
             B("■ " + T("Stop")) { tvButtons = false; saveProgress(); if (!offerRate() && !offerDelete()) finish() }
         }
@@ -2025,6 +2145,13 @@ class PlayerActivity : ComponentActivity() {
                     if (castItem() != null) {
                         Section(T("Play on another device"))
                         Opt(T("📺 Play on…")) { showOptions = false; showCast = true }
+                    }
+                    // a recording first: the split screen too (live channels or another recording next to it)
+                    if (mode == "recording" || mode == "reclive") {
+                        Section(T("Split screen"))
+                        if (second.active) Opt("✕ " + T("Close second screen")) { showOptions = false; closeSecond() }
+                        else Opt("⧉ " + T("Second screen")) { showOptions = false; showSecondPicker = true }
+                        Opt("⚙ " + T("Split screen…")) { showOptions = false; showSplitSettings = true }
                     }
                     if (mode == "live") group?.let { g ->
                         if (g.variants.size > 1) {
