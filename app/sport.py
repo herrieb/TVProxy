@@ -348,6 +348,11 @@ async def refresh(db_path: str, limit: int = 24, session: aiohttp.ClientSession 
                 return
         value = parse_scoreboard(data) if key.startswith("sb:") else parse_standings(data)
         await _run(db_path, put, key, value)
+        if key.startswith("sb:"):                  # a score that went up: a goal (app/sport_follow.py)
+            from . import sport_follow
+            goals = sport_follow.seen_scores(key.split(":")[1], value)
+            if goals:
+                await _run(db_path, sport_follow.store_goals, goals)
         done += 1
     try:
         await asyncio.gather(*(one(k, u) for k, u in work))
@@ -425,7 +430,16 @@ def link_channels(db, allowed: list[int], matches: list[dict], viewer_id: int | 
         if len(_LINK_CACHE) > 30:
             _LINK_CACHE.clear()
         _LINK_CACHE[key] = (time.time(), progs)
-    recs = today._recordings(db, viewer_id, time.time() - 86400) if viewer_id is not None else []
+    recs = today._recordings(db, viewer_id, lo - 3600) if viewer_id is not None else []
+    auto: dict[int, set[int]] = {}               # guide programme -> the recordings the planner made for it
+    if recs:
+        try:
+            for pid, rid in db.execute("SELECT program_id, recording_id FROM autorecord_log WHERE recording_id IS NOT "
+                                       "NULL AND program_id IS NOT NULL AND first_air_at >= ?", (lo - 86400,)):
+                auto.setdefault(pid, set()).add(rid)
+        except sqlite3.OperationalError:
+            pass
+    from .sport_follow import find_recording
     for m in matches:
         h, a = m["home"]["name"], m["away"]["name"]
         mine = [p for p in progs if m["kickoff"] - 90 * 60 <= p["start_at"] <= m["kickoff"] + 30 * 60
@@ -436,8 +450,9 @@ def link_channels(db, allowed: list[int], matches: list[dict], viewer_id: int | 
         m["channels"] = today._match_channels(mine, channels)
         best = min(mine, key=lambda p: (_quality_rank(channels[p["channel_id"]]["display_name"]), abs(p["start_at"] - m["kickoff"]), p["id"]))
         m["program_id"] = best["id"]
-        m["recording"] = today.recording_for(recs, {p["channel_id"] for p in mine}, min(p["start_at"] for p in mine),
-                                             max(p["end_at"] for p in mine))
+        rec = find_recording(recs, set().union(*(auto.get(p["id"], set()) for p in mine)),
+                             {p["channel_id"] for p in mine}, m["kickoff"], h, a)
+        m["recording"] = today.recording_json(rec) if rec else None
 
 
 def _img_all(m: dict, img) -> dict:
@@ -478,6 +493,8 @@ def build_day(db, day: dt.date, who: int | None, allowed: list[int], img, everyt
         by_cid[cid]["matches"].extend(got)
     every = [m for lg in leagues for m in lg["matches"]]
     link_channels(db, allowed, every, viewer_id)
+    from . import sport_follow
+    sport_follow.mark(db, who, every)              # "mine" and "spoiler"
     for lg in leagues:
         lg["matches"].sort(key=lambda m: (m["kickoff"], m["home"]["name"]))
         lg["live"] = sum(1 for m in lg["matches"] if m["state"] == "in")
@@ -546,7 +563,8 @@ def live_table(table: dict, matches: list[dict]) -> dict:
     return out
 
 
-def build_table(db, cid: str, img, now: float | None = None) -> dict | None:
+def build_table(db, cid: str, img, now: float | None = None, who: int | None = None,
+                allowed: list[int] | None = None, viewer_id: int | None = None) -> dict | None:
     from . import today
     now = now or time.time()
     slug = next((s for s in SLUG_OF.get(cid, []) if s in TABLE_LEAGUES), None)
@@ -567,6 +585,14 @@ def build_table(db, cid: str, img, now: float | None = None) -> dict | None:
                 r["logo"] = img(r["logo"])
     out.update({"league": cid, "name": today.competition_name(cid), "updated": at,
                 "live_matches": sum(1 for m in matches if m["state"] == "in")})
+    spoilers = []
+    if who is not None and viewer_id is not None:       # a recorded match not watched yet is in this table
+        from . import sport_follow
+        played = [dict(m) for m in matches if m["state"] != "pre"]
+        link_channels(db, allowed or [], played, viewer_id)
+        sport_follow.mark(db, who, played)
+        spoilers = sorted({m["id"] for m in played if m["spoiler"]})
+    out["spoiler"], out["spoiler_matches"] = bool(spoilers), spoilers
     return out
 
 
@@ -730,14 +756,16 @@ async def app_sport_day(request: web.Request) -> web.Response:
 
 async def app_sport_table(request: web.Request) -> web.Response:
     """GET /sport/table/{league} -> the (live) standings."""
-    from .app_api import _db_path, _error, _img_url, _public_url, _run
+    from .app_api import _allowed_ids, _db_path, _error, _img_url, _public_url, _run, _who
     db_path = _db_path(request)
     public = await _public_url(request)
     cid = request.match_info["league"]
+    who, allowed, vid = _who(request), _allowed_ids(request["viewer"]), request["viewer"]["id"]
 
     def go(db):
         db.row_factory = sqlite3.Row
-        return build_table(db, cid, lambda u: _img_url(public, db_path, u))
+        from .today import _clock
+        return build_table(db, cid, lambda u: _img_url(public, db_path, u), _clock(), who, allowed, vid)
     out = await _run(db_path, go)
     if out is None:
         return _error("NOT_FOUND", "This competition has no table", 404)
@@ -745,8 +773,8 @@ async def app_sport_table(request: web.Request) -> web.Response:
 
 
 async def app_sport_match(request: web.Request) -> web.Response:
-    """GET /sport/match/{id}?lang=nl -> everything about one match."""
-    from .app_api import _allowed_ids, _db_path, _error, _img_url, _public_url, _run
+    """GET /sport/match/{id}?lang=nl -> everything about one match. Opening it ends a spoiler (?reveal=0 does not)."""
+    from .app_api import _allowed_ids, _db_path, _error, _img_url, _public_url, _run, _who
     db_path = _db_path(request)
     public = await _public_url(request)
     eid = re.sub(r"\D", "", request.match_info["id"])[:12]
@@ -755,14 +783,20 @@ async def app_sport_match(request: web.Request) -> web.Response:
         return _error("NOT_FOUND", "Unknown match", 404)
     details = await match_details(db_path, m)
     lang = _lang(request)
-    allowed, vid = _allowed_ids(request["viewer"]), request["viewer"]["id"]
+    allowed, vid, who = _allowed_ids(request["viewer"]), request["viewer"]["id"], _who(request)
+    do_reveal = request.query.get("reveal") not in ("0", "false", "no")
 
     def go(db):
         db.row_factory = sqlite3.Row
-        from . import today
+        from . import sport_follow, today
         img = lambda u: _img_url(public, db_path, u)      # noqa: E731
         mm = dict(m)
         link_channels(db, allowed, [mm], vid)
+        sport_follow.mark(db, who, [mm])
+        mm["was_spoiler"] = False
+        if do_reveal and mm["spoiler"]:
+            sport_follow.reveal(db, who, mm["id"])
+            mm["spoiler"], mm["was_spoiler"] = False, True
         table = build_table(db, mm["league"], img) if mm["slug"] in TABLE_LEAGUES else None
         rows = {}
         league_rows = []
@@ -793,3 +827,5 @@ def routes(r) -> None:
     r.add_get("/sport/day", app_sport_day)
     r.add_get("/sport/table/{league}", app_sport_table)
     r.add_get(r"/sport/match/{id}", app_sport_match)
+    from . import sport_follow
+    sport_follow.routes(r)
