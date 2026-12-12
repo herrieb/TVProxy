@@ -287,7 +287,10 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
     val videoOnly = videoShown && (fullscreen || miniOn)
     val infoOpen = state.liveInfo.state.collectAsState().value.open
     // not live TV any more: no info panel, no second screen; a second screen shows the picture
-    LaunchedEffect(playing?.mode) { if (playing?.mode != "live") { state.liveInfo.forget(); state.split.close() } }
+    LaunchedEffect(playing?.mode) {
+        if (playing?.mode != "live") state.liveInfo.forget()
+        if (!state.split.allowed()) state.split.close()       // a recording first keeps the split screen
+    }
     LaunchedEffect(state.split.active) { if (state.split.active) expanded = true }
     LaunchedEffect(videoShown) { state.videoShown = videoShown }
     // the aurora behind everything; it holds still while the picture is shown, and the video area itself is plain black
@@ -496,6 +499,8 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
                 IconButton(onClick = { state.recLiveSeek(60.0) }) { Icon(Icons.Filled.Forward30, T("1 min forward (→)")) }
                 FilledTonalButton(onClick = { state.recLiveLive() }) { Text("● " + T("Live"), color = MaterialTheme.colorScheme.error) }
             }
+            // a recording first: the split screen too (live channels or another recording next to it)
+            if ((p.mode == "recording" || p.mode == "reclive") && !state.split.active) TextButton(onClick = { state.split.picker = true }) { Text("⧉ " + T("Second screen")) }
             if (p.mode == "recording") {
                 state.adNow?.let { FilledTonalButton(onClick = { state.skipAds() }) { Text(T("⏭ Skip ads")) } }
                 p.recording?.markers?.forEach { m -> FilledTonalButton(onClick = { state.playRecording(p.recording, m.byte, m.at - p.recording.start) }) { Text("▶ ${m.label}") } }

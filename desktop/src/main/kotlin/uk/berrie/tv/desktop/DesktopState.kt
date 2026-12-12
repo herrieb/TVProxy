@@ -1002,6 +1002,12 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                     }
                     // a quality that fails before its first picture: the next quality of the channel
                     if (p != null && p.mode == "live" && (reason == "error" || reason == "eof") && startFailed("error")) return@launch
+                    // a recording first in the split screen at its end: "Ended" with Replay / Close, the split stays
+                    if (p != null && reason == "eof" && split.active && (p.mode == "recording" || p.mode == "reclive")) {
+                        if (p.mode == "recording") saveProgress(ended = true)
+                        split.firstEnded = true
+                        return@launch
+                    }
                     if (p != null && reason == "eof") {
                         if (p.mode == "recording" || p.mode == "film") { saveProgress(ended = true); offerRate(p, ended = true) }
                         if (p.mode == "film" && p.showId != null) offerNext(p)
@@ -1462,11 +1468,13 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     }
 
     /** Space / the pause button: live TV pauses into the Pi's buffer, the rest pauses in mpv. */
-    fun pause() { if (playing?.mode == "live") tsToggle() else scope.launch { runCatching { mpv?.command("cycle", "pause") } } }
+    fun pause() { if (split.active && split.state.main == 1) { if (split.rec != null) split.togglePause() } else if (playing?.mode == "live") tsToggle() else scope.launch { runCatching { mpv?.command("cycle", "pause") } } }
 
     /** ← / →: live TV 30 s back / forward in the Pi's buffer; recordings and films 10 s back, 30 s forward. */
     fun stepKey(forward: Boolean) {
         val p = playing ?: return
+        // split screen: the selected screen (the one with the sound)
+        if (split.active && split.state.main == 1) { split.seekSelected(if (forward) 30.0 else -10.0); return }
         if (p.mode == "live") { if (!forward || tsShifted()) tsSeek(if (forward) Timeshift.STEP else -Timeshift.STEP) }
         else if (p.mode != "reclive" || !forward) seek(if (forward) 30 else -10)
     }

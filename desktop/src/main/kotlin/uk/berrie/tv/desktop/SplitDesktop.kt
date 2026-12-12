@@ -41,7 +41,16 @@ class DesktopSplit(private val st: DesktopState) {
     private var watchJob: Job? = null
     private var retried = false
 
-    val active get() = group != null
+    /** A recording as the second screen (no provider stream; SplitRec in data/Split.kt), and its position. */
+    var rec by mutableStateOf<uk.berrie.tv.data.RecPick?>(null); private set
+    var recState by mutableStateOf<uk.berrie.tv.data.RecScreen?>(null); private set
+    /** The first screen's recording ended while the split screen is on: "Ended" with Replay / Close. */
+    var firstEnded by mutableStateOf(false)
+
+    val active get() = group != null || rec != null
+
+    /** The split screen can be on: live TV, or a recording first. */
+    fun allowed(): Boolean = st.playing?.mode.let { it == "live" || it == "recording" || it == "reclive" }
 
     /** /streams/status while the picker, the info panel's Other matches or the channel list (split open) shows. */
     var pickStatus by mutableStateOf<uk.berrie.tv.data.StreamsStatus?>(null)
@@ -61,7 +70,7 @@ class DesktopSplit(private val st: DesktopState) {
 
     /** Opens [g] (quality [cid]) as the second screen next to the live channel playing. */
     fun open(g: ChannelGroup, cid: Long?, m: SportMatch?) {
-        if (checking || st.playing?.mode != "live") return
+        if (checking || !allowed()) return
         if (st.playing?.group?.key == g.key) { st.say(T("This channel is playing already")); return }
         checking = true
         st.scope.launch {
@@ -75,6 +84,56 @@ class DesktopSplit(private val st: DesktopState) {
                     is SplitCheck.Device -> failed(c.message)
                 }
             } finally { checking = false }
+        }
+    }
+
+    /** Opens recording [r] as the second screen: from disk, no stream check (it always works). */
+    fun openRecording(r: uk.berrie.tv.data.RecPick) {
+        if (!allowed()) return
+        val p = st.playing
+        if (p != null && p.recordingId == r.id && p.mode != "live") { st.say(T("This recording is playing already")); return }
+        val a = st.api ?: return
+        val u = if (r.live) a.liveUrl(r.id, true) else r.recording?.let { st.orderedSources(it).firstOrNull()?.url }
+        if (u == null) { failed(T("This recording is not available from here")); return }
+        close()
+        state = SplitLogic.fromPrefs(st.settings.split)
+        url = u; retried = false
+        val resume = if (r.live) 0.0 else r.recording?.resumeAt ?: 0.0
+        recState = uk.berrie.tv.data.RecScreen(r.id, resume, r.recording?.durationS ?: 0.0)
+        rec = r                                         // the second video area appears: attach() starts mpv in it
+    }
+
+    /** Saves the recording screen's progress (not for one still being recorded). */
+    private fun saveRec() {
+        val r = rec ?: return
+        if (r.live) return
+        val body = recState?.let { uk.berrie.tv.data.SplitRec.progress(it) } ?: return
+        st.scope.launch { runCatching { st.api?.saveProgress(r.id, body) } }
+    }
+
+    /** The seek keys on the recording screen. */
+    fun seek(deltaS: Double) {
+        val r = recState ?: return
+        val to = uk.berrie.tv.data.SplitRec.seekTo(r.positionS, deltaS, r.durationS)
+        if (r.ended) recState = r.copy(ended = false)
+        st.scope.launch { runCatching { mpv?.command("seek", to, "absolute"); mpv?.set("pause", false) } }
+    }
+
+    fun togglePause() { st.scope.launch { runCatching { mpv?.command("cycle", "pause") } } }
+
+    /** "Ended" → Replay. */
+    fun replay() {
+        recState = recState?.let { uk.berrie.tv.data.SplitRec.replay(it) }
+        st.scope.launch { runCatching { mpv?.command("seek", 0, "absolute"); mpv?.set("pause", false) } }
+    }
+
+    /** The seek keys / buttons while split: the selected screen (with the sound) when it is a recording. */
+    fun seekSelected(deltaS: Double): Boolean {
+        val p = st.playing ?: return false
+        return when (uk.berrie.tv.data.SplitRec.seekTarget(state) { i -> if (i == 1) rec != null else p.mode == "recording" || p.mode == "reclive" }) {
+            1 -> { seek(deltaS); true }
+            0 -> { st.seek(deltaS.toInt()); true }
+            else -> state.main == 1           // the second one is live: nothing to seek
         }
     }
 
@@ -116,7 +175,8 @@ class DesktopSplit(private val st: DesktopState) {
                 val m = mpv ?: Mpv(Mpv.findBinary(), ::onEvent, "split").also { mpv = it }
                 m.start(w, File(st.cacheDir, "player2").apply { mkdirs() }, writeInputConf(st.store.dir))
                 val u = url ?: return@launch
-                m.load(u, st.mediaHeaders(u), 0.0, live = true, bufferS = st.settings.bufferS)
+                val r = rec
+                m.load(u, st.mediaHeaders(u), if (r != null && !r.live) recState?.positionS ?: 0.0 else 0.0, live = r == null || r.live, bufferS = st.settings.bufferS)
                 applyVolumes()
             } catch (e: Exception) { start?.error(e.message ?: "mpv") }
         }
@@ -126,11 +186,25 @@ class DesktopSplit(private val st: DesktopState) {
         st.scope.launch {
             when (event) {
                 "playback-restart" -> start?.picture()
-                "property-change" -> if ((o["name"] as? JsonPrimitive)?.content == "video-params" && o["data"] is JsonObject) start?.picture()
+                "property-change" -> when ((o["name"] as? JsonPrimitive)?.content) {
+                    "video-params" -> if (o["data"] is JsonObject) start?.picture()
+                    // a recording screen: its position (progress every 30 s like normal playback)
+                    "time-pos", "duration" -> {
+                        val cur = recState ?: return@launch
+                        if (cur.ended) return@launch
+                        val v = (o["data"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return@launch
+                        if ((o["name"] as JsonPrimitive).content == "duration") { recState = cur.copy(durationS = v); return@launch }
+                        val (n, due) = uk.berrie.tv.data.SplitRec.tick(cur, v, cur.durationS, System.currentTimeMillis())
+                        recState = n
+                        if (due) saveRec()
+                    }
+                }
                 "client-message" -> st.mpvMessage(Mpv.args(o))
                 "end-file" -> {
                     val reason = (o["reason"] as? JsonPrimitive)?.content
                     if (reason != "error" && reason != "eof") return@launch
+                    // a recording screen at its end: "Ended" with Replay / Close
+                    if (reason == "eof" && rec != null) { recState = recState?.let { uk.berrie.tv.data.SplitRec.end(it) }; saveRec(); return@launch }
                     val s = start ?: return@launch
                     if (!s.started) { s.error(mpv?.lastError?.takeIf { it.isNotBlank() } ?: "end-file $reason"); return@launch }
                     // it ran and stopped (a recording took the slot): reconnect once, then say why
@@ -188,11 +262,12 @@ class DesktopSplit(private val st: DesktopState) {
 
     /** Closes the second screen (its provider stream is given back). */
     fun close() {
+        if (rec != null) saveRec()
         watchJob?.cancel(); watchJob = null
         start = null
         mpv?.stop(); mpv = null; wid = 0
         url = null
-        group = null; channelId = null; match = null
+        group = null; channelId = null; match = null; rec = null; recState = null; firstEnded = false
         state = state.copy(swapped = false)
         st.scope.launch { runCatching { st.mpv?.takeIf { it.running }?.set("volume", 100.0) } }
     }
@@ -202,7 +277,14 @@ class DesktopSplit(private val st: DesktopState) {
         val keep = SplitLogic.keep(state)
         val g = group
         val cid = channelId
+        val r = rec
+        val at = recState
         close()
         if (keep == 1 && g != null) st.playLive(g, g.variants.firstOrNull { it.id == cid })
+        // a recording in the second screen moves into the first player (from where it was)
+        if (keep == 1 && r != null) {
+            if (r.live) st.playRecordingLive(r.id, r.title, fromStart = true)
+            else r.recording?.let { st.playRecording(it, atS = if (at?.ended == true) 0.0 else at?.positionS) }
+        }
     }
 }

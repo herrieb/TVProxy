@@ -34,8 +34,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
@@ -75,7 +77,7 @@ private fun Modifier.place(p: Place, w: Dp, h: Dp) = offset(w * p.x, h * p.y).si
 @Composable
 fun VideoArea(state: DesktopState, modifier: Modifier, first: @Composable (Modifier) -> Unit) {
     val sp = state.split
-    val on = sp.active && state.playing?.mode == "live"
+    val on = sp.active && sp.allowed()
     BoxWithConstraints(modifier) {
         val w = maxWidth; val h = maxHeight
         val s = sp.state
@@ -167,8 +169,29 @@ fun SplitBar(state: DesktopState) {
         OutlinedButton(onClick = { sp.selectOther() }) { Text("⇄ " + T("Swap") + "  (Tab)") }
         OutlinedButton(onClick = { sp.showSettings = true }) { Text("⚙ " + T("Split screen…")) }
         if (state.liveInfo.current.value != null) OutlinedButton(onClick = { state.togglePanel() }) { Text("ℹ " + T("Match info") + "  (I)") }
+        // the selected screen is a recording: seek it (← → too)
+        val pm = state.playing?.mode
+        if ((s.main == 1 && sp.rec != null) || (s.main == 0 && (pm == "recording" || pm == "reclive"))) {
+            OutlinedButton(onClick = { sp.seekSelected(-10.0) }) { Text("⏪ 10 s") }
+            OutlinedButton(onClick = { sp.seekSelected(30.0) }) { Text("30 s ⏩") }
+        }
         Box(Modifier.weight(1f))
         TextButton(onClick = { sp.closeSecond() }) { Text("✕ " + T("Close second screen") + "  (Esc)") }
+    }
+    // a recording screen at its end (under the picture: Compose cannot draw over mpv): Replay / Close
+    if (sp.recState?.ended == true) EndedRow(T("Ended") + ": " + (sp.rec?.title ?: ""), { sp.replay() }) { sp.update(s.copy(main = 0)); sp.closeSecond() }
+    if (sp.firstEnded) EndedRow(T("Ended") + ": " + (state.playing?.title ?: ""), {
+        sp.firstEnded = false; state.scope.launch { runCatching { state.mpv?.command("seek", 0, "absolute"); state.mpv?.set("pause", false) } }
+    }) { sp.firstEnded = false; sp.update(s.copy(main = 1)); sp.closeSecond() }
+}
+
+@Composable
+private fun EndedRow(text: String, onReplay: () -> Unit, onClose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Button(onClick = onReplay) { Text("↺ " + T("Replay")) }
+        OutlinedButton(onClick = onClose) { Text("✕ " + T("Close")) }
     }
 }
 
@@ -324,29 +347,58 @@ fun SplitDialogs(state: DesktopState) {
         val info by state.liveInfo.state.collectAsState()
         val current by state.liveInfo.current.collectAsState()
         val stt = sp.pickStatus
+        val pl = state.playing
+        val recs = androidx.compose.runtime.remember(state.library, state.upcoming, info.day) {
+            uk.berrie.tv.data.SplitRec.picks(state.library ?: emptyList(), state.upcoming ?: emptyList(), uk.berrie.tv.ui.common.Fmt.now(),
+                info.day?.leagues?.flatMap { it.matches }?.map { it.title } ?: emptyList(),
+                excludeId = pl?.takeIf { it.mode != "live" }?.recordingId?.takeIf { it > 0 })
+        }
+        val hasRecs = recs.isNotEmpty()
+        fun avail(g: uk.berrie.tv.data.ChannelGroup) = uk.berrie.tv.data.SplitRec.hint(sp.avail(g), hasRecs)
         val lines = LiveMatchLogic.others(info.day?.leagues ?: emptyList(), current?.id, state.settings.showScores) { state.groupOf(it) != null }
             .filter { it.channelId != null }
-            .mapNotNull { o -> state.groupOf(o.channelId!!)?.let { g -> Triple(o, g, sp.avail(g)) } }
+            .mapNotNull { o -> state.groupOf(o.channelId!!)?.let { g -> Triple(o, g, avail(g)) } }
             .sortedBy { if (it.third.ok) 0 else 1 }
         val hidden = state.settings.hiddenGroups
-        val channels = uk.berrie.tv.data.SourceLogic.playableFirst(state.groups.filter { it.group !in hidden }.sortedBy { if (it.favorite) 0 else 1 }) { sp.avail(it) }
+        val channels = uk.berrie.tv.data.SourceLogic.playableFirst(state.groups.filter { it.group !in hidden }.sortedBy { if (it.favorite) 0 else 1 }) { avail(it) }
+        var chosenTab by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<uk.berrie.tv.data.PickTab?>(null) }
+        val tab = chosenTab ?: if (stt == null) uk.berrie.tv.data.PickTab.LIVE else uk.berrie.tv.data.SplitRec.firstTab(channels.map { it.second }, hasRecs)
+        val live = tab == uk.berrie.tv.data.PickTab.LIVE
+        fun choose(g: uk.berrie.tv.data.ChannelGroup, cid: Long?, m: uk.berrie.tv.data.SportMatch?, pa: uk.berrie.tv.data.Playable) {
+            if (pa.toRecordings) chosenTab = uk.berrie.tv.data.PickTab.RECORDINGS else sp.pick(g, cid, m, pa)
+        }
         AlertDialog(
             onDismissRequest = { sp.picker = false },
             title = { Text(T("Second screen")) },
             text = {
-                // every match and channel: playable (a green dot, "Free") or dimmed with the reason, with its source badge
+                // live channels (playable with a green "Free", or dimmed with the reason, with the source badge) and recordings (always free)
                 LazyColumn(Modifier.width(520.dp).height(460.dp)) {
-                    item { uk.berrie.tv.ui.common.FreeNowLine(stt?.let { uk.berrie.tv.data.SourceLogic.freeLine(it) } ?: T("Checking the streams…"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    if (lines.isEmpty()) item { Text(T("No other live matches on your channels"), modifier = Modifier.padding(vertical = 6.dp)) }
-                    items(lines, key = { it.first.match.id }) { (o, g, pa) ->
-                        uk.berrie.tv.ui.common.PickRow(o.match.home.name + " " + o.score + " " + o.match.away.name + " · " + o.clock, g.name, pa,
-                            { sp.pick(g, o.channelId, o.match, pa) }, textColor = MaterialTheme.colorScheme.onSurface)
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(selected = live, onClick = { chosenTab = uk.berrie.tv.data.PickTab.LIVE }, label = { Text(T("Live channels")) })
+                            FilterChip(selected = !live, onClick = { chosenTab = uk.berrie.tv.data.PickTab.RECORDINGS }, label = { Text(T("Recordings") + " (${recs.size})") })
+                        }
+                        uk.berrie.tv.ui.common.FreeNowLine(if (!live) T("From the recording: no stream needed")
+                            else stt?.let { uk.berrie.tv.data.SourceLogic.freeLine(it) } ?: T("Checking the streams…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    item { Text(T("Channels"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) }
-                    items(channels, key = { "c" + it.first.key }) { (g, pa) ->
-                        uk.berrie.tv.ui.common.PickRow("${g.number}  ${g.name}", null, pa, { sp.pick(g, null, null, pa) },
-                            textColor = MaterialTheme.colorScheme.onSurface)
+                    if (live) {
+                        if (lines.isEmpty() && pl?.mode == "live") item { Text(T("No other live matches on your channels"), modifier = Modifier.padding(vertical = 6.dp)) }
+                        items(lines, key = { it.first.match.id }) { (o, g, pa) ->
+                            uk.berrie.tv.ui.common.PickRow(o.match.home.name + " " + o.score + " " + o.match.away.name + " · " + o.clock, g.name, pa,
+                                { choose(g, o.channelId, o.match, pa) }, textColor = MaterialTheme.colorScheme.onSurface)
+                        }
+                        item { Text(T("Channels"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) }
+                        items(channels, key = { "c" + it.first.key }) { (g, pa) ->
+                            uk.berrie.tv.ui.common.PickRow("${g.number}  ${g.name}", null, pa, { choose(g, null, null, pa) },
+                                textColor = MaterialTheme.colorScheme.onSurface)
+                        }
+                    } else {
+                        if (recs.isEmpty()) item { Text(T("No recordings yet"), modifier = Modifier.padding(vertical = 6.dp)) }
+                        items(recs, key = { "r" + it.id }) { r ->
+                            uk.berrie.tv.ui.common.PickRow((if (r.live) "● " else "") + r.title,
+                                listOf(uk.berrie.tv.ui.common.Fmt.dayTime(r.start), r.channel).filter { it.isNotBlank() }.joinToString(" · "),
+                                uk.berrie.tv.data.SplitRec.playable(r), { sp.picker = false; sp.openRecording(r) }, textColor = MaterialTheme.colorScheme.onSurface)
+                        }
                     }
                 }
             },
