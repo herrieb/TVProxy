@@ -123,7 +123,10 @@ screen (webOS 1.36.0) is made on srv01 as **one** video; Android and desktop kee
    live info (a dark gradient; the TV puts the scoreboard / the goals line over the picture, side by side only).
 5. A change of layout, sound (◀ ▶ moves the sound with the selection), backdrop, the big screen (OK on the small
    one), the second screen, or a jump in a recording (◀ ▶ ⏪ ⏩ on a recording screen) = `POST /split/update` =
-   a new ffmpeg with the new options and positions and a **new URL** (a few seconds without picture). The TV
+   a new ffmpeg with the new options and positions and a **new URL**. The old video **keeps playing** until the new
+   one has pictures (srv01 keeps the replaced compose running and answering its URL; the TV plays on and changes
+   over when the new URL comes). If the new video does not come, the old one stays and the answer says
+   `kept: true` with the reason: the TV keeps its picture and shows why the change did not work. The TV
    keeps each screen's position from the combined video's clock (progress, "Ended" with Replay/Close).
    Pause/rewind are not available while combined (the TV says so).
 6. It ends with `POST /split/stop` (Back, Close second screen, Stop), when nobody fetched the playlist or a
