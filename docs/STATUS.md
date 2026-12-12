@@ -129,7 +129,7 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
 
 ## Open items
 
-1. **The competition switches on Today do not work on the TV** (the user,
+1. **(Works again, 12 Dec: the Pi log shows the TV's PUT /leagues 200 on 5, 8 and 10 Dec; since 1.31 the chips also filter "Games of today". Ask the user to confirm.)** ~~The competition switches on Today do not work on the TV~~ (the user,
    3 Dec evening): the chips above "Matches today" (the competitions you want
    to see) do nothing when you press OK on them. Maybe the same on the
    Android and desktop apps. The **server** works: the choice is saved in

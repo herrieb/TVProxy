@@ -37,9 +37,9 @@ A home IPTV system for one family, branded **Berrie** (public names
 |---|---|---|---|---|
 | Server | `b6a3bf2` (12 Dec: N provider streams / stream slots, `GET /streams/status`, admin Streams section; docs/API_SPLIT.md · before: `8d1f5e8` goal alerts, teams, no spoilers, remote, weekly pick, review) | — | Pi: `658b178` (12 Dec: all of the 12 Dec work) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
 | webOS | 1.33.0 (menu groups, club crests) | 1.33.0 (12 Dec) | **1.33.0 on the LG TV** (12 Dec; split screen waits for the server + 2nd login) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.39, code 39 (12 Dec: live info panel, split screen; not built) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.39 (12 Dec: live info panel, split screen; not built) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.39 (12 Dec: live info panel, split screen; not built) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Android | 2026.12.40, code 40 (12 Dec: the 10 TV themes per profile, synced with GET/PUT /theme, picture backgrounds, PSV/Galatasaray crests; not built · 39: live info panel, split screen) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.40 (12 Dec: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.40 (12 Dec: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
@@ -444,7 +444,7 @@ Other Pi commands: `S journalctl -u tv-proxy -f`;
 1. ~~Deploy the work of 3 Dec (evening)~~ **done**: the server is on the Pi
    (`e74f098`), webOS 1.26.1 is on the TV, Android 2026.12.28 and desktop
    2026.12.28 are published on the Pi, and all the code is on GitHub.
-2. **The competition switches on Today do not work on the TV** (the user, 3
+2. **(Works again, 12 Dec: the Pi log shows the TV's PUT /leagues 200 on 5, 8 and 10 Dec; since 1.31 the chips also filter "Games of today". Ask the user to confirm.)** ~~The competition switches on Today do not work on the TV~~ (the user, 3
    Dec evening): the chips above "Matches today" do nothing when you press
    OK. Maybe the same on the Android and desktop apps. The server works (the
    choice is saved in `app_leagues` and `/today` follows it), so it is the app
