@@ -6,6 +6,11 @@ Base: `/api/app/v1`, the same auth as every App API call (`Authorization: Bearer
 
 ## Changes
 
+- 12 Dec, after the server work: (1) with **one** slot the server refuses and ends nothing, exactly as
+  before (the provider decides); only with 2+ slots does it refuse (503) and let a recording end a viewer
+  stream (sections 1 and 3). (2) The `uses` in an error answer have no `who`/`mine`. (3) Pause live TV
+  keeps **one** channel at a time on the server (not one per split-screen half, section 4).
+  (4) `/vod/{id}/info` never answers STREAMS_BUSY: it says `"known": false` instead.
 - 12 Dec: first version (written before the server work, so the client work can start).
 
 ---
@@ -21,9 +26,13 @@ Base: `/api/app/v1`, the same auth as every App API call (`Authorization: Bearer
   channels = 2 slots; a film from the provider = 1 slot; pause-live-TV (timeshift), ears-only (audio),
   Google Cast of a channel = the slot of that channel (shared with a TV on the same channel).
 - A slot is taken when the provider stream opens and given back the moment the last viewer of it leaves.
-- **Recordings win.** A recording that starts while all slots are taken by viewers takes one: the most
-  recently opened stream that is not a recording is ended (that player gets end-of-stream). A viewer can
-  never push a recording off.
+- **Recordings win** (2+ slots). A recording that starts while all slots are taken by viewers takes one:
+  the most recently opened stream that is not a recording is ended (that player gets end-of-stream). A
+  viewer can never push a recording off.
+- **One slot = as before.** With N = 1 the server never refuses and never ends a stream itself: a second
+  channel is opened anyway and the provider decides (as it always did). The slots are only counted
+  (`/streams/status` shows `in_use` 2 of `total` 1 then), and when the provider refuses the live stream
+  the answer gets `"code": "STREAMS_BUSY"` (section 3).
 - Two recordings at the same time are fine when N ≥ 2; the third overlapping one is blocked (by hand) or
   trimmed (auto-record), as the second one was with N = 1.
 
@@ -74,12 +83,18 @@ The request that would open a new provider stream is refused with HTTP **503**:
              "total": 2, "uses": [ … as in /streams/status … ]}}
   ```
 
+  (`uses` here: `kind`, `channel_id`, `channel`, `title`, `viewers`, `since`; no `who`/`mine`.)
+
 - The live stream itself (`/live/{slug}.m3u8?token=…` and `/tv/{code}/{slug}.m3u8`, what players open):
 
   ```json
   {"error": "streams-busy", "code": "STREAMS_BUSY",
    "message": "Both streams are in use: ESPN 1 FHD (recording 'PSV – Ajax'), NPO 1 (watching)."}
   ```
+
+  With one slot the server does not refuse; when the provider then refuses the stream the answer is
+  HTTP 502 `{"error": "upstream-non-200", "code": "STREAMS_BUSY", "message": "The stream is in use: …"}`
+  (`error` as before, so old clients see no change).
 
   A video element cannot read that body, so after a live playback error the app calls
   `GET /streams/status`: `free == 0` and the channel is not in `uses` → it was this. Show
@@ -103,7 +118,9 @@ Joining a channel that is already open never needs a slot and is never refused.
 - The first player already counts: when the app shows channel A and wants A + B, it needs one free slot.
 - A recording that starts later may end one of the two (recordings win, section 1): the player gets
   end-of-stream; reconnect once, and if that fails check `/streams/status` and show the message.
-- Pause live TV (timeshift) on both halves takes no extra slot (it joins the same stream).
+- Pause live TV (timeshift) takes no extra slot (it joins the channel's stream), but the server keeps
+  **one** channel at a time: `POST /timeshift/{id}` for the second half stops the buffer of the first.
+  Keep pause/rewind on the main (sound) half only.
 
 ## 5. Recordings
 
