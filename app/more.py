@@ -891,4 +891,6 @@ def routes(r) -> None:
     r.add_get("/cast/devices", cast_devices)
     r.add_post("/cast", app_cast)
     r.add_get("/cast/next", app_cast_next)
+    from . import remote                       # the phone as remote control (app/remote.py)
+    remote.routes(r)
     r.add_get("/radio/{id}/history", app_radio_history)
