@@ -931,20 +931,27 @@ def _viewer_channels(db, allowed: list[int]) -> dict[int, dict]:
 def _recordings(db, viewer_id: int, since: float) -> list[dict]:
     try:
         return [dict(r) for r in db.execute(
-            "SELECT id, channel_id, start_at, end_at, status FROM recordings WHERE viewer_id=? AND end_at > ? "
-            "AND status IN ('scheduled','recording','uploading','completed')", (viewer_id, since))]
+            "SELECT id, channel_id, start_at, end_at, status, title FROM recordings WHERE viewer_id=? AND end_at > ? "
+            "AND status IN ('scheduled','recording','processing','uploading','completed')", (viewer_id, since))]
     except sqlite3.OperationalError:
         return []
 
 
-_STATE = {"scheduled": "planned", "recording": "recording", "uploading": "completed", "completed": "completed"}
+_STATE = {"scheduled": "planned", "recording": "recording", "processing": "completed", "uploading": "completed",
+          "completed": "completed"}
+
+
+def recording_json(r: dict) -> dict:
+    """{"id", "state": planned | recording | completed, "watchable"} (a recording being joined counts as done)."""
+    state = _STATE[r["status"]]
+    return {"id": r["id"], "state": state, "watchable": state in ("recording", "completed")}
 
 
 def recording_for(recs: list[dict], channel_ids, start: float, end: float) -> dict | None:
     ids = set(channel_ids)
     for r in recs:
         if r["channel_id"] in ids and r["start_at"] < end and r["end_at"] > start:
-            return {"id": r["id"], "state": _STATE[r["status"]]}
+            return recording_json(r)
     return None
 
 

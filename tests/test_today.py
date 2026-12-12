@@ -430,7 +430,7 @@ def test_matches_of_today_merge_the_variants_and_the_reruns(tmp_path):
     assert [c["name"] for c in ajax["channels"]] == ["NL: ESPN 1 4K", "NL: ESPN 3"]     # the variants of one channel together
     assert [c["start"] for c in ajax["channels"]] == [local(day, 20), local(day, 21)]  # and when it is on there
     assert ajax["program_id"] == p_4k and ajax["live"] is True
-    assert ajax["recording"] == {"id": 5, "state": "planned"}
+    assert ajax["recording"] == {"id": 5, "state": "planned", "watchable": False}
     assert set(ajax) == {"competition", "competition_id", "title", "home", "away", "start", "end", "live", "channels",
                          "program_id", "home_goals", "away_goals", "recording"}
     assert ajax["competition_id"] == "eredivisie"
@@ -580,7 +580,7 @@ def test_films_tonight(tmp_path):
                         "rating", "overview", "recording"}
     assert (meg["year"], meg["genre"], meg["rating"], meg["poster"]) == \
         ("2023", "Actie", 6.6, "IMG:https://image.tmdb.org/t/p/w342/m615656.jpg")
-    assert meg["recording"] == {"id": 9, "state": "completed"}
+    assert meg["recording"] == {"id": 9, "state": "completed", "watchable": True}
     assert films[1]["program_id"] == p_spider and films[1]["recording"] is None
     # what the warm-up asks TMDB about
     cands = today.film_candidates(d, now)
