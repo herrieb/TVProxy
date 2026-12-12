@@ -90,6 +90,8 @@ async def handle_apps(request: web.Request) -> web.Response:
     seen, items = set(), []
     for label, rel in news:
         note = " ".join(str(rel.get("notes") or "").split())
+        if "handover" in note.lower():          # the deploy script's placeholder, not for visitors
+            note = ""
         if note and note not in seen:
             seen.add(note)
             items.append(f'<li><b>{_H(label)} {_H(str(rel.get("version")))}</b> {_H(note)}</li>')
