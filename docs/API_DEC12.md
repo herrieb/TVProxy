@@ -9,7 +9,10 @@ The weekly pick (D) and the year in review (F) are in `docs/API_DEC12_PICK_REVIE
 
 ## Changes
 
-- (none yet; this is the first version)
+- 12 Dec (after the implementation, no shape changes): `/remote/next` should always send `name` and `kind`
+  (a TV without a hello and without `kind` is not listed as a remote target); the exact spoiler and table
+  rules are spelled out (which recordings count, which matches a table looks at); a goal scored in the last
+  minute before the scoreboard says "post" can be missed (A).
 
 ---
 
@@ -187,9 +190,11 @@ matches first or highlighted (a small star); that is up to the client.
 A match is `"spoiler": true` for a person when **all** of these hold:
 
 - the request's viewer has a recording of this match: a recording that the automatic recorder made for
-  this guide programme, or a recording on one of the match's channels that overlaps the kickoff
-  (from 90 min before to 2 h after) and has one of the two team names in its title; the recording is
-  `planned`, `recording` or `completed`;
+  one of the match's guide programmes (whatever its title), or a recording on one of the match's guide
+  channels (any quality variant) that starts before kickoff + 2 h, ends after the kickoff and has one of the
+  two team names in its title (club names compared as in the guide: "Ajax" = "Ajax Amsterdam"); the
+  recording is `planned`, `recording` or `completed` (incl. `processing`/`uploading` on the server). The
+  match must be linked to the guide (it has `channels`): a match without a channel never has a recording;
 - this person has **not watched** it: their progress on the recording (`PUT /progress/{id}`) is not
   `watched: true` and its position is below 85 % of its duration;
 - this person did **not open the match page** of this match since (see "reveal" below).
@@ -214,6 +219,8 @@ The server always sends the scores; the **client hides** them.
 - A match with `spoiler: true` is shown **as if "Show scores" were off**, whatever the setting: no score,
   no live clock that gives it away is fine to show ("Live" / "Finished" is fine), no goals, no red cards,
   no "winner" styling. Show a small "recorded – no spoilers" mark (a film-reel icon) instead of the score.
+- The table looks at the matches of its league of yesterday, today and tomorrow that have started
+  (`spoiler_matches`); an older recorded match (its result is already in ESPN's table) does not count.
 - A table with `spoiler: true` is shown as with hidden scores: the table **before** the matches of today
   (`live: false` rows, i.e. ignore `rows[].live`, `rows[].move` and use the plain ranks), and no "live
   table" toggle. Simplest: show the table as the client already does with "Show scores" off.
@@ -287,8 +294,9 @@ one is waiting: poll again at once.
 {"keys": [], "text": null, "from": "", "more": false}
 ```
 
-- `device_id`: the same id the TV uses for casting (`/devices/hello`, `/cast/next`). `name` and `kind` are
-  optional (they register the TV when it did not say hello yet; `kind` is `webos` or `androidtv`).
+- `device_id`: the same id the TV uses for casting (`/devices/hello`, `/cast/next`). **Always send `name`
+  and `kind`** (`webos` or `androidtv`): they register the TV when it did not say hello (yet, or since a
+  server restart); a TV without a known `kind` is not listed in `/remote/devices`.
 - Polling also marks the TV online (it becomes a remote target).
 - Client: keep one long poll open while the app runs (foreground); start the next one as soon as the
   answer is handled; after an error wait 5 s. HTTP timeout on the client: `wait` + 10 s.
