@@ -1,0 +1,7 @@
+[Unit]
+Description=Berrie: check the Pi and the tunnel (deploy/watch-pi.sh)
+
+[Service]
+Type=oneshot
+ExecStart=/home/twan/tvproxy-work/deploy/watch-pi.sh
+Nice=10

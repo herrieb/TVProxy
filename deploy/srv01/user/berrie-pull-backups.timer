@@ -1,0 +1,9 @@
+[Unit]
+Description=Berrie: pull the Pi's backups every night at 05:15 (Amsterdam time)
+
+[Timer]
+OnCalendar=*-*-* 05:15:00 Europe/Amsterdam
+Persistent=true
+
+[Install]
+WantedBy=timers.target

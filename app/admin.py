@@ -2845,8 +2845,36 @@ async def admin_system_get(request: web.Request) -> web.Response:
         "tv-proxy, nginx and cloudflared are managed by systemd.</p>"
         '<table><thead><tr><th>Service</th><th>Status</th><th></th></tr></thead><tbody>'
         + rows + "</tbody></table>"
+        + await asyncio.to_thread(_backup_html, request.app["admin_users"].path)
     )
     return _render(request, "System", "/admin/system", body)
+
+
+def _mb(n) -> str:
+    return "?" if n is None else f"{n / 1e6:.1f} MB"
+
+
+def _backup_html(db_path: str) -> str:
+    """The nightly backup (app/backup.py): last run, size, the files kept, the next run."""
+    import html as _html
+    from . import backup as backup_mod
+    from .today import local_now
+    st = backup_mod.status(db_path)
+    last = st["last"]
+    when = lambda t: local_now(t).strftime("%a %d %b %H:%M")   # noqa: E731
+    if not last:
+        line = "No backup made yet."
+    elif last.get("ok"):
+        line = (f"Last backup: <b>{when(last['at'])}</b>, {_html.escape(str(last.get('file', '')))}, "
+                f"{_mb(last.get('size'))} (database {_mb(last.get('db_size'))}, {last.get('seconds', '?')} s).")
+    else:
+        line = f'<span class="err">Last backup FAILED at {when(last["at"])}: {_html.escape(str(last.get("error", "")))}</span>'
+    files = ", ".join(f"{_html.escape(n)} ({_mb(sz)})" for n, sz in st["files"]) or "none"
+    return ("<h2>Backups</h2>"
+            f"<p>{line}</p>"
+            f"<p class=\"muted\">Kept ({len(st['files'])}): {files}. Database now: {_mb(st['db_size'])}. "
+            f"Next: {when(st['next'])}. Folder <code>{_html.escape(st['dir'])}</code>; srv01 pulls them at 05:15 "
+            "(deploy/pull-backups.sh).</p>")
 
 
 async def admin_system_restart(request: web.Request) -> web.Response:

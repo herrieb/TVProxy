@@ -1,0 +1,8 @@
+[Unit]
+Description=Berrie: pull the Pi's nightly database backups (deploy/pull-backups.sh)
+
+[Service]
+Type=oneshot
+ExecStart=/home/twan/tvproxy-work/deploy/pull-backups.sh
+Nice=10
+IOSchedulingClass=idle
