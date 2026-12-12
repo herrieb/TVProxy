@@ -35,11 +35,11 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `290f3c5` (Sport: app/sport.py) | — | Pi: `a5b16d0` (11 Dec: Sport, films with converted sound as MPEG-TS) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
-| webOS | 1.30.0 (`webos/app/appinfo.json`, Sport) | 1.30.0 (11 Dec) | **1.30.0 on the LG TV** (11 Dec) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.37, code 37 (Sport, not built yet) | 2026.12.36 (8 Dec 21:48) | **2026.12.36** (8 Dec 21:49) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.37 (Sport, not built yet) | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.37 (Sport, not built yet) | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Server | `8d1f5e8` (12 Dec: goal alerts, follow+record teams, no spoilers, remote, weekly pick, year in review; docs/API_DEC12*.md) | — | Pi: `a5b16d0` (12 Dec work **not deployed yet**) (11 Dec: Sport, films with converted sound as MPEG-TS) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
+| webOS | 1.31.0 (`webos/app/appinfo.json`, 12 Dec work) | 1.31.0 (12 Dec, TV was off: not installed) | **1.30.0 on the LG TV** (11 Dec) | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.38, code 38 (Sport + 12 Dec work, not built yet) | 2026.12.36 (8 Dec 21:48) | **2026.12.36** (8 Dec 21:49) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.38 (Sport + 12 Dec work, not built yet) | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.38 (Sport + 12 Dec work, not built yet) | 2026.12.36 (8 Dec 21:49) | **2026.12.36** (8 Dec 21:50) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
