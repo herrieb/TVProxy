@@ -6,6 +6,23 @@ Base: `/api/app/v1`, the same auth as every App API call (`Authorization: Bearer
 
 ## Changes
 
+- 12 Dec (evening), **the partner server** (docs/PARTNER.md): the Pi can show a second server's channels (srv01,
+  provider B, its own stream). New fields, all additive (nothing old changes meaning when no partner is set up):
+  - `/channels` items: `"source": "local" | "partner"`, `"source_name"` (`""` or e.g. `"Turkey"`); a partner
+    channel's `group` starts with `"Turkey · "`; its `streams.direct` is a normal URL on the Pi that answers
+    **302** to srv01 (players follow it; the video comes from srv01); `streams.ts` is `""`.
+  - `/streams/status`: `"sources": [{"source", "name", "reachable", "total", "in_use", "free", "uses"}]` (always
+    the `local` one, plus `partner` when set up) and `uses[].source`. The top-level `total`/`in_use`/`free`/`uses`
+    are the **sums** of both (1 + 1 = 2), so check `free` **of the source of the channel** you want to open
+    (section 4).
+  - `/library` items and `/upcoming` items: `"source": "local" | "partner"`; a partner recording's `sources` entry
+    has `"where": "partner"` (use `/media-link` as always; the answer is a URL on srv01 with
+    `"source": "partner"`). `POST /recordings` answers `recording.source`.
+  - Match channels in `/today` and `/sport` (`channels[]`): `"source"`; a partner channel is its own entry even
+    when the Pi has a channel of the same name.
+  - New errors: live `502 {"error": "partner-unreachable", "code": "PARTNER_UNREACHABLE", "message": …}`; App API
+    `503 PARTNER_UNREACHABLE` / `PARTNER_OFF`, `502 PARTNER_REFUSED`; `409 RECORDING_CONFLICT` with
+    "Turkey: Only one stream at a time: …" when srv01's own stream is taken then.
 - 12 Dec, after the server work: (1) with **one** slot the server refuses and ends nothing, exactly as
   before (the provider decides); only with 2+ slots does it refuse (503) and let a recording end a viewer
   stream (sections 1 and 3). (2) The `uses` in an error answer have no `who`/`mine`. (3) Pause live TV
@@ -111,6 +128,11 @@ Joining a channel that is already open never needs a slot and is never refused.
 - Same endpoints as a normal live channel: the `streams.direct` URL from `/channels`
   (`/live/{slug}.m3u8?token=…`). Open two players, one per channel; mute one.
 - Before opening the second one: `GET /streams/status`.
+  - **With a partner** (`sources` has two entries): every channel has a `source`. Look at the entry of
+    `sources` with the second channel's `source`: `reachable` false → "<name> is not reachable"; the channel in
+    its `uses` → fine (shared); its `free >= 1` → open it; else "busy" from its `uses`. A Dutch channel (local)
+    next to a Turkish one (partner) needs one free slot on **each** server; two channels of the same server need
+    two slots there. Suggest the other source's channels when one side is full.
   - `total < 2` → do not offer split screen ("Split screen needs a second stream from the provider").
   - the second channel is already in `uses` (same `channel_id`) → fine, it is shared, no slot needed.
   - `free >= 1` → open it.
@@ -136,3 +158,22 @@ Joining a channel that is already open never needs a slot and is never refused.
 - Live A + recording B = 2 slots; live A + recording A = 1 slot.
 - With N = 2 and both slots in use, a third channel → 503 `STREAMS_BUSY` within ~5 s.
 - Closing one of the two players frees its slot at once (`free` goes up on the next `/streams/status`).
+
+## 7. Two servers (the partner, docs/PARTNER.md)
+
+```json
+{"total": 2, "in_use": 1, "free": 1,
+ "uses": [{"kind": "live", "channel_id": 905, "channel": "TR: TRT 1", "title": null, "who": null, "mine": false,
+           "viewers": 1, "since": 1765558800.0, "source": "partner"}],
+ "sources": [
+   {"source": "local", "name": "", "reachable": true, "total": 1, "in_use": 0, "free": 1, "uses": []},
+   {"source": "partner", "name": "Turkey", "reachable": true, "total": 1, "in_use": 1, "free": 0,
+    "uses": [ … the same entry … ]}]}
+```
+
+- `uses[].channel_id` of the partner is the Pi's id of that channel (the one in `/channels`), or `null` for a
+  channel of srv01 the Pi does not list. `who` is always `null` and `mine` `false` for the partner (srv01 only
+  knows "the Pi").
+- `reachable: false` → that source has `total` 0: no stream there now.
+- The STREAMS_BUSY answers of the Pi only ever talk about the Pi's own slot; srv01's own refusals come back on
+  the redirected player (a video error), so check `/streams/status` after a playback error as in section 3.

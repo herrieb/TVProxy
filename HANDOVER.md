@@ -35,7 +35,7 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `51dfebb` (12 Dec: nightly DB backup `app/backup.py` + Admin → System "Last backup", not on the Pi yet · before: `b6a3bf2` N provider streams / stream slots, `GET /streams/status`, admin Streams section; docs/API_SPLIT.md · before: `8d1f5e8` goal alerts, teams, no spoilers, remote, weekly pick, review) | — | Pi: `7c8de5b` (12 Dec: 2 streams, table '+' fix, film.ts) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
+| Server | `0042dfc` (12 Dec evening: **partner server** `app/partner.py`, Admin → Partner, docs/PARTNER.md; srv01 channel list re-imported from the HLS URL (573 channels) · before: `51dfebb` (12 Dec: nightly DB backup `app/backup.py` + Admin → System "Last backup", not on the Pi yet · before: `b6a3bf2` N provider streams / stream slots, `GET /streams/status`, admin Streams section; docs/API_SPLIT.md · before: `8d1f5e8` goal alerts, teams, no spoilers, remote, weekly pick, review) | — | Pi: `7c8de5b` (12 Dec: 2 streams, table '+' fix, film.ts; **not** the partner code yet) · srv01: **`0042dfc`** (12 Dec 17:23 UTC, `update-srv01.sh --no-pull`, 605 tests passed there) | Pi `/opt/tv-proxy` |
 | webOS | 1.33.1 (film.ts for converted films) | 1.33.1 (12 Dec) | **1.33.1 on the LG TV** (12 Dec) | `webos/dist/` (sideloaded, no store) |
 | Android | 2026.12.41, code 41 (12 Dec: "Berrie server is not reachable" / "is back" notification, channel Server status, also on Android TV; not built · 40: the 10 TV themes per profile, synced with GET/PUT /theme, picture backgrounds, PSV/Galatasaray crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
 | Windows | 2026.12.41 (12 Dec: server-not-reachable banner + notification; not built · 40: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
@@ -513,6 +513,22 @@ again), the published apps (`/var/lib/tv-proxy/app`: rebuilt from git). **On srv
 (the user decides; never copy the signing key around without asking): `~/Android/keys/` (the Android signing key +
 `keystore.properties`: without it no update of the installed app is possible), `~/Android/releases/` (the published
 APKs), `~/backups/berrie-pi/` itself, `~/.local/state/berrie/`.
+
+## 7c. The partner server: srv01's channels in the household's apps (12 Dec, docs/PARTNER.md)
+
+Two servers, two providers, one stream each, each geolocked: the Pi (provider A, leading: accounts, profiles,
+the apps) and srv01 (provider B, Turkish channels, now HLS). With **Admin → Partner** on the Pi (srv01's URL, a name
+like "Turkey", a token made on srv01's Admin → Partner) the Pi copies srv01's channels and guide into its own tables
+(hidden disabled connection `partner://…`, normal new ids, `partner_channels` maps them), plays them by a **302 to a
+signed live link on srv01** (the video never passes the Pi), adds srv01's slots to `/streams/status` (`sources[]`),
+and sends recordings of srv01 channels **to srv01** (mirror rows on the Pi, `partner_recordings`; the Pi's recorder,
+conflicts, media relay and status ignore them). srv01's own finished recordings join the library of the Pi viewer
+with the same name. Background task `partner.run` every 30 s (channels 6 h, guide 30 min). No partner = no change.
+Pitfalls: provider B's HLS segments come from another host (the segment proxy now allows a signed address on any
+public host); behind cloudflared the segment URLs use `X-Forwarded-Proto`; a player that follows the Pi's redirect
+may keep the Pi's `Authorization` header, so a valid signed link now wins over a header token.
+**State**: code installed on srv01 (see the Versions table); the Pi needs the deploy, then the user makes the token
+on srv01 and pastes it on the Pi (docs/PARTNER.md "Setup"). Apps: the client work follows docs/API_SPLIT.md "Changes".
 
 ## 8. Open items (also see docs/STATUS.md "Open items")
 
