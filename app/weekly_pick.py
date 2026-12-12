@@ -54,6 +54,9 @@ BACKGROUND = True                               # tests switch the background th
 _BUSY: set[tuple[int, str]] = set()             # (who, week) being picked
 _MODEL_TRIED: set[tuple[int, str, str]] = set()  # (who, week, lang) the model was asked for
 _LOCK = threading.Lock()
+_ONE_AT_A_TIME = threading.Lock()               # the background picks run one after the other (the Pi is slow)
+_TRIED: dict[tuple[int, str], float] = {}       # (who, week) -> when the background last tried
+RETRY_S = 6 * 3600                              # nothing to pick (no films, no key): try again after 6 hours
 
 
 def ensure(db) -> None:
@@ -179,7 +182,7 @@ def rank(db, who: int, allowed: list[int], max_age: int | None, week: str, n: in
             elif year and median_year >= 1995 and year < 1985:
                 kind, bonus = "older", 0.5
         vod = vod_of(c)
-        score = fit + 0.4 * (float(c["rating"]) - MIN_RATING) + bonus + (1.0 if vod else 0.0) \
+        score = fit + 0.4 * (float(c["rating"]) - MIN_RATING) + bonus + (1.5 if vod else 0.0) \
             + 0.3 * _jitter(who, week, c["id"])
         first.append({"c": c, "kind": kind, "score": score, "vod": vod, "genre_id": genre_id})
     first.sort(key=lambda x: -x["score"])
@@ -420,11 +423,15 @@ async def make(db_path: str, who: int, viewer_id: int, allowed: list[int], now: 
 def _background(db_path: str, who: int, viewer_id: int, allowed: list[int], now: float) -> None:
     week, _ = week_of(now)
     with _LOCK:
-        if (who, week) in _BUSY:
+        if (who, week) in _BUSY or time.time() - _TRIED.get((who, week), 0) < RETRY_S:
             return
         _BUSY.add((who, week))
+        _TRIED[(who, week)] = time.time()
+        if len(_TRIED) > 5000:
+            _TRIED.clear()
 
     def work():
+        _ONE_AT_A_TIME.acquire()
         try:
             async def both():
                 row = await make(db_path, who, viewer_id, allowed, now, budget=20)
@@ -439,6 +446,7 @@ def _background(db_path: str, who: int, viewer_id: int, allowed: list[int], now:
         except Exception:
             logger.exception("weekly pick failed who=%s", who)
         finally:
+            _ONE_AT_A_TIME.release()
             with _LOCK:
                 _BUSY.discard((who, week))
     threading.Thread(target=work, name="weekly-pick", daemon=True).start()

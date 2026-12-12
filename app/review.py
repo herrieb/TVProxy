@@ -67,6 +67,11 @@ TEXT = {
 }
 
 
+def _top(c: Counter, n: int = TOP) -> list[tuple]:
+    """The n biggest, the same order every time (ties by name)."""
+    return sorted(c.items(), key=lambda x: (-x[1], str(x[0])))[:n]
+
+
 def _h(seconds: float) -> float:
     return round(seconds / 3600.0, 1)
 
@@ -156,12 +161,12 @@ def build(db, who: int, viewer_id: int, year: int, lang: str, img) -> dict:
     out["films"] = {
         "count": film_n, "hours": _h(film_s),
         "top": [{"title": t, "year": y, "poster": poster("movie", t, y), "hours": _h(s)}
-                for (t, y), s in film_top.most_common(TOP)],
+                for (t, y), s in _top(film_top)],
     } if film_n else None
     out["series"] = {
         "episodes": ep_n, "hours": _h(ep_s),
         "top": [{"title": t, "year": show_year.get(t, ""), "poster": poster("tv", t, show_year.get(t, "")),
-                 "episodes": show_eps[t], "hours": _h(s)} for t, s in show_s.most_common(TOP)],
+                 "episodes": show_eps[t], "hours": _h(s)} for t, s in _top(show_s)],
     } if ep_n else None
 
     # ---- recordings (played by this person; made for this viewer) -------------------------------------
@@ -182,7 +187,7 @@ def build(db, who: int, viewer_id: int, year: int, lang: str, img) -> dict:
     rec_top = Counter(r["title"] for r in tv_made if r["title"])
     out["recordings"] = {
         "watched": len(rprog), "hours": _h(rec_s), "recorded": len(tv_made),
-        "top": [{"title": t, "count": n} for t, n in rec_top.most_common(TOP)],
+        "top": [{"title": t, "count": n} for t, n in _top(rec_top)],
     } if rprog or tv_made else None
 
     # ---- radio: only the radio recordings ------------------------------------------------------------------
@@ -192,7 +197,7 @@ def build(db, who: int, viewer_id: int, year: int, lang: str, img) -> dict:
         out["radio"] = {"recordings": sum(radio_made.values()),
                         "top_stations": [{"id": sid, "name": (names.get(sid) or {"name": ""})["name"],
                                           "logo": img(names[sid]["logo_url"]) if sid in names and names[sid]["logo_url"] else "",
-                                          "recordings": n} for sid, n in radio_made.most_common(TOP)]}
+                                          "recordings": n} for sid, n in _top(radio_made)]}
     else:
         out["radio"] = None
 
@@ -212,7 +217,7 @@ def build(db, who: int, viewer_id: int, year: int, lang: str, img) -> dict:
             m_watch += 1
             m_s += secs
     out["sport"] = {"matches_recorded": m_rec, "matches_watched": m_watch, "hours": _h(m_s),
-                    "top_teams": [t for t, _ in teams.most_common(3)]} if m_rec or m_watch else None
+                    "top_teams": [t for t, _ in _top(teams, 3)]} if m_rec or m_watch else None
 
     # ---- live TV (the light log, per viewer) ---------------------------------------------------------------------
     y0, y1 = f"{year:04d}-01-01", f"{year + 1:04d}-01-01"
@@ -227,14 +232,14 @@ def build(db, who: int, viewer_id: int, year: int, lang: str, img) -> dict:
         for r in tv:
             per_ch[r["channel_id"]] += r["seconds"]
             days[r["day"]] += r["seconds"]
-        ids = [c for c, _ in per_ch.most_common(TOP)]
+        ids = [c for c, _ in _top(per_ch)]
         chans = {r["id"]: r for r in _rows(db, f"SELECT id, display_name, logo_url FROM channels WHERE id IN "
                                                f"({','.join('?' * len(ids))})", tuple(ids))}
         since = _rows(db, "SELECT MIN(day) FROM tv_watch WHERE viewer_id=?", (viewer_id,))[0][0]
         out["tv"] = {"hours": _h(sum(per_ch.values())), "since": since, "shared": True,
                      "top_channels": [{"id": c, "name": chans[c]["display_name"] if c in chans else "",
                                        "logo": img(chans[c]["logo_url"]) if c in chans and chans[c]["logo_url"] else "",
-                                       "hours": _h(s)} for c, s in per_ch.most_common(TOP)]}
+                                       "hours": _h(s)} for c, s in _top(per_ch)]}
     else:
         out["tv"] = None
 
@@ -252,7 +257,7 @@ def build(db, who: int, viewer_id: int, year: int, lang: str, img) -> dict:
                 except (ValueError, TypeError):
                     pass
         names = taste.genre_names(db, lang)
-        top = genre_c.most_common(1)
+        top = _top(genre_c, 1)
         out["berrie"] = {"votes": len(votes), "liked": sum(1 for v in votes if v["vote"] >= 1),
                          "superliked": sum(1 for v in votes if v["vote"] == 2),
                          "disliked": sum(1 for v in votes if v["vote"] == -1), "ratings": n_ratings,
