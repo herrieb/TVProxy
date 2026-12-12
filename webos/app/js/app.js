@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.33.1';
+  var VERSION = '1.34.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -463,7 +463,7 @@
     var nn = nowFor(g);
     return h('div', { class: 'ch f', 'data-id': 'ch-' + g.key, onclick: function () { playLive(g); } },
       h('div', { class: 'num', text: g.number }), logo(g.logo),
-      h('div', { class: 'grow' }, h('div', { class: 'name ellipsis' }, (g.favorite ? '★ ' : '') + g.name),
+      h('div', { class: 'grow' }, h('div', { class: 'name ellipsis' }, (g.favorite ? '★ ' : '') + g.name, groupBadge(g)),
         nn && nn.now ? [h('div', { class: 'now ellipsis', text: nn.now.title + T(' · until ') + fmtTime(nn.now.end) }),
           h('div', { class: 'bar' }, h('i', { style: { width: (progressOf(nn) * 100) + '%' } }))] : null),
       g.variants.length > 1 ? h('div', { class: 'sub', text: g.variants.map(function (v) { return v.quality || 'SD'; }).join(' ') }) : null);
@@ -600,7 +600,7 @@
       });
     }
     var head = h('div', { class: 'row', style: { marginBottom: '16px' } },
-      btn('◀', function () { stepChannel(g, -1); }, null, 'g-prev'), logo(g.logo), h('div', { class: 'grow', style: { fontSize: '34px' } }, g.name),
+      btn('◀', function () { stepChannel(g, -1); }, null, 'g-prev'), logo(g.logo), h('div', { class: 'grow', style: { fontSize: '34px' } }, g.name, groupBadge(g)),
       btn('▶', function () { stepChannel(g, 1); }, null, 'g-next'), btn(T('Watch'), function () { playLive(g); }, 'primary', 'g-watch'));
     var days = h('div', { class: 'tabs' });
     for (var i = 0; i < 7; i++) (function (i) {
@@ -655,7 +655,7 @@
     inner.appendChild(head);
     rows.forEach(function (g) {
       var row = h('div', { style: { position: 'relative', height: '96px', borderTop: '1px solid #252b2c' } },
-        h('div', { class: 'row', style: { position: 'absolute', left: '0', width: '250px', top: '12px' } }, logo(g.logo), h('div', { class: 'ellipsis', style: { fontSize: '22px' }, text: g.name })));
+        h('div', { class: 'row', style: { position: 'absolute', left: '0', width: '250px', top: '12px' } }, logo(g.logo), h('div', { class: 'ellipsis', style: { fontSize: '22px' } }, g.name, groupBadge(g))));
       (S.gridItems[g.key] || []).forEach(function (p) {
         var s0 = Math.max(p.start, from), e0 = Math.min(p.end, to);
         if (e0 <= s0) return;
@@ -758,7 +758,7 @@
           cards.appendChild(h('div', { class: 'card f', 'data-id': 'r-' + r.id, onclick: function () { recordingDialog(r); } },
             h('div', { class: 't', text: r.title }),
             h('div', { class: 'sub', text: fmtDay(r.start) + ' ' + fmtTime(r.start) + ' · ' + fmtDur(r.duration_s) }),
-            h('div', null, r.progress && r.progress.watched ? badge(T('✓ watched'), 'var(--ok)') : null,
+            h('div', null, srcBadge(r.source), r.progress && r.progress.watched ? badge(T('✓ watched'), 'var(--ok)') : null,
               (r.markers || []).map(function (m) { return badge('▶ ' + m.label, 'var(--primary)'); })),
             pos ? h('div', { class: 'bar', style: { width: '100%' } }, h('i', { style: { width: Math.min(100, pos / Math.max(1, r.duration_s) * 100) + '%' } })) : null));
         });
@@ -771,7 +771,7 @@
         var color = u.state === 'recording' || u.state === 'conflict' ? 'var(--live)' : u.state === 'skipped' ? 'var(--muted)' : 'var(--info)';
         list.appendChild(h('div', { class: 'prog f', 'data-id': 'u-' + (u.id || u.title + u.start), onclick: function () { upcomingDialog(u); } },
           h('div', { class: 'time', style: { width: '260px' }, text: u.start ? fmtDay(u.start) + ' ' + fmtTime(u.start) : '' }),
-          h('div', { class: 'grow ellipsis', text: u.title + (u.channel ? ' · ' + u.channel : '') }), badge(stateText(u), color)));
+          h('div', { class: 'grow ellipsis', text: u.title + (u.channel ? ' · ' + u.channel : '') }), srcBadge(u.source), badge(stateText(u), color)));
       });
     }
     return [h('div', { class: 'title', text: T('Recordings') }), tabs, list];
@@ -1420,13 +1420,15 @@
   }
   function matchIds(m) { return (m.channels || []).map(function (c) { return c.channel_id; }); }
 
+  /** A match channel's name; a partner server's channel with its name: "TR: beIN Sports 1 (Turkey)". */
+  function chName(c) { return c.source === 'partner' ? c.name + ' (' + srcLabel('partner', c.source_name) + ')' : c.name; }
   function matchChannels(m) {
     var cs = m.channels || [];
     if (!cs.length) return '';
-    return cs.length > 1 ? cs[0].name + ' +' + (cs.length - 1) : cs[0].name;
+    return cs.length > 1 ? chName(cs[0]) + ' +' + (cs.length - 1) : chName(cs[0]);
   }
   function matchChannelsWithTime(m) {
-    return (m.channels || []).map(function (c) { return c.start ? c.name + ' ' + fmtTime(c.start) : c.name; }).join(', ');
+    return (m.channels || []).map(function (c) { return c.start ? chName(c) + ' ' + fmtTime(c.start) : chName(c); }).join(', ');
   }
   function matchCard(m, i) {
     return h('div', { class: 'tcard match f' + (m.live ? ' live' : ''), 'data-id': 'm-' + (m.program_id || i), onclick: function () { matchOk(m); } },
@@ -1450,7 +1452,7 @@
   function liveCard(g) {
     var nn = nowFor(g);
     return h('div', { class: 'tcard live-card f', 'data-id': 'tl-' + g.key, onclick: function () { playLive(g); } },
-      h('div', { class: 'row' }, logo(g.logo), h('div', { class: 'grow ellipsis', style: { fontSize: '26px', fontWeight: 600 }, text: g.name })),
+      h('div', { class: 'row' }, logo(g.logo), h('div', { class: 'grow ellipsis', style: { fontSize: '26px', fontWeight: 600 }, text: g.name }), groupBadge(g)),
       nn && nn.now ? [h('div', { class: 'ellipsis', style: { marginTop: '14px' }, text: nn.now.title }),
         h('div', { class: 'sub', text: T('until ') + fmtTime(nn.now.end) }),
         h('div', { class: 'bar', style: { width: '100%' } }, h('i', { style: { width: (progressOf(nn) * 100) + '%' } }))]
@@ -2345,7 +2347,7 @@
     store.set('recent', Logic.addRecent(store.get('recent', []), 'live', g.key, now()));
     playUrl(url, 0);
     watchStart(S.playing);
-    tsKeep(S.playing);
+    if (Logic.partnerOnly(g)) tsDrop(); else tsKeep(S.playing);     // 1.34: no pause live TV for a partner channel
     linkMatch(S.playing);
   }
 
@@ -2404,8 +2406,15 @@
     playUrl(url, 0);
     renderOsd(true);
   }
+  /** 1.34: "Pause and rewind are not available for Turkey channels" (a partner server's channel: docs/PARTNER.md 6). */
+  function noShiftText(g) { return T('Pause and rewind are not available for %s channels').replace('%s', srcLabel('partner', g && g.sourceName)); }
+  function noShift(p) {
+    if (!(p && p.mode === 'live' && Logic.partnerOnly(p.group))) return false;
+    toast(noShiftText(p.group));
+    return true;
+  }
   function tsPause(p) {
-    if (p.pausedAt) return;
+    if (p.pausedAt || noShift(p)) return;
     p.pausedAt = liveAt(p);
     video.pause();
     renderOsd(true);
@@ -2416,6 +2425,7 @@
     tsPlay(p, at);
   }
   function tsSeek(p, delta) {
+    if (noShift(p)) return;
     if (!p.tsOk) { toast(T('Rewinding starts a moment after the channel starts')); return; }
     var from = p.seekAt !== undefined ? p.seekAt : liveAt(p);
     p.seekAt = Math.min(nowS(), Math.max(TS.since || from, from + delta));
@@ -2894,15 +2904,18 @@
     var b = function (label, fn, id) { out.push(btn(label, function () { fn(); }, null, id)); };
     if (live) {
       var paused = !!p.pausedAt;                            // the viewer's pause (not a stall)
-      b('\u23EA ' + T('1 min'), function () { tsSeek(p, -TS_STEP); }, 'ctl-rew');
-      b(paused ? T('\u25B6 Play') : T('\u275A\u275A Pause'), function () { if (paused) tsResume(p); else tsPause(p); }, 'ctl-pause');
-      b(T('1 min') + ' \u23E9', function () { tsSeek(p, TS_STEP); }, 'ctl-ff');
+      if (Logic.partnerOnly(p.group)) out.push(h('span', { class: 'sub ctl-note', 'data-id': 'ctl-noshift', text: '\u23F8 ' + noShiftText(p.group) }));
+      else {
+        b('\u23EA ' + T('1 min'), function () { tsSeek(p, -TS_STEP); }, 'ctl-rew');
+        b(paused ? T('\u25B6 Play') : T('\u275A\u275A Pause'), function () { if (paused) tsResume(p); else tsPause(p); }, 'ctl-pause');
+        b(T('1 min') + ' \u23E9', function () { tsSeek(p, TS_STEP); }, 'ctl-ff');
+      }
       if (p.shift || p.pausedAt) b('\u25CF ' + T('Live'), function () { tsLive(p); }, 'ctl-live');
       b('CH\u2212', function () { zap(-1); }, 'ctl-chdown');
       b('CH+', function () { zap(1); }, 'ctl-chup');
       b('\u2630 ' + T('Channels'), function () { channelList(); }, 'ctl-list');
       if (p.matchId) b('\u26BD ' + T('Match info'), function () { openPanel(); }, 'ctl-info');
-      if (p.matchId && !SPLIT.on) b('\u29C9 ' + (store.get('splitFail', null) ? T('Second screen (did not work on this TV)') : T('Second screen')), function () { pickSecond(p.matchId); }, 'ctl-split');
+      if (!SPLIT.on) b('\u29C9 ' + (store.get('splitFail', null) ? T('Second screen (did not work on this TV)') : T('Second screen')), function () { pickSecond(); }, 'ctl-split');
       if (SPLIT.on) {
         b('\u229E ' + T('Layout'), function () { cycleLayout(); }, 'ctl-layout');
         b('\uD83D\uDD0A ' + T(SOUND_NAMES[splitSound()]), function () { cycleSound(); renderOsd(true); }, 'ctl-sound');
@@ -2938,26 +2951,65 @@
     if (keep) Nav.refresh(keep);
   }
 
-  /** The channel list over the picture: tabs per group, starting on the group of the channel playing. */
-  function channelList(tabKey) {
+  /** The channel list over the picture: tabs per group, starting on the group of the channel playing.
+   *  mode 'second' (1.34): choose the second screen; with a second screen open: OK changes the screen with the frame.
+   *  In both every channel shows whether its server has a stream free (dimmed with the reason when not). */
+  function channelList(tabKey, mode) {
     var ov = document.getElementById('overlay'); ov.innerHTML = '';
     var ct = channelTabs(), playing = S.playing && S.playing.group;
-    if (tabKey === undefined) tabKey = playing ? (playing.favorite && S.liveTab === '\u2605' ? '\u2605' : playing.group) : S.liveTab;
+    var picking = mode === 'second' || (SPLIT.on && S.playing && S.playing.mode === 'live');
+    // the screen OK changes: the second one (choosing it, or it has the frame), else screen 1
+    var two = SPLIT.on && SPLIT.g, onSecond = mode === 'second' || (two && SPLIT.sel === 1);
+    var keep = !picking ? [] : onSecond ? (playing ? [playing] : []) : (two ? [SPLIT.g] : []);
+    var leave = !picking ? null : onSecond ? (two ? SPLIT.g : null) : playing;
+    var at = onSecond && two ? SPLIT.g : playing;
+    if (tabKey === undefined) tabKey = at ? (at.favorite && S.liveTab === '★' ? '★' : at.group) : S.liveTab;
     var tab = pickTab(ct.tabs, tabKey);
-    var layer = h('div', { class: 'chlist layer' });
-    var list = h('div', { class: 'scroll', style: { left: '4px', right: '4px', top: '118px' } });
-    var playingKey = playing ? 'cl-' + playing.key : null;
+    var layer = h('div', { class: 'chlist layer' + (picking ? ' picking' : '') });
+    var list = h('div', { class: 'scroll', style: { left: '4px', right: '4px', top: picking ? '168px' : '118px' } });
+    var playingKey = at ? 'cl-' + at.key : null;
     lazyFill(list, (ct.by[tab] || []).map(function (g) { return { g: g, id: 'cl-' + g.key }; }), function (e) {
       var g = e.g, nn = nowFor(g);
-      return h('div', { class: 'ch f', 'data-id': 'cl-' + g.key, 'data-autofocus': playing === g ? true : null,
-        onclick: function () { ov.innerHTML = ''; playLive(g); } },
-        h('div', { class: 'num', text: g.number }), h('div', { class: 'grow' }, h('div', { class: 'name ellipsis', text: g.name }),
-          nn && nn.now ? h('div', { class: 'now ellipsis', text: nn.now.title }) : null));
+      var row = h('div', { class: 'ch f' + (picking ? ' av-item' : ''), 'data-id': 'cl-' + g.key, 'data-autofocus': at === g ? true : null,
+        onclick: function () {
+          if (!picking) { ov.innerHTML = ''; playLive(g); return; }
+          avChoose(row, function (gg, a) { clPicked(gg, a, onSecond, leave); });
+        } },
+        h('div', { class: 'num', text: g.number }), h('div', { class: 'grow' }, h('div', { class: 'name ellipsis' }, g.name, picking ? groupBadge(g, twoServers()) : groupBadge(g)),
+          nn && nn.now ? h('div', { class: 'now ellipsis', text: nn.now.title }) : null,
+          picking ? avLine() : null));
+      if (picking) row._av = { g: g, keep: keep, leave: leave };
+      if (picking) avPaintItem(row);
+      return row;
     }, playingKey);
-    layer.appendChild(groupTabs('ct-', ct.tabs, tab, function (key) { channelList(key); Nav.refresh(Nav.currentId()); }));
+    layer.appendChild(groupTabs('ct-', ct.tabs, tab, function (key) { channelList(key, mode); Nav.refresh(Nav.currentId()); }));
+    if (picking) {
+      layer.appendChild(h('div', { class: 'av-head sub cl-head', text: AV.st ? freeNowText(AV.st, keep) : T('Checking the streams…') }));
+      layer._keep = keep;
+    }
     layer.appendChild(list);
     ov.appendChild(layer);
     Nav.refresh();
+    if (picking) avWatch(function () { return avPaint(layer); });
+  }
+  /** OK on a channel in the list while choosing a screen: open it there, or (cannot play) offer the match info. */
+  function clPicked(g, a, onSecond, leave) {
+    var ov = document.getElementById('overlay');
+    if (a && !a.ok) {
+      var m = Logic.matchForChannel(dayLeagues(), g.ids, now());
+      if (m) {
+        ov.innerHTML = ''; avStop();
+        dialog(T('Second screen'), [h('p', { text: availText(a, AV.st) })], [
+          btn('⚽ ' + T('Match info instead'), function () { closeDialog(); openPanel(m.id); }, 'primary', 'sp2-info'),
+          btn(T('Close'), closeDialog, null, 'sp2-close')]);
+      }
+      return;
+    }
+    if (a && (a.why === 'current' || a.why === 'same')) { ov.innerHTML = ''; avStop(); return; }
+    ov.innerHTML = ''; avStop();
+    if (!onSecond) { playLive(g); return; }
+    var m2 = Logic.matchForChannel(dayLeagues(), g.ids, now());
+    openSecond([g], m2 ? m2.id : null, false, leave, g.ids);
   }
 
   function numberKey(d) {
@@ -4318,14 +4370,27 @@
     } else if (tab === 'other') {
       var others = Logic.liveOthers(dayLeagues(), m.id);
       if (!others.length) body.appendChild(h('div', { class: 'sub', text: T('No other live matches right now') }));
+      var pkeep = S.playing && S.playing.group ? [S.playing.group] : [];
+      if (others.length) body.appendChild(h('div', { class: 'av-head sub' }, AV.st ? freeNowText(AV.st, pkeep) : ''));
+      body._keep = pkeep;
       others.forEach(function (o) {
-        var oh = panelHides(o), has = (o.channels || []).length;
+        var oh = panelHides(o), has = (o.channels || []).length, add = null;
+        if (has) {
+          // 1.34: the state of its channel for the second screen (dimmed with the reason when it cannot play now)
+          add = h('div', { class: 'av-item btn f mp-add', 'data-id': 'mp-2-' + o.id },
+            h('div', { class: 'av-title' }, h('span', { class: 'grow', text: '⧉ ' + T('Add as second screen') }), h('span', { class: 'av-badge' })), avLine());
+          add._av = { g: null, keep: pkeep, leave: null };
+          add._g = function () { add._av.g = matchGroup(o, pkeep, null); return add._av.g; };
+          add._g();
+          add.onclick = function () { add._g(); avChoose(add, function () { secondScreen(o); }); };
+        }
         body.appendChild(h('div', { class: 'mp-other' },
           h('div', { class: 'mp-row f', 'data-id': 'mp-o-' + o.id, onclick: function () { if (has) switchToMatch(o); else toast(T('This match is not in your channels')); } },
             h('span', { class: 'sp-live', text: o.clock || '' }), h('span', { class: 'grow ellipsis', text: (o.home.short || o.home.name) + '  ' + panelScore(o, oh) + '  ' + (o.away.short || o.away.name) }),
             has ? h('span', { class: 'sub', text: '▶' }) : null),
-          has ? btn('⧉ ' + T('Add as second screen'), function () { secondScreen(o); }, 'mp-add', 'mp-2-' + o.id) : null));
+          add));
       });
+      if (others.length) setTimeout(function () { avWatch(function () { return MI.tab === 'other' && panelOpen() ? avPaint(body) : false; }); }, 0);
     } else if (tab === 'lineups') {
       var lus = D.lineups || [];
       if (!lus.length) body.appendChild(h('div', { class: 'sub', text: T('No lineups yet') }));
@@ -4360,11 +4425,18 @@
     return sportDayFresh().then(function () {
       var others = Logic.liveOthers(dayLeagues(), m.id).filter(function (o) { return (o.channels || []).length; });
       if (!others.length) { toast(T('No other live matches with a channel right now')); return; }
-      dialog(T('Watch next to …'), [h('div', { class: 'sub', text: m.home.name + ' – ' + m.away.name })], others.slice(0, 8).map(function (o, i) {
-        return btn((o.home.short || o.home.name) + ' – ' + (o.away.short || o.away.name) + ' · ' + matchChannels(o), function () {
-          closeDialog(); watchMatch(m); if (S.playing) secondScreen(o);
-        }, i ? null : 'primary', 'wn-' + o.id);
-      }).concat([btn(T('Close'), closeDialog)]));
+      // 1.34: each with its state: screen 1 will be this match's channel (the channel playing now makes way)
+      var mg = null; matchIds(m).forEach(function (id) { if (!mg) mg = groupOf(id); });
+      var keep = mg ? [mg] : [], leave = S.playing && S.playing.mode === 'live' && S.playing.group !== mg ? S.playing.group : null;
+      var list = h('div', { class: 'av-list' }, others.slice(0, 8).map(function (o, i) {
+        return avMatchItem(o, 'wn-' + o.id, keep, leave, function () {
+          closeDialog(); watchMatch(m); if (S.playing) secondScreen(o, false, leave);
+        }, !i);
+      }));
+      dialog(T('Watch next to …'), [h('div', { class: 'sub', text: m.home.name + ' – ' + m.away.name }),
+        h('div', { class: 'av-head sub', text: T('Checking the streams…') }), list], [btn(T('Close'), closeDialog)]);
+      var root = document.querySelector('#overlay .scrim:last-child'); if (root) root._keep = keep;
+      avWatch(function () { return avPaint(root); });
     }, function (e) { toast(e.message); });
   }
   /** Keys while the panel is open; true when handled. */
@@ -4424,50 +4496,188 @@
     video.muted = a[0].muted; video.volume = a[0].volume;
     SPLIT.el.muted = a[1].muted; SPLIT.el.volume = a[1].volume;
   }
+  /** "ESPN 1 (recording 'PSV – Ajax'), NPO 1 (watching)" from the uses of /streams/status. */
+  function usesText(uses) {
+    return (uses || []).map(function (u) {
+      var what = u.kind === 'recording' ? T('recording') + (u.title ? " '" + u.title + "'" : '') : u.kind === 'film' ? T('a film') : T('watching');
+      return (u.channel || '?') + ' (' + what + (u.who ? ' · ' + u.who : '') + ')';
+    }).join(', ');
+  }
   /** "Both streams are in use: ESPN 1 (recording 'PSV – Ajax'), NPO 1 (watching)." from /streams/status. */
   function busyText(st) {
     var n = st.total || 1;
     var head = n === 1 ? T('The stream is in use: ') : n === 2 ? T('Both streams are in use: ') : T('All %s streams are in use: ').replace('%s', n);
-    return head + (st.uses || []).map(function (u) {
-      var what = u.kind === 'recording' ? T('recording') + (u.title ? " '" + u.title + "'" : '') : u.kind === 'film' ? T('a film') : T('watching');
-      return (u.channel || '?') + ' (' + what + (u.who ? ' · ' + u.who : '') + ')';
-    }).join(', ') + '.';
+    return head + usesText(st.uses) + '.';
   }
-  /** The other live matches with a channel, to pick the second screen from. */
-  function pickSecond(main) {
-    return sportDayFresh().then(function () {
-      var others = Logic.liveOthers(dayLeagues(), main).filter(function (o) { return (o.channels || []).length; });
-      if (!others.length) { toast(T('No other live matches with a channel right now')); return; }
-      dialog(T('Second screen'), [h('div', { class: 'sub', text: T('Which match next to this one?') })], others.slice(0, 8).map(function (o, i) {
-        return btn((o.home.short || o.home.name) + ' – ' + (o.away.short || o.away.name) + ' · ' + matchChannels(o), function () { closeDialog(); secondScreen(o); }, i ? null : 'primary', 'sp2-' + o.id);
-      }).concat([btn(T('Close'), closeDialog)]));
-    }, function (e) { toast(e.message); });
+
+  // --- 1.34: two servers (docs/PARTNER.md): which channels can still be the second screen -------------------------
+  // Every server (source) has its own streams: a Dutch channel next to a Turkish one needs one free stream on each,
+  // two Dutch channels two on the Pi. Wherever the second screen is chosen, each channel shows whether it can play
+  // and why not; GET /streams/status is asked when a picker opens and every 15 s while it is open.
+  var AV = { st: null, at: 0, timer: null, paint: null };
+  /** The name of a server: the partner's own name ("Turkey"), the Pi's own channels "Netherlands". */
+  function srcLabel(source, name) {
+    if (name) return name;
+    if (source === 'partner') { var c = (S.channels || []).filter(function (x) { return x.source === 'partner' && x.source_name; })[0]; return c ? c.source_name : T('Partner server'); }
+    return T('Netherlands');
   }
-  /** Open match o (or a channel group) as the second screen, after asking /streams/status. */
-  function secondScreen(o, force) {
+  /** A small badge with the server of a partner channel (the Pi's own channels: none, unless `always`). */
+  function srcBadge(source, name, always) {
+    if ((source || 'local') !== 'partner' && !always) return null;
+    return h('span', { class: 'src-badge' + ((source || 'local') === 'partner' ? ' partner' : ''), text: srcLabel(source || 'local', name) });
+  }
+  function groupBadge(g, always) { return g ? srcBadge(g.source, g.sourceName, always) : null; }
+  /** The one line under a channel in a picker: "Free", or why it cannot play now. */
+  function availText(a, st) {
+    var who = srcLabel(a.source, a.name);
+    switch (a.why) {
+      case 'free': return T('Free');
+      case 'shared': return T('Free · already playing, no extra stream');
+      case 'current': return T('On screen now');
+      case 'same': return T('On the other screen');
+      case 'single': return T('Split screen needs a second stream from the provider');
+      case 'unreachable': return T('%s is not reachable').replace('%s', who);
+      case 'unknown': return T('%s: no stream information').replace('%s', who);
+      default:
+        if (!a.many && st) return busyText(st);
+        return T('%s stream in use').replace('%s', who) + (a.uses.length ? ': ' + usesText(a.uses) : '');
+    }
+  }
+  /** "Free now: Turkey (1) · Netherlands (0)". */
+  function freeNowText(st, keep) {
+    var f = Logic.freeNow(st, keep);
+    if (f.length === 1) return T('Free now: ') + f[0].free;
+    return T('Free now: ') + f.map(function (x) { return srcLabel(x.source, x.name) + ' (' + x.free + ')'; }).join(' · ');
+  }
+  function avLoad() { return api('GET', '/streams/status').then(function (st) { AV.st = st; AV.at = Date.now(); return st; }); }
+  function avStop() { clearInterval(AV.timer); AV.timer = null; AV.paint = null; }
+  /** Ask the status now and every 15 s; paint() redraws the states, and answers false once its view is gone. */
+  function avWatch(paint) {
+    avStop();
+    AV.paint = paint;
+    var run = function () {
+      if (AV.paint !== paint) return;
+      if (paint() === false) { avStop(); return; }
+      avLoad().then(function () { if (AV.paint === paint && paint() === false) avStop(); }, function () { /* the last answer stays */ });
+    };
+    run();
+    AV.timer = setInterval(run, 15000);
+  }
+  /** The screens that stay when `g` is chosen in a picker, and the one it replaces (ctx: {keep: [groups], leave}). */
+  function avOf(el) { var x = el._av; return x && x.g ? Logic.channelAvail(AV.st, x.g, x.keep, x.leave) : null; }
+  /** Redraw the state of one channel in a picker (dimmed + the reason, or a green dot + Free). */
+  function avPaintItem(el) {
+    if (!el._av) return;
+    if (el._g) el._g();
+    var a = AV.st && el._av.g ? avOf(el) : null, line = el.querySelector('.av-line'), bx = el.querySelector('.av-badge');
+    if (bx) { bx.innerHTML = ''; var bd = groupBadge(el._av.g, twoServers()); if (bd) bx.appendChild(bd); }
+    if (!el._av.g) { el.classList.add('av-no'); if (line) line.textContent = T('This channel is not in your channel list'); return; }
+    el.classList.toggle('av-no', !!a && !a.ok);
+    el.classList.toggle('av-ok', !!a && a.ok);
+    if (line) line.textContent = a ? availText(a, AV.st) : T('Checking the streams…');
+  }
+  /** Redraw the states of every channel in `root` and its "Free now" line; false when it is gone. */
+  function avPaint(root) {
+    if (!root || !document.body.contains(root)) return false;
+    var items = root.querySelectorAll('.av-item');
+    for (var i = 0; i < items.length; i++) avPaintItem(items[i]);
+    var head = root.querySelector('.av-head');
+    if (head && AV.st) head.textContent = freeNowText(AV.st, root._keep || []);
+    return true;
+  }
+  /** The state line (dot + text) for a channel in a picker. */
+  function avLine() { return h('div', { class: 'av-state' }, h('span', { class: 'av-dot' }), h('span', { class: 'av-line', text: T('Checking the streams…') })); }
+  /** The best channel group of a match for the second screen (one that can play, else the first one). */
+  function matchGroup(o, keep, leave) {
+    var gs = [];
+    matchIds(o).forEach(function (id) { var g = groupOf(id); if (g && gs.indexOf(g) < 0) gs.push(g); });
+    if (!gs.length) return null;
+    if (AV.st) for (var i = 0; i < gs.length; i++) if (Logic.channelAvail(AV.st, gs[i], keep, leave).ok) return gs[i];
+    return gs[0];
+  }
+  /** Two servers (a partner): the server badge goes on every channel in a picker. */
+  function twoServers() {
+    return AV.st ? Logic.streamSources(AV.st).length > 1 : (S.channels || []).some(function (c) { return c.source === 'partner'; });
+  }
+  /** A match in a picker: the teams, its channel with the server badge, its state. */
+  function avMatchItem(o, id, keep, leave, onok, primary) {
+    var el = h('div', { class: 'av-item btn f' + (primary ? ' primary' : ''), 'data-id': id },
+      h('div', { class: 'av-title' }, h('span', { class: 'grow ellipsis', text: (o.home.short || o.home.name) + ' – ' + (o.away.short || o.away.name) + ' · ' + matchChannels(o) }),
+        h('span', { class: 'av-badge' })),
+      avLine());
+    el._av = { g: null, keep: keep, leave: leave };
+    el._g = function () { el._av.g = matchGroup(o, keep, leave); return el._av.g; };
+    el._g();
+    el.onclick = function () { el._g(); avChoose(el, onok); };
+    return el;
+  }
+  /** OK on a channel in a picker: a playable one opens; another one says why (and the next steps follow in onok). */
+  function avChoose(el, onok) {
+    var a = AV.st ? avOf(el) : null;
+    if (a && !a.ok) toast(availText(a, AV.st));
+    onok(el._av.g, a);
+  }
+  /** The OSD "Second screen": the other live matches and every channel, each with its state; "Free now" on top. */
+  function pickSecond() {
+    var p = S.playing;
+    if (!p || p.mode !== 'live') return Promise.resolve();
+    var keep = [p.group];
+    return sportDayFresh().then(null, function () { return null; }).then(function () {
+      var others = Logic.liveOthers(dayLeagues(), p.matchId);
+      others = others.filter(function (o) { return (o.channels || []).length && matchIds(o).some(function (id) { var g = groupOf(id); return g && g !== p.group; }); });
+      var list = h('div', { class: 'av-list' });
+      others.slice(0, 8).forEach(function (o, i) {
+        list.appendChild(avMatchItem(o, 'sp2-' + o.id, keep, null, function () { closeDialog(); secondScreen(o); }, !i));
+      });
+      if (!others.length) list.appendChild(h('div', { class: 'sub', text: T('No other live matches with a channel right now') }));
+      var body = h('div', null, h('div', { class: 'av-head sub', text: AV.st ? freeNowText(AV.st, keep) : T('Checking the streams…') }),
+        h('div', { class: 'sub', text: others.length ? T('Which match or channel next to this one?') : T('Which channel next to this one?') }), list);
+      dialog(T('Second screen'), body, [
+        btn('☰ ' + T('Choose a channel…'), function () { closeDialog(); channelList(undefined, 'second'); }, others.length ? null : 'primary', 'sp2-channels'),
+        btn(T('Close'), closeDialog, null, 'sp2-close')]);
+      var root = document.querySelector('#overlay .scrim:last-child'); if (root) root._keep = keep;
+      avWatch(function () { return avPaint(root); });
+    });
+  }
+  /** Open match o as the second screen, after asking /streams/status; `leave`: the channel that was on screen 1
+   *  just before (the match page's "Watch next to …" switched it), its stream is about to be free. */
+  function secondScreen(o, force, leave) {
     var p = S.playing;
     if (!p || p.mode !== 'live') { toast(T('Start a live channel first')); return Promise.resolve(); }
-    var ids = matchIds(o), g = null, v = null;
-    for (var i = 0; i < ids.length && !g; i++) { g = groupOf(ids[i]); if (g) v = g.variants.filter(function (x) { return x.id === ids[i]; })[0] || pick(g); }
-    if (!g) { toast(T('This channel is not in your channel list')); return Promise.resolve(); }
-    if (g === p.group) { toast(T('That match is on this channel already')); return Promise.resolve(); }
-    var failed = store.get('splitFail', null);
+    var ids = matchIds(o), gs = [];
+    ids.forEach(function (id) { var g = groupOf(id); if (g && gs.indexOf(g) < 0) gs.push(g); });
+    if (!gs.length) { toast(T('This channel is not in your channel list')); return Promise.resolve(); }
+    if (gs.length === 1 && gs[0] === p.group) { toast(T('That match is on this channel already')); return Promise.resolve(); }
+    gs = gs.filter(function (g) { return g !== p.group; });
+    return openSecond(gs, o.id, force, leave, ids);
+  }
+  /** The variant of group g to show as the second screen (the one the match lists first, else the usual pick). */
+  function variantFor(g, ids) {
+    for (var i = 0; i < (ids || []).length; i++) { var v = g.variants.filter(function (x) { return x.id === ids[i]; })[0]; if (v) return v; }
+    return pick(g);
+  }
+  /** Open the first of the channel groups `gs` that can play next to screen 1; else say why, with the match info. */
+  function openSecond(gs, matchId, force, leave, ids) {
+    var p = S.playing, failed = store.get('splitFail', null);
     if (failed && !force) {
       dialog(T('Second screen'), [h('p', { text: T('This TV could not play two videos at the same time last time.') })], [
-        btn(T('Try again'), function () { closeDialog(); store.set('splitFail', null); secondScreen(o, true); }, 'primary', 'sp2-retry'),
-        btn('⚽ ' + T('Match info instead'), function () { closeDialog(); openPanel(o.id); }, null, 'sp2-info'),
+        btn(T('Try again'), function () { closeDialog(); store.set('splitFail', null); openSecond(gs, matchId, true, leave, ids); }, 'primary', 'sp2-retry'),
+        matchId ? btn('⚽ ' + T('Match info instead'), function () { closeDialog(); openPanel(matchId); }, null, 'sp2-info') : null,
         btn(T('Close'), closeDialog)]);
       return Promise.resolve();
     }
-    return api('GET', '/streams/status').then(function (st) {
-      var c = Logic.splitCheck(st, g.ids);
-      if (c === 'single' || c === 'busy') {
-        dialog(T('Second screen'), [h('p', { text: c === 'single' ? T('Split screen needs a second stream from the provider') : busyText(st) })], [
-          btn('⚽ ' + T('Match info instead'), function () { closeDialog(); openPanel(o.id); }, 'primary', 'sp2-info'),
-          btn(T('Close'), closeDialog)]);
+    return avLoad().then(function (st) {
+      var keep = [p.group], a = null, g = null;
+      for (var i = 0; i < gs.length && !g; i++) { a = Logic.channelAvail(st, gs[i], keep, leave); if (a.ok) g = gs[i]; }
+      if (!g) {
+        a = Logic.channelAvail(st, gs[0], keep, leave);
+        dialog(T('Second screen'), [h('p', { text: availText(a, st) }),
+          a.many && a.why === 'busy' ? h('div', { class: 'sub', text: freeNowText(st, keep) }) : null], [
+          matchId ? btn('⚽ ' + T('Match info instead'), function () { closeDialog(); openPanel(matchId); }, 'primary', 'sp2-info') : null,
+          btn(T('Close'), closeDialog, matchId ? null : 'primary', 'sp2-close')]);
         return;
       }
-      startSplit(g, v, o.id);
+      startSplit(g, variantFor(g, ids), matchId);
     }, function (e) { toast(e.message); });
   }
   function startSplit(g, v, matchId) {
@@ -4497,8 +4707,12 @@
     if (!SPLIT.on) return;
     var mid = SPLIT.matchId, name = SPLIT.g ? SPLIT.g.name : '';
     if (SPLIT.started) {          // it played: a lost stream, not this TV (a recording may have taken the slot)
+      var lost = SPLIT.g, main = S.playing && S.playing.group;
       closeSplit();
-      api('GET', '/streams/status').then(function (st) { toast(st && st.free === 0 ? busyText(st) : T('The second screen stopped')); }, function () { toast(T('The second screen stopped')); });
+      avLoad().then(function (st) {
+        var a = lost ? Logic.channelAvail(st, lost, main ? [main] : [], null) : null;
+        toast(a && !a.ok && a.why !== 'single' ? availText(a, st) : T('The second screen stopped'));
+      }, function () { toast(T('The second screen stopped')); });
       return;
     }
     closeSplit();

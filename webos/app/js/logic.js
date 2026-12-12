@@ -24,6 +24,7 @@
         key: key, name: cleanName(v[0].name), number: Math.min.apply(null, v.map(function (c) { return c.number; })),
         group: v[0].group || 'Other', logo: (v.filter(function (c) { return c.logo; })[0] || {}).logo || '',
         favorite: v.some(function (c) { return c.favorite; }), variants: v, ids: v.map(function (c) { return c.id; }),
+        source: v[0].source || 'local', sourceName: v[0].source_name || '',     // 1.34: a partner server's channel
       };
     }).sort(function (a, b) { return a.number - b.number; });
   }
@@ -130,7 +131,8 @@
   /** Sources in the order to try: srv01 (home) when it answers, then the server. */
   function orderedSources(r, homeOk) {
     var home = (r.sources || []).filter(function (s) { return s.where === 'home' && homeOk[origin(s.url)] === true; });
-    return home.concat((r.sources || []).filter(function (s) { return s.where === 'server'; }));
+    // a recording made on the partner server (where "partner"): through /media-link like a server copy
+    return home.concat((r.sources || []).filter(function (s) { return s.where === 'server' || s.where === 'partner'; }));
   }
 
   /** The URL of a home source starting at a jump point (/files/ -> /skip/N/). */
@@ -438,7 +440,56 @@
     return st.free >= 1 ? 'free' : 'busy';
   }
 
-  var L = { matchForChannel: matchForChannel, splitCheck: splitCheck, liveOthers: liveOthers, SPLIT_LAYOUTS: SPLIT_LAYOUTS, nextLayout: nextLayout, splitRects: splitRects, isSmall: isSmall, splitAudio: splitAudio, BACKDROPS: BACKDROPS, backdropKind: backdropKind, fitRect: fit,
+  // --- 1.34: two servers (docs/PARTNER.md, docs/API_SPLIT.md 7): every source has its own stream slots ---------------
+
+  /** The sources of /streams/status; an older server (no `sources`): one local source from the top-level numbers. */
+  function streamSources(st) {
+    if (!st) return [];
+    if (st.sources && st.sources.length) return st.sources;
+    return [{ source: 'local', name: '', reachable: true, total: st.total || 0, in_use: st.in_use || 0, free: st.free || 0, uses: st.uses || [], legacy: true }];
+  }
+  function sourceOf(g) { return (g && g.source) || 'local'; }
+  function useOf(src, g) {
+    return g ? (src.uses || []).filter(function (u) { return g.ids.indexOf(u.channel_id) >= 0; })[0] || null : null;
+  }
+  /** The free slots of source `src` when the screens `keep` stay on and `leave` goes: a kept channel the server does
+   *  not list yet (just started) takes one; the channel left frees one when only this TV watches it live. */
+  function freeOf(src, keep, leave) {
+    if (src.reachable === false) return 0;
+    var f = src.free || 0;
+    (keep || []).forEach(function (k) { if (k && sourceOf(k) === src.source && !useOf(src, k)) f--; });
+    var u = leave && sourceOf(leave) === src.source ? useOf(src, leave) : null;
+    if (u && u.kind !== 'recording' && (u.viewers || 1) <= 1 && !(keep || []).some(function (k) { return k && k.key === leave.key; })) f++;
+    return Math.max(0, f);
+  }
+  /** May channel group g be opened next to the screens `keep` (instead of `leave`)? {ok, why, source, name, uses}:
+   *  why "free" (a slot of its own server), "shared" (that channel plays already), "current" (it is the one being
+   *  replaced), "same" (on the other screen), "single" (one stream in all: no split screen), "unreachable"
+   *  (its server does not answer), "unknown" (its server is not in the status), "busy" (its server's slots are taken). */
+  function channelAvail(st, g, keep, leave) {
+    var srcs = streamSources(st), s = sourceOf(g);
+    var src = srcs.filter(function (x) { return x.source === s; })[0] || null;
+    var r = { ok: false, why: 'busy', source: s, name: src ? src.name || '' : (g && g.sourceName) || '', uses: src ? src.uses || [] : [], many: srcs.length > 1 };
+    if (leave && g && leave.key === g.key) { r.ok = true; r.why = 'current'; return r; }
+    if ((keep || []).some(function (k) { return k && g && k.key === g.key; })) { r.why = 'same'; return r; }
+    var total = srcs.reduce(function (n, x) { return n + (x.reachable === false ? 0 : x.total || 0); }, 0);
+    if (!st || (total < 2 && !leave)) { r.why = 'single'; return r; }
+    if (!src) { r.why = 'unknown'; return r; }
+    if (src.reachable === false) { r.why = 'unreachable'; return r; }
+    if (useOf(src, g)) { r.ok = true; r.why = 'shared'; return r; }
+    if (freeOf(src, keep, leave) >= 1) { r.ok = true; r.why = 'free'; return r; }
+    return r;
+  }
+  /** "Free now" per server, the most free first: [{source, name, free}]. */
+  function freeNow(st, keep) {
+    return streamSources(st).map(function (src, i) { return { source: src.source, name: src.name || '', free: freeOf(src, keep, null), i: i }; })
+      .sort(function (a, b) { return (b.free - a.free) || (a.i - b.i); })
+      .map(function (x) { return { source: x.source, name: x.name, free: x.free }; });
+  }
+  /** Partner channels cannot pause live TV (no timeshift on the Pi for them) nor be cast/relayed (docs/PARTNER.md 6). */
+  function partnerOnly(g) { return sourceOf(g) === 'partner'; }
+
+  var L = { matchForChannel: matchForChannel, splitCheck: splitCheck, streamSources: streamSources, channelAvail: channelAvail, freeNow: freeNow, partnerOnly: partnerOnly, liveOthers: liveOthers, SPLIT_LAYOUTS: SPLIT_LAYOUTS, nextLayout: nextLayout, splitRects: splitRects, isSmall: isSmall, splitAudio: splitAudio, BACKDROPS: BACKDROPS, backdropKind: backdropKind, fitRect: fit,
     moveItem: moveItem, mineFirst: mineFirst, scoreHidden: scoreHidden, tableAsShown: tableAsShown, formationRows: formationRows, adAt: adAt, shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, finished: finished, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,

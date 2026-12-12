@@ -647,6 +647,22 @@
     ['Screen 2', 'Scherm 2', 'Ekran 2'],
     ['Both', 'Beide', 'İkisi'],
     ['Other matches', 'Andere wedstrijden', 'Diğer maçlar'],
+    // ---- 1.34: two servers (a partner server), which channels can still be the second screen
+    ['Partner server', 'Partnerserver', 'Ortak sunucu'],
+    ['Netherlands', 'Nederland', 'Hollanda'],
+    ['Free', 'Vrij', 'Boş'],
+    ['Free · already playing, no extra stream', 'Vrij · speelt al, geen extra stream', 'Boş · zaten oynuyor, ek yayın gerekmez'],
+    ['On screen now', 'Nu in beeld', 'Şu an ekranda'],
+    ['On the other screen', 'Op het andere scherm', 'Diğer ekranda'],
+    ['%s is not reachable', '%s is niet bereikbaar', '%s erişilemiyor'],
+    ['%s: no stream information', '%s: geen informatie over de streams', '%s: yayın bilgisi yok'],
+    ['%s stream in use', 'Stream van %s in gebruik', '%s yayını kullanımda'],
+    ['Free now: ', 'Nu vrij: ', 'Şu an boş: '],
+    ['Checking the streams…', 'Streams controleren…', 'Yayınlar kontrol ediliyor…'],
+    ['Which match or channel next to this one?', 'Welke wedstrijd of zender ernaast?', 'Yanına hangi maç ya da kanal?'],
+    ['Which channel next to this one?', 'Welke zender ernaast?', 'Yanına hangi kanal?'],
+    ['Choose a channel…', 'Kies een zender…', 'Kanal seç…'],
+    ['Pause and rewind are not available for %s channels', 'Pauzeren en terugspoelen kan niet bij zenders van %s', '%s kanallarında duraklatma ve geri sarma yok'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });
