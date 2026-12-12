@@ -116,6 +116,11 @@ def _fold(text: str) -> str:
     return "".join(c for c in text if not unicodedata.combining(c)).lower()
 
 
+def _guide_fold(text: str) -> str:
+    """For finding a club in a guide title: no accents, 'ı' -> 'i', lower case (match_key keeps _fold)."""
+    return _fold((text or "").replace("ı", "i").replace("İ", "I"))
+
+
 def clean_title(title: str) -> str:
     """'Eredivisie: PSV - Willem II PSV - Willem II' -> 'Eredivisie: PSV - Willem II'."""
     title = re.sub(r"\s+", " ", title).strip()
@@ -274,7 +279,7 @@ def team_fixtures(data: dict, team_id: str) -> list[dict]:
 
 
 def opponent_tokens(name: str) -> set[str]:
-    words = re.findall(r"[a-z0-9]+", _fold(name))
+    words = re.findall(r"[a-z0-9]+", _guide_fold(name))
     return {w for w in words if len(w) >= 3 and w not in GENERIC_WORDS} or set(words)
 
 
@@ -372,6 +377,10 @@ def plan_f1(db, rule, params, now, notes, fetch, programs=()) -> list[Plan]:
 def plan_team(db, rule, params, programs, now, notes, fetch) -> list[Plan]:
     team_id = str(params["espn_team_id"])
     word = params.get("guide_word", "PSV")
+    # the guide may spell the club in several ways ("Fenerbahçe", "FENERBAHCE", "Fenerbahce SK"): any of
+    # guide_words counts; accents, the Turkish dotless i and case do not matter
+    names = [w for w in (params.get("guide_words") or [word]) if w]
+    word_res = [re.compile(r"(?<!\w)" + re.escape(_guide_fold(w)) + r"(?!\w)") for w in names]
     match_minutes = int(params.get("match_minutes", 115))     # kick-off .. final whistle (incl. break)
     plans = []
     for fx in team_fixtures(fetch(ESPN_SCHEDULE.format(team=team_id)), team_id):
@@ -381,8 +390,8 @@ def plan_team(db, rule, params, programs, now, notes, fetch) -> list[Plan]:
         tokens = opponent_tokens(fx["opponent"])
         cands = [p for p in programs
                  if k0 - 90 * 60 <= p.start_at <= k0 + 15 * 60 and p.end_at > k0
-                 and re.search(rf"\b{re.escape(word)}\b", p.title, re.I)
-                 and tokens & set(re.findall(r"[a-z0-9]+", _fold(p.title)))
+                 and any(r.search(_guide_fold(p.title)) for r in word_res)
+                 and tokens & set(re.findall(r"[a-z0-9]+", _guide_fold(p.title)))
                  and not re.search(NOT_LIVE, p.title, re.I)
                  and not (rule.get("exclude_re") and re.search(rule["exclude_re"], p.title, re.I))]
         title = f"{word} – {fx['opponent']}" + (f" ({fx['competition']})" if fx["competition"] else "")

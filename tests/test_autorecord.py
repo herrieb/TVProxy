@@ -592,3 +592,17 @@ def test_admin_page_renders_rules_switches_and_upcoming(db):
     assert "Eredivisie: PSV - Ajax" in page and ">Scheduled<" in page
     assert page.count('name="_csrf"') == 3                                                  # every form
     assert "<script" not in page
+
+
+def test_team_rule_finds_the_club_in_any_spelling_of_the_guide(db):
+    """guide_words (app/sport_follow.py): 'FENERBAHCE' in the guide is Fenerbahçe; the Turkish dotless i too."""
+    add_kind_rule(db, "Sport: Fenerbahçe", "team",
+                  {"espn_team_id": "148", "guide_word": "Fenerbahçe", "guide_words": ["Fenerbahçe", "Fenerbahce SK"]},
+                  10, 20, 30)
+    path = db.execute("PRAGMA database_list").fetchone()[2]
+    ko = NOW + 20 * H
+    db.execute("INSERT INTO channels (id, display_name) VALUES (3700, 'TR: Bein Sports 1 FHD')")
+    prog(db, 3700, ko - 15 * 60, ko + 2 * H, "SUPER LIG (26-27) FENERBAHCE - KASIMPAŞA")
+    ar.run(db_path=path, now=NOW, fetch=lambda url: espn([fixture("501", ko, "Kasımpaşa")]))
+    recs = recordings(db)
+    assert len(recs) == 1 and recs[0]["channel_id"] == 3700
