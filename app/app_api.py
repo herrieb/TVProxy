@@ -2345,6 +2345,9 @@ def make_app_api(stores: dict) -> web.Application:
     taste_ask_mod.routes(r)
     from . import recommend as recommend_mod
     recommend_mod.routes(r)
+    from . import weekly_pick as weekly_pick_mod, review as review_mod
+    weekly_pick_mod.routes(r)
+    review_mod.routes(r)
     r.add_get("/radio/{id}/relay", app_radio_relay)
     r.add_get("/radio/{id}/logo", app_radio_logo)
     r.add_get("/img/{sig}", app_img)

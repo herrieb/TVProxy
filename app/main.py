@@ -1483,7 +1483,8 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app["adult_service"] = stores["adult_service"]
     app["session"] = session
     from .streams import ActiveStreams
-    app["active_streams"] = ActiveStreams()
+    from . import watch_log
+    app["active_streams"] = ActiveStreams(on_end=watch_log.recorder(stores["recordings"].path))
     from .sharing import StreamHub
     app["stream_hub"] = StreamHub()
     app.on_response_prepare.append(_live_cors)

@@ -1513,6 +1513,8 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
     t8 = time.time()
     from . import sport                     # the games of today per league (ESPN), with the channels
     games = sport.today_block(db, who, allowed, img, viewer_id, now)
+    from . import review, weekly_pick       # Berrie's weekly pick (made in the background) and the year in review
+    pick = weekly_pick.for_today(db, who, viewer_id, allowed, now, img)
     took = time.time() - t0
     if took > 3:
         logger.info("today-warm scope=%s took %.1f s (matches %.1f, highlights %.1f, films %.1f, best %.1f, "
@@ -1527,7 +1529,9 @@ def build_today(db, viewer_id: int, allowed: list[int], now: float, img, scope: 
             "new_episodes": eps,
             "suggestions": sugg,
             "record_tips": tips,
-            "games": games}
+            "games": games,
+            "weekly_pick": pick,
+            "review": review.today_flag(now)}
 
 
 def routes(r) -> None:

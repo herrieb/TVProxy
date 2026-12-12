@@ -9,13 +9,15 @@ everything else as "viewer". The app API reads this for the stream status.
 from __future__ import annotations
 
 import itertools
+import logging
 import time
 
 
 class ActiveStreams:
-    def __init__(self) -> None:
+    def __init__(self, on_end=None) -> None:
         self._streams: dict[int, dict] = {}
         self._ids = itertools.count(1)
+        self.on_end = on_end              # on_end(stream, end time): the live TV log (app/watch_log.py)
 
     def add(self, viewer_id: int, channel_id: int, slug: str, user_agent: str = "",
             ip: str = "") -> int:
@@ -28,7 +30,12 @@ class ActiveStreams:
         return sid
 
     def remove(self, sid: int) -> None:
-        self._streams.pop(sid, None)
+        s = self._streams.pop(sid, None)
+        if s is not None and self.on_end is not None:
+            try:
+                self.on_end(s, time.time())
+            except Exception:             # the log never breaks a stream
+                logging.getLogger("tvproxy.streams").exception("stream on_end failed")
 
     def list(self) -> list[dict]:
         return sorted(self._streams.values(), key=lambda s: s["since"])

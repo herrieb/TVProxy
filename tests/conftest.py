@@ -60,3 +60,11 @@ async def full_app(tmp_path):
 def _timeshift_in_tmp(tmp_path, monkeypatch):
     """Timeshift / radio buffers on disk go to the test's own folder, never /var/lib."""
     monkeypatch.setenv("TVPROXY_TIMESHIFT_DIR", str(tmp_path / "timeshift"))
+
+
+@pytest.fixture(autouse=True)
+def _no_weekly_pick_thread(monkeypatch):
+    """GET /today makes a missing weekly pick in a background thread; not in the tests (the temp
+    database is gone before the thread ends). tests/test_weekly_pick.py calls it directly."""
+    from app import weekly_pick
+    monkeypatch.setattr(weekly_pick, "BACKGROUND", False)
