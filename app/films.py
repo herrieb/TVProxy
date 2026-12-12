@@ -320,12 +320,10 @@ async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host
 
     The file is big (76 MB); when there is a copy on disk (local) it is read from there, so the
     server does not fetch 76 MB every time."""
-    from .streaming import parse_m3u_entries
     path = Path(local) if local else Path(db_path).parent / M3U_FILE
     if path.exists() and path.stat().st_size > 1_000_000:
         logger.info("films: reading %s (%.1f MB)", path, path.stat().st_size / 1e6)
-        body = path.read_text(errors="replace")
-        logger.info("films: the file is read")
+        body = None                       # read in the worker thread below
     else:
         timeout = aiohttp.ClientTimeout(sock_connect=10, sock_read=300)
         headers = {"Authorization": auth_header} if auth_header else {}
@@ -333,11 +331,23 @@ async def import_m3u(db_path: str, base_url: str, auth_header: str, allowed_host
             async with s.get(base_url, headers=headers) as r:
                 r.raise_for_status()
                 body = await r.text()
+    # The rest is plain CPU and SQLite work on 76 MB: in a thread, so the server keeps answering
+    # (on the Pi 2 it took 10+ minutes in the event loop and nothing else was served).
+    return await asyncio.to_thread(_import_m3u_sync, db_path, base_url, path, body)
+
+
+def _import_m3u_sync(db_path: str, base_url: str, path: Path, body: str | None) -> int:
+    from .streaming import parse_m3u_entries
+    if body is None:
+        body = path.read_text(errors="replace")
+        logger.info("films: the file is read")
+    else:
         try:
             path.write_text(body)          # keep it: the next time it is read from here
         except OSError:
             pass
     entries = parse_m3u_entries(body, base_url)
+    del body
     logger.info("films: %d entries in the file", len(entries))
     db = sqlite3.connect(db_path, timeout=30)
     db.row_factory = sqlite3.Row
@@ -413,6 +423,14 @@ async def run_searcher(db_path: str, every: float = 300.0) -> None:
 async def run_importer(db_path: str, every: float = 6 * 3600) -> None:
     """Keep the table of films up to date: the provider's M3U (all its movies) every few hours."""
     await asyncio.sleep(150)                   # the server starts first
+    marker = Path(db_path).parent / ".films_imported"
+    try:                                       # after a restart: wait for the rest of the period
+        wait = every - (time.time() - marker.stat().st_mtime)
+        if wait > 0:
+            logger.info("films: imported %.1f h ago, next in %.1f h", (every - wait) / 3600, wait / 3600)
+            await asyncio.sleep(wait)
+    except OSError:
+        pass
     while True:
         try:
             db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
@@ -426,6 +444,10 @@ async def run_importer(db_path: str, every: float = 6 * 3600) -> None:
                     await import_m3u(db_path, c["base_url"], c.get("auth_header") or "", c.get("allowed_host") or "")
                 except Exception as exc:
                     logger.warning("the films of %s could not be read: %s", c.get("name"), exc)
+            try:
+                marker.touch()
+            except OSError:
+                pass
         except Exception:
             logger.exception("the film import failed")
         await asyncio.sleep(every)
