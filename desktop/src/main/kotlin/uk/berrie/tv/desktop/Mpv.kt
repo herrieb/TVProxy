@@ -245,6 +245,9 @@ fun writeInputConf(dir: File): File = File(dir, "input.conf").apply {
             "LEFT script-message tvproxy back", "RIGHT script-message tvproxy forward",
             "ENTER script-message tvproxy enter", "KP_ENTER script-message tvproxy enter",
             "DOWN script-message tvproxy down", "UP script-message tvproxy up",
+            // the info panel, the split screen's layout / sound / other picture
+            "i script-message tvproxy info", "I script-message tvproxy info",
+            "l script-message tvproxy layout", "a script-message tvproxy audio", "TAB script-message tvproxy select",
         ).joinToString("\n") + "\n",
     )
 }

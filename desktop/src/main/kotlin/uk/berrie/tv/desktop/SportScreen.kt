@@ -90,7 +90,7 @@ import uk.berrie.tv.ui.common.Fmt
 // Sport on the desktop (webOS sportView, sportTableView, sportMatchView): the day per league, the (live) table, a
 // match page. Mouse and keyboard: Escape or Backspace goes back from a table or a match.
 
-private object SportColors {
+internal object SportColors {
     val live = Color(0xFFFF5A5F)
     val home = Color(0xFF4FC3F7)
     val away = Color(0xFFFFB74D)
@@ -103,7 +103,7 @@ private object SportColors {
 }
 
 @Composable
-private fun CrestImage(logo: String, name: String, size: Dp) {
+internal fun CrestImage(logo: String, name: String, size: Dp) {
     if (logo.isNotBlank()) AsyncImage(logo, name, contentScale = ContentScale.Fit, modifier = Modifier.size(size))
     else Box(Modifier.size(size).background(Color(0x33808080), CircleShape), contentAlignment = Alignment.Center) {
         Text(name.take(3), fontSize = (size.value / 3).sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -111,10 +111,10 @@ private fun CrestImage(logo: String, name: String, size: Dp) {
 }
 
 @Composable
-private fun Crest(t: SportTeam, size: Dp = 28.dp) = CrestImage(t.logo, t.short.ifBlank { t.name }, size)
+internal fun Crest(t: SportTeam, size: Dp = 28.dp) = CrestImage(t.logo, t.short.ifBlank { t.name }, size)
 
 @Composable
-private fun ClockText(m: SportMatch, fontSize: TextUnit = 14.sp) {
+internal fun ClockText(m: SportMatch, fontSize: TextUnit = 14.sp) {
     val c = SportLogic.clock(m)
     if (c.kind == ClockKind.LIVE) {
         val pulse = rememberInfiniteTransition(label = "live")
@@ -125,7 +125,7 @@ private fun ClockText(m: SportMatch, fontSize: TextUnit = 14.sp) {
 }
 
 @Composable
-private fun Score(m: SportMatch, show: Boolean, fontSize: TextUnit, modifier: Modifier = Modifier) =
+internal fun Score(m: SportMatch, show: Boolean, fontSize: TextUnit, modifier: Modifier = Modifier) =
     Text(SportLogic.scoreText(m, show), fontSize = fontSize, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1,
         modifier = modifier.alpha(if (SportLogic.hidden(m, show)) .55f else 1f))
 
@@ -381,7 +381,13 @@ private fun MatchPage(state: DesktopState) {
             item(key = "actions") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SportLogic.watchableRecording(m)?.let { r -> Button(onClick = { playMatchRecording(state, m, r) }) { Text("▶ " + T("Watch recording")) } }
-                    SportLogic.watchLabel(m)?.let { label -> Button(onClick = { state.watchChannels(m.channelIds) }) { Text("▶ $label") } }
+                    SportLogic.watchLabel(m)?.let { label -> Button(onClick = { state.playMatch(m) }) { Text("▶ $label") } }
+                    // "Watch next to …": the live channel playing now, with this match as the second screen
+                    val now = state.playing?.takeIf { it.mode == "live" }?.group
+                    val cid = uk.berrie.tv.data.LiveMatchLogic.channelOf(m) { state.groupOf(it) != null }
+                    if (m.live && now != null && cid != null && m.channelIds.none { now.contains(it) }) OutlinedButton(onClick = {
+                        state.groupOf(cid)?.let { g -> state.split.open(g, cid, m) }
+                    }) { Text("⧉ " + T("Watch next to %s", now.name)) }
                     when (TodayLogic.recordAction(m.programId, SportLogic.endOf(m), m.recording, Fmt.now())) {
                         RecordAction.RECORD -> OutlinedButton(onClick = { state.recordProgramme(m.programId!!, m.title) }) { Text("● " + T("Record")) }
                         RecordAction.CANCEL, RecordAction.STOP -> OutlinedButton(onClick = { state.cancelProgramme(m.programId!!, m.recording!!, m.title) }) {
@@ -503,7 +509,7 @@ private fun Block(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun StatRow(s: MatchStat) {
+internal fun StatRow(s: MatchStat) {
     val hp = SportLogic.statHomePct(s)
     Column(Modifier.fillMaxWidth().widthIn(max = 900.dp).padding(vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -534,7 +540,7 @@ private fun Bar3(label: String, p: Chances) {
 
 /** The starting eleven on a green pitch, keeper at the bottom (shirt number and surname). */
 @Composable
-private fun Pitch(lu: Lineup, modifier: Modifier) {
+internal fun Pitch(lu: Lineup, modifier: Modifier) {
     val rows = SportLogic.formationRows(lu.formation, lu.starters)
     val shirt = if (lu.team == "away") SportColors.away else SportColors.home
     Column(modifier.background(SportColors.pitch, RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

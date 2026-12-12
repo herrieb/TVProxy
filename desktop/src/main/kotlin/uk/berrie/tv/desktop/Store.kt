@@ -44,6 +44,8 @@ data class DesktopSettings(
     val askLog: List<uk.berrie.tv.data.AskEntry> = emptyList(),               // the conversation with Berrie
     val lang: String = "",                                                    // the UI language (en | nl | tr), as the server last said
     val showScores: Boolean = false,                                          // Sport: the scores shown (hidden by default)
+    val split: uk.berrie.tv.data.SplitPrefs = uk.berrie.tv.data.SplitPrefs(),  // split screen: layout, backdrop, sound (per profile)
+    val cannotPlayTwo: Boolean = false,                                       // this computer failed to play two videos (split screen off)
     // family profiles (app/family.py): the one watching on this computer (null: the main profile) and the others' own settings
     val profile: uk.berrie.tv.data.Profile? = null,
     val personal: Map<String, Personal> = emptyMap(),
@@ -74,20 +76,21 @@ data class Personal(
     val askLog: List<uk.berrie.tv.data.AskEntry> = emptyList(),
     val lang: String = "",
     val showScores: Boolean = false,
+    val split: uk.berrie.tv.data.SplitPrefs = uk.berrie.tv.data.SplitPrefs(),
 ) {
     /** [s] with these personal values. */
     fun applyTo(s: DesktopSettings) = s.copy(
         hiddenGroups = hiddenGroups, lastChannel = lastChannel, liveTab = liveTab, watch = watch, radioTab = radioTab,
         visMode = visMode, filmGenre = filmGenre, lastRadio = lastRadio, seriesSeasons = seriesSeasons,
         subtitleLang = subtitleLang, subtitleStyle = subtitleStyle, watchHours = watchHours, recent = recent,
-        toldEpisodes = toldEpisodes, askLog = askLog, lang = lang, showScores = showScores,
+        toldEpisodes = toldEpisodes, askLog = askLog, lang = lang, showScores = showScores, split = split,
     )
 
     companion object {
         /** The personal values of [s]. */
         fun of(s: DesktopSettings) = Personal(
             s.hiddenGroups, s.lastChannel, s.liveTab, s.watch, s.radioTab, s.visMode, s.filmGenre, s.lastRadio,
-            s.seriesSeasons, s.subtitleLang, s.subtitleStyle, s.watchHours, s.recent, s.toldEpisodes, s.askLog, s.lang, s.showScores,
+            s.seriesSeasons, s.subtitleLang, s.subtitleStyle, s.watchHours, s.recent, s.toldEpisodes, s.askLog, s.lang, s.showScores, s.split,
         )
 
         /** What profile [id] sees of the stored settings [stored] (the main profile, id 0: them as they are). */

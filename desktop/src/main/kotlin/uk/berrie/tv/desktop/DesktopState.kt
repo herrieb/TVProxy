@@ -104,7 +104,7 @@ data class DesktopRelease(val version: String, val file: String, val sha256: Str
  */
 class DesktopState(val store: Store, val version: String, private val notify: (String, String) -> Unit) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val cacheDir = File(store.dir, "cache").apply { mkdirs() }
+    val cacheDir = File(store.dir, "cache").apply { mkdirs() }
 
     var api: Api? by mutableStateOf(null); private set
     var me: Me? by mutableStateOf(null); private set
@@ -162,6 +162,25 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     val picks = uk.berrie.tv.data.PicksModel(scope, { api }, { lang }, { say(it) })
     /** Sport (app/sport.py): the day, a table, a match page, kept while the app runs. */
     val sport = uk.berrie.tv.data.SportModel(scope, { api }, { lang }, { say(it) })
+    /** The live info panel beside the picture (data/LiveMatch.kt; key I) and the split screen (SplitDesktop.kt). */
+    val liveInfo = uk.berrie.tv.data.LiveInfo(scope, { api }, { lang })
+    val split = DesktopSplit(this)
+    /** The match of the match page's Watch, for the next live channel that starts. */
+    private var pendingMatch: String? = null
+
+    /** The match page's Watch: the channel, with the match known to the info panel. */
+    fun playMatch(m: uk.berrie.tv.data.SportMatch) {
+        val id = m.channelIds.firstOrNull { groupOf(it) != null } ?: run { say(T("This channel is not in your channel list")); return }
+        val g = groupOf(id) ?: return
+        pendingMatch = m.id
+        playLive(g, g.variants.firstOrNull { it.id == id })
+    }
+
+    /** I / the button: the info panel of the match on the channel playing. */
+    fun togglePanel() {
+        if (liveInfo.state.value.open) liveInfo.close() else if (liveInfo.current.value != null) liveInfo.open()
+        else say(T("No match on this channel"))
+    }
     /** Followed teams and goal alerts (docs/API_DEC12.md A, B): the goal banner while the app runs. */
     val follow = uk.berrie.tv.data.SportFollow(scope, { api }, { settings.showScores }, { say(it) })
     /** Berrie's pick of the week after "Not for me", and the year in review. */
@@ -924,24 +943,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                         else -> p
                     }
                 }
-                "client-message" -> {
-                    val args = Mpv.args(o)
-                    if (args.firstOrNull() == "tvproxy") when (args.getOrNull(1)) {
-                        "next" -> zap(1)
-                        "prev" -> zap(-1)
-                        "last" -> lastChannel()
-                        "fullscreen" -> fullscreenToggle++
-                        "channels" -> if (playing?.mode == "live") channelList = !channelList
-                        "escape" -> if (nextUp != null) cancelNext() else fullscreenExit++
-                        "close" -> stop()
-                        "pause" -> pause()
-                        "back" -> stepKey(false)
-                        "forward" -> stepKey(true)
-                        "enter" -> enterKey()
-                        "down" -> downKey()
-                        "up" -> if (playing?.mode == "live") channelList = false
-                    }
-                }
+                "client-message" -> mpvMessage(Mpv.args(o))
                 "end-file" -> {
                     val reason = (o["reason"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                     // playing from the Pi's buffer and it is gone (or ended): live again
@@ -966,7 +968,32 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         }
     }
 
+    /** A key in a video (mpv's input.conf sends it as a script message; both mpvs of the split screen). */
+    fun mpvMessage(args: List<String>) {
+        if (args.firstOrNull() != "tvproxy") return
+        when (args.getOrNull(1)) {
+            "next" -> zap(1)
+            "prev" -> zap(-1)
+            "last" -> lastChannel()
+            "fullscreen" -> fullscreenToggle++
+            "channels" -> if (playing?.mode == "live") channelList = !channelList
+            "escape" -> if (nextUp != null) cancelNext() else if (split.active) split.closeSecond() else fullscreenExit++
+            "close" -> stop()
+            "pause" -> pause()
+            "back" -> stepKey(false)
+            "forward" -> stepKey(true)
+            "enter" -> enterKey()
+            "down" -> downKey()
+            "up" -> if (playing?.mode == "live") channelList = false
+            "info" -> if (playing?.mode == "live") togglePanel()
+            "layout" -> split.cycle()
+            "audio" -> split.switchSound()
+            "select" -> split.selectOther()
+        }
+    }
+
     /** The token (and the Adult key for /adult) for this server's URLs, as mpv's http-header-fields. */
+    fun mediaHeaders(url: String): List<String> = headersFor(url)
     private fun headersFor(url: String): List<String> = api?.let { MpvHeaders.fields(it.mediaHeaders(url)) } ?: emptyList()
 
     /** Plays channel [g] in [variant] (else the quality setting); [tried]: qualities that did not start. */
@@ -986,7 +1013,10 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         updateSettings { it.copy(lastChannel = g.key, recent = TodayFor.addRecent(it.recent, "live", g.key, Fmt.now())) }
         tsPausedAt = null; tsShiftAt = null; tsSeekAt = null; tsSeekJob?.cancel()
         if (tsCid != v.id || tsJob?.isActive != true) tsKeep(v.id)        // pause & rewind: the Pi keeps this channel
+        liveInfo.find(g.ids, pendingMatch.also { pendingMatch = null })
+        split.firstChanged()
         withMpv { it.load(url, headersFor(url), 0.0, live = true, bufferS = settings.bufferS) }
+        split.applyVolumes()
     }
 
     // --- quality: the next one when a quality does not start (StartWatch, like webOS watchStart) ---
@@ -1418,12 +1448,14 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         if (save) scope.launch { saveProgress(current = p) }
         mpv?.stopPlayback()
         playing = null
+        liveInfo.forget()
+        split.close()
         tsDrop()
         adNow = null
         clearSubtitles()
     }
 
-    fun shutdown() { mpv?.stop(); radioMpv?.stop() }
+    fun shutdown() { split.close(); mpv?.stop(); radioMpv?.stop() }
 
     suspend fun saveProgress(ended: Boolean = false, current: Playing? = playing) {
         val p = current ?: return

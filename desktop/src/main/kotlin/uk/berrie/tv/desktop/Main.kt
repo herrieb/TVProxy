@@ -85,6 +85,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
@@ -167,6 +168,11 @@ fun main() {
                     Key.DirectionRight -> { state.stepKey(true); true }
                     Key.Enter, Key.NumPadEnter -> { state.enterKey(); true }
                     Key.DirectionDown -> if (state.playing?.mode == "live") { state.downKey(); true } else false
+                    // the info panel (I) and the split screen: layout (L), sound (A), the other picture (Tab)
+                    Key.I -> if (state.playing?.mode == "live") { state.togglePanel(); true } else false
+                    Key.L -> if (state.split.active) { state.split.cycle(); true } else false
+                    Key.A -> if (state.split.active) { state.split.switchSound(); true } else false
+                    Key.Tab -> if (state.split.active) { state.split.selectOther(); true } else false
                     else -> false
                 }
             },
@@ -177,6 +183,7 @@ fun main() {
                     // the radio player: ← → mode, ↑ ↓ PageUp PageDown station, Esc stop
                     else -> if (state.radio != null) radioKey(state, e.key) else when (e.key) {
                         Key.Escape -> if (state.nextUp != null) { state.cancelNext(); true }
+                            else if (state.split.active) { state.split.closeSecond(); true }
                             else if (windowState.placement == WindowPlacement.Fullscreen) { windowState.placement = WindowPlacement.Floating; true } else false
                         Key.PageUp -> { state.zap(1); state.playing != null }
                         Key.PageDown -> { state.zap(-1); state.playing != null }
@@ -278,6 +285,10 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
     LaunchedEffect(playing == null) { if (playing == null) state.mini = false }
     val videoShown = (expanded || miniOn) && playing != null
     val videoOnly = videoShown && (fullscreen || miniOn)
+    val infoOpen = state.liveInfo.state.collectAsState().value.open
+    // not live TV any more: no info panel, no second screen; a second screen shows the picture
+    LaunchedEffect(playing?.mode) { if (playing?.mode != "live") { state.liveInfo.forget(); state.split.close() } }
+    LaunchedEffect(state.split.active) { if (state.split.active) expanded = true }
     LaunchedEffect(videoShown) { state.videoShown = videoShown }
     // the aurora behind everything; it holds still while the picture is shown, and the video area itself is plain black
     AuroraBackground(Modifier.fillMaxSize(), animate = !videoShown) {
@@ -350,8 +361,10 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                     // the video: always in the same place in the tree, so its native window (and mpv) stays;
                     // the channel list (live TV) beside it
                     Row(if (videoShown) Modifier.fillMaxSize() else Modifier.size(1.dp)) {
-                        VideoSurface(state, if (videoShown) Modifier.weight(1f).fillMaxHeight() else Modifier.size(1.dp))
+                        VideoArea(state, if (videoShown) Modifier.weight(1f).fillMaxHeight() else Modifier.size(1.dp)) { m -> VideoSurface(state, m) }
                         if (videoShown && state.channelList && playing?.mode == "live") key(lang) { ChannelPanel(state, playing) { state.channelList = false } }
+                        // the live info panel (~30 %), the video beside it
+                        if (videoShown && infoOpen && playing?.mode == "live") key(lang) { LivePanel(state, Modifier.weight(.43f).fillMaxHeight()) }
                     }
                     state.mpvError?.let { err ->
                         if (videoShown) Text(err, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color.Black).padding(24.dp))
@@ -361,6 +374,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                 key(lang) {
                     // a goal while a video shows: under the picture (Compose cannot draw over mpv)
                     if (videoShown) GoalBanner(state, Modifier.fillMaxWidth())
+                    if (videoShown && state.split.active) SplitBar(state)
                     state.nextUp?.let { NextEpisodeBar(state, it) }
                     state.rateAsk?.let { RateBar(state, it) }
                     if (videoOnly && playing?.mode == "recording") state.adNow?.let { SkipAdsBar(state) }
@@ -381,6 +395,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
 @Composable
 private fun Dialogs(state: DesktopState) {
     FamilyDialogs(state)
+    SplitDialogs(state)
     state.soon?.let { u -> SoonDialog(state, u) { state.soon = null } }
     ReminderDialog(state)
     state.update?.let { rel -> UpdateDialog(state, rel) { state.update = null } }
@@ -464,6 +479,9 @@ private fun PlayerBar(state: DesktopState, p: Playing, expanded: Boolean, fullsc
                 IconButton(onClick = { if (!expanded) setExpanded(true); state.channelList = !state.channelList }) { Icon(Icons.AutoMirrored.Filled.List, T("Channel list (C)")) }
                 IconButton(onClick = { state.zap(-1) }) { Icon(Icons.Filled.KeyboardArrowDown, T("Previous channel")) }
                 IconButton(onClick = { state.zap(1) }) { Icon(Icons.Filled.KeyboardArrowUp, T("Next channel")) }
+                // the info panel of the match on this channel (I) and the split screen
+                if (state.liveInfo.current.collectAsState().value != null) TextButton(onClick = { if (!expanded) setExpanded(true); state.togglePanel() }) { Text("ℹ " + T("Match info")) }
+                if (!state.split.active) TextButton(onClick = { state.split.picker = true }) { Text("⧉ " + T("Second screen")) }
             }
             if (p.mode == "film" || p.mode == "adult") {
                 IconButton(onClick = { state.seek(-10) }) { Icon(Icons.Filled.Replay10, T("10 s back")) }

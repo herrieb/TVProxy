@@ -878,6 +878,11 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
                     Seg(listOf("auto" to T("Automatic"), "home" to "srv01", "server" to T("Server")), s.homeMode) { v -> state.updateSettings { it.copy(homeMode = v) } }
                 }
             }
+            SectionTitle(T("Split screen"))
+            Card { Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(T("Layout, backdrop and sound of two matches at once"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SplitSettingsBlock(state, Modifier.height(420.dp))
+            } }
             SectionTitle(T("Subtitles"))
             Card { Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SubtitleSettingsPanel(state) } }
             SectionTitle(T("Notifications"))

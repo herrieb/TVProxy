@@ -37,9 +37,9 @@ A home IPTV system for one family, branded **Berrie** (public names
 |---|---|---|---|---|
 | Server | `b6a3bf2` (12 Dec: N provider streams / stream slots, `GET /streams/status`, admin Streams section; docs/API_SPLIT.md · before: `8d1f5e8` goal alerts, teams, no spoilers, remote, weekly pick, review) | — | Pi: `658b178` (12 Dec: all of the 12 Dec work) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
 | webOS | 1.33.0 (menu groups, club crests) | 1.33.0 (12 Dec) | **1.33.0 on the LG TV** (12 Dec; split screen waits for the server + 2nd login) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.38, code 38 (12 Dec work) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.38 (12 Dec work) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.38 (12 Dec work) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Android | 2026.12.39, code 39 (12 Dec: live info panel, split screen; not built) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.39 (12 Dec: live info panel, split screen; not built) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.39 (12 Dec: live info panel, split screen; not built) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
@@ -89,6 +89,16 @@ code, version 2026.12.37 (not built). The rules and the API models are shared in
 the screens are `ui/phone/SportScreen.kt`, `ui/tv/TvSport.kt`, `ui/common/SportUi.kt`
 and `desktop/.../SportScreen.kt`. "Show scores" is personal (`show_scores` in
 `Family.PERSONAL`; desktop `DesktopSettings.showScores`).
+The work of 12 Dec (evening), Android/desktop 2026.12.39 (code 39, not built): the **live info panel**
+(`data/LiveMatch.kt` shared; Android `player/MatchPanel.kt`, desktop `LivePanel.kt`): while a live channel with a
+match plays (found from `/sport/day?all=1` by channel + time, or given by the match page's Watch), a button / the
+blue key / a long press on Info (desktop: I) opens Live, Stats, Table, Other matches, Lineups on the right (~30 %;
+phone portrait: under the video), refreshed every 30 s, `GET /sport/match/{id}?reveal=0` (never reveals a spoiler;
+"Show the score" does). The **split screen** (`data/Split.kt` shared, docs/API_SPLIT.md; Android
+`player/SecondScreen.kt` + `SplitView.kt`, a second ExoPlayer in a TextureView; desktop `SplitDesktop.kt`, a second
+mpv): `/streams/status` first, layouts side by side / picture-in-picture (4 corners) / big + small / stacked, the
+backdrop (6 kinds) and the sound (Screen 1 / 2 / Both) per profile (`split_prefs`; desktop `Personal.split`), no
+picture in 10 s = "this device cannot play two videos" (remembered per device, reported, the info panel instead).
 When you build, raise the version, fill in "Last built"; fill in
 "Published" only when it was really published or installed. A built but
 unpublished version is fine; say so in the table.
