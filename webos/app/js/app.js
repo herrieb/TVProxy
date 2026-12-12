@@ -3,14 +3,14 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.30.0';
+  var VERSION = '1.31.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
 
   // Family profiles (app/family.py): these settings are kept per profile on this TV; the rest is the TV's own.
   var PERSONAL = ['askLog', 'recent', 'watch', 'watchHours', 'subSettings', 'subLang', 'seriesSeason', 'lastChannel', 'lastStation', 'vizMode',
-    'toldEpisodes', 'filmGenre', 'hiddenGroups', 'startLast', 'eqMode', 'liveTab', 'radioTab', 'lang', 'theme', 'showScores'];
+    'toldEpisodes', 'filmGenre', 'hiddenGroups', 'startLast', 'eqMode', 'liveTab', 'radioTab', 'lang', 'theme', 'showScores', 'goalAlerts'];
   var PROFILE = null;
   try { PROFILE = JSON.parse(localStorage.getItem('tvproxy.profile') || 'null'); } catch (e) { PROFILE = null; }
   function skey(k) { return 'tvproxy.' + (PROFILE && PROFILE.id && PERSONAL.indexOf(k) >= 0 ? 'p' + PROFILE.id + '.' : '') + k; }
@@ -55,7 +55,7 @@
     me: null, view: 'today', recTab: 'library', groups: [], channels: [], nowNext: {}, status: {}, library: null,
     upcoming: null, homeOk: {}, playing: null, guideKey: null, guideDay: 0, guideItems: null, lastKey: null,
     quality: store.get('quality', 'auto'), followId: null, warned: store.get('warned', []),
-    askLog: store.get('askLog', []), askChosen: false, sport: { date: null, sub: null }, showScores: store.get('showScores', false), hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: [], remShown: [],
+    askLog: store.get('askLog', []), askChosen: false, sport: { date: null, sub: null }, showScores: store.get('showScores', false), goalAlerts: store.get('goalAlerts', 'off'), sportPrefs: null, review: null, hidden: store.get('hiddenGroups', []), startLast: store.get('startLast', false), reminders: [], remShown: [],
     watch: store.get('watch', {}), filmQ: '', liveTab: store.get('liveTab', ''), radioTab: store.get('radioTab', ''), filmGenre: store.get('filmGenre', '*'), clTab: null,
     guideTab: 'channel', searchQ: '', searchItems: null, gridFilter: 'fav', gridItems: {}, gridLoaded: null,
     adult: { available: false, shown: false, unlocked: false, categories: [], items: null, category: '', q: '', key: null },
@@ -130,7 +130,7 @@
     if (S.profile && S.profile.id) headers['X-Profile'] = String(S.profile.id);
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     var ctrl = new AbortController();
-    var timer = setTimeout(function () { ctrl.abort(); }, 20000);
+    var timer = setTimeout(function () { ctrl.abort(); }, opts.timeout || 20000);
     return fetch(S.server + '/api/app/v1' + path, { method: method, headers: headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctrl.signal })
       .then(function (r) {
         clearTimeout(timer);
@@ -335,7 +335,7 @@
       loadAll().then(function () {
         if (S.startLast && !S.playing) { var g = S.groups.filter(function (x) { return x.key === store.get('lastChannel', ''); })[0]; if (g) playLive(g); }
       });
-      askErrorReports(); sendReports(); moveOldReminders(); hello();
+      askErrorReports(); sendReports(); moveOldReminders(); hello(); loadSportPrefs(); remoteStart();
     }, function (e) {
       if (e.status === 401) signedOut(); else { S.view = 'today'; render(); toast(e.message); loadAll(); }
     });
@@ -357,6 +357,7 @@
     else if (S.view === 'ask') page = askView();
     else if (S.view === 'picks') page = picksView();
     else if (S.view === 'sport') page = sportView();
+    else if (S.view === 'review') page = reviewView();
     else if (S.view === 'details' && S.details) page = detailsView();
     else if (S.view === 'guide') page = guideView();
     else if (S.view === 'recordings') page = recordingsView();
@@ -965,6 +966,7 @@
     copies = {}; S.channels = []; S.groups = []; S.nowNext = {}; S.films = null; S.series = null; S.library = null;
     S.askLog = store.get('askLog', []); S.askChosen = false; S.picks = null;
     S.sport = { date: null, sub: null }; S.showScores = store.get('showScores', false); S.rated = null;
+    S.goalAlerts = store.get('goalAlerts', 'off'); S.sportPrefs = null; S.review = null; goalReset(); loadSportPrefs();
     S.today = null; S.cont = null; S.seriesShow = null; S.details = null; S.timeLeft = null; S.timeWarned = false;
     hideAdult();
     applyLang();
@@ -1608,6 +1610,8 @@
       gamesBlock(list, TD.games);
       todayRow(list, 'matches', T('Formula 1'), notOver((TD.matches || []).filter(function (m) { return m.competition_id === 'f1'; })), matchCard);
     } else todayRow(list, 'matches', T('Matches today'), notOver(TD.matches), matchCard);
+    weeklyPickBlock(list, TD);
+    if (TD.review && TD.review.available !== false && TD.review.year) todayRow(list, 'review', T('Year in review'), [TD.review], reviewCard);
     todayRow(list, 'nathigh', T('Highlights: the national teams'), TD.national_highlights, matchCard);
     var favs = S.groups.filter(function (g) { return g.favorite; }), live = [];
     Logic.orderFavourites(favs, S.watch, now()).forEach(function (p) { live = live.concat(p.items); });
@@ -3231,7 +3235,7 @@
     }, function (e) { P.loading = false; P.error = e.message; if (S.view === 'sport' && !S.playing) render(); });
   }
   function openSportMatch(m) {
-    var P = S.sport; S.view = 'sport'; P.sub = 'match'; P.matchId = m.id; P.match = null; P.matchStub = m;
+    var P = S.sport; S.view = 'sport'; P.sub = 'match'; P.matchId = m.id; P.match = null; P.matchStub = m; P.keepHidden = !!m.spoiler;
     render(); Nav.refresh('sm-back');
     loadSportMatch(false);
   }
@@ -3239,6 +3243,7 @@
     var P = S.sport, id = P.matchId;
     return api('GET', '/sport/match/' + id + '?lang=' + T.lang()).then(function (r) {
       if (P.matchId !== id) return;
+      if (!quiet) P.keepHidden = !!(r && (r.was_spoiler || r.spoiler));   // just revealed: still hidden on this page until asked
       P.match = r;
       if (S.view === 'sport' && P.sub === 'match' && !S.playing) { var keep = Nav.currentId(); render(); Nav.refresh(quiet ? keep : 'sm-watch'); }
     }, function (e) { if (!quiet) toast(e.message); });
@@ -3253,6 +3258,7 @@
   }
   function toggleScores() {
     S.showScores = !S.showScores; store.set('showScores', S.showScores);
+    if (S.sport) S.sport.keepHidden = false;
     var keep = Nav.currentId(); render(); Nav.refresh(keep);
   }
   function scoresButton(id) {
@@ -3287,17 +3293,22 @@
     if (/postp|cancel|susp/i.test(m.status || '')) return h('span', { class: 'sp-ft', text: m.status });
     return h('span', { class: 'sp-ko', text: fmtTime(m.kickoff) });
   }
-  function scoreText(m) {
+  /** The score of this match is not shown: scores hidden, or a recording of it not watched yet (spoiler). */
+  function scoreHidden(m) { return Logic.scoreHidden(m, S.showScores); }
+  function scoreText(m, hide) {
     if (m.state === 'pre' || m.home.score == null) return T('vs');
-    return S.showScores ? m.home.score + ' – ' + m.away.score : '? – ?';
+    return hide || scoreHidden(m) ? '? – ?' : m.home.score + ' – ' + m.away.score;
   }
+  /** ⭐ a followed team plays; 🎞 recorded and not watched yet (no spoilers). */
+  function mineMark(m) { return m.mine ? h('span', { class: 'sp-mine', text: '⭐' }) : null; }
+  function spoilerMark(m) { return m.spoiler ? h('span', { class: 'sp-spoiler', text: '🎞 ' + T('Recorded · no spoilers') }) : null; }
   /** A match in a league row (Today) */
   function gameCard(m) {
     return h('div', { class: 'tcard game f' + (m.state === 'in' ? ' live' : ''), 'data-id': 'g-' + m.id, onclick: function () { openSportMatch(m); } },
-      h('div', { class: 'row' }, matchClock(m), h('div', { class: 'grow' }), recMark(m)),
+      h('div', { class: 'row' }, mineMark(m), matchClock(m), h('div', { class: 'grow' }), m.spoiler ? spoilerMark(m) : recMark(m)),
       h('div', { class: 'g-teams' },
         h('div', { class: 'g-team' }, teamLogo(m.home), h('div', { class: 'ellipsis', text: m.home.name })),
-        h('div', { class: 'g-score' + (m.state !== 'pre' && !S.showScores ? ' hidden' : ''), text: scoreText(m) }),
+        h('div', { class: 'g-score' + (scoreHidden(m) ? ' hidden' : ''), text: scoreText(m) }),
         h('div', { class: 'g-team' }, teamLogo(m.away), h('div', { class: 'ellipsis', text: m.away.name }))),
       h('div', { class: 'sub ellipsis', text: m.channels && m.channels.length ? '📺 ' + matchChannels(m) : T('Not in your channels') }));
   }
@@ -3309,7 +3320,7 @@
     leagues.forEach(function (lg) {
       list.appendChild(h('div', { class: 'row sp-league' }, lg.logo ? h('img', { class: 'sp-lglogo', src: lg.logo }) : null,
         h('div', { class: 'grow', text: lg.name + (lg.live ? '  ·  ● ' + lg.live + ' ' + T('live') : '') })));
-      var cards = lg.matches.map(gameCard);
+      var cards = Logic.mineFirst(lg.matches).map(gameCard);
       if (lg.table) cards.push(h('div', { class: 'tcard game-table f', 'data-id': 'gt-' + lg.id, onclick: function () { S.view = 'sport'; openSportTable(lg.id, lg.name); } },
         h('div', { class: 'gt-ic', text: '📊' }), h('div', { text: lg.live ? T('Live table') : T('Table') })));
       list.appendChild(h('div', { class: 'trow', 'data-scroll': true, 'data-row': 'g-' + lg.id }, cards));
@@ -3319,6 +3330,7 @@
     var P = S.sport;
     if (P.sub === 'match') return sportMatchView();
     if (P.sub === 'table') return sportTableView();
+    if (P.sub === 'teams') return sportTeamsView();
     var head = h('div', { class: 'row' }, h('div', { class: 'title grow', text: T('Sport') }), scoresButton(),
       btn(P.all ? T('My competitions') : T('All competitions'), function () { P.all = !P.all; loadSport(P.date); }, P.all ? 'on' : '', 'sp-all'));
     if (!P.day) return [head, h('div', { class: 'sub', text: P.error || T('Loading…') })];
@@ -3328,19 +3340,20 @@
         d.date === D.date ? 'on' : '', 'sp-day-' + d.date, d.date === D.date);
     }));
     var list = h('div', { class: 'scroll sp-list', style: { top: '250px' } });
+    list.appendChild(myTeamsBlock());
     if (!D.leagues.length) list.appendChild(h('div', { class: 'sub', text: P.loading ? T('Loading…') : T('No matches of your competitions on this day') }));
     D.leagues.forEach(function (lg) {
       list.appendChild(h('div', { class: 'row sp-league' }, lg.logo ? h('img', { class: 'sp-lglogo', src: lg.logo }) : null,
         h('div', { class: 'grow', text: lg.name + (lg.live ? '  ·  ● ' + lg.live + ' ' + T('live') : '') }),
         lg.table ? btn('📊 ' + (lg.live ? T('Live table') : T('Table')), function () { openSportTable(lg.id, lg.name); }, null, 'sp-t-' + lg.id) : null));
-      lg.matches.forEach(function (m) {
-        list.appendChild(h('div', { class: 'sp-row f' + (m.state === 'in' ? ' live' : ''), 'data-id': 'sp-' + m.id, onclick: function () { openSportMatch(m); } },
-          h('div', { class: 'sp-when' }, matchClock(m)),
+      Logic.mineFirst(lg.matches).forEach(function (m) {
+        list.appendChild(h('div', { class: 'sp-row f' + (m.state === 'in' ? ' live' : '') + (m.mine ? ' mine' : ''), 'data-id': 'sp-' + m.id, onclick: function () { openSportMatch(m); } },
+          h('div', { class: 'sp-when' }, mineMark(m), matchClock(m)),
           h('div', { class: 'sp-side home' }, h('span', { class: 'ellipsis', text: m.home.name }), teamLogo(m.home, 'small')),
-          h('div', { class: 'sp-mid' + (m.state !== 'pre' && !S.showScores ? ' hidden' : ''), text: scoreText(m) }),
+          h('div', { class: 'sp-mid' + (scoreHidden(m) ? ' hidden' : ''), text: scoreText(m) }),
           h('div', { class: 'sp-side away' }, teamLogo(m.away, 'small'), h('span', { class: 'ellipsis', text: m.away.name })),
           h('div', { class: 'sp-ch ellipsis', text: m.channels && m.channels.length ? '📺 ' + matchChannels(m) : '' }),
-          recMark(m)));
+          m.spoiler ? spoilerMark(m) : recMark(m)));
       });
     });
     return [head, days, list];
@@ -3349,12 +3362,13 @@
   function sportTableView() {
     var P = S.sport, t = P.table;
     var head = h('div', { class: 'row' }, h('div', { class: 'title grow', text: (P.leagueName || '') + ' · ' + T('Table') }),
-      t && t.live ? h('span', { class: 'sp-live big', text: '● ' + T('LIVE') }) : null, scoresButton('st-scores'),
+      t && t.live ? h('span', { class: 'sp-live big', text: '● ' + T('LIVE') }) : null, t && t.spoiler ? null : scoresButton('st-scores'),
       btn(T('◀ Back'), function () { P.sub = null; render(); Nav.refresh('sp-t-' + P.league); }, null, 'st-back', true));
     if (!t) return [head, h('div', { class: 'sub', text: T('Loading…') })];
-    var showLive = t.live && S.showScores;
+    var showLive = t.live && S.showScores && !t.spoiler;
     var list = h('div', { class: 'scroll', style: { top: '140px' } });
-    if (t.live && !S.showScores) list.appendChild(h('div', { class: 'sub', style: { margin: '0 0 12px 8px' }, text: T('Matches are being played: this is the table before them. Show scores for the live table.') }));
+    if (t.spoiler) list.appendChild(h('div', { class: 'sub sp-spoiler-note', style: { margin: '0 0 12px 8px' }, text: '🎞 ' + T('You recorded a match in this table and have not watched it yet') }));
+    if (t.live && !showLive && !t.spoiler) list.appendChild(h('div', { class: 'sub', style: { margin: '0 0 12px 8px' }, text: T('Matches are being played: this is the table before them. Show scores for the live table.') }));
     (t.groups || []).forEach(function (g, gi) {
       if (g.name && t.groups.length > 1) list.appendChild(h('div', { class: 'section', text: g.name }));
       list.appendChild(h('div', { class: 'st-row st-headrow' }, ['#', '', T('Team'), T('P'), T('W'), T('D'), T('L'), T('Goals'), '+/-', T('Pts'), showLive ? T('Now') : ''].map(function (x, i) {
@@ -3404,26 +3418,32 @@
   function sportMatchView() {
     var P = S.sport, m = P.match || P.matchStub, D = (P.match && P.match.details) || {};
     if (!m) return [h('div', { class: 'sub', text: T('Loading…') })];
+    var spoil = !!(m.spoiler || P.keepHidden);       // recorded and not watched: hidden until "Show the score"
     var item = { program_id: m.program_id, start: m.kickoff, end: m.kickoff + 2 * 3600, title: m.home.name + ' – ' + m.away.name, recording: m.recording, channels: m.channels };
     var actions = [];
     if (m.channels && m.channels.length) actions.push(btn('▶ ' + T('Watch') + ' · ' + m.channels[0].name.replace(/^[A-Z]{2}:\s*/, ''), function () { watchChannel(matchIds(m)); }, 'primary', 'sm-watch'));
     recordButtons(item, false).forEach(function (b) { b.setAttribute('data-id', 'sm-rec'); actions.push(b); });
     var rb = reminderButton(item); if (rb) { rb.setAttribute('data-id', 'sm-remind'); actions.push(rb); }
-    if (m.state !== 'pre') actions.push(scoresButton('sm-scores'));
+    if (m.recording && m.recording.watchable) actions.unshift(btn('▶ ' + T('Watch recording'), function () { watchMatchRecording(m); }, 'primary', 'sm-watch-rec'));
+    if (m.state !== 'pre') {
+      if (spoil && S.showScores) actions.push(btn('👁 ' + T('Show the score'), function () { P.keepHidden = false; var k = Nav.currentId(); render(); Nav.refresh(k); }, null, 'sm-scores'));
+      else actions.push(scoresButton('sm-scores'));
+    }
     if (P.match && P.match.has_table) actions.push(btn('📊 ' + T('Table'), function () { openSportTable(m.league, P.match.league_name); }, null, 'sm-table'));
     actions.push(btn(T('◀ Back'), function () { P.sub = null; render(); Nav.refresh('sp-' + m.id); }, null, 'sm-back', !actions.length));
-    var hidden = m.state !== 'pre' && !S.showScores;
+    var hidden = m.state !== 'pre' && (!S.showScores || spoil);
     var hero = h('div', { class: 'sm-hero' + (m.state === 'in' ? ' live' : '') },
       h('div', { class: 'sm-team' }, teamLogo(m.home, 'big'), h('div', { class: 'sm-tname', text: m.home.name }),
         P.match && P.match.table_rows && P.match.table_rows.home ? h('div', { class: 'sub', text: '#' + P.match.table_rows.home.rank }) : null),
       h('div', { class: 'sm-center' },
         h('div', { class: 'sub', text: [(P.match && P.match.league_name) || '', fmtDay(m.kickoff) + ' ' + fmtTime(m.kickoff)].filter(Boolean).join(' · ') }),
-        h('div', { class: 'sm-score' + (hidden ? ' hidden' : ''), text: scoreText(m) }),
+        h('div', { class: 'sm-score' + (hidden ? ' hidden' : ''), text: scoreText(m, hidden) }),
         h('div', {}, matchClock(m)),
         m.note ? h('div', { class: 'sub', text: m.note }) : null),
       h('div', { class: 'sm-team' }, teamLogo(m.away, 'big'), h('div', { class: 'sm-tname', text: m.away.name }),
         P.match && P.match.table_rows && P.match.table_rows.away ? h('div', { class: 'sub', text: '#' + P.match.table_rows.away.rank }) : null));
     var blocks = [];
+    if (spoil && m.state !== 'pre') blocks.push(h('div', { class: 'sm-block sp-spoiler-note' }, h('div', { class: 'sub', text: '🎞 ' + T('You recorded this match and have not watched it yet: the score stays hidden') })));
     function block(id, title, body) { if (body) blocks.push(h('div', { class: 'sm-block f', 'data-id': 'sb-' + id }, h('div', { class: 'section', text: title }), body)); }
     if (m.channels && m.channels.length) block('ch', T('Where to watch'), h('div', { class: 'sub', text: matchChannelsWithTime(m) }));
     else block('ch', T('Where to watch'), h('div', { class: 'sub', text: T('This match is not in your channels (not in the guide)') }));
@@ -3438,7 +3458,7 @@
           return h('span', { class: 'sm-wdl ' + g.result, title: g.opponent, text: g.result }); }),
           h('div', { class: 'sub ellipsis grow', text: (D.form[sd] || []).map(function (g) { return (g.at === '@' ? '@ ' : '') + g.opponent + ' ' + g.score; }).slice(-3).join(' · ') }));
       })));
-      if (hidden && (D.events || []).length) block('hidden', T('Goals, cards and stats'), h('div', { class: 'sub', text: T('Hidden, so the score is not spoiled. Press “Show scores”.') }));
+      if (hidden && !spoil && (D.events || []).length) block('hidden', T('Goals, cards and stats'), h('div', { class: 'sub', text: T('Hidden, so the score is not spoiled. Press “Show scores”.') }));
       if (!hidden) {
         var evs = (D.events || []).filter(function (e) { return e.kind !== 'halftime' && e.kind !== 'fulltime'; });
         if (evs.length) block('events', T('Timeline'), h('div', { class: 'sm-events' }, evs.map(function (e) {
@@ -3463,6 +3483,403 @@
     } else block('wait', T('Loading…'), h('div', { class: 'sub', text: '' }));
     var scroll = h('div', { class: 'scroll sm-scroll', style: { top: '420px' } }, blocks);
     return [hero, h('div', { class: 'tabs sm-actions' }, actions), scroll];
+  }
+
+  // --- 1.31 (12 Dec): followed teams, goal alerts, no spoilers (docs/API_DEC12.md A-C) -----------------------------
+  // GET/PUT /sport/prefs: the goal alerts setting and the followed teams; their order is the recording priority.
+  var ALERT_NAMES = { off: 'Off', teams: 'My teams', all: 'All matches' };
+  function loadSportPrefs() {
+    if (!S.token) return Promise.resolve();
+    return api('GET', '/sport/prefs').then(function (r) {
+      if (!r) return;
+      S.sportPrefs = r; setAlertsLocal(r.goal_alerts || 'off');
+      if (S.view === 'sport' && !S.playing) { var k = Nav.currentId(); render(); Nav.refresh(k); }
+    }, function () { /* a server without it: no teams, no alerts */ });
+  }
+  function setAlertsLocal(v) {
+    if (v !== 'off' && S.goalAlerts === 'off') goalReset();      // switched on: only goals from now on
+    S.goalAlerts = v; store.set('goalAlerts', v);
+  }
+  function setGoalAlerts(v) {
+    setAlertsLocal(v);
+    var k = Nav.currentId(); render(); Nav.refresh(k);
+    api('PUT', '/sport/prefs', { goal_alerts: v }).then(function (r) { if (r) S.sportPrefs = r; }, function (e) { toast(e.message); });
+  }
+  function teamsOf() { return (S.sportPrefs && S.sportPrefs.teams) || []; }
+  /** Save the whole list (add, remove, move, record: the server takes the new list); the screen changes at once. */
+  function saveTeams(teams, focus) {
+    if (!S.sportPrefs) S.sportPrefs = { goal_alerts: S.goalAlerts, can_record: true, teams: [] };
+    S.sportPrefs.teams = teams;
+    if (S.view === 'sport' && !S.playing) { render(); Nav.refresh(focus || Nav.currentId()); }
+    return api('PUT', '/sport/prefs', { teams: teams.map(function (t) {
+      return { team_id: t.team_id, name: t.name, short: t.short || '', league: t.league || '', record: !!t.record }; }) })
+      .then(function (r) {
+        if (!r) return;
+        S.sportPrefs = r;
+        if (S.view === 'sport' && S.sport.sub === 'teams' && !S.playing) { var k = Nav.currentId(); render(); Nav.refresh(k); }
+      }, function (e) { toast(e.message); loadSportPrefs(); });
+  }
+  function moveTeam(i, dir) {
+    var teams = Logic.moveItem(teamsOf(), i, dir), j = i + dir;
+    if (j < 0 || j >= teams.length) return;
+    var focus = 'tm-' + (dir < 0 ? 'up' : 'down') + '-' + j;
+    if (dir < 0 && j === 0) focus = 'tm-down-0';
+    if (dir > 0 && j === teams.length - 1) focus = 'tm-up-' + j;
+    saveTeams(teams, focus);
+  }
+  function removeTeam(i) {
+    var teams = teamsOf().slice(); teams.splice(i, 1);
+    saveTeams(teams, teams.length ? 'tm-del-' + Math.min(i, teams.length - 1) : 'tm-search');
+  }
+  function toggleTeamRecord(i) {
+    var teams = teamsOf().map(function (t, n) { if (n !== i) return t; var c = {}; for (var k in t) c[k] = t[k]; c.record = !t.record; return c; });
+    saveTeams(teams, 'tm-rec-' + i);
+  }
+  function followTeam(t) {
+    var teams = teamsOf();
+    if (teams.some(function (x) { return x.team_id === t.team_id; })) { toast(T('You follow this team already')); return; }
+    if (teams.length >= 20) { toast(T('At most 20 teams')); return; }
+    saveTeams(teams.concat([{ team_id: t.team_id, name: t.name, short: t.short || '', logo: t.logo || '', league: t.league || '',
+      league_name: t.league_name || '', record: false, rule_id: null }]), 'tm-add-' + t.team_id);
+    toast(T('Following ') + t.name);
+  }
+  /** On the Sport page: my teams (to the editor) and the goal alerts setting. */
+  function myTeamsBlock() {
+    var teams = teamsOf();
+    return h('div', { class: 'sp-mine-block' },
+      h('div', { class: 'row' }, h('div', { class: 'section grow', text: '⭐ ' + T('My teams') }),
+        btn('✎ ' + T('Edit my teams'), openTeams, null, 'sp-teams')),
+      h('div', { class: 'sub sp-mine-list ellipsis', text: teams.length ? teams.map(function (t) { return t.name + (t.record ? ' ⏺' : ''); }).join('  ·  ')
+        : T('Follow your teams: their matches come first with a ⭐, and Berrie can record them') }),
+      h('div', { class: 'row sp-alerts' }, h('div', { class: 'sub', text: '⚽ ' + T('Goal alerts') + ':' }),
+        ['off', 'teams', 'all'].map(function (v) { return btn(T(ALERT_NAMES[v]), function () { setGoalAlerts(v); }, S.goalAlerts === v ? 'on' : '', 'ga-' + v); })));
+  }
+  function openTeams() {
+    var P = S.sport; S.view = 'sport'; P.sub = 'teams'; P.teamQ = ''; P.teamRes = null;
+    render(); Nav.refresh(teamsOf().length ? 'tm-back' : 'tm-search');
+    searchTeams('');
+  }
+  var teamTimer = null;
+  function searchTeams(q) {
+    var P = S.sport; P.teamQ = q;
+    return api('GET', '/sport/teams/search?q=' + encodeURIComponent(q)).then(function (r) {
+      if (P.teamQ !== q) return;
+      P.teamRes = (r && r.items) || []; fillTeamResults();
+    }, function (e) { P.teamRes = []; fillTeamResults(); toast(e.message); });
+  }
+  function teamResult(t) {
+    var on = teamsOf().some(function (x) { return x.team_id === t.team_id; });
+    return h('div', { class: 'tm-row tm-res f' + (on ? ' on' : ''), 'data-id': 'tm-add-' + t.team_id, onclick: function () { followTeam(t); } },
+      teamLogo(t, 'small'), h('div', { class: 'grow ellipsis', text: t.name }), h('div', { class: 'sub tm-lg ellipsis', text: t.league_name || '' }),
+      h('div', { class: 'tm-state', text: on ? '✓ ' + T('Following') : '+ ' + T('Follow') }));
+  }
+  /** Only the results change (not the page: the text field keeps its focus while typing). */
+  function fillTeamResults() {
+    var box = document.getElementById('tm-results'), P = S.sport;
+    if (!box) return;
+    box.innerHTML = '';
+    if (!P.teamRes) { box.appendChild(h('div', { class: 'sub', text: T('Loading…') })); return; }
+    if (!P.teamRes.length) { box.appendChild(h('div', { class: 'sub', text: T('No teams found') })); return; }
+    P.teamRes.forEach(function (t) { box.appendChild(teamResult(t)); });
+  }
+  function sportTeamsView() {
+    var P = S.sport, pr = S.sportPrefs || {}, teams = teamsOf(), canRec = pr.can_record !== false;
+    var head = h('div', { class: 'row' }, h('div', { class: 'title grow', text: '⭐ ' + T('My teams') }),
+      btn(T('◀ Back'), function () { P.sub = null; render(); Nav.refresh('sp-teams'); }, null, 'tm-back'));
+    var list = h('div', { class: 'scroll', style: { top: '140px' } });
+    list.appendChild(h('div', { class: 'sub tm-note', text: T('Their matches come first in the Sport lists.') + (canRec
+      ? ' ' + T('Record: Berrie records every match of the team. Higher in the list wins when two matches clash.') : '') }));
+    if (!teams.length) list.appendChild(h('div', { class: 'sub', style: { margin: '12px 8px' }, text: T('You do not follow a team yet: find one below') }));
+    teams.forEach(function (t, i) {
+      list.appendChild(h('div', { class: 'tm-row', 'data-id': 'tm-' + i },
+        h('div', { class: 'tm-pos', text: String(i + 1) }), teamLogo(t, 'small'),
+        h('div', { class: 'grow' }, h('div', { class: 'ellipsis', text: t.name }), h('div', { class: 'sub ellipsis', text: t.league_name || '' })),
+        i > 0 ? btn('▲', function () { moveTeam(i, -1); }, 'tm-mv', 'tm-up-' + i) : h('div', { class: 'tm-gap' }),
+        i < teams.length - 1 ? btn('▼', function () { moveTeam(i, 1); }, 'tm-mv', 'tm-down-' + i) : h('div', { class: 'tm-gap' }),
+        canRec ? btn('⏺ ' + T('Record') + ': ' + (t.record ? T('On') : T('Off')), function () { toggleTeamRecord(i); }, t.record ? 'on' : '', 'tm-rec-' + i) : null,
+        btn('✕', function () { removeTeam(i); }, null, 'tm-del-' + i)));
+    });
+    var input = h('input', { type: 'text', value: P.teamQ || '', placeholder: T('Find a team: PSV, Fenerbahçe, Ajax…'), 'data-id': 'tm-search', class: 'f big-in' });
+    input.addEventListener('input', function () { clearTimeout(teamTimer); teamTimer = setTimeout(function () { searchTeams(input.value.trim()); }, 400); });
+    input.addEventListener('change', function () { clearTimeout(teamTimer); searchTeams(input.value.trim()); });
+    input.addEventListener('keydown', function (e) { if (e.keyCode === 13) { clearTimeout(teamTimer); searchTeams(input.value.trim()); input.blur(); } });
+    list.appendChild(h('div', { class: 'section', text: T('Add a team') }));
+    list.appendChild(h('div', { style: { width: '1300px', marginBottom: '16px' } }, input));
+    list.appendChild(h('div', { id: 'tm-results' }));
+    setTimeout(fillTeamResults, 0);
+    return [head, list];
+  }
+  /** The match's recording (recording: being recorded, from the start; completed: like the library). */
+  function watchMatchRecording(m) {
+    var rec = m.recording; if (!rec) return;
+    var title = m.home.name + ' – ' + m.away.name;
+    if (rec.state === 'recording') { playRecLive(rec.id, title, true); return; }
+    playItem({ kind: 'recording', recording_id: rec.id }, 0);
+  }
+
+  // Goal alerts: GET /sport/goals every 30 s (also while playing), a banner per goal, one at a time.
+  var GOAL = { since: null, seen: {}, queue: [], showing: null, busy: false, timer: null };
+  function goalReset() { GOAL.since = null; GOAL.queue = []; }
+  function pollGoals() {
+    if (!S.token || document.hidden || GOAL.busy || S.goalAlerts === 'off' || S.view === 'login') return Promise.resolve();
+    GOAL.busy = true;
+    var first = GOAL.since === null;
+    return api('GET', '/sport/goals' + (first ? '' : '?since=' + GOAL.since)).then(function (r) {
+      if (!r) return;
+      if (r.goal_alerts && r.goal_alerts !== S.goalAlerts) { S.goalAlerts = r.goal_alerts; store.set('goalAlerts', r.goal_alerts); }
+      (r.goals || []).forEach(function (g) {
+        if (GOAL.seen[g.id]) return;
+        GOAL.seen[g.id] = true;
+        if (!first) GOAL.queue.push(g);           // the first answer: only what is new from now on
+      });
+      if (r.now) GOAL.since = r.now;               // the server's clock, not the TV's
+      nextGoal();
+    }, function () {}).then(function () { GOAL.busy = false; });
+  }
+  setInterval(pollGoals, 30000);
+  /** The banner's content: with the scores hidden, or a match recorded and not watched, only which match. */
+  function goalContent(g) {
+    var home = g.home.name || g.home.short || '', away = g.away.name || g.away.short || '';
+    if (!S.showScores || g.spoiler) return [h('span', { class: 'gb-ball', text: '⚽ ' }), T('Goal in ') + home + ' – ' + away];
+    var who = [g.minute || '', g.player || ''].filter(Boolean).join(' ');
+    return [h('span', { class: 'gb-ball', text: '⚽ ' }), h('b', { class: 'gb-score', text: g.home_score + '–' + g.away_score }),
+      who ? ' · ' + who : '', ' · ', teamLogo(g.home, 'small'),
+      h('span', { class: g.side === 'home' ? 'gb-scorer' : '', text: home }), ' – ',
+      h('span', { class: g.side === 'away' ? 'gb-scorer' : '', text: away }), teamLogo(g.away, 'small')];
+  }
+  function nextGoal() {
+    if (GOAL.showing || !GOAL.queue.length) return;
+    var g = GOAL.queue.shift();
+    var el = h('div', { class: 'goal-banner', id: 'goal-banner', onclick: function () {
+      closeGoal();
+      if (S.playing) stopVideoQuiet();
+      openSportMatch({ id: g.match_id, home: g.home, away: g.away, kickoff: g.at, state: 'in', channels: [], spoiler: g.spoiler });
+    } }, goalContent(g));
+    document.body.appendChild(el);
+    GOAL.showing = el;
+    GOAL.timer = setTimeout(closeGoal, 8000);
+  }
+  function closeGoal() {
+    clearTimeout(GOAL.timer);
+    if (GOAL.showing && GOAL.showing.parentNode) GOAL.showing.parentNode.removeChild(GOAL.showing);
+    GOAL.showing = null;
+    if (GOAL.queue.length) GOAL.timer = setTimeout(nextGoal, 600);
+  }
+
+  // --- Berrie's weekly pick and the year in review (docs/API_DEC12_PICK_REVIEW.md) -----------------------------------
+  function weeklyPickBlock(list, TD) {
+    var wp = TD.weekly_pick, f = wp && wp.film;
+    if (!f) return;
+    var reason = (wp.reasons && wp.reasons[T.lang()]) || wp.reason || '';
+    var facts = [f.year, f.rating ? '★ ' + f.rating : '', f.runtime ? fmtDur(f.runtime * 60) : '', (f.genres || []).join(', ')].filter(Boolean).join(' · ');
+    var actions = [
+      f.vod_id ? btn('▶ ' + T('Play'), function () { playItem({ kind: 'provider', vod: f.vod_id, title: f.title }, 0); }, 'primary', 'wp-play') : null,
+      f.trailer ? btn('▶ ' + T('Trailer'), function () { playTrailer({ youtube: f.trailer, url: 'https://www.youtube.com/watch?v=' + f.trailer }); }, f.vod_id ? null : 'primary', 'wp-trailer') : null,
+      btn('✕ ' + T('Not for me'), skipWeeklyPick, null, 'wp-skip')];
+    var pic = f.backdrop || f.poster;
+    list.appendChild(h('div', { class: 'wp-hero', 'data-row': 'wp' },
+      pic ? h('div', { class: 'wp-bg' + (f.backdrop ? '' : ' poster-only') }, posterImg(pic)) : null,
+      h('div', { class: 'wp-body' },
+        h('div', { class: 'wp-label', text: '✨ ' + T('Berrie\'s pick of the week') }),
+        h('div', { class: 'wp-title ellipsis', text: f.title }),
+        facts ? h('div', { class: 'sub wp-facts', text: facts }) : null,
+        reason ? h('div', { class: 'wp-reason', text: reason }) : null,
+        h('div', { class: 'wp-actions' }, actions))));
+  }
+  function skipWeeklyPick() {
+    api('POST', '/weekly-pick/skip?lang=' + T.lang()).then(function (r) {
+      if (!S.today) return;
+      S.today.weekly_pick = r && r.film ? r : null;
+      store.set('today.' + todayDay(), S.today);
+      if (!S.today.weekly_pick) toast(T('No other pick this week'));
+      if (S.view === 'today' && !S.playing) { render(); Nav.refresh(S.today.weekly_pick ? 'wp-skip' : 'menu-today'); }
+    }, function (e) { toast(e.message); });
+  }
+  function reviewTitle(year) { return T('Your %s on Berrie').replace('%s', year); }
+  function reviewCard(rv) {
+    return h('div', { class: 'card f rv-entry', 'data-id': 'rv-entry', onclick: function () { openReview(rv.year); } },
+      h('div', { class: 'rv-entry-ic', text: '🎉' }),
+      h('div', { class: 'tip-title', text: reviewTitle(rv.year) }),
+      h('div', { class: 'sub', text: T('Your year in numbers: hours, films, series, channels and more') }));
+  }
+  function openReview(year) {
+    S.view = 'review'; S.review = { year: year, data: null, error: null };
+    render(); Nav.refresh('rv-back');
+    var R = S.review;
+    return api('GET', '/review?year=' + year + '&lang=' + T.lang()).then(function (r) {
+      if (S.review !== R) return;
+      R.data = r || {};
+      if (S.view === 'review' && !S.playing) { render(); Nav.refresh('rv-back'); }
+    }, function (e) { R.error = e.message; if (S.view === 'review' && !S.playing) render(); });
+  }
+  function num(n) { return (Math.round((+n || 0) * 10) / 10).toLocaleString(T.locale()); }
+  function bigNum(n, label) { return h('div', { class: 'rv-num' }, h('div', { class: 'rv-n', text: num(n) }), h('div', { class: 'rv-l', text: label })); }
+  function reviewView() {
+    var R = S.review || {}, d = R.data;
+    var head = h('div', { class: 'row rv-head' }, h('div', { class: 'title grow rv-title', text: '🎉 ' + reviewTitle(R.year || '') }),
+      btn(T('◀ Back'), openToday, null, 'rv-back'));
+    if (!d) return [h('div', { class: 'rv-confetti' }), head, h('div', { class: 'sub', text: R.error || T('Loading…') })];
+    var list = h('div', { class: 'scroll rv-list', style: { top: '150px' } }), n = 0;
+    function section(icon, title, body) {
+      list.appendChild(h('div', { class: 'rv-sec f', 'data-id': 'rv-' + (n++) }, h('div', { class: 'rv-sec-t', text: icon + ' ' + title }), body));
+    }
+    function tops(items, img, sub) {
+      return items && items.length ? h('div', { class: 'rv-tops' }, items.slice(0, 6).map(function (x, i) {
+        var pic = x[img];
+        return h('div', { class: 'rv-top' }, h('div', { class: 'rv-rank', text: String(i + 1) }),
+          pic ? h('div', { class: img === 'logo' ? 'rv-logo' : 'rv-poster' }, posterImg(pic)) : null,
+          h('div', { class: 'rv-top-t ellipsis', text: x.title || x.name || '' }), h('div', { class: 'sub', text: sub(x) }));
+      })) : null;
+    }
+    var sections = ['films', 'series', 'tv', 'recordings', 'radio', 'sport', 'berrie'];
+    var empty = !d.hours_total && sections.every(function (k) { return !d[k]; }) && !(d.facts || []).length;
+    if (empty) section('🌱', T('Not much to show yet.'), h('div', { class: 'sub', text: T('Watch, record and vote: next time there is more to see here') }));
+    if (!empty && (d.hours_total || (d.by_month || []).length)) {
+      var months = d.by_month || [], max = Math.max.apply(null, months.concat([0.1]));
+      section('⏱', T('Your year'), h('div', {},
+        h('div', { class: 'row' }, bigNum(d.hours_total, T('hours of watching')),
+          d.busiest_day ? bigNum(d.busiest_day.hours, T('hours on your busiest day: ') + fmtDay(new Date(d.busiest_day.date + 'T12:00:00').getTime() / 1000)) : null),
+        months.length ? h('div', { class: 'rv-bars' }, months.map(function (v, i) {
+          return h('div', { class: 'rv-bar' }, h('div', { class: 'rv-bar-v', text: v ? num(v) : '' }),
+            h('i', { style: { height: Math.max(4, Math.round(200 * v / max)) + 'px' } }),
+            h('div', { class: 'rv-bar-m', text: new Date(2026, i, 1).toLocaleDateString(T.locale(), { month: 'short' }) }));
+        })) : null));
+    }
+    var F = d.films;
+    if (F) section('🎬', T('Films'), h('div', {}, h('div', { class: 'row' }, bigNum(F.count, T('films')), bigNum(F.hours, T('hours'))),
+      tops(F.top, 'poster', function (x) { return [x.year, num(x.hours) + ' h'].filter(Boolean).join(' · '); })));
+    var SE = d.series;
+    if (SE) section('📺', T('Series'), h('div', {}, h('div', { class: 'row' }, bigNum(SE.episodes, T('episodes')), bigNum(SE.hours, T('hours'))),
+      tops(SE.top, 'poster', function (x) { return x.episodes + T(' episodes') + ' · ' + num(x.hours) + ' h'; })));
+    var TV = d.tv;
+    if (TV) section('📡', T('Live TV'), h('div', {}, h('div', { class: 'row' }, bigNum(TV.hours, T('hours'))),
+      tops(TV.top_channels, 'logo', function (x) { return num(x.hours) + ' h'; }),
+      TV.since ? h('div', { class: 'sub rv-note', text: T('Since ') + fmtDay(new Date(TV.since + 'T12:00:00').getTime() / 1000) + (TV.shared ? T(', the whole household') : '') }) : null));
+    var RC = d.recordings;
+    if (RC) section('⏺', T('Recordings'), h('div', {}, h('div', { class: 'row' }, bigNum(RC.watched, T('watched')), bigNum(RC.hours, T('hours')), bigNum(RC.recorded, T('recorded'))),
+      tops(RC.top, 'none', function (x) { return x.count + '×'; })));
+    var SP = d.sport;
+    if (SP) section('⚽', T('Sport'), h('div', {}, h('div', { class: 'row' }, bigNum(SP.matches_recorded, T('matches recorded')), bigNum(SP.matches_watched, T('matches watched')), bigNum(SP.hours, T('hours'))),
+      (SP.top_teams || []).length ? h('div', { class: 'sub rv-note', text: T('Your teams: ') + SP.top_teams.join(', ') }) : null));
+    var RA = d.radio;
+    if (RA) section('📻', T('Radio'), h('div', {}, h('div', { class: 'row' }, bigNum(RA.recordings, T('radio recordings'))),
+      tops(RA.top_stations, 'logo', function (x) { return x.recordings + '×'; })));
+    var B = d.berrie;
+    if (B) section('👍', T('Berrie picks'), h('div', {}, h('div', { class: 'row' }, bigNum(B.votes, T('votes')), bigNum(B.liked, T('liked')),
+      bigNum(B.superliked, T('loved')), bigNum(B.disliked, T('not for you'))),
+      B.top_genre ? h('div', { class: 'sub rv-note', text: T('Your favourite genre: ') + B.top_genre }) : null));
+    if ((d.facts || []).length) section('✨', T('Did you know?'), h('ul', { class: 'rv-facts' }, d.facts.map(function (f) { return h('li', { text: f }); })));
+    return [h('div', { class: 'rv-confetti' }), head, list];
+  }
+
+  // --- the phone as a remote (docs/API_DEC12.md E): the TV long-polls GET /remote/next ------------------------------
+  // The keys go through the same key handling as the real remote (focus, OSD, player); "text" goes into the
+  // focused text field, else into Search. One poll at a time, only while the app is open and visible.
+  var REMOTE = { on: false, busy: false, fail: 0, timer: null, muted: false, noLuna: false };
+  var REMOTE_KEYS = { up: K.UP, down: K.DOWN, left: K.LEFT, right: K.RIGHT, ok: K.OK, back: K.BACK, play_pause: K.PLAY, stop: K.STOP,
+    rewind: K.REW, forward: K.FF, ch_up: K.CH_UP, ch_down: K.CH_DOWN, info: K.INFO, red: K.RED, green: K.GREEN, yellow: K.YELLOW, blue: K.BLUE };
+  function remoteStart() { if (REMOTE.on) return; REMOTE.on = true; REMOTE.fail = 0; remotePoll(); }
+  function remotePoll() {
+    clearTimeout(REMOTE.timer); REMOTE.timer = null;
+    if (!S.token || document.hidden || S.view === 'login') { REMOTE.on = false; return; }   // started again when the app is back
+    if (REMOTE.busy) return;
+    REMOTE.busy = true;
+    var asked = Date.now();
+    api('GET', '/remote/next?device_id=' + encodeURIComponent(DEVICE_ID) + '&wait=25&name=' + encodeURIComponent(store.get('deviceName', 'LG TV')) + '&kind=webos',
+      undefined, { timeout: 35000 }).then(function (r) {
+      REMOTE.busy = false; REMOTE.fail = 0;
+      r = r || {};
+      var empty = !(r.keys || []).length && (r.text === null || r.text === undefined);
+      return runRemote(r).then(function () {
+        // the next poll at once; a server that answers an empty poll at once is not asked again right away
+        REMOTE.timer = setTimeout(remotePoll, empty && !r.more && Date.now() - asked < 1000 ? 2000 : 0);
+      });
+    }, function (e) {
+      REMOTE.busy = false; REMOTE.fail++;
+      var wait = e.status === 404 ? 300000 : Math.min(60000, 5000 * Math.pow(2, REMOTE.fail - 1));   // 404: a server without it
+      REMOTE.timer = setTimeout(remotePoll, wait);
+    });
+  }
+  function runRemote(r) {
+    var keys = document.hidden ? [] : (r.keys || []).slice();      // the app went to the background meanwhile: not on a hidden app
+    if (document.hidden) r = { text: null };
+    return new Promise(function (done) {
+      (function next() {
+        if (!keys.length) { if (typeof r.text === 'string') remoteText(r.text); done(); return; }
+        remoteKey(keys.shift());
+        if (keys.length) setTimeout(next, 80); else next();
+      })();
+    });
+  }
+  /** A key as if it was pressed on the remote: through the app's own key handling. */
+  function pressKey(code) {
+    var ev;
+    try { ev = new KeyboardEvent('keydown', { keyCode: code, which: code, bubbles: true, cancelable: true }); } catch (e) { ev = null; }
+    if (!ev) { ev = document.createEvent('Event'); ev.initEvent('keydown', true, true); }
+    if (ev.keyCode !== code) {                       // Chrome ignores keyCode in the constructor
+      try { Object.defineProperty(ev, 'keyCode', { get: function () { return code; } }); Object.defineProperty(ev, 'which', { get: function () { return code; } }); } catch (e) { /* jsdom */ }
+    }
+    var a = document.activeElement, target = a && a.tagName === 'INPUT' ? a : document;
+    target.dispatchEvent(ev);
+  }
+  function remoteKey(name) {
+    name = String(name);
+    if (/^[0-9]$/.test(name)) { pressKey(48 + (+name)); return; }
+    if (name === 'home') {
+      while (document.querySelector('#overlay .scrim')) closeDialog();
+      if (S.radio) stopRadio();
+      if (S.playing) stopVideo();
+      openToday(); return;
+    }
+    if (name === 'guide') {
+      while (document.querySelector('#overlay .scrim')) closeDialog();
+      if (S.radio) stopRadio();
+      if (S.playing) stopVideo();
+      S.view = 'guide'; render(); Nav.refresh('menu-guide'); return;
+    }
+    if (name === 'vol_up' || name === 'vol_down' || name === 'mute') { remoteVolume(name); return; }
+    if (REMOTE_KEYS[name]) pressKey(REMOTE_KEYS[name]);
+  }
+  /** Text from the phone: into the focused text field (its content replaced, as if typed), else a search. */
+  function remoteText(text) {
+    var cur = Nav.current(), a = document.activeElement;
+    var input = cur && cur.tagName === 'INPUT' && document.body.contains(cur) ? cur : a && a.tagName === 'INPUT' ? a : null;
+    if (input) {
+      input.value = text;
+      ['input', 'change'].forEach(function (t) { var ev = document.createEvent('Event'); ev.initEvent(t, true, false); input.dispatchEvent(ev); });
+      return;
+    }
+    while (document.querySelector('#overlay .scrim')) closeDialog();
+    if (S.radio) stopRadio();
+    if (S.playing) stopVideo();
+    S.view = 'search';
+    runSearch(text);
+    Nav.refresh('search-in');
+  }
+  /** Volume from the phone: the TV's own (luna com.webos.audio) when webOS lets the app; else the player's volume. */
+  function remoteVolume(name) {
+    var method = { vol_up: 'volumeUp', vol_down: 'volumeDown', mute: 'setMuted' }[name];
+    if (window.PalmServiceBridge && !REMOTE.noLuna) {
+      try {
+        var b = new window.PalmServiceBridge();
+        b.onservicecallback = function (msg) {
+          var r = {}; try { r = JSON.parse(msg); } catch (e) { /* none */ }
+          if (r.returnValue === false) { REMOTE.noLuna = true; playerVolume(name); }    // not allowed: the player's own from now on
+        };
+        if (name === 'mute') REMOTE.muted = !REMOTE.muted;
+        b.call('luna://com.webos.audio/' + method, JSON.stringify(name === 'mute' ? { muted: REMOTE.muted } : {}));
+        window._volBridge = b;
+        return;
+      } catch (e) { REMOTE.noLuna = true; }
+    }
+    playerVolume(name);
+  }
+  function playerVolume(name) {
+    var el = S.radio ? radioAudio : video;
+    if (!S.playing && !S.radio) return;                // nothing plays: nothing to change
+    if (name === 'mute') el.muted = !el.muted;
+    else { el.muted = false; el.volume = Math.max(0, Math.min(1, Math.round((el.volume + (name === 'vol_up' ? 0.1 : -0.1)) * 10) / 10)); }
+    toast(el.muted ? T('Sound off') : T('Volume ') + Math.round(el.volume * 100) + '%');
   }
 
   function detailsView() {
@@ -3786,16 +4203,16 @@
   // opened again from the launcher (webOS keeps the app in the background): like a fresh start, Adult hidden and locked
   document.addEventListener('webOSRelaunch', function () {
     if (S.adult.shown || S.adult.key) { hideAdult(); if (S.view === 'adult') S.view = 'today'; if (!S.playing || S.playing.mode !== 'adult') render(); }
-    if (S.token) loadAll();
+    if (S.token) { loadAll(); remoteStart(); }
   });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { saveProgress(false); if (S.playing && S.playing.mode !== 'recording') stopVideo(); else video.pause(); }
-    else if (S.token) { loadAll(); hello(); pollCast(); }   // back in the app: check what changed meanwhile
+    else if (S.token) { loadAll(); hello(); pollCast(); remoteStart(); pollGoals(); }   // back in the app: check what changed meanwhile
   });
 
   // for the tests (node + jsdom): run the timer work now instead of waiting for it
   window.TVProxyApp = { state: S, deviceId: DEVICE_ID, tick: function () { checkReminders(); checkSoon(); return loadStatus(); },
-    pollCast: function () { return pollCast(); }, vizReal: function () { return !!(viz && viz.isReal()); }, hello: function () { return hello(); }, tickClock: function () { tickClock(); } };
+    pollCast: function () { return pollCast(); }, pollGoals: function () { return pollGoals(); }, goalQueue: GOAL, remote: REMOTE, vizReal: function () { return !!(viz && viz.isReal()); }, hello: function () { return hello(); }, tickClock: function () { tickClock(); } };
 
   start();
 })();

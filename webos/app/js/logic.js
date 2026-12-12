@@ -354,7 +354,23 @@
     return out;
   }
 
-  var L = { tableAsShown: tableAsShown, formationRows: formationRows, adAt: adAt, shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
+  /** Sport, my teams: the list with item i moved one place up (dir -1) or down (+1); a copy, the same list at the ends. */
+  function moveItem(list, i, dir) {
+    var out = (list || []).slice(), j = i + dir;
+    if (i < 0 || i >= out.length || j < 0 || j >= out.length) return out;
+    var x = out[i]; out[i] = out[j]; out[j] = x;
+    return out;
+  }
+  /** Sport: the matches of a followed team ("mine") first, the rest in the server's order. */
+  function mineFirst(matches) {
+    var ms = matches || [];
+    return ms.filter(function (m) { return m.mine; }).concat(ms.filter(function (m) { return !m.mine; }));
+  }
+  /** Sport: is the score of this match hidden? Before kickoff there is none; a recorded match not watched yet
+   *  (spoiler) is hidden whatever "Show scores" says. */
+  function scoreHidden(m, showScores) { return !!m && m.state !== 'pre' && (!showScores || !!m.spoiler); }
+
+  var L = { moveItem: moveItem, mineFirst: mineFirst, scoreHidden: scoreHidden, tableAsShown: tableAsShown, formationRows: formationRows, adAt: adAt, shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, finished: finished, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
     orderFavourites: orderFavourites, addRecent: addRecent, greeting: greeting, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey,
