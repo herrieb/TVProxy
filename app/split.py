@@ -96,8 +96,10 @@ async def _side(request: web.Request, side, public: str) -> tuple[dict, tuple[st
         if not public:
             raise SplitError("SPLIT_NO_PUBLIC_URL", "This server has no public URL (Admin → Settings)", 503)
         value, _ = make_live_token(db_path, request["viewer"]["id"], channel["slug"])
-        return ({"url": f"{public}/live/{quote(channel['slug'], safe='')}.m3u8?lk={quote(value)}", "live": True},
-                ("local", cid))
+        from .compose import looks_hls
+        conn = await request.config_dict["connections"].get(channel["connection_id"])
+        return ({"url": f"{public}/live/{quote(channel['slug'], safe='')}.m3u8?lk={quote(value)}", "live": True,
+                 "hls": looks_hls(channel, conn)}, ("local", cid))
     if side.get("recording") is not None:
         rid = app_api._int(side.get("recording"))
         rec = await request.config_dict["recordings"].get(rid) if rid is not None else None

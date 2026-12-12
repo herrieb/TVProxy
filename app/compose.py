@@ -138,7 +138,10 @@ def build_command(inputs: list[dict], opts: dict, mode: str, out_dir: str, silen
             cmd += ["-re"]                       # a recording: as fast as it plays, not as fast as it reads
             if float(inp.get("offset") or 0) > 0:
                 cmd += ["-ss", f"{float(inp['offset']):.1f}"]
-        elif http and not src.split("?")[0].endswith(".m3u8"):
+        elif inp.get("hls"):
+            # an HLS playlist whose segments are /proxy?… URLs (no .ts): the demuxer must take them
+            cmd += ["-f", "hls", "-allowed_extensions", "ALL", "-extension_picky", "0"]
+        elif http:
             cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "4"]
         cmd += ["-i", src]
     n = len(inputs)
@@ -157,7 +160,7 @@ def build_command(inputs: list[dict], opts: dict, mode: str, out_dir: str, silen
             pos = f"x0=0:y0=0:x1={W}:y1={H}"
         cs = ":".join(f"c{i}={c.replace('#', '0x')}" for i, c in enumerate(cols))
         parts.append(f"gradients=s={W}x{H}:{cs}:nb_colors={len(cols)}:{pos}:speed=0:r={fps}:d={1 / fps:.3f},"
-                     f"format=yuv420p,loop=loop=-1:size=1,setpts=N/{fps}/TB[bg]")
+                     f"format=yuv420p,loop=loop=-1:size=1,setpts=N/{fps}/TB,fps={fps}[bg]")
     else:
         parts.append(f"color=c=black:s={W}x{H}:r={fps},format=yuv420p[bg]")
     for i in range(n):
@@ -216,6 +219,14 @@ _URL = re.compile(r"(https?://[^/\s'\"]+)[^\s'\"]*")
 def mask(text: str) -> str:
     """ffmpeg's output without tokens: every URL becomes its scheme and host."""
     return _URL.sub(lambda m: m.group(1) + "/…", text or "")
+
+
+def looks_hls(channel: dict, conn: dict | None) -> bool:
+    """Does this channel's provider answer an HLS playlist (else an MPEG-TS stream)? From its URL only."""
+    path = str(channel.get("upstream_path") or "")
+    base = str((conn or {}).get("base_url") or "")
+    return path.split("?")[0].endswith(".m3u8") or "output=hls" in path or "output=hls" in base \
+        or "output=m3u8" in path or "output=m3u8" in base
 
 
 def vaapi_ok() -> bool:
@@ -384,7 +395,8 @@ class Composer:
             else:
                 fails += 1
             hw = re.search(r"vaapi|VAAPI|hwaccel|hwupload|hwdownload|Impossible to convert|Failed to (create|init)", text)
-            if c.mode == "vaapi" and (hw or fails >= 2) and mode_i + 1 < len(modes):
+            opening = re.search(r"Error opening input|Server returned|Connection refused|timed out", text)
+            if c.mode == "vaapi" and (hw or (fails >= 3 and not opening)) and mode_i + 1 < len(modes):
                 mode_i += 1
                 logger.warning("compose-fallback id=%s to software", c.id)
                 continue
@@ -416,7 +428,8 @@ async def resolve_input(request, side: dict) -> dict:
         url = str(side["url"])
         if not url.startswith(("http://", "https://")) or len(url) > 4000:
             raise ComposeError("BAD_INPUT", "Only http(s) URLs can be combined")
-        return {"src": url, "live": bool(side.get("live")), "offset": 0.0 if side.get("live") else offset}
+        return {"src": url, "live": bool(side.get("live")), "offset": 0.0 if side.get("live") else offset,
+                "hls": bool(side.get("hls"))}
     db_path = app_api._db_path(request)
     if side.get("channel") is not None:
         from .main import make_live_token
@@ -426,8 +439,9 @@ async def resolve_input(request, side: dict) -> dict:
         if not channel or not channel.get("enabled") or (allowed and cid not in allowed):
             raise ComposeError("CHANNEL_NOT_ALLOWED", "This channel is not available here", 403)
         value, _ = make_live_token(db_path, request["viewer"]["id"], channel["slug"])
+        conn = await request.config_dict["connections"].get(channel["connection_id"])
         return {"src": f"{_loopback()}/live/{quote(channel['slug'], safe='')}.m3u8?lk={quote(value)}", "live": True,
-                "offset": 0.0}
+                "offset": 0.0, "hls": looks_hls(channel, conn)}
     if side.get("recording") is not None:
         rid = app_api._int(side.get("recording"))
         rec = await request.config_dict["recordings"].get(rid) if rid is not None else None

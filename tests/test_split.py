@@ -193,6 +193,9 @@ async def test_a_dutch_and_a_turkish_channel_become_one_video(pair, fake_ffmpeg,
     assert main_mod.check_live_token(pi["db"], lk) == (pi["viewer"]["id"], "nl-npo-1")
     # the Turkish channel: srv01's own, over its loopback with its own live link
     assert b["live"] and "/live/tr-trt-1.m3u8?lk=" in b["src"] and b["src"].startswith("http://127.0.0.1:")
+    assert b["hls"] is True and a["hls"] is False           # provider B: HLS (its segments are /proxy URLs)
+    hls_args = run["cmd"][run["cmd"].index(b["src"]) - 7:run["cmd"].index(b["src"])]
+    assert hls_args[:3] == ["-f", "hls", "-allowed_extensions"]
     assert run["opts"]["layout"] == "pip-br" and run["opts"]["audio"] == "both"
     # the TV plays it without a header; CORS for webOS
     path = out["url"][len(srv_base):]
