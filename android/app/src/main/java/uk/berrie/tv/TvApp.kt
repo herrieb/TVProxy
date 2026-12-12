@@ -40,6 +40,8 @@ class TvApp : Application(), ImageLoaderFactory {
         if (!AppState.isTv(this)) {
             uk.berrie.tv.notify.Notify.schedule(this)
             state.launch { runCatching { uk.berrie.tv.notify.Reminders.rescheduleAll(this@TvApp) } }
+        } else {
+            uk.berrie.tv.notify.Notify.scheduleServerWatch(this)   // "Berrie server is not reachable" on the TV box too
         }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = state.onForeground()

@@ -30,6 +30,7 @@ import kotlinx.serialization.Serializable
 import uk.berrie.tv.R
 import uk.berrie.tv.appState
 import uk.berrie.tv.data.Reminder
+import uk.berrie.tv.data.ServerWatch
 import uk.berrie.tv.data.SessionState
 import uk.berrie.tv.data.Upcoming
 import uk.berrie.tv.data.json
@@ -49,6 +50,7 @@ object Notify {
     const val CH_SYSTEM = "system"
     const val CH_UPDATES = "updates"
     const val CH_GOALS = "goals"
+    const val CH_SERVER = "server_status"
 
 
     fun channels(ctx: Context) {
@@ -66,6 +68,8 @@ object Notify {
                 .apply { description = T("A newer version of Berrie TV is available.") },
             NotificationChannel(CH_GOALS, T("Goals"), NotificationManager.IMPORTANCE_DEFAULT)
                 .apply { description = T("Goals in the matches of your teams (Sport → Goal alerts)") },
+            NotificationChannel(CH_SERVER, T("Server status"), NotificationManager.IMPORTANCE_HIGH)
+                .apply { description = T("When the Berrie server cannot be reached, and when it is back") },
         ))
     }
 
@@ -122,6 +126,67 @@ object Notify {
             .build()
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("status-check", ExistingPeriodicWorkPolicy.KEEP, req)
     }
+
+    /** Android TV: only the server check (the phones do it in [StatusWorker]), every 15 minutes. */
+    fun scheduleServerWatch(ctx: Context) {
+        val req = PeriodicWorkRequestBuilder<ServerWatchWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("server-watch", ExistingPeriodicWorkPolicy.KEEP, req)
+    }
+}
+
+/**
+ * "Berrie server is not reachable since HH:MM" / "Berrie server is back (down for N min)": the state machine is
+ * [uk.berrie.tv.data.ServerWatch] (shared with the desktop app); the state is kept per device.
+ */
+object ServerAlerts {
+    private const val PREFS = "server_watch"
+    private const val KEY = "state"
+    const val NOTIFICATION = 9600
+
+    /** The phone has a network that reaches the internet (Android's own check). */
+    fun online(ctx: Context): Boolean {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    /** One check: returns the probe result (DOWN: the caller skips its other requests). */
+    fun check(ctx: Context, baseUrl: String, enabled: Boolean): ServerWatch.Probe {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val probe = when {
+            !online(ctx) -> ServerWatch.Probe.OFFLINE
+            ServerWatch.reachable(baseUrl) -> ServerWatch.Probe.UP
+            !online(ctx) -> ServerWatch.Probe.OFFLINE          // the network went away during the check
+            else -> ServerWatch.Probe.DOWN
+        }
+        if (!enabled) { prefs.edit().remove(KEY).apply(); return probe }
+        val before = runCatching { json.decodeFromString(ServerWatch.State.serializer(), prefs.getString(KEY, null) ?: "{}") }.getOrDefault(ServerWatch.State())
+        val (after, event) = ServerWatch.step(before, probe, Fmt.now())
+        prefs.edit().putString(KEY, json.encodeToString(ServerWatch.State.serializer(), after)).apply()
+        when (event) {
+            is ServerWatch.Event.Down -> Notify.post(ctx, NOTIFICATION, Notify.CH_SERVER, ServerWatch.downTitle(),
+                ServerWatch.downText(Fmt.time(event.since)), Notify.openApp(ctx, "tvproxy://today", NOTIFICATION))
+            is ServerWatch.Event.Back -> Notify.post(ctx, NOTIFICATION, Notify.CH_SERVER, ServerWatch.backTitle(),
+                ServerWatch.backText(event.minutes), Notify.openApp(ctx, "tvproxy://today", NOTIFICATION))
+            null -> {}
+        }
+        return probe
+    }
+}
+
+/** Android TV: the server check alone. */
+class ServerWatchWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val state = applicationContext.appState
+        val session = withTimeoutOrNull(20_000) { state.session.first { it !is SessionState.Loading } }
+        if (session !is SessionState.SignedIn) return Result.success()
+        val api = state.api ?: return Result.success()
+        kotlinx.coroutines.withContext(Dispatchers.IO) { ServerAlerts.check(applicationContext, api.baseUrl, state.settings.value.notifyServer) }
+        return Result.success()
+    }
 }
 
 /** What the background check has already told the user about. */
@@ -150,6 +215,9 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val settings = state.settings.value
         if (!Notify.allowed(ctx)) return Result.success()
         val isManager = session.me.account.isManager
+        // the server itself first: when it is down, the rest waits for the next check (no retries)
+        val probe = kotlinx.coroutines.withContext(Dispatchers.IO) { ServerAlerts.check(ctx, api.baseUrl, settings.notifyServer) }
+        if (probe == uk.berrie.tv.data.ServerWatch.Probe.DOWN) return Result.success()
         return try {
             val status = api.status()
             val upcoming = api.upcoming(all = isManager).items

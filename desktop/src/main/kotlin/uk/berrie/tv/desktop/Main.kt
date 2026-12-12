@@ -345,6 +345,7 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 // a newer version on the server: "Update" opens the update dialog
                 if (!videoOnly) state.updateBanner?.let { rel -> key(lang) { UpdateBanner(state, rel) } }
+                if (!videoOnly) state.serverDownSince?.let { since -> key(lang) { ServerDownBanner(since) } }
                 Box(Modifier.weight(1f).fillMaxWidth().then(if (videoShown) Modifier.background(Color.Black) else Modifier)) {
                     if (!videoShown) key(lang) { when (tab) {
                         Nav.TODAY -> TodayScreen(state, openPicks = { wanted = Nav.PICKS }, openSport = { wanted = Nav.SPORT }) { wanted = Nav.RECORDINGS }
@@ -662,6 +663,16 @@ private fun SoonDialog(state: DesktopState, u: uk.berrie.tv.data.Upcoming, onDis
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(T("Let it record")) } },
     )
+}
+
+/** The server cannot be reached (ServerWatchDesktop.kt); it goes away by itself when the server is back. */
+@Composable
+private fun ServerDownBanner(since: Double) {
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(uk.berrie.tv.data.ServerWatch.downText(uk.berrie.tv.ui.common.Fmt.time(since)),
+            color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f))
+    }
 }
 
 @Composable

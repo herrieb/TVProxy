@@ -106,3 +106,12 @@ Forget	Vergeten	Unut
 Talk to Berrie	Praat met Berrie	Berrie ile konuş
 Talk to Berrie: tell what you want	Praat met Berrie: zeg wat je wilt	Berrie ile konuş: ne istediğini söyle
 Tell Berrie what you like or don't like, in your own words: a genre, a decade, an actor, a film you love. Berrie uses it for the next rounds.	Vertel Berrie in je eigen woorden wat je wel of niet leuk vindt: een genre, een decennium, een acteur, een film waar je van houdt. Berrie gebruikt het voor de volgende rondes.	Berrie'ye neyi sevip neyi sevmediğini kendi sözlerinle anlat: bir tür, bir on yıl, bir oyuncu, sevdiğin bir film. Berrie bunu sonraki turlarda kullanır.
+# the server watch (data/ServerWatch.kt, notify/Notify.kt ServerAlerts, desktop banner)
+Server status	Serverstatus	Sunucu durumu
+When the Berrie server cannot be reached, and when it is back	Als de Berrie-server niet bereikbaar is, en als hij terug is	Berrie sunucusuna ulaşılamadığında ve geri geldiğinde
+A notification when the Berrie server cannot be reached, and when it is back	Een melding als de Berrie-server niet bereikbaar is, en als hij terug is	Berrie sunucusuna ulaşılamadığında ve geri geldiğinde bildirim
+Berrie server is not reachable	Berrie-server is niet bereikbaar	Berrie sunucusuna ulaşılamıyor
+Berrie server is not reachable since %s	Berrie-server is niet bereikbaar sinds %s	Berrie sunucusuna %s saatinden beri ulaşılamıyor
+Berrie server is back	Berrie-server is terug	Berrie sunucusu geri geldi
+Berrie server is back (down for %s min)	Berrie-server is terug (%s min onbereikbaar)	Berrie sunucusu geri geldi (%s dk ulaşılamadı)
+Notify me	Meld het me	Bana bildir

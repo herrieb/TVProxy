@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Edit
@@ -332,6 +333,9 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     Divider()
                     SwitchRow(Icons.Filled.Storage, T("Server"), T("No space left for recordings"), settings.notifySystem) { on -> set { it.copy(notifySystem = on) } }
                 }
+                Divider()
+                SwitchRow(Icons.Filled.CloudOff, T("Server status"), T("When the Berrie server cannot be reached, and when it is back"),
+                    settings.notifyServer) { on -> set { it.copy(notifyServer = on) } }
                 if (Build.VERSION.SDK_INT >= 33) {
                     Divider()
                     SettingRow(Icons.Filled.AddBox, T("Add the Quick Settings tile"), T("Stream status in the notification shade"), onClick = {

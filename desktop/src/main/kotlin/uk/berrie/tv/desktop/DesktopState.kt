@@ -159,6 +159,9 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     var update by mutableStateOf<DesktopRelease?>(null)
     /** A newer version is on the server: the banner with "Update" (until it is closed). */
     var updateBanner by mutableStateOf<DesktopRelease?>(null)
+    /** "Berrie server is not reachable since HH:MM" (ServerWatchDesktop.kt): the start of the outage, for the banner. */
+    var serverDownSince by mutableStateOf<Double?>(null); private set
+    private val serverWatch = DesktopServerWatch { title, body -> notify(title, body) }
     /** Berrie picks of the profile watching (GET /taste), kept while the app runs. */
     val picks = uk.berrie.tv.data.PicksModel(scope, { api }, { lang }, { say(it) })
     /** Sport (app/sport.py): the day, a table, a match page, kept while the app runs. */
@@ -470,6 +473,18 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             while (isActive) { checkUpdate(false, atStart = first); first = false; delay(UPDATE_EVERY_MS) }
         }
         scope.launch { while (isActive) { delay(1_000); checkStart() } }
+        // the server itself: two failed checks in a row (this computer online) = a banner and one notification
+        scope.launch {
+            delay(30_000)
+            while (isActive) {
+                api?.baseUrl?.let { url ->
+                    val p = withContext(Dispatchers.IO) { serverWatch.probe(url) }
+                    serverWatch.apply(p)
+                    serverDownSince = serverWatch.downSince
+                }
+                delay(DesktopServerWatch.EVERY_MS)
+            }
+        }
         scope.launch { while (isActive) { delay(Favourites.TICK * 1000L); countWatch() } }
         moreLoops()
     }

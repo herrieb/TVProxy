@@ -39,6 +39,7 @@ data class Settings(
     val notifyRecordings: Boolean = true,      // started / finished / failed
     val notifyStream: Boolean = true,          // "a recording wants the stream you are watching"
     val notifySystem: Boolean = true,          // owner: disk full, services down
+    val notifyServer: Boolean = true,          // "Berrie server is not reachable" / "is back" (data/ServerWatch.kt)
     val audioByChannel: Map<String, String> = emptyMap(),   // channel key -> audio language
     val guideGrid: Boolean = true,
     val bufferSeconds: Int = 2,                // live: seconds buffered before playing / after a stall
@@ -85,6 +86,7 @@ class SessionStore(private val context: Context) {
     private val kNotifyRec = booleanPreferencesKey("notify_recordings")
     private val kNotifyStream = booleanPreferencesKey("notify_stream")
     private val kNotifySystem = booleanPreferencesKey("notify_system")
+    private val kNotifyServer = booleanPreferencesKey("notify_server")
     private val kAudio = stringPreferencesKey("audio_by_channel")
     private val kGrid = booleanPreferencesKey("guide_grid")
     private val kBuffer = androidx.datastore.preferences.core.intPreferencesKey("buffer_seconds")
@@ -173,6 +175,7 @@ class SessionStore(private val context: Context) {
         notifyRecordings = this[kNotifyRec.of(id)] ?: true,
         notifyStream = this[kNotifyStream.of(id)] ?: true,
         notifySystem = this[kNotifySystem.of(id)] ?: true,
+        notifyServer = this[kNotifyServer.of(id)] ?: true,
         audioByChannel = (this[kAudio.of(id)] ?: "").split('\n').mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap(),
         guideGrid = this[kGrid.of(id)] ?: true,
         bufferSeconds = this[kBuffer.of(id)] ?: 2,
@@ -207,6 +210,7 @@ class SessionStore(private val context: Context) {
             p[kNotifyRec.of(id)] = s.notifyRecordings
             p[kNotifyStream.of(id)] = s.notifyStream
             p[kNotifySystem.of(id)] = s.notifySystem
+            p[kNotifyServer.of(id)] = s.notifyServer
             p[kAudio.of(id)] = s.audioByChannel.entries.joinToString("\n") { "${it.key}\t${it.value}" }
             p[kGrid.of(id)] = s.guideGrid
             p[kBuffer.of(id)] = s.bufferSeconds

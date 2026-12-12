@@ -821,6 +821,14 @@ internal object I18nRows {
         arrayOf("Talk to Berrie", "Praat met Berrie", "Berrie ile konuş"),
         arrayOf("Talk to Berrie: tell what you want", "Praat met Berrie: zeg wat je wilt", "Berrie ile konuş: ne istediğini söyle"),
         arrayOf("Tell Berrie what you like or don't like, in your own words: a genre, a decade, an actor, a film you love. Berrie uses it for the next rounds.", "Vertel Berrie in je eigen woorden wat je wel of niet leuk vindt: een genre, een decennium, een acteur, een film waar je van houdt. Berrie gebruikt het voor de volgende rondes.", "Berrie'ye neyi sevip neyi sevmediğini kendi sözlerinle anlat: bir tür, bir on yıl, bir oyuncu, sevdiğin bir film. Berrie bunu sonraki turlarda kullanır."),
+        arrayOf("Server status", "Serverstatus", "Sunucu durumu"),
+        arrayOf("When the Berrie server cannot be reached, and when it is back", "Als de Berrie-server niet bereikbaar is, en als hij terug is", "Berrie sunucusuna ulaşılamadığında ve geri geldiğinde"),
+        arrayOf("A notification when the Berrie server cannot be reached, and when it is back", "Een melding als de Berrie-server niet bereikbaar is, en als hij terug is", "Berrie sunucusuna ulaşılamadığında ve geri geldiğinde bildirim"),
+        arrayOf("Berrie server is not reachable", "Berrie-server is niet bereikbaar", "Berrie sunucusuna ulaşılamıyor"),
+        arrayOf("Berrie server is not reachable since %s", "Berrie-server is niet bereikbaar sinds %s", "Berrie sunucusuna %s saatinden beri ulaşılamıyor"),
+        arrayOf("Berrie server is back", "Berrie-server is terug", "Berrie sunucusu geri geldi"),
+        arrayOf("Berrie server is back (down for %s min)", "Berrie-server is terug (%s min onbereikbaar)", "Berrie sunucusu geri geldi (%s dk ulaşılamadı)"),
+        arrayOf("Notify me", "Meld het me", "Bana bildir"),
         arrayOf("“%s” is not on one of your channels; open it under Upcoming once it records", "“%s” is niet op een van je zenders; open hem bij Gepland zodra hij opneemt", "“%s” kanallarından birinde değil; kaydedilmeye başlayınca Planlanan’dan aç"),
         arrayOf("Offline – showing the last known data", "Offline – de laatst bekende gegevens worden getoond", "Çevrimdışı – bilinen son veriler gösteriliyor"),
         arrayOf("Update %s", "Update %s", "Güncelleme %s"),
@@ -914,6 +922,9 @@ internal object I18nRows {
         arrayOf("Not enough space for new recordings", "Niet genoeg ruimte voor nieuwe opnames", "Yeni kayıtlar için yeterli yer yok"),
         arrayOf("Reserve %s · %s for recordings", "Reserve %s · %s voor opnames", "Yedek %s · kayıtlar için %s"),
         arrayOf("Load %s", "Belasting %s", "Yük %s"),
+    )
+
+    private fun part6(): List<Array<String>> = listOf(
         arrayOf("Up %s", "Aan sinds %s", "Çalışma süresi %s"),
         arrayOf("Memory free %s of %s", "Geheugen vrij %s van %s", "Boş bellek %s / %s"),
         arrayOf("Disk free %s of %s", "Schijf vrij %s van %s", "Boş disk %s / %s"),
@@ -922,9 +933,6 @@ internal object I18nRows {
         arrayOf(", expires %s", ", verloopt %s", ", bitiş %s"),
         arrayOf(", connections %s/%s", ", verbindingen %s/%s", ", bağlantılar %s/%s"),
         arrayOf("Devices signed in", "Ingelogde apparaten", "Oturum açık cihazlar"),
-    )
-
-    private fun part6(): List<Array<String>> = listOf(
         arrayOf(" (this device)", " (dit apparaat)", " (bu cihaz)"),
         arrayOf("seen %s", "gezien %s", "son görülme %s"),
         arrayOf("App", "App", "Uygulama"),
@@ -1067,6 +1075,9 @@ internal object I18nRows {
         arrayOf("from srv01 (home)", "van srv01 (thuis)", "srv01’den (ev)"),
         arrayOf("from the server", "van de server", "sunucudan"),
         arrayOf("Delete the download?", "De download verwijderen?", "İndirme silinsin mi?"),
+    )
+
+    private fun part7(): List<Array<String>> = listOf(
         arrayOf("“%s” is on this device (%s). Delete it to free the space?", "“%s” staat op dit apparaat (%s). Verwijderen om ruimte vrij te maken?", "“%s” bu cihazda (%s). Yer açmak için silinsin mi?"),
         arrayOf("Also delete it from the Pi", "Ook van de Pi verwijderen", "Pi’den de sil"),
         arrayOf("Deleted from the Pi: %s", "Van de Pi verwijderd: %s", "Pi’den silindi: %s"),
@@ -1075,9 +1086,6 @@ internal object I18nRows {
         arrayOf("Keeps playing with the screen off · stop it in the notification", "Speelt door met het scherm uit · stop het in de melding", "Ekran kapalıyken çalmaya devam eder · bildirimden durdur"),
         arrayOf("⏸ Pause", "⏸ Pauze", "⏸ Duraklat"),
         arrayOf("No match on this channel", "Geen wedstrijd op deze zender", "Bu kanalda maç yok"),
-    )
-
-    private fun part7(): List<Array<String>> = listOf(
         arrayOf("This channel is playing already", "Deze zender speelt al", "Bu kanal zaten oynuyor"),
         arrayOf("Opening the second screen…", "Het tweede scherm gaat open…", "İkinci ekran açılıyor…"),
         arrayOf("Swap", "Wisselen", "Yer değiştir"),
@@ -1220,6 +1228,9 @@ internal object I18nRows {
         arrayOf("The player could not start (%s)", "De speler kon niet starten (%s)", "Oynatıcı başlatılamadı (%s)"),
         arrayOf("mpv is not installed: sudo apt install mpv", "mpv is niet geïnstalleerd: sudo apt install mpv", "mpv yüklü değil: sudo apt install mpv"),
         arrayOf("Cannot play %s", "Kan %s niet afspelen", "%s oynatılamıyor"),
+    )
+
+    private fun part8(): List<Array<String>> = listOf(
         arrayOf("This recording is not reachable from here (only on srv01 at home)", "Deze opname is van hieruit niet bereikbaar (alleen op srv01 thuis)", "Bu kayda buradan ulaşılamıyor (yalnızca evdeki srv01’de)"),
         arrayOf("%s is still being converted", "%s wordt nog omgezet", "%s hâlâ dönüştürülüyor"),
         arrayOf("%s cannot be played: not signed in", "%s kan niet worden afgespeeld: niet ingelogd", "%s oynatılamıyor: oturum açılmamış"),
@@ -1228,9 +1239,6 @@ internal object I18nRows {
         arrayOf("The end of %s", "Het einde van %s", "%s sona erdi"),
         arrayOf("⏭ Skip ads (Enter)", "⏭ Reclame overslaan (Enter)", "⏭ Reklamları atla (Enter)"),
         arrayOf("Recording in %s min: %s", "Opname over %s min: %s", "%s dk sonra kayıt: %s"),
-    )
-
-    private fun part8(): List<Array<String>> = listOf(
         arrayOf("%s · starts %s. Open Berrie TV to cancel it, or to watch it while it records.", "%s · begint %s. Open Berrie TV om hem te annuleren, of om te kijken terwijl hij opneemt.", "%s · başlangıç %s. İptal etmek ya da kaydedilirken izlemek için Berrie TV’yi aç."),
         arrayOf("Subtitles not available now", "Ondertiteling is nu niet beschikbaar", "Altyazı şu an kullanılamıyor"),
         arrayOf("Reminder: 2 minutes before “%s” starts", "Herinnering: 2 minuten voordat “%s” begint", "Hatırlatıcı: “%s” başlamadan 2 dakika önce"),

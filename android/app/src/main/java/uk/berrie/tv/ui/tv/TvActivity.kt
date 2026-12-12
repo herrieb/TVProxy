@@ -869,6 +869,16 @@ private fun SettingsTab(state: AppState) {
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(T("Server status"), modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
+                listOf(true to T("Notify me"), false to T("Off")).forEach { (v, label) ->
+                    val click = { state.launch { state.sessions.update { it.copy(notifyServer = v) } }; Unit }
+                    TvChoice(settings.notifyServer == v, label, click)
+                }
+            }
+        }
+        item { Text(T("A notification when the Berrie server cannot be reached, and when it is back"), color = Palette.muted) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(T("Error reports"), modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
                 val on = settings.errorReports == "yes"
                 val yes = { state.launch { state.sessions.update { it.copy(errorReports = "yes") } }; Unit }
