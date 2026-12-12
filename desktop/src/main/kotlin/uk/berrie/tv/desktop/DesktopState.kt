@@ -861,7 +861,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     fun orderedSources(r: Recording): List<Source> {
         val mode = settings.homeMode
         val home = r.sources.filter { it.where == "home" && (mode == "home" || homeOk[origin(it.url)] == true) }
-        val server = r.sources.filter { it.where == "server" }
+        val server = r.sources.filter { uk.berrie.tv.data.SourceLogic.onServer(it.where) }
         return if (mode == "server") server.ifEmpty { home } else home + server
     }
 
@@ -1009,6 +1009,14 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
                     }
                     if (p != null && reason == "error") {
                         val why = mpv?.lastError?.takeIf { it.isNotBlank() }
+                        // a partner channel (docs/PARTNER.md): its own server's stream; /streams/status says why
+                        val g = p.group
+                        if (p.mode == "live" && g != null && uk.berrie.tv.data.SourceLogic.isPartner(g.source)) {
+                            val stt = runCatching { api?.streamsStatus() }.getOrNull()
+                            if (stt != null && uk.berrie.tv.data.StreamsLogic.refused(stt, g.ids, g.source)) {
+                                say(uk.berrie.tv.data.StreamsLogic.refusedMessage(stt, g.source)); return@launch
+                            }
+                        }
                         say(T("Cannot play %s", p.title) + (why?.let { ": $it" } ?: ""))
                         reportError("player", "Cannot play ${p.title}" + (why?.let { ": $it" } ?: ""), why ?: "", p.title)
                     }
@@ -1062,7 +1070,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         startArmed = false; liveStarted = false; cacheBytes = -1
         updateSettings { it.copy(lastChannel = g.key, recent = TodayFor.addRecent(it.recent, "live", g.key, Fmt.now())) }
         tsPausedAt = null; tsShiftAt = null; tsSeekAt = null; tsSeekJob?.cancel()
-        if (tsCid != v.id || tsJob?.isActive != true) tsKeep(v.id)        // pause & rewind: the Pi keeps this channel
+        if (uk.berrie.tv.data.SourceLogic.isPartner(v.source)) tsDrop()      // no pause live TV for a partner channel
+        else if (tsCid != v.id || tsJob?.isActive != true) tsKeep(v.id)        // pause & rewind: the Pi keeps this channel
         liveInfo.find(g.ids, pendingMatch.also { pendingMatch = null })
         split.firstChanged()
         withMpv { it.load(url, headersFor(url), 0.0, live = true, bufferS = settings.bufferS) }
@@ -1367,7 +1376,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         tsPlay(at)
     }
 
-    fun tsToggle() { if (tsPausedAt != null) tsResume() else tsPause() }
+    fun tsToggle() { CastOf.partnerWhy(playing)?.let { say(it); return }; if (tsPausedAt != null) tsResume() else tsPause() }
 
     /** Live TV paused or played with mpv's own controls: remember the moment / play from it out of the Pi's buffer. */
     private fun livePauseChanged(paused: Boolean) {

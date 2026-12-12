@@ -216,6 +216,11 @@ fun CastDialog(state: DesktopState, item: CastItem, positionS: Double, onDismiss
 /** The cast button of the player bar (hidden when the server has no cast). */
 @Composable
 fun CastButton(state: DesktopState, p: Playing) {
+    // a partner channel: no Cast, the dimmed button says why
+    CastOf.partnerWhy(p)?.let { why ->
+        IconButton(onClick = { state.say(why) }) { Icon(Icons.Filled.Cast, T("Play on…") + " · " + why, tint = androidx.compose.ui.graphics.Color.Gray) }
+        return
+    }
     val item = CastOf.playing(p) ?: return
     if (!state.castAvailable) return
     var open by remember { mutableStateOf(false) }

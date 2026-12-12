@@ -627,6 +627,8 @@ private fun ChannelPanel(state: DesktopState, p: Playing, onClose: () -> Unit) {
             index += 1 + sec.items.size
         }
     }
+    val splitOn = state.split.active
+    if (splitOn) SplitStatusLoop(state)
     val look = LocalLook.current
     Column(Modifier.width(380.dp).fillMaxHeight().background(MaterialTheme.colorScheme.background).background(look.glass).padding(top = 8.dp)) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -637,7 +639,11 @@ private fun ChannelPanel(state: DesktopState, p: Playing, onClose: () -> Unit) {
         LazyColumn(state = listState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
             tab?.sections?.forEach { sec ->
                 item(key = "h${sec.title}") { if (tab.sections.size > 1) SectionTitle(sec.title, "${sec.items.size}") }
-                items(sec.items, key = { "${sec.title}|${it.key}" }) { g -> ChannelRow(state, g, playing = g.key == playingKey) }
+                items(sec.items, key = { "${sec.title}|${it.key}" }) { g ->
+                    // split screen open: which channels can replace the first screen now (per server), and why not
+                    val pa = if (splitOn) uk.berrie.tv.data.SourceLogic.availability(state.split.pickStatus, g, false, emptyList(), freeing = p.group?.source) else null
+                    ChannelRow(state, g, playing = g.key == playingKey, avail = pa, onBlocked = { state.split.message = it })
+                }
             }
         }
     }

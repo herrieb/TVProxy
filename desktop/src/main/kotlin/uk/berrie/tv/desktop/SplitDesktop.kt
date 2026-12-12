@@ -43,6 +43,22 @@ class DesktopSplit(private val st: DesktopState) {
 
     val active get() = group != null
 
+    /** /streams/status while the picker, the info panel's Other matches or the channel list (split open) shows. */
+    var pickStatus by mutableStateOf<uk.berrie.tv.data.StreamsStatus?>(null)
+
+    /** Refreshes [pickStatus] (the callers' loop, every 15 s while shown). */
+    suspend fun refreshStatus() { st.api?.let { a -> runCatching { a.streamsStatus() }.onSuccess { pickStatus = it } } }
+
+    /** Can [g] open as the second screen now (its own server's streams, data/Sources.kt)? */
+    fun avail(g: ChannelGroup): uk.berrie.tv.data.Playable =
+        uk.berrie.tv.data.SourceLogic.availability(pickStatus, g, st.settings.cannotPlayTwo, st.playing?.group?.ids ?: emptyList())
+
+    /** A picker row was selected: open it, or (not playable) say why and offer the info panel. */
+    fun pick(g: ChannelGroup, cid: Long?, m: SportMatch?, p: uk.berrie.tv.data.Playable) {
+        picker = false
+        if (p.ok) open(g, cid, m) else failed(p.reason)
+    }
+
     /** Opens [g] (quality [cid]) as the second screen next to the live channel playing. */
     fun open(g: ChannelGroup, cid: Long?, m: SportMatch?) {
         if (checking || st.playing?.mode != "live") return
@@ -52,7 +68,7 @@ class DesktopSplit(private val st: DesktopState) {
             try {
                 val a = st.api ?: return@launch
                 val s = runCatching { a.streamsStatus() }.getOrElse { e -> message = e.message ?: T("Could not reach the server"); return@launch }
-                when (val c = StreamsLogic.check(s, g.ids, st.settings.cannotPlayTwo)) {
+                when (val c = StreamsLogic.check(s, g.ids, st.settings.cannotPlayTwo, g.source)) {
                     SplitCheck.Ok -> begin(g, cid, m)
                     is SplitCheck.OneStream -> failed(c.message)
                     is SplitCheck.Busy -> failed(c.message)
@@ -122,7 +138,7 @@ class DesktopSplit(private val st: DesktopState) {
                     val g = group
                     val status = runCatching { st.api?.streamsStatus() }.getOrNull()
                     close()
-                    failed(if (status != null && g != null && StreamsLogic.refused(status, g.ids)) StreamsLogic.busyMessage(status) else T("The second screen stopped"))
+                    failed(if (status != null && g != null && StreamsLogic.refused(status, g.ids, g.source)) StreamsLogic.refusedMessage(status, g.source) else T("The second screen stopped"))
                 }
                 "mpv-exit" -> { mpv = null; wid = 0 }
             }
@@ -133,7 +149,7 @@ class DesktopSplit(private val st: DesktopState) {
         val g = group
         val status = runCatching { st.api?.streamsStatus() }.getOrNull()
         close()
-        if (status != null && g != null && StreamsLogic.refused(status, g.ids)) { failed(StreamsLogic.busyMessage(status)); return }
+        if (status != null && g != null && StreamsLogic.refused(status, g.ids, g.source)) { failed(StreamsLogic.refusedMessage(status, g.source)); return }
         if (!SecondStart.deviceError(why) && !why.startsWith("no picture")) { failed(T("The second screen did not start") + " ($why)"); return }
         st.updateSettings { it.copy(cannotPlayTwo = true) }
         st.reportError("player", "Split screen: the second video did not start ($why)", "os=${System.getProperty("os.name")} ${System.getProperty("os.version")}", g?.name ?: "")

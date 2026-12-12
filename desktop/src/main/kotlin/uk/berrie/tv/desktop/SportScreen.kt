@@ -385,9 +385,18 @@ private fun MatchPage(state: DesktopState) {
                     // "Watch next to …": the live channel playing now, with this match as the second screen
                     val now = state.playing?.takeIf { it.mode == "live" }?.group
                     val cid = uk.berrie.tv.data.LiveMatchLogic.channelOf(m) { state.groupOf(it) != null }
-                    if (m.live && now != null && cid != null && m.channelIds.none { now.contains(it) }) OutlinedButton(onClick = {
-                        state.groupOf(cid)?.let { g -> state.split.open(g, cid, m) }
-                    }) { Text("⧉ " + T("Watch next to %s", now.name)) }
+                    val sg = cid?.let { state.groupOf(it) }
+                    if (m.live && now != null && sg != null && m.channelIds.none { now.contains(it) }) {
+                        SplitStatusLoop(state)
+                        val pa = state.split.avail(sg)
+                        OutlinedButton(onClick = { state.split.pick(sg, cid, m, pa) }, modifier = Modifier.alpha(if (pa.ok) 1f else .5f)) {
+                            Column {
+                                Text(uk.berrie.tv.data.SourceLogic.withBadge(pa.badge, "⧉ " + T("Watch next to %s", now.name)) +
+                                    if (pa.avail == uk.berrie.tv.data.Avail.FREE) " · ● " + T("Free") else "")
+                                if (!pa.ok && pa.reason.isNotBlank()) Text(pa.reason, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                        }
+                    }
                     when (TodayLogic.recordAction(m.programId, SportLogic.endOf(m), m.recording, Fmt.now())) {
                         RecordAction.RECORD -> OutlinedButton(onClick = { state.recordProgramme(m.programId!!, m.title) }) { Text("● " + T("Record")) }
                         RecordAction.CANCEL, RecordAction.STOP -> OutlinedButton(onClick = { state.cancelProgramme(m.programId!!, m.recording!!, m.title) }) {

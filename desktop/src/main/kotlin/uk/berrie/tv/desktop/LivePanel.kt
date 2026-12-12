@@ -247,6 +247,7 @@ fun LivePanel(state: DesktopState, modifier: Modifier) {
                     }
                 }
                 PanelTab.OTHER -> {
+                    item(key = "status-loop") { if (!state.split.active) SplitStatusLoop(state) }
                     val lines = LiveMatchLogic.others(st.day?.leagues ?: emptyList(), m.id, show) { state.groupOf(it) != null }
                     if (lines.isEmpty()) item(key = "none") { muted(T("No other live matches")) }
                     items(lines, key = { "o" + it.match.id }) { o ->
@@ -259,11 +260,20 @@ fun LivePanel(state: DesktopState, modifier: Modifier) {
                                 Text(o.match.away.short.ifBlank { o.match.away.name }, modifier = Modifier.weight(1f), maxLines = 1)
                                 Text(o.clock, color = SportColors.live, style = MaterialTheme.typography.labelSmall)
                             }
-                            Text(if (o.channelId != null) SportLogic.channelLine(o.match) else T("Not in your channels"),
-                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (!state.split.active && o.channelId != null) TextButton(onClick = {
-                                state.groupOf(o.channelId)?.let { g -> state.split.open(g, o.channelId, o.match) }
-                            }) { Text("⧉ " + T("Add as second screen")) }
+                            val pg = o.channelId?.let { state.groupOf(it) }
+                            val pa = if (!state.split.active && pg != null) state.split.avail(pg) else null
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                pa?.let { uk.berrie.tv.ui.common.SourceBadge(it.badge, Modifier.padding(end = 4.dp), 10) }
+                                Text(if (o.channelId != null) SportLogic.channelLine(o.match) else T("Not in your channels"),
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            // the second screen: normal with a green "Free", or dimmed with the reason (selecting it says why)
+                            if (pa != null && pg != null) TextButton(onClick = { state.split.pick(pg, o.channelId, o.match, pa) }, modifier = Modifier.alpha(if (pa.ok) 1f else .5f)) {
+                                Column {
+                                    Text("⧉ " + T("Add as second screen") + (if (pa.avail == uk.berrie.tv.data.Avail.FREE) " · ● " + T("Free") else ""))
+                                    if (!pa.ok && pa.reason.isNotBlank()) Text(pa.reason, style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFB74D), maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
@@ -285,6 +295,14 @@ fun LivePanel(state: DesktopState, modifier: Modifier) {
     }
 }
 
+/** Keeps the split screen's /streams/status fresh while shown: now and every 15 s. */
+@Composable
+fun SplitStatusLoop(state: DesktopState) {
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) { state.split.refreshStatus(); kotlinx.coroutines.delay(uk.berrie.tv.data.SourceLogic.REFRESH_MS) }
+    }
+}
+
 /** The dialogs of the split screen: why there is none, the second screen picker, the settings. */
 @Composable
 fun SplitDialogs(state: DesktopState) {
@@ -302,21 +320,33 @@ fun SplitDialogs(state: DesktopState) {
         )
     }
     if (sp.picker) {
+        SplitStatusLoop(state)
         val info by state.liveInfo.state.collectAsState()
         val current by state.liveInfo.current.collectAsState()
-        val lines = LiveMatchLogic.others(info.day?.leagues ?: emptyList(), current?.id, state.settings.showScores) { state.groupOf(it) != null }.filter { it.channelId != null }
+        val stt = sp.pickStatus
+        val lines = LiveMatchLogic.others(info.day?.leagues ?: emptyList(), current?.id, state.settings.showScores) { state.groupOf(it) != null }
+            .filter { it.channelId != null }
+            .mapNotNull { o -> state.groupOf(o.channelId!!)?.let { g -> Triple(o, g, sp.avail(g)) } }
+            .sortedBy { if (it.third.ok) 0 else 1 }
+        val hidden = state.settings.hiddenGroups
+        val channels = uk.berrie.tv.data.SourceLogic.playableFirst(state.groups.filter { it.group !in hidden }.sortedBy { if (it.favorite) 0 else 1 }) { sp.avail(it) }
         AlertDialog(
             onDismissRequest = { sp.picker = false },
             title = { Text(T("Second screen")) },
             text = {
-                LazyColumn(Modifier.width(460.dp).height(360.dp)) {
-                    if (lines.isEmpty()) item { Text(T("No other live matches on your channels")) }
-                    items(lines, key = { it.match.id }) { o ->
-                        Text(o.match.home.name + " " + o.score + " " + o.match.away.name + " · " + o.clock,
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                sp.picker = false
-                                state.groupOf(o.channelId!!)?.let { g -> sp.open(g, o.channelId, o.match) }
-                            }.padding(vertical = 8.dp))
+                // every match and channel: playable (a green dot, "Free") or dimmed with the reason, with its source badge
+                LazyColumn(Modifier.width(520.dp).height(460.dp)) {
+                    item { uk.berrie.tv.ui.common.FreeNowLine(stt?.let { uk.berrie.tv.data.SourceLogic.freeLine(it) } ?: T("Checking the streams…"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (lines.isEmpty()) item { Text(T("No other live matches on your channels"), modifier = Modifier.padding(vertical = 6.dp)) }
+                    items(lines, key = { it.first.match.id }) { (o, g, pa) ->
+                        uk.berrie.tv.ui.common.PickRow(o.match.home.name + " " + o.score + " " + o.match.away.name + " · " + o.clock, g.name, pa,
+                            { sp.pick(g, o.channelId, o.match, pa) }, textColor = MaterialTheme.colorScheme.onSurface)
+                    }
+                    item { Text(T("Channels"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) }
+                    items(channels, key = { "c" + it.first.key }) { (g, pa) ->
+                        uk.berrie.tv.ui.common.PickRow("${g.number}  ${g.name}", null, pa, { sp.pick(g, null, null, pa) },
+                            textColor = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             },

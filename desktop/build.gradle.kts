@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "uk.berrie.tv"
-version = "2026.12.41"
+version = "2026.12.42"
 val appVersion = version.toString()
 
 kotlin { jvmToolchain(17) }
@@ -19,8 +19,8 @@ val syncShared by tasks.registering(Sync::class) {
     from("../android/app/src/main/java") {
         include("uk/berrie/tv/data/Models.kt", "uk/berrie/tv/data/Channels.kt", "uk/berrie/tv/data/Api.kt", "uk/berrie/tv/data/TvLogic.kt",
                 "uk/berrie/tv/data/I18n.kt", "uk/berrie/tv/data/I18nRows.kt", "uk/berrie/tv/data/Family.kt", "uk/berrie/tv/data/Assistant.kt", "uk/berrie/tv/data/Picks.kt", "uk/berrie/tv/data/Rate.kt", "uk/berrie/tv/data/Sport.kt", "uk/berrie/tv/data/Remote.kt", "uk/berrie/tv/data/Review.kt",
-                "uk/berrie/tv/data/LiveMatch.kt", "uk/berrie/tv/data/Split.kt", "uk/berrie/tv/data/Themes.kt", "uk/berrie/tv/data/ServerWatch.kt",
-                "uk/berrie/tv/ui/common/Format.kt", "uk/berrie/tv/ui/common/SplitUi.kt")
+                "uk/berrie/tv/data/LiveMatch.kt", "uk/berrie/tv/data/Split.kt", "uk/berrie/tv/data/Themes.kt", "uk/berrie/tv/data/ServerWatch.kt", "uk/berrie/tv/data/Sources.kt",
+                "uk/berrie/tv/ui/common/Format.kt", "uk/berrie/tv/ui/common/SplitUi.kt", "uk/berrie/tv/ui/common/SourceUi.kt")
     }
     into(sharedSources)
 }

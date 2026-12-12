@@ -85,6 +85,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -265,10 +266,14 @@ fun ChannelTabsRow(tabs: List<ChannelTab>, chosen: String?, onChoose: (String) -
 
 /** One channel in a list: number, logo, name, what is on now. */
 @Composable
-fun ChannelRow(state: DesktopState, g: ChannelGroup, playing: Boolean = false, onMenu: ((ChannelGroup) -> Unit)? = null) {
+fun ChannelRow(state: DesktopState, g: ChannelGroup, playing: Boolean = false, onMenu: ((ChannelGroup) -> Unit)? = null,
+               /** Split screen open: can this channel play now (its server's streams); not: dimmed, the reason, [onBlocked]. */
+               avail: uk.berrie.tv.data.Playable? = null, onBlocked: ((String) -> Unit)? = null) {
     val nn = state.nowFor(g)
+    val blocked = avail != null && !avail.ok && !playing
     ListItem(
-        modifier = Modifier.tappable(RoundedCornerShape(12.dp)) { state.playLive(g) }
+        modifier = Modifier.tappable(RoundedCornerShape(12.dp)) { if (blocked) onBlocked?.invoke(avail!!.reason) else state.playLive(g) }
+            .then(if (blocked) Modifier.alpha(.45f) else Modifier)
             .then(if (onMenu != null) Modifier.onRightClick { onMenu(g) } else Modifier)
             .then(if (playing) Modifier.background(SelectedBrush, RoundedCornerShape(12.dp)) else Modifier),
         leadingContent = {
@@ -279,11 +284,14 @@ fun ChannelRow(state: DesktopState, g: ChannelGroup, playing: Boolean = false, o
         },
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                uk.berrie.tv.ui.common.SourceBadge(avail?.badge ?: uk.berrie.tv.data.SourceLogic.rowBadge(g), Modifier.padding(end = 6.dp))
                 Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (g.favorite) Icon(Icons.Filled.Star, T("Favourite"), tint = Tone.warn, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+                if (avail?.avail == uk.berrie.tv.data.Avail.FREE) Text("  ● " + T("Free"), color = Color(0xFF4CAF50), style = MaterialTheme.typography.labelSmall)
             }
         },
-        supportingContent = nn?.now?.let { now -> { Column { Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis); Progress(progressOf(nn), Modifier.padding(top = 6.dp).widthIn(max = 480.dp)) } } },
+        supportingContent = if (blocked) ({ Text(avail!!.reason, color = Color(0xFFFFB74D), maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            else nn?.now?.let { now -> { Column { Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis); Progress(progressOf(nn), Modifier.padding(top = 6.dp).widthIn(max = 480.dp)) } } },
         trailingContent = onMenu?.let { menu -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (g.variants.size > 1) Text(g.variants.joinToString(" ") { it.quality.ifBlank { "SD" } }, style = MaterialTheme.typography.labelSmall,
@@ -487,7 +495,7 @@ private fun GuideGrid(state: DesktopState, day: Triple<String, Double, Double>, 
                             Row(Modifier.fillMaxWidth().height(64.dp)) {
                                 Row(Modifier.width(170.dp).fillMaxHeight().clickable { state.playLive(g) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Logo(g.logo, 32.dp)
-                                    Text(g.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+                                    Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.rowBadge(g), g.name), style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
                                 }
                                 Box(Modifier.weight(1f).fillMaxHeight().horizontalScroll(hs)) {
                                     Box(Modifier.width(total).fillMaxHeight()) {
@@ -588,7 +596,7 @@ fun ChannelPicker(groups: List<ChannelGroup>, onDismiss: () -> Unit, onPick: (Ch
                 val list = remember(q, groups) { (groups.filter { it.favorite } + groups.filter { !it.favorite }).search(q) }
                 LazyColumn(Modifier.heightIn(max = 440.dp).padding(top = 8.dp)) {
                     items(list, key = { it.key }) { g ->
-                        ListItem(headlineContent = { Text((if (g.favorite) "★ " else "") + g.name) }, leadingContent = { Logo(g.logo, 32.dp) },
+                        ListItem(headlineContent = { Text((if (g.favorite) "★ " else "") + uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.rowBadge(g), g.name)) }, leadingContent = { Logo(g.logo, 32.dp) },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent), modifier = Modifier.clickable { onPick(g) })
                     }
                 }
@@ -665,7 +673,7 @@ private fun Library(state: DesktopState) {
             items(resume, key = { "r${it.id}" }) { r ->
                 Box(Modifier.tappable(RoundedCornerShape(16.dp)) { state.playRecording(r, resume = true) }.glass(RoundedCornerShape(16.dp))) {
                     Column(Modifier.padding(16.dp)) {
-                        Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.recordingBadge(r.source), r.title), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(T("%s of %s", Fmt.duration(r.resumeAt ?: 0.0), Fmt.duration(r.durationS)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Progress(((r.resumeAt ?: 0.0) / r.durationS.coerceAtLeast(1.0)).toFloat(), Modifier.padding(top = 8.dp))
                     }
@@ -682,7 +690,7 @@ private fun Library(state: DesktopState) {
             Box(Modifier.tappable(RoundedCornerShape(16.dp)) { open = r }.glass(RoundedCornerShape(16.dp))) {
                 Column(Modifier.padding(16.dp)) {
                     Row {
-                        Text(r.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.recordingBadge(r.source), r.title), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         if (r.watched) Icon(Icons.Filled.CheckCircle, T("Watched"), tint = Tone.ok, modifier = Modifier.size(20.dp))
                     }
                     Text("${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)} · ${r.channel}", style = MaterialTheme.typography.bodySmall,
@@ -706,7 +714,7 @@ private fun RecordingDialog(state: DesktopState, r: Recording, onDismiss: () -> 
     var confirmDelete by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(r.title) },
+        title = { Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.recordingBadge(r.source), r.title)) },
         text = {
             Column(Modifier.widthIn(max = 600.dp)) {
                 Text("${r.channel} · ${Fmt.dayTime(r.start)}–${Fmt.time(r.end)} · ${Fmt.duration(r.durationS)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -724,7 +732,7 @@ private fun RecordingDialog(state: DesktopState, r: Recording, onDismiss: () -> 
         dismissButton = {
             Row {
                 TextButton(onClick = { state.setWatched(r, !r.watched); onDismiss() }) { Text(if (r.watched) T("Mark as not watched") else T("Mark as watched")) }
-                if (r.sources.any { it.where == "server" }) TextButton(onClick = { confirmDelete = true }) { Text(T("Delete"), color = MaterialTheme.colorScheme.error) }
+                if (r.sources.any { uk.berrie.tv.data.SourceLogic.onServer(it.where) }) TextButton(onClick = { confirmDelete = true }) { Text(T("Delete"), color = MaterialTheme.colorScheme.error) }
             }
         },
     )
@@ -762,7 +770,7 @@ private fun UpcomingList(state: DesktopState) {
                                 u.badges.forEach { Badge(it, badgeColor(it)) }
                                 if (state.isManager && u.viewer.isNotBlank()) Text(u.viewer, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(u.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+                            Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.recordingBadge(u.source), u.title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
                             Text("${u.start?.let { Fmt.time(it) } ?: ""}–${u.end?.let { Fmt.time(it) } ?: ""} · ${u.channel}" + (u.rule?.let { T(" · auto-record: ") + it.name } ?: ""),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (u.note.isNotBlank() && u.state != "scheduled") Text(u.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

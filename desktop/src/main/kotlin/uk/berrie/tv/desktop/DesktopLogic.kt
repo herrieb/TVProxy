@@ -124,8 +124,15 @@ object AccountKey {
 
 /** What the player plays, as an item for "Play on…" (null: cannot be sent, e.g. the Adult section). */
 object CastOf {
+    /**
+     * A partner channel plays (docs/PARTNER.md 6): pause live TV and Cast are not there for it; the short reason
+     * ("Not for Turkey channels"), else null.
+     */
+    fun partnerWhy(p: Playing?): String? = if (p?.mode != "live") null
+        else uk.berrie.tv.data.SourceLogic.unsupported(p.group?.variants?.firstOrNull { it.id == p.variantId } ?: p.group?.variants?.firstOrNull())
+
     fun playing(p: Playing?): uk.berrie.tv.data.CastItem? = when (p?.mode) {
-        "live" -> p.variantId.takeIf { it > 0 }?.let { uk.berrie.tv.data.CastLogic.live(it) }
+        "live" -> p.variantId.takeIf { it > 0 && partnerWhy(p) == null }?.let { uk.berrie.tv.data.CastLogic.live(it) }
         "film" -> p.film?.let { uk.berrie.tv.data.CastLogic.film(it, p.showId) }
         "recording", "reclive" -> p.recordingId.takeIf { it > 0 }?.let { uk.berrie.tv.data.CastLogic.recording(it) }
         else -> null
