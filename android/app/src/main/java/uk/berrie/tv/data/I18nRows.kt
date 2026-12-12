@@ -642,6 +642,14 @@ internal object I18nRows {
         arrayOf("Sound", "Geluid", "Ses"),
         arrayOf("Both: the selected screen loud, the other one softer", "Beide: het gekozen scherm hard, het andere zachter", "İkisi: seçili ekran yüksek, diğeri daha kısık"),
         arrayOf("Second screen closed", "Tweede scherm gesloten", "İkinci ekran kapatıldı"),
+        arrayOf("Combining both screens on the %s server…", "Beide schermen worden samengevoegd op de %s-server…", "İki ekran %s sunucusunda birleştiriliyor…"),
+        arrayOf("Both screens could not be combined: ", "De schermen konden niet worden samengevoegd: ", "İki ekran birleştirilemedi: "),
+        arrayOf("The combined video stopped", "De samengevoegde video is gestopt", "Birleştirilmiş video durdu"),
+        arrayOf("No picture from the combined video", "Geen beeld van de samengevoegde video", "Birleştirilmiş videodan görüntü yok"),
+        arrayOf("The change did not work: ", "De wijziging lukte niet: ", "Değişiklik işe yaramadı: "),
+        arrayOf("the old picture stays", "het oude beeld blijft", "eski görüntü kalıyor"),
+        arrayOf("The second screen did not start in time", "Het tweede scherm kwam niet op tijd", "İkinci ekran zamanında açılmadı"),
+        arrayOf("Pause and rewind are not available while both screens are combined", "Pauzeren en terugspoelen kan niet zolang beide schermen samengevoegd zijn", "İki ekran birleştirilmişken duraklatma ve geri sarma kullanılamaz"),
         arrayOf("Side by side", "Naast elkaar", "Yan yana"),
         arrayOf("Picture in picture, bottom right", "Beeld in beeld, rechtsonder", "Resim içinde resim, sağ alt"),
         arrayOf("Picture in picture, bottom left", "Beeld in beeld, linksonder", "Resim içinde resim, sol alt"),
@@ -761,6 +769,9 @@ internal object I18nRows {
         arrayOf("Recording cancelled", "Opname geannuleerd", "Kayıt iptal edildi"),
         arrayOf("%s starts at %s", "%s begint om %s", "%s saat %s’de başlıyor"),
         arrayOf("Recording in 5 min: %s", "Opname over 5 min: %s", "5 dk sonra kayıt: %s"),
+    )
+
+    private fun part5(): List<Array<String>> = listOf(
         arrayOf("starts %s", "begint %s", "başlangıç %s"),
         arrayOf(". It takes the stream then: cancel it, or watch it while it records.", ". Hij neemt dan de stream: annuleer hem, of kijk mee terwijl hij opneemt.", ". O zaman yayını alır: iptal et ya da kaydederken izle."),
         arrayOf("The Cast device is not ready", "Het Cast-apparaat is nog niet klaar", "Cast cihazı hazır değil"),
@@ -769,9 +780,6 @@ internal object I18nRows {
         arrayOf("Could not cast: %s", "Casten lukte niet: %s", "Yansıtılamadı: %s"),
         arrayOf("Could not connect to the Cast device", "Kon geen verbinding maken met het Cast-apparaat", "Cast cihazına bağlanılamadı"),
         arrayOf("Google Cast", "Google Cast", "Google Cast"),
-    )
-
-    private fun part5(): List<Array<String>> = listOf(
         arrayOf("Cast to", "Casten naar", "Şuraya yansıt"),
         arrayOf("Connected to %s", "Verbonden met %s", "%s cihazına bağlı"),
         arrayOf("Looking for Nest Hub, Chromecast and speakers on this Wi-Fi…", "Zoeken naar Nest Hub, Chromecast en speakers op deze wifi…", "Bu Wi-Fi’de Nest Hub, Chromecast ve hoparlörler aranıyor…"),
@@ -914,6 +922,9 @@ internal object I18nRows {
         arrayOf("Films and series; kept on this phone", "Films en series; bewaard op deze telefoon", "Filmler ve diziler; bu telefonda saklanır"),
         arrayOf("Notifications", "Meldingen", "Bildirimler"),
         arrayOf("Notifications are off", "Meldingen staan uit", "Bildirimler kapalı"),
+    )
+
+    private fun part6(): List<Array<String>> = listOf(
         arrayOf("Tap to allow them for Berrie TV", "Tik om ze toe te staan voor Berrie TV", "Berrie TV için izin vermek üzere dokun"),
         arrayOf("Started, finished, partly recorded, conflicts", "Begonnen, klaar, deels opgenomen, conflicten", "Başladı, bitti, kısmen kaydedildi, çakışmalar"),
         arrayOf("5 minutes before a recording", "5 minuten voor een opname", "Bir kayıttan 5 dakika önce"),
@@ -922,9 +933,6 @@ internal object I18nRows {
         arrayOf("Add the Quick Settings tile", "De tegel voor Snelle instellingen toevoegen", "Hızlı Ayarlar kutucuğunu ekle"),
         arrayOf("Stream status in the notification shade", "Streamstatus in het meldingenpaneel", "Bildirim panelinde yayın durumu"),
         arrayOf("TV stream", "Tv-stream", "TV yayını"),
-    )
-
-    private fun part6(): List<Array<String>> = listOf(
         arrayOf("The app checks the server every 15 minutes in the background.", "De app kijkt elke 15 minuten op de achtergrond bij de server.", "Uygulama sunucuyu arka planda her 15 dakikada bir kontrol eder."),
         arrayOf("Privacy", "Privacy", "Gizlilik"),
         arrayOf("Send error reports", "Foutmeldingen sturen", "Hata raporları gönder"),
@@ -1067,6 +1075,9 @@ internal object I18nRows {
         arrayOf("Next %s", "Hierna %s", "Sonra %s"),
         arrayOf("A few seconds behind live · no extra provider stream", "Een paar seconden achter live · geen extra providerstream", "Canlı yayının birkaç saniye gerisinde · ek sağlayıcı yayını yok"),
         arrayOf("● Live", "● Live", "● Canlı"),
+    )
+
+    private fun part7(): List<Array<String>> = listOf(
         arrayOf("Paused", "Gepauzeerd", "Duraklatıldı"),
         arrayOf("Back to the picture", "Terug naar het beeld", "Görüntüye dön"),
         arrayOf("Ears only", "Alleen geluid", "Sadece ses"),
@@ -1075,9 +1086,6 @@ internal object I18nRows {
         arrayOf("   ◀ ▶ 30 s · OK play/pause", "   ◀ ▶ 30 s · OK afspelen/pauze", "   ◀ ▶ 30 sn · OK oynat/duraklat"),
         arrayOf("⏮ Start", "⏮ Begin", "⏮ Baş"),
         arrayOf("⏪ 30 s", "⏪ 30 s", "⏪ 30 sn"),
-    )
-
-    private fun part7(): List<Array<String>> = listOf(
         arrayOf("▶ Start", "▶ Begin", "▶ Baş"),
         arrayOf("⏭ Skip ads", "⏭ Reclame overslaan", "⏭ Reklamları atla"),
         arrayOf("● Recording “%s” on %s is starting", "● Opname “%s” op %s begint nu", "● “%s” kaydı %s kanalında başlıyor"),
@@ -1220,6 +1228,9 @@ internal object I18nRows {
         arrayOf("On, first language", "Aan, eerste taal", "Açık, ilk dil"),
         arrayOf("Example subtitle", "Voorbeeld van een ondertitel", "Örnek altyazı"),
         arrayOf("Recording %s until %s", "Neemt %s op tot %s", "%s, %s saatine kadar kaydediliyor"),
+    )
+
+    private fun part8(): List<Array<String>> = listOf(
         arrayOf("Could not record", "Opnemen lukte niet", "Kaydedilemedi"),
         arrayOf("Cancelled: %s. Auto-record will not add it again.", "Geannuleerd: %s. Automatisch opnemen voegt hem niet opnieuw toe.", "İptal edildi: %s. Otomatik kayıt onu tekrar eklemeyecek."),
         arrayOf("Not an automatic recording", "Geen automatische opname", "Otomatik bir kayıt değil"),
@@ -1228,9 +1239,6 @@ internal object I18nRows {
         arrayOf("Could not skip", "Overslaan lukte niet", "Atlanamadı"),
         arrayOf("Could not delete", "Verwijderen lukte niet", "Silinemedi"),
         arrayOf("All", "Alles", "Tümü"),
-    )
-
-    private fun part8(): List<Array<String>> = listOf(
         arrayOf("Not watched", "Niet gekeken", "İzlenmedi"),
         arrayOf("Football", "Voetbal", "Futbol"),
         arrayOf("Stopping…", "Stoppen…", "Durduruluyor…"),

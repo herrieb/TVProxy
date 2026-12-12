@@ -379,6 +379,12 @@ class SecondStart(private val openedAt: Long) {
     companion object {
         fun deviceError(message: String): Boolean =
             Regex("decod|codec|MediaCodec|insufficient|NO_MEMORY|hardware|surface|renderer", RegexOption.IGNORE_CASE).containsMatchIn(message)
+
+        /**
+         * It did not come in time: the device may still be able to play two videos (the stream was slow, the server
+         * was busy, the phone was doing something else). This is not remembered as a device that cannot.
+         */
+        fun timedOut(message: String): Boolean = message.startsWith("no picture")
     }
 }
 

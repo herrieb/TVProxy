@@ -209,16 +209,17 @@ async def test_a_dutch_and_a_turkish_channel_become_one_video(pair, fake_ffmpeg,
     # srv01's status says what runs
     st = await (await srv["client"].get(f"{API}/compose/status", headers=H(srv["token"]))).json()
     assert st["active"] and st["layout"] == "pip-br"
-    # an update: a new video (a new URL), the old one is gone
+    # an update: a new video (a new URL). The old one keeps answering until the TV has the new one.
     r2 = await pi["client"].post(f"{API}/split/update", json=dict(body, layout="side", audio="2"), headers=H(pi["token"]))
     assert r2.status == 200
     out2 = await r2.json()
     assert out2["url"] != out["url"] and fake_ffmpeg[-1]["opts"]["audio"] == "2"
-    assert (await srv["client"].get(path)).status == 404
+    assert (await srv["client"].get(path)).status == 200, "the old URL still plays until the TV changes over"
     # stop
     r3 = await pi["client"].post(f"{API}/split/stop", json={}, headers=H(pi["token"]))
     assert (await r3.json())["stopped"] is True
     assert (await srv["client"].get(out2["url"][len(srv_base):])).status == 404
+    assert (await srv["client"].get(path)).status == 404
 
 
 async def test_one_at_a_time_on_srv01(pair, fake_ffmpeg, monkeypatch):
@@ -238,6 +239,76 @@ async def test_one_at_a_time_on_srv01(pair, fake_ffmpeg, monkeypatch):
     err = (await r.json())["error"]
     assert err["code"] == "COMPOSE_BUSY" and err["message"].startswith("Turkey: ") and "Only one at a time" in err["message"]
     assert (await srv["client"].post(f"{API}/compose/stop", json={}, headers=H(srv["token"]))).status == 200
+
+
+async def test_an_update_keeps_the_old_video_until_the_new_one_plays(pair, fake_ffmpeg, monkeypatch):
+    """The TV's video must not go black while a change (the layout, the sound) is being made: the old combined video
+    keeps answering its URL until the new one has pictures (12 Dec: the old one was stopped at once, so the TV got a
+    404 and fell back to one channel)."""
+    pi, srv = pair
+    await _connect(pi, srv)
+    await partner_mod.sync_once(pi["db"], force=True)
+    await _status_free(monkeypatch)
+    npo, trt = _local(pi, "nl-npo-1"), _partner_channel(pi, "tr-trt-1")
+    body = {"a": {"channel": npo["id"]}, "b": {"channel": trt["id"]}, "layout": "side", "audio": "1"}
+    r = await pi["client"].post(f"{API}/split/start", json=body, headers=H(pi["token"]))
+    assert r.status == 200, await r.text()
+    out = await r.json()
+    srv_base = str(srv["client"].make_url("")).rstrip("/")
+    old_path = out["url"][len(srv_base):]
+
+    # the new video is not ready yet: the old one still answers
+    real_wait = compose.Composer.wait_ready
+
+    async def not_ready(self, c, timeout=compose.READY_WAIT):
+        await asyncio.sleep(0.05)
+        return False
+    monkeypatch.setattr(compose.Composer, "wait_ready", not_ready)
+    r2 = await pi["client"].post(f"{API}/split/update", json=dict(body, layout="big", audio="2"), headers=H(pi["token"]))
+    assert r2.status == 200
+    out2 = await r2.json()
+    assert out2["kept"] is True and out2["url"] == out["url"], "the old video stays"
+    assert (await srv["client"].get(old_path)).status == 200, "the old URL still plays"
+
+    # the new video works: it takes over
+    monkeypatch.setattr(compose.Composer, "wait_ready", real_wait)
+    r3 = await pi["client"].post(f"{API}/split/update", json=dict(body, layout="big", audio="2"), headers=H(pi["token"]))
+    assert r3.status == 200
+    out3 = await r3.json()
+    assert out3.get("kept") is not True and out3["url"] != out["url"], "a new video"
+    assert fake_ffmpeg[-1]["opts"]["layout"] == "big" and fake_ffmpeg[-1]["opts"]["audio"] == "2"
+
+
+async def test_a_new_video_that_fails_keeps_the_old_one(pair, fake_ffmpeg, monkeypatch):
+    """When the new video does not come, the one that plays now keeps playing (the TV keeps its picture)."""
+    pi, srv = pair
+    await _connect(pi, srv)
+    await partner_mod.sync_once(pi["db"], force=True)
+    await _status_free(monkeypatch)
+    npo, trt = _local(pi, "nl-npo-1"), _partner_channel(pi, "tr-trt-1")
+    body = {"a": {"channel": npo["id"]}, "b": {"channel": trt["id"]}, "layout": "side", "audio": "1"}
+    r = await pi["client"].post(f"{API}/split/start", json=body, headers=H(pi["token"]))
+    assert r.status == 200, await r.text()
+    out = await r.json()
+    srv_base = str(srv["client"].make_url("")).rstrip("/")
+    old_path = out["url"][len(srv_base):]
+
+    # the new ffmpeg makes nothing: the old video stays
+    async def broken(self, c):
+        c.mode = "vaapi"
+        c.error = "ffmpeg made nothing"
+        while not c.stopped:
+            await asyncio.sleep(0.05)
+    monkeypatch.setattr(compose.Composer, "_supervise", broken)
+    r2 = await pi["client"].post(f"{API}/split/update", json=dict(body, layout="big"), headers=H(pi["token"]))
+    assert r2.status == 200
+    out2 = await r2.json()
+    assert out2["kept"] is True and out2["url"] == out["url"]
+    assert out2["failed"], "why it did not work"
+    assert (await srv["client"].get(old_path)).status == 200, "the old URL still plays"
+    # the Pi keeps the id of the compose that plays
+    st = await (await srv["client"].get(f"{API}/compose/status", headers=H(srv["token"]))).json()
+    assert st["active"] and st["id"] == out["id"]
 
 
 async def test_busy_streams_and_a_partner_that_is_down(pair, fake_ffmpeg, monkeypatch):

@@ -213,7 +213,13 @@ class SecondScreen(
         close()
         // refused for want of a slot: not the device
         if (st != null && g != null && StreamsLogic.refused(st, g.ids, g.source)) { onFail(StreamsLogic.refusedMessage(st, g.source)); return }
-        if (!SecondStart.deviceError(why) && !why.startsWith("no picture")) { onFail(T("The second screen did not start") + " ($why)"); return }
+        // it did not come in time: the stream was slow or the server was busy. The device may still be able to play
+        // two videos (it often did before), so this is not remembered as a device that cannot.
+        if (SecondStart.timedOut(why)) {
+            onFail(T("The second screen did not start in time") + " ($why)")
+            return
+        }
+        if (!SecondStart.deviceError(why)) { onFail(T("The second screen did not start") + " ($why)"); return }
         rememberCannot()
         app.reportError("player", "Split screen: the second video did not start ($why)",
             "device=${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} sdk=${android.os.Build.VERSION.SDK_INT}", g?.name ?: "")

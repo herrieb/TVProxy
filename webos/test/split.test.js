@@ -262,7 +262,9 @@ test('split: the second video fails or does not start -> closed, told, remembere
   assert.ok(d.getElementById('video2'), 'tried again');
   app.splitCheckStart(); await settle();           // 10 s without a picture
   assert.ok(!d.getElementById('video2'));
-  assert.match(JSON.parse(w.localStorage.getItem('tvproxy.splitFail')).why, /no picture/);
+  assert.match(d.getElementById('toast').textContent, /did not start in time/);
+  // a timeout is not the TV's fault: it is not remembered as a TV that cannot play two videos
+  assert.ok(!JSON.parse(w.localStorage.getItem('tvproxy.splitFail')), 'not remembered');
 });
 
 test('match page: Watch links the panel to the match; Watch next to … opens both', async () => {

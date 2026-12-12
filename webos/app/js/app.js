@@ -5038,6 +5038,14 @@
     }
     var live = SPLIT.kind === 'live';
     closeSplit();
+    if (why.indexOf('no picture') === 0) {
+      // it did not come in time (the stream was slow, the server was busy): this TV may still be able to play two
+      // videos, so it is not remembered as a TV that cannot
+      report('player', 'Second screen (split) did not start in time: ' + why, navigator.userAgent, 'split ' + name);
+      toast(T('The second screen did not start in time'));
+      if (mid && live && S.playing && S.playing.mode === 'live') openPanel(mid);
+      return;
+    }
     store.set('splitFail', { at: now(), why: why });
     report('player', 'Second screen (split) failed: ' + why, navigator.userAgent, 'split ' + name);
     toast(T('This TV cannot play two videos at the same time'));
@@ -5087,7 +5095,7 @@
     SPLIT.ended = false; SPLIT.url = ''; SPLIT.matchId = o.matchId || null; SPLIT.started = false; SPLIT.retried = false;
     SPLIT.big = 0; SPLIT.sel = splitSound() === '2' ? 1 : 0;
     if (p.mode === 'recording' && !p.splitMatch) { var m0 = Logic.recMatch(dayLeagues(), p.rec); p.splitMatch = m0 ? m0.id : null; }
-    SPLIT.cmb = { id: null, url: '', t0: null, sig: '', seq: 0, timer: null, legacy: legacy, tries: 0, touched: false };
+    SPLIT.cmb = { id: null, url: '', t0: null, sig: '', seq: 0, timer: null, legacy: legacy, tries: 0, touched: false, played: false };
     document.body.classList.add('split-on');
     hideOsd();
     comboWait(true);
@@ -5142,6 +5150,8 @@
   }
   function comboSend() {
     var c = SPLIT.cmb; if (!c || !S.playing) return;
+    var was = c.url;                      // the video that plays now: it stays if the new one does not come
+    var played = c.played;                // it was really showing (not just a URL)
     comboRebase();
     var body = comboBody(); c.sig = comboSig(body); c.sentA = body.a;
     if (c.id) body.id = c.id;
@@ -5150,13 +5160,27 @@
     api('POST', c.id ? '/split/update' : '/split/start', body, { timeout: 70000 }).then(function (r) {
       if (SPLIT.cmb !== c || seq !== c.seq) return;
       if (!r || !r.url) { comboLegacy(); return; }           // an older server: two videos as before
+      if (r.kept) {                       // the new video did not come: the old one is still playing
+        comboKeep(was, played, r.failed || T('the old picture stays'));
+        return;
+      }
       c.id = r.id; c.url = r.url; c.server = r.server || ''; c.tries = 0;
       comboPlay(r.url);
     }, function (e) {
       if (SPLIT.cmb !== c || seq !== c.seq) return;
       if (e.status === 404 && e.code === 'HTTP_404') { comboLegacy(); return; }
+      // the change failed, but the picture that plays now is still there: keep it
+      if (was && played) { comboKeep(was, played, e.message || String(e)); return; }
       comboFail(e.message || String(e));
     });
+  }
+  /** The change did not work: the old video keeps playing (the clock goes on) and the reason is on screen. */
+  function comboKeep(was, played, why) {
+    var c = SPLIT.cmb; if (!c) return;
+    comboWait(false);
+    c.url = was; c.tries = 0;
+    if (played) c.t0 = Date.now();        // the clock goes on with the picture that stays
+    toast(T('The change did not work: ') + why);
   }
   function comboPlay(url) {
     var c = SPLIT.cmb, p = S.playing, a = c.sentA || {};
@@ -5176,7 +5200,7 @@
   function comboPlaying() {
     var c = SPLIT.cmb;
     if (!c.url || c.t0) return;
-    c.t0 = Date.now(); SPLIT.started = true;
+    c.t0 = Date.now(); SPLIT.started = true; c.played = true;
     clearTimeout(SPLIT.timer);
     comboWait(false);
     layoutVideos();

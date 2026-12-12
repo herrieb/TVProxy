@@ -31,10 +31,14 @@ function bootCombo(o = {}) {
     n.v += 1;
     return { id: 'c1', url: 'https://tv2.berrie.uk/api/app/v1/compose/TOKEN' + n.v + 'abcdefghijkl/index.m3u8', server: 'Turkey', ready: true, encoder: 'vaapi' };
   };
+  const answerUpdate = (b) => {
+    if (o.failUpdate) return o.failUpdate;
+    return answer(b);
+  };
   return boot({ store: o.store || {}, routes: {
     '/sport/day': day, '/streams/status': () => FREE, '/library': () => ({ items: [rec(7, 'News', now() - 7200)] }), '/upcoming': () => ({ items: [] }),
     '/sport/match': (b, p) => Object.assign({}, day().leagues[0].matches.find((x) => x.id === p.split('/')[3].split('?')[0]), { league_name: 'x', has_table: false, details: { events: [], stats: [], lineups: [] } }),
-    '/split/start': answer, '/split/update': answer, '/split/stop': () => ({ stopped: true }),
+    '/split/start': answer, '/split/update': answerUpdate, '/split/stop': () => ({ stopped: true }),
   } });
 }
 const item = (d, id) => d.querySelector('[data-id="' + id + '"]');
@@ -140,4 +144,37 @@ test('the "did not work on this TV" note of 1.35 is not asked any more', async (
   await openPicker(w, d);
   item(d, 'sp2-21').click(); await settle(); await settle();
   assert.strictEqual(posts(calls, '/split/start').length, 1, 'straight to the combined video');
+});
+
+test('a change that does not come: the old picture stays, the split screen stays', async () => {
+  // 12 Dec: the server stopped the old video before the new one had pictures; the TV got a 404 and fell back to one
+  // channel. Now the server keeps the old video (kept: true) and the TV keeps playing it.
+  const { w, d, app, calls } = bootCombo({ failUpdate: { kept: true, id: 'c1', url: 'https://tv2.berrie.uk/api/app/v1/compose/TOKEN1abcdefghijkl/index.m3u8', failed: 'the new video did not come' } });
+  await playEspn(w, d);
+  await openPicker(w, d);
+  item(d, 'sp2-21').click(); await settle(); await settle();
+  const video = d.getElementById('video');
+  video.dispatchEvent(new w.Event('playing')); await settle();
+  const src = video.getAttribute('src');
+  assert.match(src, /TOKEN1/);
+  // YELLOW: the next layout; the server cannot make it
+  key(w, YELLOW); await settle(900);
+  assert.strictEqual(posts(calls, '/split/update').length, 1);
+  assert.strictEqual(video.getAttribute('src'), src, 'the old video keeps playing');
+  assert.ok(app.split.on, 'the split screen stays');
+  assert.match(d.getElementById('toast').textContent, /did not work/);
+});
+
+test('a change that fails with an error: the old picture stays, the split screen stays', async () => {
+  const { w, d, app, calls } = bootCombo({ failUpdate: { __status: 502, body: { error: { code: 'COMPOSE_FAILED', message: 'Combining did not start' } } } });
+  await playEspn(w, d);
+  await openPicker(w, d);
+  item(d, 'sp2-21').click(); await settle(); await settle();
+  const video = d.getElementById('video');
+  video.dispatchEvent(new w.Event('playing')); await settle();
+  const src = video.getAttribute('src');
+  key(w, YELLOW); await settle(900);
+  assert.strictEqual(video.getAttribute('src'), src, 'the old video keeps playing');
+  assert.ok(app.split.on, 'the split screen stays');
+  assert.match(d.getElementById('toast').textContent, /did not work/);
 });

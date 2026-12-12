@@ -276,17 +276,25 @@ class Compose:
 
 
 class Composer:
-    """At most one compose at a time; owns the ffmpeg and its folder."""
+    """At most one compose at a time; owns the ffmpeg and its folder.
+
+    A change (the layout, the sound, another channel) is a *new* compose with a new URL. The old one keeps running
+    and keeps answering its URL until the new one has pictures: the TV plays the old video the whole time and only
+    changes over when the new one is ready. If the new one fails, the old one stays (nothing changes on the TV).
+    """
 
     def __init__(self, base: str | None = None):
         self.base = Path(base or os.path.join(tempfile.gettempdir(), "berrie-compose"))
         self.current: Compose | None = None
+        self.retiring: list[Compose] = []      # the replaced ones: they still answer their URL for a while
         self._lock = asyncio.Lock()
         self._watch: asyncio.Task | None = None
 
     def by_token(self, token: str) -> Compose | None:
-        c = self.current
-        return c if c and not c.stopped and secrets.compare_digest(c.token, token) else None
+        for c in [self.current] + self.retiring:
+            if c and not c.stopped and secrets.compare_digest(c.token, token):
+                return c
+        return None
 
     async def start(self, who: str, inputs: list[dict], opts: dict, replace: str = "", label: str = "") -> Compose:
         async with self._lock:
@@ -296,13 +304,31 @@ class Composer:
                     since = time.strftime("%H:%M", time.localtime(c.started))
                     raise ComposeError("COMPOSE_BUSY", f"This server already combines two screens (since {since}"
                                        f"{', for ' + c.label if c.label else ''}). Only one at a time.", 409)
-                await self._stop(c)
+                # the old one keeps playing: it is stopped when the new one works (or the idle loop finds it)
+                self.retiring.append(c)
             c = Compose(who, inputs, opts, self.base, label)
             self.current = c
             c.task = asyncio.create_task(self._supervise(c))
             if self._watch is None or self._watch.done():
                 self._watch = asyncio.create_task(self._idle_loop())
             return c
+
+    async def settle(self, c: Compose, ok: bool) -> Compose | None:
+        """The new video works: the old one stops (the TV has changed over). It does not: the old one takes over again
+        and the new one goes, so the TV keeps the picture it had. Returns the one that keeps playing."""
+        async with self._lock:
+            if ok:
+                return None
+            kept = None
+            if self.current is c:
+                self.current = None
+                for old in reversed(self.retiring):      # the one the TV was watching is the last one
+                    self.current = old
+                    self.retiring.remove(old)
+                    kept = old
+                    break
+            await self._stop(c)
+            return kept
 
     async def wait_ready(self, c: Compose, timeout: float = READY_WAIT) -> bool:
         end = time.monotonic() + timeout
@@ -318,15 +344,26 @@ class Composer:
         async with self._lock:
             c = self.current
             if not c or c.stopped or (cid and cid != c.id):
+                # it may be a replaced one (the TV still has its old URL)
+                for old in list(self.retiring):
+                    if not old.stopped and (not cid or cid == old.id):
+                        await self._stop(old)
+                        self.retiring.remove(old)
+                        return True
                 return False
             await self._stop(c)
+            for old in list(self.retiring):
+                await self._stop(old)
+                self.retiring.remove(old)
             return True
 
     async def close(self) -> None:
         if self._watch:
             self._watch.cancel()
-        if self.current:
-            await self._stop(self.current)
+        for c in [self.current] + list(self.retiring):
+            if c:
+                await self._stop(c)
+        self.retiring.clear()
 
     async def _stop(self, c: Compose) -> None:
         c.stopped = True
@@ -347,11 +384,24 @@ class Composer:
     async def _idle_loop(self) -> None:
         while True:
             await asyncio.sleep(IDLE_CHECK)
+            now = time.time()
+            # a replaced compose: the TV still fetches its URL until it has the new one; after that it stops
+            for old in list(self.retiring):
+                if old.stopped:
+                    self.retiring.remove(old)
+                    continue
+                seen = old.last_fetch or 0
+                if (seen and now - seen > IDLE_STOP) or (not seen and now - old.started > FIRST_FETCH):
+                    logger.info("compose-idle-old id=%s", old.id)
+                    async with self._lock:
+                        if old in self.retiring:
+                            self.retiring.remove(old)
+                    await self._stop(old)
             c = self.current
             if not c or c.stopped:
                 continue
             seen = c.last_fetch or 0
-            if (seen and time.time() - seen > IDLE_STOP) or (not seen and time.time() - c.started > FIRST_FETCH):
+            if (seen and now - seen > IDLE_STOP) or (not seen and now - c.started > FIRST_FETCH):
                 logger.info("compose-idle id=%s", c.id)
                 await self.stop(c.id)
 
@@ -500,9 +550,17 @@ async def app_compose_start(request):
                 c.opts["backdrop"], c.opts["audio"],
                 ",".join("live" if i["live"] else "file" for i in inputs))
     if body.get("wait", True):
-        await _composer(request).wait_ready(c)
-        if c.error and not c.ready():
-            return app_api._error("COMPOSE_FAILED", f"Combining did not start: {c.error}", 502)
+        ready = await _composer(request).wait_ready(c)
+        if not ready:
+            # the new video did not come: the one that was playing stays (the TV keeps its picture)
+            kept = await _composer(request).settle(c, False)
+            if kept is not None:
+                out = kept.public(await _base_url(request))
+                out.update(kept=True, failed=c.error or "the new video did not come")
+                logger.warning("compose-failed id=%s why=%s keeping=%s", c.id, c.error or "no picture", kept.id)
+                return web.json_response(out)
+            return app_api._error("COMPOSE_FAILED",
+                                  f"Combining did not start: {c.error or 'no picture from the combined video'}", 502)
     return web.json_response(c.public(await _base_url(request)))
 
 

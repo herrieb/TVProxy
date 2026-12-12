@@ -178,13 +178,16 @@ async def _start(request: web.Request, update: bool) -> web.Response:
             code, msg = "SPLIT_NEEDS_PARTNER", "The partner server's software is too old for this."
         logger.warning("split-refused status=%s code=%s", status, code)
         return app_api._error(code, f"{p.name}: {msg}", status if status in (400, 403, 404, 409) else 502)
-    _ACTIVE[dev] = str(data.get("id") or "")
-    logger.info("split-%s device=%s id=%s encoder=%s", "update" if update else "start", dev, data.get("id"),
-                data.get("encoder"))
+    kept = bool(data.get("kept"))
+    if not kept:
+        _ACTIVE[dev] = str(data.get("id") or "")
+    logger.info("split-%s device=%s id=%s encoder=%s kept=%s", "update" if update else "start", dev, data.get("id"),
+                data.get("encoder"), kept)
     return web.json_response({"id": data.get("id"), "url": data["url"], "encoder": data.get("encoder"),
                               "ready": bool(data.get("ready")), "server": p.name,
                               "layout": data.get("layout"), "backdrop": data.get("backdrop"),
-                              "audio": data.get("audio")})
+                              "audio": data.get("audio"),
+                              "kept": kept, "failed": data.get("failed") or ""})
 
 
 async def app_split_start(request: web.Request) -> web.Response:

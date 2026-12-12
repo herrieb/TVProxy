@@ -224,7 +224,13 @@ class DesktopSplit(private val st: DesktopState) {
         val status = runCatching { st.api?.streamsStatus() }.getOrNull()
         close()
         if (status != null && g != null && StreamsLogic.refused(status, g.ids, g.source)) { failed(StreamsLogic.refusedMessage(status, g.source)); return }
-        if (!SecondStart.deviceError(why) && !why.startsWith("no picture")) { failed(T("The second screen did not start") + " ($why)"); return }
+        // it did not come in time: the stream was slow or the server was busy. This computer may still be able to play
+        // two videos (it often did before), so it is not remembered as a computer that cannot.
+        if (SecondStart.timedOut(why)) {
+            failed(T("The second screen did not start in time") + " ($why)")
+            return
+        }
+        if (!SecondStart.deviceError(why)) { failed(T("The second screen did not start") + " ($why)"); return }
         st.updateSettings { it.copy(cannotPlayTwo = true) }
         st.reportError("player", "Split screen: the second video did not start ($why)", "os=${System.getProperty("os.name")} ${System.getProperty("os.version")}", g?.name ?: "")
         failed(T("This device cannot play two videos at the same time"))

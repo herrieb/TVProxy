@@ -294,6 +294,14 @@ class LiveSplitTest {
         assertFalse(SecondStart.deviceError("ERROR_CODE_IO_BAD_HTTP_STATUS: 503"))
     }
 
+    @Test fun aTimeoutIsNotRememberedAsADeviceThatCannotPlayTwoVideos() {
+        // 12 Dec: the phone played two videos, and after that a slow start was remembered as "this device cannot play
+        // two videos" (for ever). A timeout is not the device's fault.
+        assertTrue(SecondStart.timedOut("no picture after 10 s"))
+        assertFalse(SecondStart.timedOut("ERROR_CODE_DECODER_INIT_FAILED: MediaCodec"))
+        assertFalse(SecondStart.timedOut("error 4"))
+    }
+
     @Test fun texts() {
         I18n.lang = "nl"
         assertEquals("Wedstrijdinfo", uk.berrie.tv.data.T("Match info"))
