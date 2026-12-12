@@ -352,7 +352,8 @@ private fun SportMatchPage(state: AppState) {
             item(key = "actions") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
                     SportLogic.watchableRecording(m)?.let { r -> Button(onClick = { SportPlay.recording(ctx, m, r) }) { Text("▶ " + T("Watch recording")) } }
-                    SportLogic.watchLabel(m)?.let { label -> Button(onClick = { TodayActions.watch(ctx, state, m.channelIds) }) { Text("▶ $label") } }
+                    SportLogic.watchLabel(m)?.let { label -> Button(onClick = { SportPlay.watch(ctx, state, m) }) { Text("▶ $label") } }
+                    SportPlay.nextTo(state, m)?.let { g -> OutlinedButton(onClick = { SportPlay.watchNextTo(ctx, state, m, g) }) { Text("⧉ " + T("Watch next to %s", g.name)) } }
                     val now = Fmt.now()
                     when (TodayLogic.recordAction(m.programId, SportLogic.endOf(m), m.recording, now)) {
                         RecordAction.RECORD -> OutlinedButton(onClick = { scope.launch { state.say(TodayActions.record(state, m.programId!!, m.title)) } }) { Text("● " + T("Record")) }

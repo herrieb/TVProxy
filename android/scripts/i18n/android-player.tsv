@@ -69,3 +69,31 @@ Not deleted from the Pi: %s	Niet van de Pi verwijderd: %s	Pi’den silinmedi: %s
 Keep	Bewaren	Sakla
 Keeps playing with the screen off · stop it in the notification	Speelt door met het scherm uit · stop het in de melding	Ekran kapalıyken çalmaya devam eder · bildirimden durdur
 ⏸ Pause	⏸ Pauze	⏸ Duraklat
+# the live info panel and the split screen (player/MatchPanel.kt, SecondScreen.kt, SplitView.kt; data/LiveMatch.kt, Split.kt)
+No match on this channel	Geen wedstrijd op deze zender	Bu kanalda maç yok
+This channel is playing already	Deze zender speelt al	Bu kanal zaten oynuyor
+Opening the second screen…	Het tweede scherm gaat open…	İkinci ekran açılıyor…
+Swap	Wisselen	Yer değiştir
+No other live matches on your channels	Geen andere live wedstrijden op je zenders	Kanallarında başka canlı maç yok
+No other live matches	Geen andere live wedstrijden	Başka canlı maç yok
+Bench: 	Bank: 	Yedekler: 
+Could not reach the server	Kan de server niet bereiken	Sunucuya ulaşılamadı
+The second screen did not start	Het tweede scherm startte niet	İkinci ekran başlamadı
+The second screen stopped	Het tweede scherm is gestopt	İkinci ekran durdu
+This device cannot play two videos at the same time	Dit apparaat kan geen twee video's tegelijk afspelen	Bu cihaz aynı anda iki video oynatamıyor
+Try split screen again on this device	Gesplitst scherm opnieuw proberen op dit apparaat	Bu cihazda bölünmüş ekranı tekrar dene
+Watch next to %s	Kijk naast %s	%s yanında izle
+Corner	Hoek	Köşe
+Backdrop	Achtergrond	Arka plan
+Fills the space the two pictures leave free	Vult de ruimte die de twee beelden vrijlaten	İki görüntünün boş bıraktığı alanı doldurur
+The other screen: %s	Het andere scherm: %s	Diğer ekran: %s
+Layout, backdrop and sound of two matches at once	Indeling, achtergrond en geluid van twee wedstrijden tegelijk	Aynı anda iki maçın düzeni, arka planı ve sesi
+Picture in picture	Beeld in beeld	Resim içinde resim
+Top left	Linksboven	Sol üst
+Top right	Rechtsboven	Sağ üst
+Bottom left	Linksonder	Sol alt
+Bottom right	Rechtsonder	Sağ alt
+paused TV	gepauzeerde tv	duraklatılmış TV
+sound only	alleen geluid	yalnızca ses
+You recorded this match: the score stays hidden	Je hebt deze wedstrijd opgenomen: de stand blijft verborgen	Bu maçı kaydettin: skor gizli kalıyor
+No events yet	Nog geen gebeurtenissen	Henüz olay yok

@@ -271,6 +271,9 @@ class AppState(private val context: Context) {
     val sport = SportModel(scope, { api }, { _lang.value }, { say(it) })
     /** "Show scores" of the profile watching (hidden by default, kept per profile). */
     val showScores: StateFlow<Boolean> = sessions.personalFlow("show_scores").map { it == "1" }.stateIn(scope, SharingStarted.Eagerly, false)
+    /** Split screen: the layout, the backdrop and the sound of the profile watching (data/Split.kt). */
+    val splitPrefs: StateFlow<SplitPrefs> = sessions.personalFlow("split_prefs").map { SplitLogic.decode(it) }.stateIn(scope, SharingStarted.Eagerly, SplitPrefs())
+    fun setSplitPrefs(p: SplitPrefs) { launch { sessions.setPersonal("split_prefs", SplitLogic.encode(p)) } }
     fun toggleScores() { val on = !showScores.value; launch { sessions.setPersonal("show_scores", if (on) "1" else null) } }
     /** Followed teams and goal alerts (docs/API_DEC12.md A, B): the goal banner while the app is in the foreground. */
     val follow = SportFollow(scope, { api }, { showScores.value }, { say(it) })

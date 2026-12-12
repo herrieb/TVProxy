@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -114,6 +115,7 @@ import uk.berrie.tv.data.StreamStatus
 import uk.berrie.tv.ui.common.AppTheme
 import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.common.Palette
+import androidx.compose.ui.graphics.asImageBitmap
 
 /**
  * One player for everything: live channels (zapping, busy screen), finished
@@ -140,14 +142,18 @@ class PlayerActivity : ComponentActivity() {
         private const val VARIANT = "variant_id"
         private const val PIP_TOGGLE = "uk.berrie.tv.PIP_TOGGLE"
         private const val FOLLOW = "follow_recording"
+        /** The match on this channel (the match page's Watch): the info panel knows it at once. */
+        private const val MATCH = "match_id"
+        /** Open this channel as the second screen next to [KEY] (the match page's "Watch next to …"). */
+        private const val SECOND = "second_channel"
 
         /** Show "who gets the stream?" this long before a recording starts. */
         private const val STREAM_WARNING_S = 10 * 60.0
 
         /** [variantId]: play this quality instead of the default choice. */
-        fun live(ctx: Context, key: String, variantId: Long = -1, follow: Long = -1) = ctx.startActivity(
+        fun live(ctx: Context, key: String, variantId: Long = -1, follow: Long = -1, match: String? = null, second: Long = -1) = ctx.startActivity(
             Intent(ctx, PlayerActivity::class.java).putExtra(MODE, "live").putExtra(KEY, key).putExtra(VARIANT, variantId)
-                .putExtra(FOLLOW, follow))
+                .putExtra(FOLLOW, follow).putExtra(MATCH, match).putExtra(SECOND, second))
 
         /** [byte]/[offset]: start at a jump point; [resume]: continue where the user stopped. */
         fun recording(ctx: Context, id: Long, byte: Long = 0, offset: Double = 0.0, resume: Boolean = false) =
@@ -217,6 +223,21 @@ class PlayerActivity : ComponentActivity() {
         tvButtonsJob = lifecycleScope.launch { delay(10_000); if (!paused) tvButtons = false }
     }
     private var inPip by mutableStateOf(false)
+    /** The live info panel (data/LiveMatch.kt) and the split screen's second player (SecondScreen.kt). */
+    private val info by lazy { uk.berrie.tv.data.LiveInfo(lifecycleScope, { app.api }, { app.lang.value }) }
+    private val second by lazy {
+        SecondScreen(this, app, lifecycleScope, { player }, { playerView }) { msg -> splitFailed(msg) }
+    }
+    /** The match id of the intent, for the next live channel that starts. */
+    private var pendingMatch: String? = null
+    private var showSplitSettings by mutableStateOf(false)
+    /** The split screen's buttons (phone: a tap shows them; TV: ▲). */
+    private var splitBar by mutableStateOf(false)
+    private var splitBarJob: Job? = null
+    /** A message of the split screen with "Match info" as the way out (busy, one stream, the device). */
+    private var splitMessage by mutableStateOf<String?>(null)
+    private var blurShot by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    private var infoLongPress = false
     private var sleepAt by mutableStateOf<Long?>(null)
     private var buffering by mutableStateOf(false)
     private var letRecord by mutableStateOf(setOf<Long>())
@@ -325,6 +346,7 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch { startLoop() }
         lifecycleScope.launch { watchTimeLoop() }
         lifecycleScope.launch { tickLoop() }
+        lifecycleScope.launch { blurLoop() }
         // a kids profile's time is up: stop and leave (the app's screen shows "Time's up", more time with the parent PIN)
         lifecycleScope.launch { app.timeUp.collect { up -> if (up) { saveProgress(); player?.stop(); finish() } } }
         RadioPlayer.stop(this)          // TV and the radio do not play at once
@@ -375,7 +397,7 @@ class PlayerActivity : ComponentActivity() {
         subJob?.cancel(); subs = uk.berrie.tv.data.SubtitleList(); subtitle = null; subtitleFile = null; filmDownload = null
         cancelNext(); showId = null
         equalFailed = false
-        if (i.getStringExtra(MODE) != "live") tsDrop()          // not live TV any more: the Pi need not keep the channel
+        if (i.getStringExtra(MODE) != "live") { tsDrop(); info.forget(); second.close() }   // not live TV any more: the Pi need not keep the channel
         when (i.getStringExtra(MODE)) {
             "recording" -> {
                 val r = app.library.value?.firstOrNull { it.id == i.getLongExtra(REC, -1) } ?: return finish()
@@ -398,7 +420,10 @@ class PlayerActivity : ComponentActivity() {
                 RecordingRef(i.getLongExtra(REC, -1), i.getStringExtra(TITLE) ?: ""), i.getBooleanExtra(FROM_START, false))
             else -> app.groupByKey(i.getStringExtra(KEY) ?: "")?.let { g ->
                 followId = i.getLongExtra(FOLLOW, -1)
+                pendingMatch = i.getStringExtra(MATCH)
                 playLive(g, g.variants.firstOrNull { it.id == i.getLongExtra(VARIANT, -1) })
+                val sc = i.getLongExtra(SECOND, -1)
+                if (sc > 0) app.groupOf(sc)?.let { sg -> openSecond(sg, sc, null) }
             } ?: finish()
         }
     }
@@ -498,6 +523,8 @@ class PlayerActivity : ComponentActivity() {
         val chosen = v ?: g.pick(app.settings.value.preferQuality, app.isMetered())
         variant = chosen
         title = g.name
+        info.find(g.ids, pendingMatch.also { pendingMatch = null })
+        second.firstChanged()
         app.launch { app.sessions.update { it.copy(lastChannelKey = g.key) } }
         if (tried.isEmpty()) app.addRecent("live", g.key)          // Today: Last watched (this profile)
         // a recording on this same channel shares the one provider stream (server side): not busy
@@ -1119,13 +1146,34 @@ class PlayerActivity : ComponentActivity() {
     // --- keys (D-pad, remote, number keys) ------------------------------------------
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        // live TV: the info panel (blue key, a long press on Info) and the split screen (green: layout, yellow: sound)
+        if (mode == "live" && !showList && !showOptions && !showSplitSettings && askRate == null) {
+            val down = e.action == KeyEvent.ACTION_DOWN
+            when (e.keyCode) {
+                KeyEvent.KEYCODE_PROG_BLUE -> { if (down && e.repeatCount == 0) togglePanel(); return true }
+                KeyEvent.KEYCODE_INFO -> {
+                    if (down && e.repeatCount == 1) { infoLongPress = true; togglePanel() }
+                    if (e.action == KeyEvent.ACTION_UP) { if (!infoLongPress) showOptions = true; infoLongPress = false }
+                    return true
+                }
+                KeyEvent.KEYCODE_PROG_GREEN -> if (second.active) { if (down) second.update(uk.berrie.tv.data.SplitLogic.cycle(second.state)); return true }
+                KeyEvent.KEYCODE_PROG_YELLOW -> if (second.active) { if (down) second.update(uk.berrie.tv.data.SplitLogic.switchSound(second.state)); return true }
+            }
+            // Android TV, two pictures: ◀ ▶ select the other picture (it gets the sound), ▲ the split screen's buttons
+            if (isTv && second.active && down && !info.state.value.open && !splitBar && !tvButtons) when (e.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { splitSelect(1 - second.state.main); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> { splitBarShow(); return true }
+            }
+            if (isTv && splitBar && down) splitBarShow()
+        }
         // the buttons on the screen have the keys while they show (any key keeps them up; Back hides them)
         if (tvButtons && askRate == null && askDelete == null && nextUp == null) {
             if (e.keyCode == KeyEvent.KEYCODE_BACK) { if (e.action == KeyEvent.ACTION_UP) tvButtons = false; return true }
             if (e.action == KeyEvent.ACTION_DOWN) tvButtonsShow()
             return super.dispatchKeyEvent(e)
         }
-        if (e.action == KeyEvent.ACTION_DOWN && !showList && !showOptions && !showCast && !showSubSettings && app.reminderDue.value == null) {
+        val panelKeys = isTv && (info.state.value.open || splitBar) || showSplitSettings || splitMessage != null
+        if (e.action == KeyEvent.ACTION_DOWN && !panelKeys && !showList && !showOptions && !showCast && !showSubSettings && app.reminderDue.value == null) {
             val live = mode == "live"
             // Android TV: ▲ the buttons on the screen (the remote's media keys keep working as well)
             if (isTv && e.keyCode == KeyEvent.KEYCODE_DPAD_UP && (live || vod) && liveOrVodOk() && !controllerVisible) { tvButtonsShow(); return true }
@@ -1174,10 +1222,73 @@ class PlayerActivity : ComponentActivity() {
     /** The "Who gets the stream?" card is up (on Android TV it has the focus: OK presses its button). */
     private var choiceShown = false
 
+    // --- the info panel and the split screen (data/LiveMatch.kt, data/Split.kt) ---------------
+
+    /** The info panel (the button, the blue key, a long press on Info; desktop: I). */
+    private fun togglePanel() {
+        if (info.state.value.open) info.close() else if (info.current.value != null) info.open()
+        else Toast.makeText(this, T("No match on this channel"), Toast.LENGTH_SHORT).show()
+    }
+
+    /** Opens [g] as the second screen (the status check first; a failure ends in [splitFailed]). */
+    private fun openSecond(g: ChannelGroup, channelId: Long?, m: uk.berrie.tv.data.SportMatch?) {
+        if (mode != "live") return
+        if (g.key == group?.key) { Toast.makeText(this, T("This channel is playing already"), Toast.LENGTH_SHORT).show(); return }
+        Toast.makeText(this, T("Opening the second screen…"), Toast.LENGTH_SHORT).show()
+        second.open(g, channelId, m)
+        lifecycleScope.launch {
+            // the match on the second channel, for the scoreboard and the club colours
+            if (m == null) {
+                val d = runCatching { app.api?.sportDay(null, true) }.getOrNull()
+                second.match = d?.let { uk.berrie.tv.data.LiveMatchLogic.findMatch(it.leagues, g.ids, Fmt.now()) }
+            }
+        }
+    }
+
+    /** No second screen: say why, and offer the info panel instead (when there is a match). */
+    private fun splitFailed(msg: String) {
+        splitMessage = msg
+        if (info.current.value != null && !info.state.value.open) info.open()
+    }
+
+    private fun splitBarShow() {
+        splitBar = true
+        splitBarJob?.cancel()
+        splitBarJob = lifecycleScope.launch { delay(6_000); splitBar = false }
+    }
+
+    private fun portraitPhone() = !isTv && resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+
+    /** A picture is selected: the sound (and the border) go to it; the small one swaps to big. */
+    private fun splitSelect(stream: Int) {
+        if (!second.active) return
+        second.update(uk.berrie.tv.data.SplitLogic.select(second.state, stream, portraitPhone()))
+    }
+
+    /** Back: the second screen closes; the one with the sound stays (the second channel moves into the first player). */
+    private fun closeSecond() {
+        val keep = uk.berrie.tv.data.SplitLogic.keep(second.state)
+        val g = second.group
+        val cid = second.channelId
+        second.close()
+        if (keep == 1 && g != null) playLive(g, g.variants.firstOrNull { it.id == cid })
+    }
+
+    /** About once a second while the blurred backdrop shows: a tiny copy of the picture with the sound. */
+    private suspend fun blurLoop() {
+        while (true) {
+            delay(1000)
+            if (!second.active || second.state.backdrop != uk.berrie.tv.data.Backdrop.BLUR) { blurShot = null; continue }
+            val mainView = if ((second.state.main == second.state.first)) playerView else second.view
+            snapshot(mainView)?.let { blurShot = it.asImageBitmap() }
+        }
+    }
+
     // --- picture-in-picture (phone) ------------------------------------------------
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        second.close()          // picture-in-picture shows one picture
         if (!isTv && player?.isPlaying == true && mode != "adult" && !ears) enterPip()
     }
 
@@ -1189,6 +1300,8 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        // the second screen never plays in the background or in picture-in-picture: its slot is given back
+        second.close()
         // ears only: keeps playing with the screen off / in the background (the notification can stop it)
         if (ears && !isFinishing) { saveProgress(); return }
         if (!inPip) app.playingNow = ""
@@ -1215,6 +1328,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        second.close()
+        info.forget()
         tsDrop()
         app.videoPlaying = false
         if (!isTv) runCatching { unregisterReceiver(pipReceiver) }
@@ -1234,35 +1349,70 @@ class PlayerActivity : ComponentActivity() {
         val settings by app.settings.collectAsState()
         // what plays here, for the other devices' Play on… list
         LaunchedEffect(title) { app.playingNow = title }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        playerView = this
-                        player = this@PlayerActivity.player
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        setShowNextButton(false); setShowPreviousButton(false)
-                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
-                            controllerVisible = v == View.VISIBLE
-                        })
-                        keepScreenOn = false
-                    }
-                },
-                update = { v ->
-                    v.setShowRewindButton(vod); v.setShowFastForwardButton(vod)
-                    styleSubtitles(v, settings.subtitles)
-                },
-                modifier = Modifier.fillMaxSize().pointerInput(mode) {
-                    if (mode != "live") return@pointerInput
-                    var total = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { total = 0f },
-                        onDragEnd = { if (total < -120) zap(1) else if (total > 120) zap(-1) },
-                    ) { _, dy -> total += dy }
-                },
-            )
-            if (inPip) return@Box
+        val infoSt by info.state.collectAsState()
+        val current by info.current.collectAsState()
+        val show by app.showScores.collectAsState()
+        val panelOn = infoSt.open && mode == "live" && !inPip
+        val portrait = !isTv && androidx.compose.ui.platform.LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+        val split = second.active && mode == "live" && !inPip
+        // the first picture: movable, so its PlayerView (and the picture) stays when the panel or the split screen opens
+        val firstVideo = remember {
+            androidx.compose.runtime.movableContentOf { m: Modifier ->
+                val st by app.settings.collectAsState()
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            playerView = this
+                            player = this@PlayerActivity.player
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            setShowNextButton(false); setShowPreviousButton(false)
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
+                                controllerVisible = v == View.VISIBLE
+                            })
+                            keepScreenOn = false
+                            second.bind()
+                        }
+                    },
+                    update = { v ->
+                        v.setShowRewindButton(vod); v.setShowFastForwardButton(vod)
+                        styleSubtitles(v, st.subtitles)
+                    },
+                    modifier = m.pointerInput(mode) {
+                        if (mode != "live") return@pointerInput
+                        var total = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { total = 0f },
+                            onDragEnd = { if (total < -120) zap(1) else if (total > 120) zap(-1) },
+                        ) { _, dy -> total += dy }
+                    },
+                )
+            }
+        }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+            val fullW = maxWidth; val fullH = maxHeight
+            // TV / landscape: the panel on the right (~30 %), the video beside it; a phone in portrait: the panel under the video
+            val videoH = (fullW * 9f / 16f) * (if (split) 2f else 1f)
+            val videoMod = when {
+                !panelOn -> Modifier.fillMaxSize()
+                portrait -> Modifier.fillMaxWidth().height(videoH)
+                else -> Modifier.width(fullW * .7f).fillMaxHeight()
+            }
+            val panelMod = when {
+                portrait -> Modifier.offset(y = videoH).fillMaxWidth().height((fullH - videoH).coerceAtLeast(120.dp))
+                else -> Modifier.offset(x = fullW * .7f).width(fullW * .3f).fillMaxHeight()
+            }
+            if (split) {
+                val others = uk.berrie.tv.data.LiveMatchLogic.others(infoSt.day?.leagues ?: emptyList(), current?.id, show) { app.groupOf(it) != null }
+                val (mm, om) = if (second.state.main == 0) current to second.match else second.match to current
+                SplitArea(second, portrait, show, mm, om, others, blurShot, { splitSelect(it); if (!isTv) splitBarShow() }, videoMod) { m -> firstVideo(m) }
+            } else Box(videoMod) { firstVideo(Modifier.fillMaxSize()) }
+            if (panelOn) MatchPanel(info, show, isTv, has = { app.groupOf(it) != null }, onShowScores = { app.toggleScores() },
+                onSwitch = { cid -> app.groupOf(cid)?.let { g -> playLive(g, g.variants.firstOrNull { it.id == cid }) } },
+                onSecond = if (split) null else { m, cid -> app.groupOf(cid)?.let { g -> openSecond(g, cid, m) } },
+                onClose = { info.close() }, modifier = panelMod)
+            if (inPip) return@BoxWithConstraints
 
             val g = group
             val nn = g?.let { app.nowFor(it) }
@@ -1306,7 +1456,105 @@ class PlayerActivity : ComponentActivity() {
             if (isTv) uk.berrie.tv.ui.common.ReminderDueDialog(app)
             // a goal while watching (docs/API_DEC12.md A): the banner at the top, a tap closes it
             uk.berrie.tv.ui.common.GoalBannerBar(app.follow, Modifier.align(Alignment.TopCenter), big = isTv)
+            // the split screen's buttons; the info panel / second screen buttons of live TV
+            if (split && (splitBar || (!isTv && controllerVisible))) SplitBar(Modifier.align(Alignment.TopCenter))
+            else if (mode == "live" && !isTv && controllerVisible && busyRec == null && error == null) MatchButtons(current != null, Modifier.align(Alignment.TopEnd))
+            if (showSecondPicker) SecondPicker(infoSt.day, current?.id, show)
+            if (showSplitSettings) SplitSettingsDialog()
+            splitMessage?.let { SplitMessage(it, current != null) }
+            androidx.activity.compose.BackHandler(enabled = split && !panelOn && !showSplitSettings) { closeSecond() }
+            androidx.activity.compose.BackHandler(enabled = panelOn && !showSplitSettings) { info.close() }
         }
+    }
+
+    private var showSecondPicker by mutableStateOf(false)
+
+    /** Phone, live TV with the controls up: "Match info" (when the channel has a match) and "Second screen". */
+    @Composable
+    private fun MatchButtons(hasMatch: Boolean, modifier: Modifier) {
+        Row(modifier.padding(top = 56.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (hasMatch) OutlinedButton(onClick = { togglePanel() }) { Text("ℹ " + T("Match info"), color = Color.White) }
+            OutlinedButton(onClick = { showSecondPicker = true }) { Text("⧉ " + T("Second screen"), color = Color.White) }
+        }
+    }
+
+    /** The split screen's buttons: layout, sound, swap, settings, the info panel, close the second. */
+    @Composable
+    private fun SplitBar(modifier: Modifier) {
+        val first = remember { FocusRequester() }
+        val s = second.state
+        @Composable fun B(label: String, focus: Boolean = false, onClick: () -> Unit) =
+            OutlinedButton(onClick = { onClick(); splitBarShow() }, modifier = if (focus) Modifier.focusRequester(first) else Modifier) {
+                Text(label, color = Color.White, fontSize = if (isTv) 16.sp else 13.sp)
+            }
+        androidx.compose.foundation.lazy.LazyRow(modifier.padding(top = if (isTv) 24.dp else 8.dp).background(Palette.surface.copy(alpha = .9f), RoundedCornerShape(16.dp))
+            .padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { B("▦ " + uk.berrie.tv.data.SplitLogic.shown(s, portraitPhone()).label, focus = true) { second.update(uk.berrie.tv.data.SplitLogic.cycle(s)) } }
+            item { B("🔊 " + uk.berrie.tv.data.SplitLogic.sound(s).label) { second.update(uk.berrie.tv.data.SplitLogic.switchSound(s)) } }
+            item { B("⇄ " + T("Swap")) { second.update(s.copy(swapped = !s.swapped)) } }
+            item { B("⚙ " + T("Split screen…")) { showSplitSettings = true } }
+            if (info.current.value != null) item { B("ℹ " + T("Match info")) { togglePanel() } }
+            item { B("✕ " + T("Close second screen")) { splitBar = false; closeSecond() } }
+        }
+        LaunchedEffect(isTv) { if (isTv) runCatching { first.requestFocus() } }
+    }
+
+    /** "Second screen": the other live matches with a channel (from the sport data). */
+    @Composable
+    private fun SecondPicker(day: uk.berrie.tv.data.SportDay?, currentId: String?, show: Boolean) {
+        val lines = uk.berrie.tv.data.LiveMatchLogic.others(day?.leagues ?: emptyList(), currentId, show) { app.groupOf(it) != null }.filter { it.channelId != null }
+        Dialog(onDismissRequest = { showSecondPicker = false }) {
+            Surface(shape = RoundedCornerShape(16.dp), color = Palette.surface) {
+                Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()).width(if (isTv) 520.dp else 320.dp)) {
+                    Section(T("Second screen"))
+                    if (lines.isEmpty()) Text(T("No other live matches on your channels"), color = Palette.muted, modifier = Modifier.padding(8.dp))
+                    lines.forEach { o ->
+                        Opt(o.match.home.name + " " + o.score + " " + o.match.away.name + " · " + o.clock) {
+                            showSecondPicker = false
+                            app.groupOf(o.channelId!!)?.let { g -> openSecond(g, o.channelId, o.match) }
+                        }
+                    }
+                    Opt("⚙ " + T("Split screen…")) { showSecondPicker = false; showSplitSettings = true }
+                }
+            }
+        }
+    }
+
+    /** The split screen settings (per profile), as in Settings. */
+    @Composable
+    private fun SplitSettingsDialog() {
+        val p by app.splitPrefs.collectAsState()
+        Dialog(onDismissRequest = { showSplitSettings = false }) {
+            Surface(shape = RoundedCornerShape(16.dp), color = Palette.surface) {
+                Column(Modifier.padding(20.dp).width(if (isTv) 640.dp else 340.dp)) {
+                    Text(T("Split screen"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    uk.berrie.tv.ui.common.SplitSettings(p, { np ->
+                        app.setSplitPrefs(np)
+                        if (second.active) second.update(uk.berrie.tv.data.SplitLogic.applyPrefs(second.state, np))
+                    }, Modifier.weight(1f, fill = false))
+                    TextButton(onClick = { showSplitSettings = false }, modifier = Modifier.align(Alignment.End)) { Text(T("Close")) }
+                }
+            }
+        }
+    }
+
+    /** No second screen (busy, one stream, this device): the reason, and the info panel instead. */
+    @Composable
+    private fun SplitMessage(msg: String, hasMatch: Boolean) {
+        val focus = remember { FocusRequester() }
+        Dialog(onDismissRequest = { splitMessage = null }) {
+            Surface(shape = RoundedCornerShape(16.dp), color = Palette.surface) {
+                Column(Modifier.padding(20.dp).width(if (isTv) 520.dp else 320.dp)) {
+                    Text(T("Second screen"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(msg, color = Palette.muted, modifier = Modifier.padding(vertical = 10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasMatch) Button(onClick = { splitMessage = null; if (!info.state.value.open) info.open() }, modifier = Modifier.focusRequester(focus)) { Text("ℹ " + T("Match info")) }
+                        TextButton(onClick = { splitMessage = null }, modifier = if (hasMatch) Modifier else Modifier.focusRequester(focus)) { Text(T("OK")) }
+                    }
+                }
+            }
+        }
+        LaunchedEffect(msg) { runCatching { focus.requestFocus() } }
     }
 
     /** "Next episode in 10 s": Play now / Cancel (Back cancels too). */
@@ -1427,6 +1675,8 @@ class PlayerActivity : ComponentActivity() {
                 B("CH−") { zap(-1) }
                 B("CH+") { zap(1) }
                 B("☰ " + T("Channels")) { tvButtons = false; showList = true }
+                if (info.current.value != null) B("ℹ " + T("Match info")) { tvButtons = false; togglePanel() }
+                B("⧉ " + T("Second screen")) { tvButtons = false; showSecondPicker = true }
             } else if (mode == "reclive") {
                 B(T("⏪ 1 min")) { recLiveSeek(-60.0) }
                 B(if (paused) T("▶ Play") else T("⏸ Pause"), focus = true) { togglePlay() }
@@ -1687,6 +1937,11 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
                         if (previousKey != null) Opt(T("↩ Last channel")) { showOptions = false; lastChannel() }
+                        Section(T("Sport"))
+                        if (info.current.value != null) Opt("ℹ " + T("Match info")) { showOptions = false; togglePanel() }
+                        if (second.active) Opt("✕ " + T("Close second screen")) { showOptions = false; closeSecond() }
+                        else Opt("⧉ " + T("Second screen")) { showOptions = false; showSecondPicker = true }
+                        Opt("⚙ " + T("Split screen…")) { showOptions = false; showSplitSettings = true }
                         if (tsShifted() || tsProgramme() != null) {
                             Section(T("Pause & rewind"))
                             if (tsShifted()) Opt(T("● Back to live")) { showOptions = false; tsLive() }

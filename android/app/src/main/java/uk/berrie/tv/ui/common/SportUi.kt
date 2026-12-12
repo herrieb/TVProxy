@@ -200,6 +200,30 @@ fun GoalBannerBar(follow: uk.berrie.tv.data.SportFollow, modifier: Modifier = Mo
 
 /** "Watch recording" of a match (docs/API_DEC12.md C): a finished one from the start, a running one from its start too. */
 object SportPlay {
+    /** The match page's Watch: the first of its channels in the viewer's list, with the match known (the info panel). */
+    fun watch(ctx: android.content.Context, state: uk.berrie.tv.data.AppState, m: SportMatch) {
+        for (id in m.channelIds) {
+            val g = state.groupOf(id) ?: continue
+            uk.berrie.tv.player.PlayerActivity.live(ctx, g.key, id, match = m.id)
+            return
+        }
+        state.say(T("This channel is not in your channel list"))
+    }
+
+    /** "Watch next to …": the channel watched last, when [m] is live, has a channel and is not on that channel. */
+    fun nextTo(state: uk.berrie.tv.data.AppState, m: SportMatch): uk.berrie.tv.data.ChannelGroup? {
+        if (!m.live) return null
+        val g = state.groupByKey(state.settings.value.lastChannelKey) ?: return null
+        val cid = uk.berrie.tv.data.LiveMatchLogic.channelOf(m) { state.groupOf(it) != null } ?: return null
+        return g.takeIf { !it.contains(cid) && m.channelIds.none { id -> it.contains(id) } }
+    }
+
+    /** Plays [first] with [m] as the second screen next to it. */
+    fun watchNextTo(ctx: android.content.Context, state: uk.berrie.tv.data.AppState, m: SportMatch, first: uk.berrie.tv.data.ChannelGroup) {
+        val cid = uk.berrie.tv.data.LiveMatchLogic.channelOf(m) { state.groupOf(it) != null } ?: return
+        uk.berrie.tv.player.PlayerActivity.live(ctx, first.key, second = cid)
+    }
+
     fun recording(ctx: android.content.Context, m: SportMatch, r: uk.berrie.tv.data.ItemRecording) {
         val id = r.id ?: return
         if (r.state == "recording") uk.berrie.tv.player.PlayerActivity.recordingLive(ctx, id, m.title, fromStart = true)

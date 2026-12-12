@@ -247,6 +247,8 @@ class Api(
         get("/guide/search?q=" + java.net.URLEncoder.encode(q, "UTF-8"))
 
     suspend fun status(): StreamStatus = get("/status")
+    /** docs/API_SPLIT.md: the provider streams open now and how many are free. */
+    suspend fun streamsStatus(): StreamsStatus = get("/streams/status")
     suspend fun library(): Library = getSynced("/library", "library", serializer())
     suspend fun upcoming(all: Boolean = false): UpcomingList = get("/upcoming" + if (all) "?all=1" else "")
     suspend fun record(body: CreateRecording): CreatedRecording = send("POST", "/recordings", body)
@@ -338,7 +340,9 @@ class Api(
     suspend fun sportDay(date: String?, all: Boolean): SportDay =
         get("/sport/day?" + (if (date != null) "date=" + enc(date) + "&" else "") + "all=" + (if (all) "1" else "0"))
     suspend fun sportTable(league: String): SportTable = get("/sport/table/" + enc(league))
-    suspend fun sportMatch(id: String, lang: String): SportMatch = get("/sport/match/" + enc(id) + "?lang=" + enc(lang))
+    /** [reveal] false: the page without ending a spoiler (the info panel next to the player, prefetching). */
+    suspend fun sportMatch(id: String, lang: String, reveal: Boolean = true): SportMatch =
+        get("/sport/match/" + enc(id) + "?lang=" + enc(lang) + if (reveal) "" else "&reveal=0")
     /** docs/API_DEC12.md A/B: the goals after [since] (null: only the server's time is wanted), the followed teams. */
     suspend fun sportGoals(since: Double?): GoalList = get("/sport/goals" + if (since != null && since > 0) "?since=" + since else "")
     suspend fun sportPrefs(): SportPrefs = get("/sport/prefs")

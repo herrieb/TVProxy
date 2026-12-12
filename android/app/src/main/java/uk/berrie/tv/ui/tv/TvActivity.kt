@@ -822,6 +822,16 @@ private fun SettingsTab(state: AppState) {
             }
         }
         item {
+            val sp by state.splitPrefs.collectAsState()
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            var cannot by remember { mutableStateOf(uk.berrie.tv.player.SecondScreen.cannot(ctx)) }
+            Column {
+                Text(T("Split screen"), fontWeight = FontWeight.Bold)
+                uk.berrie.tv.ui.common.SplitSettings(sp, { state.setSplitPrefs(it) }, Modifier.height(520.dp))
+                if (cannot) TvChoice(false, T("Try split screen again on this device")) { uk.berrie.tv.player.SecondScreen.forget(ctx); cannot = false }
+            }
+        }
+        item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(T("Equal volume"), modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
                 uk.berrie.tv.data.EqualVolume.MODES.forEach { (k, label) ->

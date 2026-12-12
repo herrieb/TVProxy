@@ -331,7 +331,8 @@ private fun SportMatchPage(state: AppState, close: (() -> Unit)?) {
         item(key = "actions") {
             Row(Modifier.focusRequester(focus), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SportLogic.watchableRecording(m)?.let { r -> TvButton(TvStyle.Primary, onClick = { SportPlay.recording(ctx, m, r) }) { Text("▶ " + T("Watch recording")) } }
-                SportLogic.watchLabel(m)?.let { label -> TvButton(TvStyle.Primary, onClick = { TodayActions.watch(ctx, state, m.channelIds) }) { Text("▶ $label") } }
+                SportLogic.watchLabel(m)?.let { label -> TvButton(TvStyle.Primary, onClick = { SportPlay.watch(ctx, state, m) }) { Text("▶ $label") } }
+                SportPlay.nextTo(state, m)?.let { g -> TvButton(TvStyle.Secondary, onClick = { SportPlay.watchNextTo(ctx, state, m, g) }) { Text("⧉ " + T("Watch next to %s", g.name)) } }
                 when (TodayLogic.recordAction(m.programId, SportLogic.endOf(m), m.recording, Fmt.now())) {
                     RecordAction.RECORD -> TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(TodayActions.record(state, m.programId!!, m.title)) } }) { Text(T("● Record")) }
                     RecordAction.CANCEL, RecordAction.STOP -> TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(TodayActions.cancel(state, m.programId!!, m.recording!!, m.title)) } }) {

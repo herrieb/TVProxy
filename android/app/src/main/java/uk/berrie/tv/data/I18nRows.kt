@@ -4,7 +4,7 @@ package uk.berrie.tv.data
 
 /** [English, Nederlands, Türkçe] for every text of the app (see [I18n]). */
 internal object I18nRows {
-    val ROWS: List<Array<String>> by lazy { part0() + part1() + part2() + part3() + part4() + part5() + part6() + part7() }
+    val ROWS: List<Array<String>> by lazy { part0() + part1() + part2() + part3() + part4() + part5() + part6() + part7() + part8() }
 
     private fun part0(): List<Array<String>> = listOf(
         arrayOf("Today", "Vandaag", "Bugün"),
@@ -484,6 +484,8 @@ internal object I18nRows {
         arrayOf("Thanks! Berrie will remember that.", "Bedankt! Berrie onthoudt het.", "Teşekkürler! Berrie bunu hatırlayacak."),
         arrayOf("With ", "Met ", "Oyuncular: "),
         arrayOf("Remote: GREEN like · YELLOW don't know · RED don't like", "Afstandsbediening: GROEN leuk · GEEL ken ik niet · ROOD niet leuk", "Kumanda: YEŞİL beğendim · SARI bilmiyorum · KIRMIZI beğenmedim"),
+        arrayOf("Media", "Media", "Medya"),
+        arrayOf("Provider films", "Films van de provider", "Sağlayıcı filmleri"),
         arrayOf("Sport", "Sport", "Spor"),
         arrayOf("Formula 1", "Formule 1", "Formula 1"),
         arrayOf("Hide scores", "Uitslagen verbergen", "Skorları gizle"),
@@ -594,6 +596,69 @@ internal object I18nRows {
         arrayOf("Did you know?", "Wist je dat?", "Biliyor muydun?"),
         arrayOf("Sound off", "Geluid uit", "Ses kapalı"),
         arrayOf("Volume ", "Volume ", "Ses "),
+        arrayOf("Split screen", "Gesplitst scherm", "Bölünmüş ekran"),
+        arrayOf(" · did not work on this TV last time", " · werkte de vorige keer niet op deze tv", " · geçen sefer bu TV'de çalışmadı"),
+        arrayOf("Split screen…", "Gesplitst scherm…", "Bölünmüş ekran…"),
+        arrayOf("Match info", "Wedstrijdinfo", "Maç bilgisi"),
+        arrayOf("Second screen (did not work on this TV)", "Tweede scherm (werkte niet op deze tv)", "İkinci ekran (bu TV'de çalışmadı)"),
+        arrayOf("Second screen", "Tweede scherm", "İkinci ekran"),
+        arrayOf("Layout", "Indeling", "Düzen"),
+        arrayOf("Close second screen", "Tweede scherm sluiten", "İkinci ekranı kapat"),
+        arrayOf("Watch next to …", "Kijk naast …", "Yanında izle …"),
+        arrayOf("No match found on this channel right now", "Nu geen wedstrijd gevonden op deze zender", "Şu an bu kanalda maç bulunamadı"),
+        arrayOf("Scores are hidden", "Uitslagen zijn verborgen", "Skorlar gizli"),
+        arrayOf("Not started yet", "Nog niet begonnen", "Henüz başlamadı"),
+        arrayOf("Nothing happened yet", "Nog niets gebeurd", "Henüz bir şey olmadı"),
+        arrayOf("No stats yet", "Nog geen statistieken", "Henüz istatistik yok"),
+        arrayOf("No table for this competition", "Geen stand voor deze competitie", "Bu lig için puan durumu yok"),
+        arrayOf("No other live matches right now", "Nu geen andere live wedstrijden", "Şu an başka canlı maç yok"),
+        arrayOf("This match is not in your channels", "Deze wedstrijd zit niet in je zenders", "Bu maç kanallarında yok"),
+        arrayOf("Add as second screen", "Als tweede scherm", "İkinci ekran olarak ekle"),
+        arrayOf("No lineups yet", "Nog geen opstellingen", "Henüz kadro yok"),
+        arrayOf("◀ ▶ tabs · Back closes", "◀ ▶ tabbladen · Terug sluit", "◀ ▶ sekmeler · Geri kapatır"),
+    )
+
+    private fun part4(): List<Array<String>> = listOf(
+        arrayOf("No other live matches with a channel right now", "Nu geen andere live wedstrijden op een zender", "Şu an kanalı olan başka canlı maç yok"),
+        arrayOf("The stream is in use: ", "De stream is in gebruik: ", "Yayın kullanımda: "),
+        arrayOf("Both streams are in use: ", "Beide streams zijn in gebruik: ", "İki yayın da kullanımda: "),
+        arrayOf("All %s streams are in use: ", "Alle %s streams zijn in gebruik: ", "%s yayının hepsi kullanımda: "),
+        arrayOf("recording", "opname", "kayıt"),
+        arrayOf("a film", "een film", "bir film"),
+        arrayOf("watching", "kijken", "izleniyor"),
+        arrayOf("Which match next to this one?", "Welke wedstrijd ernaast?", "Yanına hangi maç?"),
+        arrayOf("Start a live channel first", "Start eerst een live zender", "Önce canlı bir kanal aç"),
+        arrayOf("That match is on this channel already", "Die wedstrijd is al op deze zender", "Bu maç zaten bu kanalda"),
+        arrayOf("This TV could not play two videos at the same time last time.", "Deze tv kon de vorige keer geen twee video's tegelijk afspelen.", "Bu TV geçen sefer iki videoyu aynı anda oynatamadı."),
+        arrayOf("Match info instead", "Liever wedstrijdinfo", "Bunun yerine maç bilgisi"),
+        arrayOf("Split screen needs a second stream from the provider", "Gesplitst scherm heeft een tweede stream van de provider nodig", "Bölünmüş ekran için sağlayıcıdan ikinci bir yayın gerekir"),
+        arrayOf("Second screen: ", "Tweede scherm: ", "İkinci ekran: "),
+        arrayOf(" · ◀ ▶ sound · YELLOW layout · Back closes", " · ◀ ▶ geluid · GEEL indeling · Terug sluit", " · ◀ ▶ ses · SARI düzen · Geri kapatır"),
+        arrayOf("The second screen stopped", "Het tweede scherm is gestopt", "İkinci ekran durdu"),
+        arrayOf("This TV cannot play two videos at the same time", "Deze tv kan geen twee video's tegelijk afspelen", "Bu TV iki videoyu aynı anda oynatamıyor"),
+        arrayOf("Also live: ", "Ook live: ", "Ayrıca canlı: "),
+        arrayOf("YELLOW switches", "GEEL wisselt", "SARI değiştirir"),
+        arrayOf("Around the pictures", "Rond de beelden", "Görüntülerin çevresi"),
+        arrayOf("Sound", "Geluid", "Ses"),
+        arrayOf("Both: the selected screen loud, the other one softer", "Beide: het gekozen scherm hard, het andere zachter", "İkisi: seçili ekran yüksek, diğeri daha kısık"),
+        arrayOf("Second screen closed", "Tweede scherm gesloten", "İkinci ekran kapatıldı"),
+        arrayOf("Side by side", "Naast elkaar", "Yan yana"),
+        arrayOf("Picture in picture, bottom right", "Beeld in beeld, rechtsonder", "Resim içinde resim, sağ alt"),
+        arrayOf("Picture in picture, bottom left", "Beeld in beeld, linksonder", "Resim içinde resim, sol alt"),
+        arrayOf("Picture in picture, top left", "Beeld in beeld, linksboven", "Resim içinde resim, sol üst"),
+        arrayOf("Picture in picture, top right", "Beeld in beeld, rechtsboven", "Resim içinde resim, sağ üst"),
+        arrayOf("Big + small", "Groot + klein", "Büyük + küçük"),
+        arrayOf("One above the other", "Boven elkaar", "Üst üste"),
+        arrayOf("Black", "Zwart", "Siyah"),
+        arrayOf("Theme colours", "Themakleuren", "Tema renkleri"),
+        arrayOf("Blurred picture", "Vervaagd beeld", "Bulanık görüntü"),
+        arrayOf("Club colours", "Clubkleuren", "Kulüp renkleri"),
+        arrayOf("Scoreboard", "Scorebord", "Skor tabelası"),
+        arrayOf("Live info", "Live info", "Canlı bilgi"),
+        arrayOf("Screen 1", "Scherm 1", "Ekran 1"),
+        arrayOf("Screen 2", "Scherm 2", "Ekran 2"),
+        arrayOf("Both", "Beide", "İkisi"),
+        arrayOf("Other matches", "Andere wedstrijden", "Diğer maçlar"),
         arrayOf("%s h %s min", "%s u %s min", "%s sa %s dk"),
         arrayOf("%s min", "%s min", "%s dk"),
         arrayOf("Record this station", "Deze zender opnemen", "Bu istasyonu kaydet"),
@@ -616,9 +681,6 @@ internal object I18nRows {
         arrayOf("Left", "Links", "Sol"),
         arrayOf("Right", "Rechts", "Sağ"),
         arrayOf("%s hours", "%s uur", "%s saat"),
-    )
-
-    private fun part4(): List<Array<String>> = listOf(
         arrayOf("Your busiest day: %s", "Je drukste dag: %s", "En yoğun günün: %s"),
         arrayOf("%s episodes", "%s afleveringen", "%s bölüm"),
         arrayOf("hours of live TV", "uur live tv", "saat canlı TV"),
@@ -707,6 +769,9 @@ internal object I18nRows {
         arrayOf("Leave %s’s profile · the parent PIN", "Profiel van %s verlaten · de ouderpincode", "%s profilinden çık · ebeveyn PIN’i"),
         arrayOf("Delete %s · the parent PIN", "%s verwijderen · de ouderpincode", "%s sil · ebeveyn PIN’i"),
         arrayOf("%s has had enough TV today. Tomorrow there is more.", "%s heeft vandaag genoeg tv gekeken. Morgen is er weer meer.", "%s bugün yeterince TV izledi. Yarın yine var."),
+    )
+
+    private fun part5(): List<Array<String>> = listOf(
         arrayOf("%s more minutes today", "Vandaag %s minuten extra", "Bugün %s dakika daha"),
         arrayOf("“%s” is waiting to be converted", "“%s” wacht op omzetten", "“%s” dönüştürülmeyi bekliyor"),
         arrayOf("The home server cannot be reached", "De thuisserver is niet bereikbaar", "Ev sunucusuna ulaşılamıyor"),
@@ -769,9 +834,6 @@ internal object I18nRows {
         arrayOf("Search the archive", "Zoek in het archief", "Arşivde ara"),
         arrayOf("Watched", "Gekeken", "İzlendi"),
         arrayOf("At home (srv01)", "Thuis (srv01)", "Evde (srv01)"),
-    )
-
-    private fun part5(): List<Array<String>> = listOf(
         arrayOf("Download deleted from this device", "Download verwijderd van dit apparaat", "İndirilen dosya bu cihazdan silindi"),
         arrayOf("On this device (%s) · delete", "Op dit apparaat (%s) · verwijderen", "Bu cihazda (%s) · sil"),
         arrayOf("Download failed · retry", "Download mislukt · opnieuw", "İndirme başarısız · tekrar dene"),
@@ -860,6 +922,9 @@ internal object I18nRows {
         arrayOf(", expires %s", ", verloopt %s", ", bitiş %s"),
         arrayOf(", connections %s/%s", ", verbindingen %s/%s", ", bağlantılar %s/%s"),
         arrayOf("Devices signed in", "Ingelogde apparaten", "Oturum açık cihazlar"),
+    )
+
+    private fun part6(): List<Array<String>> = listOf(
         arrayOf(" (this device)", " (dit apparaat)", " (bu cihaz)"),
         arrayOf("seen %s", "gezien %s", "son görülme %s"),
         arrayOf("App", "App", "Uygulama"),
@@ -922,9 +987,6 @@ internal object I18nRows {
         arrayOf("“%s” is deleted from the server. A copy on srv01 (home) stays.", "“%s” wordt van de server verwijderd. Een kopie op srv01 (thuis) blijft.", "“%s” sunucudan silinir. srv01’deki (ev) kopya kalır."),
         arrayOf("Auto-record: %s", "Automatisch opnemen: %s", "Otomatik kayıt: %s"),
         arrayOf("Download & watch", "Downloaden en kijken", "İndir ve izle"),
-    )
-
-    private fun part6(): List<Array<String>> = listOf(
         arrayOf("Edit", "Wijzigen", "Düzenle"),
         arrayOf("Skip", "Overslaan", "Atla"),
         arrayOf("Stop this recording?", "Deze opname stoppen?", "Bu kayıt durdurulsun mu?"),
@@ -989,7 +1051,6 @@ internal object I18nRows {
         arrayOf("Watch “%s” live from the recording", "“%s” live kijken vanuit de opname", "“%s” kanalını kayıttan canlı izle"),
         arrayOf("the recording", "de opname", "kayıt"),
         arrayOf("Jump to", "Springen naar", "Atla"),
-        arrayOf("Sound", "Geluid", "Ses"),
         arrayOf("Play on another device", "Afspelen op een ander apparaat", "Başka bir cihazda oynat"),
         arrayOf("↩ Last channel", "↩ Vorige zender", "↩ Önceki kanal"),
         arrayOf("Pause & rewind", "Pauzeren & terugspoelen", "Duraklat ve geri sar"),
@@ -1010,6 +1071,35 @@ internal object I18nRows {
         arrayOf("Keep", "Bewaren", "Sakla"),
         arrayOf("Keeps playing with the screen off · stop it in the notification", "Speelt door met het scherm uit · stop het in de melding", "Ekran kapalıyken çalmaya devam eder · bildirimden durdur"),
         arrayOf("⏸ Pause", "⏸ Pauze", "⏸ Duraklat"),
+        arrayOf("No match on this channel", "Geen wedstrijd op deze zender", "Bu kanalda maç yok"),
+        arrayOf("This channel is playing already", "Deze zender speelt al", "Bu kanal zaten oynuyor"),
+        arrayOf("Opening the second screen…", "Het tweede scherm gaat open…", "İkinci ekran açılıyor…"),
+        arrayOf("Swap", "Wisselen", "Yer değiştir"),
+    )
+
+    private fun part7(): List<Array<String>> = listOf(
+        arrayOf("No other live matches on your channels", "Geen andere live wedstrijden op je zenders", "Kanallarında başka canlı maç yok"),
+        arrayOf("No other live matches", "Geen andere live wedstrijden", "Başka canlı maç yok"),
+        arrayOf("Bench: ", "Bank: ", "Yedekler: "),
+        arrayOf("Could not reach the server", "Kan de server niet bereiken", "Sunucuya ulaşılamadı"),
+        arrayOf("The second screen did not start", "Het tweede scherm startte niet", "İkinci ekran başlamadı"),
+        arrayOf("This device cannot play two videos at the same time", "Dit apparaat kan geen twee video's tegelijk afspelen", "Bu cihaz aynı anda iki video oynatamıyor"),
+        arrayOf("Try split screen again on this device", "Gesplitst scherm opnieuw proberen op dit apparaat", "Bu cihazda bölünmüş ekranı tekrar dene"),
+        arrayOf("Watch next to %s", "Kijk naast %s", "%s yanında izle"),
+        arrayOf("Corner", "Hoek", "Köşe"),
+        arrayOf("Backdrop", "Achtergrond", "Arka plan"),
+        arrayOf("Fills the space the two pictures leave free", "Vult de ruimte die de twee beelden vrijlaten", "İki görüntünün boş bıraktığı alanı doldurur"),
+        arrayOf("The other screen: %s", "Het andere scherm: %s", "Diğer ekran: %s"),
+        arrayOf("Layout, backdrop and sound of two matches at once", "Indeling, achtergrond en geluid van twee wedstrijden tegelijk", "Aynı anda iki maçın düzeni, arka planı ve sesi"),
+        arrayOf("Picture in picture", "Beeld in beeld", "Resim içinde resim"),
+        arrayOf("Top left", "Linksboven", "Sol üst"),
+        arrayOf("Top right", "Rechtsboven", "Sağ üst"),
+        arrayOf("Bottom left", "Linksonder", "Sol alt"),
+        arrayOf("Bottom right", "Rechtsonder", "Sağ alt"),
+        arrayOf("paused TV", "gepauzeerde tv", "duraklatılmış TV"),
+        arrayOf("sound only", "alleen geluid", "yalnızca ses"),
+        arrayOf("You recorded this match: the score stays hidden", "Je hebt deze wedstrijd opgenomen: de stand blijft verborgen", "Bu maçı kaydettin: skor gizli kalıyor"),
+        arrayOf("No events yet", "Nog geen gebeurtenissen", "Henüz olay yok"),
         arrayOf("Channel, programme, film, series, radio…", "Zender, programma, film, serie, radio…", "Kanal, program, film, dizi, radyo…"),
         arrayOf("Type at least 2 letters", "Typ minstens 2 letters", "En az 2 harf yaz"),
         arrayOf("Nothing found for “%s”", "Niets gevonden voor “%s”", "“%s” için bir şey bulunamadı"),
@@ -1066,7 +1156,6 @@ internal object I18nRows {
         arrayOf("switched channel", "andere zender", "kanal değişti"),
         arrayOf("partial", "deels", "kısmi"),
         arrayOf("rerun", "herhaling", "tekrar"),
-        arrayOf("recording", "neemt op", "kaydediliyor"),
         arrayOf("conflict", "conflict", "çakışma"),
         arrayOf("failed", "mislukt", "başarısız"),
         arrayOf("scheduled", "gepland", "planlandı"),
@@ -1075,9 +1164,6 @@ internal object I18nRows {
         arrayOf("waiting", "wacht", "bekliyor"),
         arrayOf("cancelling", "annuleert", "iptal ediliyor"),
         arrayOf("Could not schedule", "Plannen lukte niet", "Planlanamadı"),
-    )
-
-    private fun part7(): List<Array<String>> = listOf(
         arrayOf("Nothing to cancel", "Niets te annuleren", "İptal edilecek bir şey yok"),
         arrayOf("Could not cancel", "Annuleren lukte niet", "İptal edilemedi"),
         arrayOf("“%s” cannot be played", "“%s” kan niet afgespeeld worden", "“%s” oynatılamıyor"),
@@ -1142,6 +1228,9 @@ internal object I18nRows {
         arrayOf("%s · starts %s. Open Berrie TV to cancel it, or to watch it while it records.", "%s · begint %s. Open Berrie TV om hem te annuleren, of om te kijken terwijl hij opneemt.", "%s · başlangıç %s. İptal etmek ya da kaydedilirken izlemek için Berrie TV’yi aç."),
         arrayOf("Subtitles not available now", "Ondertiteling is nu niet beschikbaar", "Altyazı şu an kullanılamıyor"),
         arrayOf("Reminder: 2 minutes before “%s” starts", "Herinnering: 2 minuten voordat “%s” begint", "Hatırlatıcı: “%s” başlamadan 2 dakika önce"),
+    )
+
+    private fun part8(): List<Array<String>> = listOf(
         arrayOf("Playing on %s", "Speelt op %s", "%s üzerinde oynuyor"),
         arrayOf("This recording is not here (yet)", "Deze opname is hier (nog) niet", "Bu kayıt (henüz) burada değil"),
         arrayOf("Berrie TV is up to date (%s)", "Berrie TV is bijgewerkt (%s)", "Berrie TV güncel (%s)"),

@@ -1,0 +1,187 @@
+package uk.berrie.tv.player
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import uk.berrie.tv.data.AppState
+import uk.berrie.tv.data.ChannelGroup
+import uk.berrie.tv.data.SecondStart
+import uk.berrie.tv.data.SplitCheck
+import uk.berrie.tv.data.SplitLogic
+import uk.berrie.tv.data.SplitState
+import uk.berrie.tv.data.SportMatch
+import uk.berrie.tv.data.StreamsLogic
+import uk.berrie.tv.data.T
+
+/**
+ * The second player of the split screen (docs/API_SPLIT.md 4): a second ExoPlayer for a second live channel next to
+ * the first. Before it opens: GET /streams/status (a free slot, or the channel open already). When it shows no
+ * picture within 10 s, or its decoder fails, the device cannot play two videos: it is closed, the reason is told
+ * ([onFail]), remembered on this device and reported. [close] releases it (also on leaving the player).
+ */
+@OptIn(UnstableApi::class)
+class SecondScreen(
+    private val ctx: Context,
+    private val app: AppState,
+    private val scope: CoroutineScope,
+    /** The first player (its volume follows the sound choice). */
+    private val first: () -> ExoPlayer?,
+    /** The first picture's view (the player's own PlayerView). */
+    private val firstView: () -> PlayerView?,
+    /** The check refused, or the second player failed: the message (the player then offers the info panel). */
+    private val onFail: (String) -> Unit,
+) {
+    var group by mutableStateOf<ChannelGroup?>(null); private set
+    var channelId by mutableStateOf<Long?>(null); private set
+    /** The match on the second channel (for the scoreboard and the club colours). */
+    var match by mutableStateOf<SportMatch?>(null)
+    var state by mutableStateOf(SplitState()); private set
+    var checking by mutableStateOf(false); private set
+    var player: ExoPlayer? = null; private set
+    var view: PlayerView? = null
+        set(v) { field = v; bind() }
+    private var start: SecondStart? = null
+    private var watchJob: Job? = null
+    private var retried = false
+
+    val active get() = group != null
+
+    private val prefs get() = ctx.getSharedPreferences("split", Context.MODE_PRIVATE)
+
+    /** This device failed to play two videos before (Settings → "Try split screen again on this device" forgets it). */
+    fun deviceCannot(): Boolean = prefs.getBoolean(KEY, false)
+    private fun rememberCannot() = prefs.edit().putBoolean(KEY, true).apply()
+
+    /** Opens [g] (quality [channelId], else the usual choice) as the second screen, after the status check. */
+    fun open(g: ChannelGroup, channelId: Long?, m: SportMatch?) {
+        if (checking) return
+        checking = true
+        scope.launch {
+            try {
+                val a = app.api ?: return@launch
+                val ids = g.ids
+                val st = runCatching { a.streamsStatus() }.getOrElse { e -> onFail(e.message ?: T("Could not reach the server")); return@launch }
+                when (val c = StreamsLogic.check(st, ids, deviceCannot())) {
+                    SplitCheck.Ok -> start(g, channelId, m)
+                    is SplitCheck.OneStream -> onFail(c.message)
+                    is SplitCheck.Busy -> onFail(c.message)
+                    is SplitCheck.Device -> onFail(c.message)
+                }
+            } finally { checking = false }
+        }
+    }
+
+    private fun start(g: ChannelGroup, cid: Long?, m: SportMatch?) {
+        release()
+        val v = g.variants.firstOrNull { it.id == cid } ?: g.pick(app.settings.value.preferQuality, app.isMetered())
+        val url = v.streams.ts.ifBlank { v.streams.direct }
+        if (url.isBlank()) { onFail(T("This channel has no stream")); return }
+        state = SplitLogic.fromPrefs(app.splitPrefs.value)
+        group = g; channelId = v.id; match = m; retried = false
+        val p = Players.create(ctx, live = true, bufferS = app.settings.value.bufferSeconds)
+        player = p
+        bind()
+        val s = SecondStart(System.currentTimeMillis())
+        start = s
+        p.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() { s.picture() }
+            override fun onPlayerError(error: PlaybackException) {
+                val why = error.errorCodeName + ": " + (error.message ?: "")
+                if (!s.started) { s.error(why); return }
+                // it ran and stopped (a recording took the slot, the stream ended): reconnect once, then say why
+                if (!retried) { retried = true; p.prepare(); p.play(); return }
+                scope.launch {
+                    val st = runCatching { app.api?.streamsStatus() }.getOrNull()
+                    close()
+                    onFail(if (st != null && StreamsLogic.refused(st, g.ids)) StreamsLogic.busyMessage(st) else T("The second screen stopped"))
+                }
+            }
+        })
+        p.setMediaSource(Players.source(app.api, url, live = true))
+        applyVolumes()
+        p.prepare(); p.play()
+        watchJob = scope.launch {
+            while (true) {
+                delay(1000)
+                val why = s.verdict(System.currentTimeMillis()) ?: if (s.started) return@launch else continue
+                fail(why)
+                return@launch
+            }
+        }
+    }
+
+    /** No picture in time, or an error before the first picture. */
+    private suspend fun fail(why: String) {
+        val g = group
+        val st = runCatching { app.api?.streamsStatus() }.getOrNull()
+        close()
+        // refused for want of a slot: not the device
+        if (st != null && g != null && StreamsLogic.refused(st, g.ids)) { onFail(StreamsLogic.busyMessage(st)); return }
+        if (!SecondStart.deviceError(why) && !why.startsWith("no picture")) { onFail(T("The second screen did not start") + " ($why)"); return }
+        rememberCannot()
+        app.reportError("player", "Split screen: the second video did not start ($why)",
+            "device=${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} sdk=${android.os.Build.VERSION.SDK_INT}", g?.name ?: "")
+        onFail(T("This device cannot play two videos at the same time"))
+    }
+
+    /** [s] (a layout, a selection, a swap, the sound): shown and remembered for the profile. */
+    fun update(s: SplitState) { state = s; applyVolumes(); bind(); app.setSplitPrefs(SplitLogic.toPrefs(s)) }
+
+    /** The first player changed (another quality, a zap): back in the first place. */
+    fun firstChanged() { if (active) { state = state.copy(swapped = false); bind(); applyVolumes() } }
+
+    /**
+     * The players in their views: the first view (first place) shows stream [SplitState.first], the second view the
+     * other. Swapping moves the players, never the views (a SurfaceView under a TextureView keeps its order).
+     */
+    fun bind() {
+        val a = firstView()
+        val p0 = first()
+        val p1 = player
+        val (forA, forB) = if (active && state.swapped) p1 to p0 else p0 to p1
+        if (a?.player === forA && view?.player === forB) return
+        a?.player = null; view?.player = null
+        a?.player = forA; view?.player = forB
+    }
+
+    /** Sets the two volumes (the main one full, the other muted or lower). */
+    fun applyVolumes() {
+        val (a, b) = if (active) SplitLogic.volumes(state) else 1f to 0f
+        first()?.volume = a
+        player?.volume = b
+    }
+
+    private fun release() {
+        watchJob?.cancel(); watchJob = null
+        start = null
+        view?.player = null
+        state = state.copy(swapped = false)
+        firstView()?.let { v -> if (v.player !== first()) { v.player = null; v.player = first() } }
+        player?.release(); player = null
+    }
+
+    /** Closes the second screen (Back, leaving the player, the app to the background): the slot is given back. */
+    fun close() {
+        release()
+        group = null; channelId = null; match = null
+        first()?.volume = 1f
+    }
+
+    companion object {
+        private const val KEY = "cannot_play_two"
+        /** Settings: this device was found not to play two videos ("Try split screen again" forgets it). */
+        fun cannot(ctx: Context) = ctx.getSharedPreferences("split", Context.MODE_PRIVATE).getBoolean(KEY, false)
+        fun forget(ctx: Context) = ctx.getSharedPreferences("split", Context.MODE_PRIVATE).edit().remove(KEY).apply()
+    }
+}

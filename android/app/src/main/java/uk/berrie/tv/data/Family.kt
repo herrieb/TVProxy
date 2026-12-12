@@ -32,6 +32,8 @@ object Family {
         "watch_hours", "recent", "ask_log", "told_episodes", "lang",
         // Sport: the scores shown or hidden
         "show_scores",
+        // split screen: the layout, the backdrop and the sound (data/Split.kt SplitPrefs, JSON)
+        "split_prefs",
     )
 
     /** The store key of setting [name] for profile [profileId]: "p<id>.<name>" for a personal one of another profile. */

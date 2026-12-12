@@ -134,6 +134,7 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
     var devices by remember { mutableStateOf<List<Device>?>(null) }
     var viewers by remember { mutableStateOf<List<Viewer>?>(null) }
     var hiddenDialog by remember { mutableStateOf(false) }
+    var splitDialog by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     val notificationsOn = remember { Notify.allowed(ctx) }
 
@@ -280,6 +281,8 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                 SwitchRow(Icons.Filled.AccessTime, T("Also show %s time", me.server.timeZone.substringAfter('/')), T("Next to your own time in the guide"), settings.showServerTime) { on ->
                     set { it.copy(showServerTime = on) }
                 }
+                Divider()
+                SettingRow(Icons.Filled.PlayCircle, T("Split screen"), T("Layout, backdrop and sound of two matches at once"), onClick = { splitDialog = true })
                 Divider()
                 SettingRow(Icons.Filled.VisibilityOff, T("Hide channel groups"), T("%s hidden", settings.hiddenGroups.size), onClick = { hiddenDialog = true })
                 if (settings.audioByChannel.isNotEmpty()) {
@@ -526,6 +529,23 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                 }
             },
             confirmButton = { TextButton(onClick = { viewers = null }) { Text(T("Close")) } },
+        )
+    }
+    if (splitDialog) {
+        val sp by state.splitPrefs.collectAsState()
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        var cannot by remember { mutableStateOf(uk.berrie.tv.player.SecondScreen.cannot(ctx)) }
+        AlertDialog(
+            onDismissRequest = { splitDialog = false },
+            title = { Text(T("Split screen")) },
+            text = {
+                Column {
+                    uk.berrie.tv.ui.common.SplitSettings(sp, { state.setSplitPrefs(it) }, Modifier.heightIn(max = 420.dp),
+                        textColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface)
+                    if (cannot) TextButton(onClick = { uk.berrie.tv.player.SecondScreen.forget(ctx); cannot = false }) { Text(T("Try split screen again on this device")) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { splitDialog = false }) { Text(T("Close")) } },
         )
     }
     if (hiddenDialog) {
