@@ -214,9 +214,15 @@ test('split: no free stream -> the reason and the panel instead; one provider st
   const { w, d } = bootSplit({ status: busy });
   await playEspn(w, d);
   key(w, UP); await settle();
-  d.querySelector('[data-id="ctl-split"]').click(); await settle(); await settle();
+  d.querySelector('[data-id="ctl-split"]').click(); await settle(); await settle(); await settle();
+  // 1.35: no stream free: the picker went to the recordings; the Live tab chosen by hand stays
+  assert.ok(d.querySelector('[data-id="sp2-tab-rec"]').classList.contains('on'), 'on the Recordings tab');
+  assert.match(d.querySelector('.sp2-rechead').textContent, /Choose a recording instead/);
+  d.querySelector('[data-id="sp2-tab-live"]').click(); await settle(); await settle(); await settle();
+  assert.match(d.querySelector('#overlay .av-head').textContent, /Free now: 0 · Choose a recording instead/);
   d.querySelector('[data-id="sp2-21"]').click(); await settle(); await settle();
   assert.match(d.getElementById('overlay').textContent, /Both streams are in use: ESPN 2 \(recording 'PSV – Ajax' · Twan\), ESPN 1 FHD \(watching\)\./);
+  assert.ok(d.querySelector('[data-id="sp2-recs"]'), 'Choose a recording instead');
   assert.ok(!d.getElementById('video2'));
   d.querySelector('[data-id="sp2-info"]').click(); await settle(); await settle();
   assert.ok(d.getElementById('mpanel'));
@@ -225,7 +231,8 @@ test('split: no free stream -> the reason and the panel instead; one provider st
   const b = bootSplit({ status: { total: 1, in_use: 1, free: 0, uses: [] } });
   await playEspn(b.w, b.d);
   key(b.w, UP); await settle();
-  b.d.querySelector('[data-id="ctl-split"]').click(); await settle(); await settle();
+  b.d.querySelector('[data-id="ctl-split"]').click(); await settle(); await settle(); await settle();
+  b.d.querySelector('[data-id="sp2-tab-live"]').click(); await settle(); await settle();
   b.d.querySelector('[data-id="sp2-21"]').click(); await settle(); await settle();
   assert.match(b.d.getElementById('overlay').textContent, /needs a second stream from the provider/);
 });

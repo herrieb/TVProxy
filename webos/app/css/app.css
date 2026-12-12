@@ -612,3 +612,14 @@ body.split-on #video { background: #000; }
 .av-head { margin-bottom: 8px; }
 .chlist .cl-head { position: absolute; left: 28px; right: 28px; top: 118px; font-size: 22px; }
 .ctl-note { display: inline-block; align-self: center; font-size: 22px; }
+/* 1.35: a recording as a screen: its position line, "Ended" with Replay / Close, the tabs of the picker */
+#split-pos { position: absolute; z-index: 4; display: none; box-sizing: border-box; padding: 14px 20px; font-size: 24px; line-height: 36px;
+  background: linear-gradient(0deg, rgba(0,0,0,.8), rgba(0,0,0,0)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.split-end { position: absolute; z-index: 4; display: flex; align-items: center; justify-content: center; background: rgba(5,7,13,.82); text-align: center; }
+.split-end .se-t { font-size: 48px; font-weight: 700; }
+.split-end .se-b { margin: 18px 0 12px; }
+.split-end .se-btn { display: inline-block; margin: 0 10px; padding: 8px 24px; border-radius: 22px; font-size: 26px; background: rgba(255,255,255,.12); }
+.split-end.sel .se-btn:first-child { background: var(--primary); color: var(--on-primary); }
+.split-end .se-k { font-size: 20px; color: var(--muted); }
+.sp2-tabs { margin: 0 0 12px; }
+.sp2-when { font-size: 22px; }

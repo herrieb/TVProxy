@@ -663,6 +663,20 @@
     ['Which channel next to this one?', 'Welke zender ernaast?', 'Yanına hangi kanal?'],
     ['Choose a channel…', 'Kies een zender…', 'Kanal seç…'],
     ['Pause and rewind are not available for %s channels', 'Pauzeren en terugspoelen kan niet bij zenders van %s', '%s kanallarında duraklatma ve geri sarma yok'],
+    // ---- 1.35: a recording as a screen of the split screen
+    ['Choose a recording instead', 'Kies liever een opname', 'Bunun yerine bir kayıt seç'],
+    ['A recording instead…', 'Liever een opname…', 'Bunun yerine bir kayıt…'],
+    ['Live channels', 'Live zenders', 'Canlı kanallar'],
+    ['From the recording: no stream needed', 'Uit de opname: geen stream nodig', 'Kayıttan: yayın gerekmez'],
+    ['No stream free for a live channel', 'Geen stream vrij voor een live zender', 'Canlı kanal için boş yayın yok'],
+    ['Which recording next to this one?', 'Welke opname ernaast?', 'Yanına hangi kayıt?'],
+    [' · ◀ ▶ 1 min on the selected recording · OK other screen · Back closes', ' · ◀ ▶ 1 min in de gekozen opname · OK ander scherm · Terug sluit', ' · ◀ ▶ seçili kayıtta 1 dk · OK diğer ekran · Geri kapatır'],
+    ['Ended', 'Afgelopen', 'Bitti'],
+    ['Replay', 'Opnieuw', 'Yeniden oynat'],
+    ['OK replays (select it first) · Back closes it', 'OK speelt opnieuw (kies dit scherm eerst) · Terug sluit het', 'OK yeniden oynatır (önce bu ekranı seç) · Geri kapatır'],
+    ['The second screen is live: it stays live', 'Het tweede scherm is live: dat blijft live', 'İkinci ekran canlı: canlı kalır'],
+    ['Other screen', 'Ander scherm', 'Diğer ekran'],
+    ['Change second screen', 'Tweede scherm wijzigen', 'İkinci ekranı değiştir'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });

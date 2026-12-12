@@ -473,7 +473,9 @@
     if (leave && g && leave.key === g.key) { r.ok = true; r.why = 'current'; return r; }
     if ((keep || []).some(function (k) { return k && g && k.key === g.key; })) { r.why = 'same'; return r; }
     var total = srcs.reduce(function (n, x) { return n + (x.reachable === false ? 0 : x.total || 0); }, 0);
-    if (!st || (total < 2 && !leave)) { r.why = 'single'; return r; }
+    // 1.35: screen 1 a recording (keep empty): it uses no stream, so one stream is enough for the live one
+    var kept = (keep || []).filter(function (k) { return !!k; }).length;
+    if (!st || (total < 2 && !leave && kept)) { r.why = 'single'; return r; }
     if (!src) { r.why = 'unknown'; return r; }
     if (src.reachable === false) { r.why = 'unreachable'; return r; }
     if (useOf(src, g)) { r.ok = true; r.why = 'shared'; return r; }
@@ -486,10 +488,71 @@
       .sort(function (a, b) { return (b.free - a.free) || (a.i - b.i); })
       .map(function (x) { return { source: x.source, name: x.name, free: x.free }; });
   }
+  /** 1.35: no stream free on any server for a new channel next to `keep` (the picker then offers the recordings). */
+  function noFreeStream(st, keep) {
+    var f = st ? freeNow(st, keep) : [];
+    return f.length > 0 && f.every(function (x) { return !(x.free >= 1); });
+  }
+
+  // --- 1.35: a recording as a screen of the split screen (from disk: no provider stream) -------------------------------
+  function foldText(t) {
+    t = String(t || '').toLowerCase();
+    return t.normalize ? t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u0131/g, 'i') : t;
+  }
+  /** The match of the day a recording shows: kickoff inside the recording (or up to 30 min before), on its channel or
+   *  with a team in its title. */
+  function recMatch(leagues, r) {
+    var title = foldText(r.title), found = null;
+    (leagues || []).forEach(function (lg) {
+      (lg.matches || []).forEach(function (m) {
+        if (found || !m.kickoff || !r.start || m.kickoff < r.start - 1800 || m.kickoff > (r.end || r.start + 4 * 3600)) return;
+        var onCh = (m.channels || []).some(function (c) { return (r.channel && c.name === r.channel) || (r.channel_id && c.channel_id === r.channel_id); });
+        var named = [m.home, m.away].some(function (tm) {
+          return tm && [tm.name, tm.short].some(function (n) { return n && n.length > 2 && title.indexOf(foldText(n)) >= 0; });
+        });
+        if (onCh || named) found = m;
+      });
+    });
+    return found;
+  }
+  /** The recordings to choose as a screen: the ones being recorded (from /upcoming, state "recording") and the
+   *  finished ones of the library that can play (a server, partner or home copy); matches of today first, then the
+   *  most recent. [{id, rec, live, today, match}]; `max` entries (30). */
+  function splitRecordings(library, upcoming, leagues, t, max) {
+    var d = new Date(t * 1000); d.setHours(0, 0, 0, 0);
+    var midnight = d.getTime() / 1000, seen = {}, out = [];
+    (upcoming || []).forEach(function (u) {
+      if (u.state !== 'recording' || !u.id || seen[u.id]) return;
+      seen[u.id] = true;
+      out.push({ id: u.id, live: true, rec: { id: u.id, title: u.title, channel: u.channel, channel_id: u.channel_id, start: u.start, end: u.end, source: u.source || 'local', sources: [] } });
+    });
+    (library || []).forEach(function (r) {
+      if (!r || r.film || r.vod || seen[r.id] || !(r.sources || []).length) return;
+      seen[r.id] = true;
+      out.push({ id: r.id, live: false, rec: r });
+    });
+    out.forEach(function (e, i) {
+      e.i = i;
+      e.today = (e.rec.start || 0) >= midnight;
+      e.match = recMatch(leagues, e.rec);
+    });
+    out.sort(function (a, b) {
+      var am = a.today && a.match ? 0 : 1, bm = b.today && b.match ? 0 : 1;
+      return (am - bm) || ((b.rec.start || 0) - (a.rec.start || 0)) || (a.i - b.i);
+    });
+    return out.slice(0, max || 30).map(function (e) { return { id: e.id, live: e.live, today: e.today, match: e.match, rec: e.rec }; });
+  }
+  /** Seeking in a recording that is being recorded: the moment (unix time) `delta` from `at`, kept between its
+   *  start and now; null = live (within 8 s of now). */
+  function recLiveTarget(at, delta, start, t) {
+    var x = Math.max(start || 0, Math.min(t, at + delta));
+    return x >= t - 8 ? null : x;
+  }
+
   /** Partner channels cannot pause live TV (no timeshift on the Pi for them) nor be cast/relayed (docs/PARTNER.md 6). */
   function partnerOnly(g) { return sourceOf(g) === 'partner'; }
 
-  var L = { matchForChannel: matchForChannel, splitCheck: splitCheck, streamSources: streamSources, channelAvail: channelAvail, freeNow: freeNow, partnerOnly: partnerOnly, liveOthers: liveOthers, SPLIT_LAYOUTS: SPLIT_LAYOUTS, nextLayout: nextLayout, splitRects: splitRects, isSmall: isSmall, splitAudio: splitAudio, BACKDROPS: BACKDROPS, backdropKind: backdropKind, fitRect: fit,
+  var L = { matchForChannel: matchForChannel, noFreeStream: noFreeStream, recMatch: recMatch, splitRecordings: splitRecordings, recLiveTarget: recLiveTarget, splitCheck: splitCheck, streamSources: streamSources, channelAvail: channelAvail, freeNow: freeNow, partnerOnly: partnerOnly, liveOthers: liveOthers, SPLIT_LAYOUTS: SPLIT_LAYOUTS, nextLayout: nextLayout, splitRects: splitRects, isSmall: isSmall, splitAudio: splitAudio, BACKDROPS: BACKDROPS, backdropKind: backdropKind, fitRect: fit,
     moveItem: moveItem, mineFirst: mineFirst, scoreHidden: scoreHidden, tableAsShown: tableAsShown, formationRows: formationRows, adAt: adAt, shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, finished: finished, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
