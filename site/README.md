@@ -6,6 +6,7 @@ Plain HTML and CSS, no build step:
 |---|---|
 | `index.html` | The landing page: the TV with its themes, features, apps, security, download |
 | `setup.html` | The setup guide: install, first run, Cloudflare Tunnel, the apps, updating, problems |
+| `/apps` (no file) | "Get Berrie TV": made by the server (`app/site_apps.py`) with the versions it has published, the QR code of `/dl` (`app/qr.py`), no JavaScript, no external requests |
 | `style.css` | Shared styles (the plan is in the comment at the top) |
 | `img/` | Screenshots (WebP) and the logo |
 | `tools/` | The scripts that make the screenshots |

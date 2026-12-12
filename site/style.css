@@ -146,6 +146,29 @@ footer a:hover{color:var(--ink)}
 .page-head{padding-block:clamp(56px,8vw,104px) clamp(32px,4vw,56px)}
 .page-head p{font-size:19px;max-width:40em;margin-top:18px}
 
+/* the /apps page (made by the server, app/site_apps.py): follows the device's light or dark mode */
+.apps-page .app{margin-bottom:16px}
+.apps-page .desk{margin-bottom:16px}
+.apps-page .ver{margin:4px 0 18px;font-size:16px}
+.apps-page .ver b{color:var(--ink)}
+.apps-page .small{font-size:14px;margin-top:10px}
+.apps-page h4{margin:26px 0 6px;font:600 17px "Inter Tight","Inter",system-ui,sans-serif;color:var(--ink)}
+.apps-page .how{color:var(--muted);padding-left:22px;margin:8px 0 0;display:grid;gap:6px;font-size:16px}
+.apps-page .how b{color:var(--ink)}
+.dlrow{display:flex;flex-wrap:wrap;gap:24px 40px;align-items:center}
+.qr{margin:0;display:flex;align-items:center;gap:16px}
+.qr svg{width:148px;height:148px;border-radius:10px;flex:none}
+.qr figcaption{font-size:14px;color:var(--muted)}
+.news ul{margin:20px 0 0;padding-left:22px;color:var(--muted);display:grid;gap:8px;max-width:72ch}
+.news b{color:var(--ink)}
+.news{padding-block:clamp(40px,6vw,72px)}
+@media(max-width:600px){.apps-page .links{display:flex;gap:16px}.qr svg{width:120px;height:120px}}
+@media(prefers-color-scheme:light){
+  .apps-page{color-scheme:light;--bg:#f6f7fb;--bg2:#eceff5;--ink:#10141f;--muted:#4a5366;--line:rgba(0,0,0,.12);--sky:#0369a1}
+  .apps-page .nav{background:rgba(246,247,251,.85)}
+  .apps-page .card{background:#fff}
+}
+
 @media(max-width:900px){
   .hero .head,.split,.row,.guide{grid-template-columns:minmax(0,1fr)}
   .row:nth-child(even) .shot{order:0}

@@ -1581,6 +1581,8 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     for page in ("index.html", "setup.html", "style.css"):  # the website (site/), / is its landing page
         app.router.add_get("/" + page, handle_site)
     app.router.add_get("/img/{name}", handle_site)
+    from .site_apps import handle_apps
+    app.router.add_get("/apps", handle_apps)        # the website's download page, with this server's versions
     from . import setup as setup_mod
     setup_mod.add_public_routes(app)                 # the first run: /setup, open only while there is no account
     app.router.add_get("/health", handle_health)
@@ -1722,6 +1724,8 @@ async def _run() -> None:
     from . import films as films_mod
     films_task = asyncio.create_task(films_mod.run_importer(DB_PATH))   # the provider's movies in one table
     search_task = asyncio.create_task(films_mod.run_searcher(DB_PATH))  # the TMDB ids of the films we do not know
+    from . import backup as backup_mod
+    backup_task = asyncio.create_task(backup_mod.run_nightly(DB_PATH))   # the database backup, every night at 04:30
     runner = web.AppRunner(app, access_log=None, handle_signals=False)
     await runner.setup()
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1741,9 +1745,10 @@ async def _run() -> None:
         adult_task.cancel()
         subs_task.cancel()
         ads_task.cancel(); tips_task.cancel(); fx_task.cancel(); sport_task.cancel(); warm_task.cancel(); check_task.cancel()
-        films_task.cancel(); search_task.cancel()
+        films_task.cancel(); search_task.cancel(); backup_task.cancel()
         await asyncio.gather(epg_task, poster_task, tmdb_task, adult_task, subs_task, ads_task, tips_task,
-                             fx_task, sport_task, warm_task, check_task, films_task, search_task, return_exceptions=True)
+                             fx_task, sport_task, warm_task, check_task, films_task, search_task, backup_task,
+                             return_exceptions=True)
         await adult_service.site.close()
         await runner.cleanup()
         await session.close()
