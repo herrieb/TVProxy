@@ -35,11 +35,11 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `b6a3bf2` (12 Dec: N provider streams / stream slots, `GET /streams/status`, admin Streams section; docs/API_SPLIT.md · before: `8d1f5e8` goal alerts, teams, no spoilers, remote, weekly pick, review) | — | Pi: `658b178` (12 Dec: all of the 12 Dec work) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
-| webOS | 1.33.0 (menu groups, club crests) | 1.33.0 (12 Dec) | **1.33.0 on the LG TV** (12 Dec; split screen waits for the server + 2nd login) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.40, code 40 (12 Dec: the 10 TV themes per profile, synced with GET/PUT /theme, picture backgrounds, PSV/Galatasaray crests; not built · 39: live info panel, split screen) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.40 (12 Dec: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.40 (12 Dec: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Server | `b6a3bf2` (12 Dec: N provider streams / stream slots, `GET /streams/status`, admin Streams section; docs/API_SPLIT.md · before: `8d1f5e8` goal alerts, teams, no spoilers, remote, weekly pick, review) | — | Pi: `7c8de5b` (12 Dec: 2 streams, table '+' fix, film.ts) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
+| webOS | 1.33.1 (film.ts for converted films) | 1.33.1 (12 Dec) | **1.33.1 on the LG TV** (12 Dec) | `webos/dist/` (sideloaded, no store) |
+| Android | 2026.12.40, code 40 (12 Dec: the 10 TV themes per profile, synced with GET/PUT /theme, picture backgrounds, PSV/Galatasaray crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.40 (12 Dec: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.40 (12 Dec: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
