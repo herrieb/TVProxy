@@ -231,6 +231,7 @@ NAV_ITEMS = [
     ("Media",       "/admin/media"),
     ("Radio",       "/admin/radio"),
     ("Adult",       "/admin/adult"),
+    ("Partner",     "/admin/partner"),
 ]
 
 # Pages an app-only (viewer role) account may open on the site.
@@ -609,6 +610,9 @@ def make_admin_subapp(stores: dict) -> web.Application:
 
     from .admin_adult import add_routes as _adult_routes
     _adult_routes(sub)
+
+    from .admin_partner import add_routes as _partner_routes
+    _partner_routes(sub)                             # /admin/partner: the partner server (docs/PARTNER.md)
 
     return sub
 

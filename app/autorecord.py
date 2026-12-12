@@ -516,8 +516,10 @@ def apply(db: sqlite3.Connection, plans: list[Plan], now: float | None = None,
     auto_ids = {r[0] for r in db.execute(
         "SELECT recording_id FROM autorecord_log WHERE recording_id IS NOT NULL")}
     active = [dict(r) for r in db.execute(
-        "SELECT id, title, start_at, end_at, status FROM recordings "
+        "SELECT id, title, start_at, end_at, status, channel_id FROM recordings "
         "WHERE status IN ('scheduled','recording') AND end_at > ?", (now,))]
+    from .partner import channel_ids
+    theirs = channel_ids(db)        # the partner server's channels: its own stream, its own check (app/partner.py)
     # fixed slots: manual recordings and anything already running
     busy = [r for r in active if r["id"] not in auto_ids or r["status"] == "recording"]
 
@@ -542,9 +544,11 @@ def apply(db: sqlite3.Connection, plans: list[Plan], now: float | None = None,
         if rec is not None and rec["status"] == "recording":
             return "running"                        # running: leave it alone (already busy)
 
-        parts = free_parts(pl.start_at, pl.end_at, busy, db_capacity(db, pl.program.channel_id))
+        side = pl.program.channel_id in theirs
+        mine = [b for b in busy if (b.get("channel_id") in theirs) == side]
+        parts = free_parts(pl.start_at, pl.end_at, mine, 1 if side else db_capacity(db, pl.program.channel_id))
         if not parts:
-            clash = next((b for b in busy if _overlaps(pl.start_at, pl.end_at, b["start_at"], b["end_at"])), None)
+            clash = next((b for b in mine if _overlaps(pl.start_at, pl.end_at, b["start_at"], b["end_at"])), None)
             note = f"overlaps with '{clash['title']}'" if clash else "no free slot"
             if rec is not None and rec["status"] == "scheduled":
                 report.append(f"cancelled {pl.title} {fmt}: {note}")
@@ -565,7 +569,7 @@ def apply(db: sqlite3.Connection, plans: list[Plan], now: float | None = None,
 
         n = len(parts)
         any_trim = n > 1
-        cover = [b for b in busy if _overlaps(pl.start_at, pl.end_at, b["start_at"], b["end_at"])]
+        cover = [b for b in mine if _overlaps(pl.start_at, pl.end_at, b["start_at"], b["end_at"])]
         blocker = _short(max(cover, key=lambda b: min(b["end_at"], pl.end_at) - max(b["start_at"], pl.start_at))
                          ["title"]) if cover else ""
         for i, (p0, p1) in enumerate(parts, 1):
@@ -577,7 +581,8 @@ def apply(db: sqlite3.Connection, plans: list[Plan], now: float | None = None,
                     + time.strftime("%H:%M", time.localtime(p1)))
             plog = log if i == 1 else find_log(pl.rule["id"], key, pl.program.start_at)
             prec = rec if i == 1 else recording(plog)
-            busy.append({"id": prec["id"] if prec else None, "title": title, "start_at": p0, "end_at": p1})
+            busy.append({"id": prec["id"] if prec else None, "title": title, "start_at": p0, "end_at": p1,
+                         "channel_id": pl.program.channel_id})
             if prec is not None and prec["status"] == "scheduled":
                 changed = (abs(prec["start_at"] - p0) > 1 or abs(prec["end_at"] - p1) > 1
                            or prec["channel_id"] != pl.program.channel_id or prec["title"] != title[:200])

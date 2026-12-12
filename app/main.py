@@ -1016,11 +1016,20 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
     viewer = None
     token = request.query.get("token") or ""
     short_code = request.match_info.get("code") or ""
+    link = request.query.get("lk") or ""
+    slug = request.match_info.get("name", "").rsplit(".", 1)[0]
     if token:
         viewer = await viewers.get_by_token(token)
     elif short_code:
         viewer = await viewers.get_by_short_code(short_code)
         token = viewer.get("token", "") if viewer else ""
+    elif link:
+        # a signed live link (GET /api/app/v1/live-link/{id}): the partner server's way to hand a player this
+        # channel without a viewer token in the URL; the segments carry the link instead of a token
+        found_link = check_live_token(request.app["recordings"].path, link)
+        if found_link and found_link[1] == slug:
+            viewer = await viewers.get(found_link[0])
+            token = "lk." + link
 
     if not viewer:
         return web.json_response({"error": "forbidden"}, status=403)
@@ -1030,7 +1039,6 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
     if expires_at and expires_at < time.time():
         return web.json_response({"error": "expired"}, status=403)
 
-    slug = request.match_info.get("name", "").rsplit(".", 1)[0]
     channel = await request.app["channels"].get_by_slug(slug)
     if not channel:
         return web.json_response({"error": "no-such-channel"}, status=404)
@@ -1038,6 +1046,15 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
     allowed = viewer.get("allowed_channel_ids") or []
     if allowed and channel["id"] not in allowed:
         return web.json_response({"error": "channel-not-allowed"}, status=403)
+
+    from . import partner as partner_mod
+    if partner_mod.is_partner_channel(channel):
+        # a channel of the partner server (app/partner.py): the player goes there, the video never passes here
+        url, why = await partner_mod.live_url(request.app["recordings"].path, channel)
+        if not url:
+            return web.json_response({"error": "partner-unreachable", "code": "PARTNER_UNREACHABLE",
+                                      "message": why}, status=502)
+        return web.Response(status=302, headers={"Location": url, "Cache-Control": "no-store"})
 
     # Build the upstream URL from the channel's connection
     forward = {k: v for k, v in request.headers.items() if k.lower() in FORWARD_HEADERS}
@@ -1307,7 +1324,7 @@ async def _open_upstream_inner(request, session, upstream_url, headers, timeout,
         if not owned:
             await resp.release()
 
-    proxy_base = f"{str(request.scheme)}://{request.host}/proxy"
+    proxy_base = _proxy_base(request)
     rewritten = rewrite_playlist(body, str(resp.url), proxy_base, token, _proxy_signer(request))
 
     # Record session: mark this viewer as currently active.
@@ -1329,6 +1346,44 @@ def _viewer_ok(viewer) -> bool:
     return not (expires_at and expires_at < time.time())
 
 
+LIVE_LINK_TTL = 6 * 3600          # a signed live link must be opened within this time
+LIVE_LINK_GRACE = 18 * 3600       # ... and its playlist/segments keep working this long after (a long match)
+
+
+def _live_sig(db_path: str, viewer_id: int, slug: str, exp: int) -> str:
+    from .admin import server_secret
+    msg = f"live-link|{viewer_id}|{slug}|{exp}".encode()
+    return hmac.new(server_secret(db_path), msg, hashlib.sha256).hexdigest()[:32]
+
+
+def make_live_token(db_path: str, viewer_id: int, slug: str, now: float | None = None) -> tuple[str, int]:
+    """(lk value, expiry) of a signed live link for one viewer and channel: <viewer>.<exp>.<slug>.<sig>."""
+    exp = int((time.time() if now is None else now) + LIVE_LINK_TTL)
+    return f"{viewer_id}.{exp}.{slug}.{_live_sig(db_path, viewer_id, slug, exp)}", exp
+
+
+def check_live_token(db_path: str, value: str, grace: float = 0) -> tuple[int, str] | None:
+    """(viewer id, slug) of a valid signed live link, else None."""
+    try:
+        vid, exp, rest = value.split(".", 2)
+        slug, sig = rest.rsplit(".", 1)
+        vid_i, exp_i = int(vid), int(exp)
+    except ValueError:
+        return None
+    if exp_i + grace < time.time():
+        return None
+    if not hmac.compare_digest(_live_sig(db_path, vid_i, slug, exp_i), sig):
+        return None
+    return vid_i, slug
+
+
+def _proxy_base(request: web.Request) -> str:
+    """Where the segments of a rewritten playlist go: this server as the player reached it. Behind cloudflared
+    the request arrives as http, so the forwarded scheme counts (an https page must not get http segments)."""
+    scheme = (request.headers.get("X-Forwarded-Proto") or request.scheme or "http").split(",")[0].strip()
+    return f"{scheme}://{request.host}/proxy"
+
+
 def _proxy_signer(request: web.Request):
     """sign(token, upstream) for the /proxy URLs written into a viewer's playlist."""
     from .admin import server_secret
@@ -1344,7 +1399,10 @@ async def handle_segment(request: web.Request, session: aiohttp.ClientSession):
     viewers = request.app["viewers"]
     token = request.query.get("token") or ""
     viewer = None
-    if token:
+    if token.startswith("lk."):                 # a signed live link's playlist (handle_playlist)
+        found_link = check_live_token(request.app["recordings"].path, token[3:], grace=LIVE_LINK_GRACE)
+        viewer = await viewers.get(found_link[0]) if found_link else None
+    elif token:
         viewer = await viewers.get_by_token(token)
 
     if not _viewer_ok(viewer):
@@ -1368,8 +1426,10 @@ async def handle_segment(request: web.Request, session: aiohttp.ClientSession):
         if c.get("enabled") and c["allowed_host"].lower() == target_host.lower():
             conn = c
             break
-    if conn is None:
-        return web.json_response({"error": "upstream-blocked"}, status=403)
+    # conn None: an address on another host than the connection's (an HLS provider sends its segments from a
+    # CDN host, e.g. an IP address). The signature says this server wrote it into the viewer's playlist from the
+    # provider's own answer, so it is fetched (without the connection's auth header); the runtime check below
+    # still refuses private and local addresses.
 
     ok, reason = validate_upstream_url_runtime(target, target_host)
     if not ok:
@@ -1378,7 +1438,7 @@ async def handle_segment(request: web.Request, session: aiohttp.ClientSession):
     headers = {
         k: v for k, v in request.headers.items() if k.lower() in FORWARD_HEADERS
     }
-    if conn.get("auth_header"):
+    if conn is not None and conn.get("auth_header"):
         headers["Authorization"] = conn["auth_header"]
 
     timeout = aiohttp.ClientTimeout(
@@ -1408,7 +1468,7 @@ async def handle_segment(request: web.Request, session: aiohttp.ClientSession):
         ctype = resp.headers.get("Content-Type", "")
         if looks_like_playlist(target, ctype):
             body = await resp.text()
-            proxy_base = f"{str(request.scheme)}://{request.host}/proxy"
+            proxy_base = _proxy_base(request)
             rewritten = rewrite_playlist(body, str(resp.url), proxy_base, token, sign)
             return web.Response(
                 text=rewritten,
@@ -1739,6 +1799,8 @@ async def _run() -> None:
     search_task = asyncio.create_task(films_mod.run_searcher(DB_PATH))  # the TMDB ids of the films we do not know
     from . import backup as backup_mod
     backup_task = asyncio.create_task(backup_mod.run_nightly(DB_PATH))   # the database backup, every night at 04:30
+    from . import partner as partner_mod
+    partner_task = asyncio.create_task(partner_mod.run(DB_PATH))   # the partner server's channels, guide, recordings
     runner = web.AppRunner(app, access_log=None, handle_signals=False)
     await runner.setup()
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1758,9 +1820,9 @@ async def _run() -> None:
         adult_task.cancel()
         subs_task.cancel()
         ads_task.cancel(); tips_task.cancel(); fx_task.cancel(); sport_task.cancel(); warm_task.cancel(); check_task.cancel()
-        films_task.cancel(); search_task.cancel(); backup_task.cancel()
+        films_task.cancel(); search_task.cancel(); backup_task.cancel(); partner_task.cancel()
         await asyncio.gather(epg_task, poster_task, tmdb_task, adult_task, subs_task, ads_task, tips_task,
-                             fx_task, sport_task, warm_task, check_task, films_task, search_task, backup_task,
+                             fx_task, sport_task, warm_task, check_task, films_task, search_task, backup_task, partner_task,
                              return_exceptions=True)
         await adult_service.site.close()
         await runner.cleanup()

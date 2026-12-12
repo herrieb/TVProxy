@@ -449,11 +449,78 @@ async def app_media_link(request: web.Request) -> web.Response:
     if sub.startswith("/adult/") and not _adult_unlocked(request):
         return _error("LOCKED", "The Adult section is locked", 403)
     pairs = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k not in _LINK_PARAMS]
+    m = re.match(r"^/recordings/(\d+)/(file|live)$", sub)
+    if m:
+        rec = await request.config_dict["recordings"].get(int(m.group(1)))
+        if rec and (rec["viewer_id"] == request["viewer"]["id"] or _is_manager(request)) \
+                and await _partner_rec(request, rec):
+            # a recording on the partner server: its own signed link, so the file goes partner -> player
+            from . import partner as partner_mod
+            url, why = await partner_mod.media_link(_db_path(request), rec["id"], m.group(2),
+                                                   "&".join(f"{quote(k)}={quote(v)}" for k, v in pairs))
+            if not url:
+                return _error("PARTNER_UNREACHABLE", why, 503)
+            return web.json_response({"url": url, "expires": int(time.time()) + MEDIA_LINK_TTL - 60,
+                                      "source": "partner"})
     exp = int(time.time()) + MEDIA_LINK_TTL
     dev = request["device"]["id"]
     sig = _link_sig(_db_path(request), _link_canonical(sub, pairs, dev, exp))
     qs = "&".join([f"{quote(k)}={quote(v)}" for k, v in pairs] + [f"dev={dev}", f"exp={exp}", f"sig={sig}"])
     return web.json_response({"url": f"{await _public_url(request)}/api/app/v1{sub}?{qs}", "expires": exp})
+
+
+# --- the partner server's side (docs/PARTNER.md) ----------------------------------------------------------------
+# A leading server (the Pi) uses this server with a device token made on Admin -> Partner. Everything else it
+# needs is the normal App API (/channels, /guide, /streams/status, /recordings, /media-link).
+
+async def app_live_link(request: web.Request) -> web.Response:
+    """GET /live-link/{channel id} -> {"url": signed live URL of the channel, "expires": t}. The URL holds no
+    token: a player (sent here by the leading server) opens it within LIVE_LINK_TTL; the stream itself goes
+    from here to the player."""
+    from .main import make_live_token
+    cid = _int(request.match_info["id"])
+    channel = await request.config_dict["channels"].get(cid) if cid is not None else None
+    allowed = _allowed_ids(request["viewer"])
+    if not channel or not channel.get("enabled") or (allowed and cid not in allowed):
+        return _error("CHANNEL_NOT_ALLOWED", "This channel is not available to this viewer", 403)
+    value, exp = make_live_token(_db_path(request), request["viewer"]["id"], channel["slug"])
+    public = await _public_url(request)
+    return web.json_response({"url": f"{public}/live/{quote(channel['slug'], safe='')}.m3u8?lk={quote(value)}",
+                              "expires": exp, "channel_id": cid})
+
+
+async def app_recordings_state(request: web.Request) -> web.Response:
+    """GET /recordings/state?ids=1,2 -> {"items": [{id, status, start, end, title, error, size}]}: the state of
+    recordings (yours, or any for a manager). Ids that are not there are left out."""
+    ids = [int(x) for x in request.query.get("ids", "").split(",") if x.strip().isdigit()][:500]
+    me, manager = request["viewer"]["id"], _is_manager(request)
+    every = request.query.get("completed") == "1" and manager     # all finished TV recordings (the leading server)
+
+    def rows(db):
+        if every:
+            return [dict(r) for r in db.execute(
+                "SELECT r.*, v.name AS viewer FROM recordings r LEFT JOIN viewers v ON v.id=r.viewer_id "
+                "WHERE r.status='completed' AND r.channel_id > 0 ORDER BY r.id")]
+        return [dict(r) for r in db.execute("SELECT * FROM recordings WHERE id IN (SELECT value FROM json_each(?))",
+                                            (json.dumps(ids),))]
+    root = _recording_dir().resolve()
+    items = []
+    for r in await _run(_db_path(request), rows):
+        if r["viewer_id"] != me and not manager:
+            continue
+        size = 0
+        local = Path(r["local_path"]) if r.get("local_path") else None
+        try:
+            if local and local.is_file() and local.resolve().is_relative_to(root):
+                size = local.stat().st_size
+        except OSError:
+            pass
+        if every and not size:
+            continue                                  # the file is not here (any more)
+        items.append({"id": r["id"], "status": r["status"], "start": r["start_at"], "end": r["end_at"],
+                      "title": r["title"], "error": r.get("error") or "", "size": size,
+                      "channel_id": r["channel_id"], "viewer": r.get("viewer")})
+    return web.json_response({"items": items})
 
 
 # --- CORS --------------------------------------------------------------------
@@ -491,7 +558,11 @@ async def app_auth_middleware(request: web.Request, handler):
         return await handler(request)      # Google Cast: the signature is in the path (gcast.check)
     auth = request.headers.get("Authorization", "")
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-    signed_device = None if token else _signed_device_id(request, sub)
+    # a valid signed link counts even with a header: a player that follows a redirect from the leading server
+    # (app/partner.py) may still send that server's device token, which means nothing here
+    signed_device = _signed_device_id(request, sub)
+    if signed_device is not None:
+        token = ""
     if not token and signed_device is None:
         return _error("AUTH_REQUIRED", "Authorization: Bearer <device token> is required", 401)
     path = _db_path(request)
@@ -717,21 +788,28 @@ async def app_channels(request: web.Request) -> web.Response:
     code = viewer.get("short_code") if viewer.get("short_enabled", 1) else ""
     token = quote(viewer["token"], safe="")
     db_path = _db_path(request)
+    from . import partner as partner_mod
+    partner_cfg = await asyncio.to_thread(partner_mod.config, db_path)
+    partner_name = partner_mod.label(partner_cfg) if partner_cfg else ""
     items = []
     for n, c in enumerate(rows, offset + 1):
         slug = quote(c["slug"], safe="")
+        theirs = partner_mod.is_partner_channel(c)
         items.append({
             "id": c["id"], "number": n, "slug": c["slug"], "name": c["display_name"],
-            "group": display_group(c.get("description"), "Other"), "logo": _img_url(public, db_path, c.get("logo_url") or ""),
+            "group": (f"{partner_name} · " if theirs else "") + display_group(c.get("description"), "Other"),
+            "logo": _img_url(public, db_path, c.get("logo_url") or ""),
+            "source": "partner" if theirs else "local", "source_name": partner_name if theirs else "",
             "base_name": _base_name(c["display_name"]), "quality": _quality(c["display_name"]),
             "quality_rank": _quality_rank(c["display_name"]), "favorite": c["id"] in favourites,
             "streams": {
                 # continuous MPEG-TS; play with a progressive TS source, not HLS
-                "ts": f"{public}/tv/{quote(code, safe='')}/{slug}.ts" if relay and code else "",
+                "ts": f"{public}/tv/{quote(code, safe='')}/{slug}.ts" if relay and code and not theirs else "",
                 "direct": f"{public}/live/{slug}.m3u8?token={token}",
             },
         })
-    etag = hashlib.sha256(f"img2|{stamp}|{total}|{offset}|{limit}|{sorted(favourites)}|{code}|{relay}".encode()).hexdigest()[:20]
+    etag = hashlib.sha256(f"img2|{stamp}|{total}|{offset}|{limit}|{sorted(favourites)}|{code}|{relay}|{partner_name}"
+                          .encode()).hexdigest()[:20]
     return _delta_response(request, _scope(request), items, {"total": total, "offset": offset}, etag)
 
 
@@ -837,16 +915,19 @@ async def app_guide_search(request: web.Request) -> web.Response:
 # ---------------------------------------------------------------------------
 
 def _status_db(db, now: float) -> dict:
+    from .partner import CHANNELS_SQL                 # the partner's recordings do not use this server's stream
     running = db.execute("SELECT r.id, r.title, r.start_at, r.end_at, r.viewer_id, "
                          "COALESCE(c.display_name, rs.name, '') AS channel "
                          "FROM recordings r LEFT JOIN channels c ON c.id=r.channel_id "
                          "LEFT JOIN radio_stations rs ON rs.id=r.radio_id "
-                         "WHERE r.status='recording' ORDER BY r.start_at LIMIT 1").fetchone()
+                         f"WHERE r.status='recording' AND r.channel_id NOT IN {CHANNELS_SQL} "
+                         "ORDER BY r.start_at LIMIT 1").fetchone()
     upcoming = db.execute("SELECT r.id, r.title, r.start_at, r.end_at, r.viewer_id, "
                            "COALESCE(c.display_name, rs.name, '') AS channel "
                            "FROM recordings r LEFT JOIN channels c ON c.id=r.channel_id "
                            "LEFT JOIN radio_stations rs ON rs.id=r.radio_id "
-                           "WHERE r.status='scheduled' AND r.end_at > ? ORDER BY r.start_at LIMIT 1",
+                           f"WHERE r.status='scheduled' AND r.end_at > ? AND r.channel_id NOT IN {CHANNELS_SQL} "
+                           "ORDER BY r.start_at LIMIT 1",
                           (now,)).fetchone()
     names = {r[0]: r[1] for r in db.execute("SELECT id, display_name FROM channels WHERE id IN "
                                             "(SELECT channel_id FROM recordings WHERE status IN "
@@ -915,8 +996,18 @@ async def app_streams_status(request: web.Request) -> web.Response:
         shown = u["viewer_ids"] if manager else ([me] if mine else [])
         out.append({"kind": u["kind"], "channel_id": u["channel_id"], "channel": u["channel"], "title": u["title"],
                     "who": ", ".join(who.get(v) or f"viewer {v}" for v in shown) or None,
-                    "mine": mine, "viewers": u["viewers"], "since": round(u["since"], 1)})
-    return web.json_response({"total": total, "in_use": len(out), "free": max(0, total - len(out)), "uses": out})
+                    "mine": mine, "viewers": u["viewers"], "since": round(u["since"], 1), "source": "local"})
+    local = {"source": "local", "name": "", "reachable": True, "total": total, "in_use": len(out),
+             "free": max(0, total - len(out)), "uses": out}
+    from . import partner as partner_mod
+    theirs = await partner_mod.streams_status(_db_path(request))
+    if theirs is None:                    # no partner: exactly as before, plus the one source
+        return web.json_response({"total": total, "in_use": len(out), "free": max(0, total - len(out)),
+                                  "uses": out, "sources": [local]})
+    sources = [local, theirs]
+    return web.json_response({"total": sum(x["total"] for x in sources), "in_use": sum(x["in_use"] for x in sources),
+                              "free": sum(x["free"] for x in sources), "uses": out + theirs["uses"],
+                              "sources": sources})
 
 
 def _versions_db(db, viewer_id: int) -> dict:
@@ -1003,6 +1094,8 @@ def _library_db(db, viewer_id: int, account_id: int):
 async def app_library(request: web.Request) -> web.Response:
     viewer = request["viewer"]
     rows, marks, progress, ads = await _run(_db_path(request), _library_db, viewer["id"], _who(request))
+    from . import partner as partner_mod
+    plinks = await _run(_db_path(request), partner_mod.linked)
     public = await _public_url(request)
     homes = _home_bases()
     root = _recording_dir().resolve()
@@ -1023,6 +1116,11 @@ async def app_library(request: web.Request) -> web.Response:
             for base in homes:
                 sources.append({"where": "home", "url": f"{base}/{quote(home_name)}", "auth": False,
                                 "verified": verified})
+        link = plinks.get(r["id"])
+        if link and link["remote_id"]:
+            # on the partner server (app/partner.py): this URL (or its /media-link) sends the player there
+            sources.append({"where": "partner", "url": f"{public}/api/app/v1/recordings/{r['id']}/file",
+                            "auth": True, "size": link["size"]})
         if not sources:
             continue
         m = marks.get(r["id"])
@@ -1033,7 +1131,7 @@ async def app_library(request: web.Request) -> web.Response:
             "id": r["id"], "title": r["title"], "channel": r.get("channel") or "",
             "start": r["start_at"], "end": r["end_at"], "duration_s": r["end_at"] - r["start_at"],
             "time_zone": r.get("timezone") or "UTC", "badges": _badges(r["title"] or "", r.get("error") or ""),
-            "note": r.get("error") or "", "sources": sources,
+            "note": r.get("error") or "", "sources": sources, "source": "partner" if link else "local",
             "markers": [{"label": x["label"], "at": x["at"], "byte": x["byte"]} for x in (m or [])],
             "ads": ads.get(r["id"], []),
             "progress": None if not p else {k: p[k] for k in ("position_s", "position_byte", "duration_s",
@@ -1082,6 +1180,8 @@ async def app_upcoming(request: web.Request) -> web.Response:
     now = time.time()
     all_viewers = _is_manager(request) and request.query.get("all") == "1"
     recs, logs, auto = await _run(_db_path(request), _upcoming_db, request["viewer"]["id"], all_viewers, now)
+    from . import partner as partner_mod
+    theirs = await asyncio.to_thread(partner_mod.channel_ids_path, _db_path(request))
     items = []
     for r in recs:
         lg = logs.get(r["id"])
@@ -1097,6 +1197,7 @@ async def app_upcoming(request: web.Request) -> web.Response:
             "rule": {"id": lg["rule_id"], "name": lg["rule"], "key": lg["match_key"]} if lg else None,
             "can_cancel": state in ("scheduled", "waiting", "recording"),
             "can_edit": state == "scheduled",
+            "source": "partner" if r["channel_id"] in theirs else "local",
         })
     for a in auto:
         items.append({
@@ -1117,6 +1218,38 @@ async def _own_recording(request: web.Request) -> dict:
         raise web.HTTPNotFound(text=json.dumps({"error": {"code": "NOT_FOUND", "message": "Recording not found"}}),
                                content_type="application/json")
     return rec
+
+
+async def _partner_rec(request: web.Request, rec: dict) -> bool:
+    """Does this recording live on the partner server (app/partner.py)?"""
+    from . import partner as partner_mod
+    return await asyncio.to_thread(partner_mod.is_partner_recording, _db_path(request), rec)
+
+
+async def _partner_forward(request: web.Request, rec: dict, method: str, action: str = "", body=None):
+    from . import partner as partner_mod
+    return await partner_mod.forward(_db_path(request), rec["id"], method, action, body)
+
+
+def _partner_error(status: int, answer) -> web.Response:
+    """The partner's refusal as our answer (status 0: not reachable)."""
+    err = answer.get("error") if isinstance(answer, dict) else None
+    code = (err or {}).get("code") if isinstance(err, dict) else None
+    message = (err or {}).get("message") if isinstance(err, dict) else None
+    if status == 0:
+        return _error(code or "PARTNER_UNREACHABLE", message or "The partner server is not reachable", 503)
+    return _error(code or "PARTNER_REFUSED", message or f"The partner server said HTTP {status}",
+                  status if 400 <= status < 500 else 502)
+
+
+async def _partner_redirect(request: web.Request, rec: dict, kind: str) -> web.Response:
+    """The player goes to the partner for the file (a signed link there): the video never passes here."""
+    from . import partner as partner_mod
+    query = "&".join(f"{quote(k)}={quote(v)}" for k, v in request.query.items() if k not in _LINK_PARAMS)
+    url, why = await partner_mod.media_link(_db_path(request), rec["id"], kind, query)
+    if not url:
+        return _error("PARTNER_UNREACHABLE", why, 503)
+    return web.Response(status=302, headers={"Location": url, "Cache-Control": "no-store", **_CORS})
 
 
 async def app_recording_create(request: web.Request) -> web.Response:
@@ -1153,14 +1286,31 @@ async def app_recording_create(request: web.Request) -> web.Response:
     limit = (24 if _is_manager(request) else 4) * 3600
     if end - start > limit:
         return _error("TOO_LONG", f"Recordings can be at most {limit // 3600} hours", 422)
-    clash = await asyncio.to_thread(check_conflict, _db_path(request), channel_id, start, end)
+    from . import partner as partner_mod
+    theirs = partner_mod.is_partner_channel(channel)
+    if theirs and partner_mod.get(_db_path(request)) is None:
+        return _error("PARTNER_OFF", "This channel's server (the partner) is switched off", 503)
+    # a partner channel is recorded by the partner: its stream, its check (below, in push)
+    clash = None if theirs else await asyncio.to_thread(check_conflict, _db_path(request), channel_id, start, end)
     if clash and clash.blocking:
         return _error("RECORDING_CONFLICT", clash.message, 409)
     row = await request.config_dict["recordings"].create(viewer["id"], channel_id, title[:200], start, end,
                                                          str(data.get("time_zone") or "Europe/Amsterdam"))
+    note = clash.message if clash else ""
+    if theirs:
+        p = partner_mod.get(_db_path(request))
+        status, msg = await partner_mod.push(_db_path(request), p, row)
+        if status not in (0, 201):
+            await asyncio.to_thread(partner_mod.forget, _db_path(request), row["id"])
+            if status == 409:
+                return _error("RECORDING_CONFLICT", f"{p.name}: {msg}", 409)
+            return _error("PARTNER_REFUSED", f"{p.name}: {msg}", 502)
+        note = msg if status == 0 else (msg or "")
+        row = await request.config_dict["recordings"].get(row["id"]) or row
     return web.json_response({"recording": {"id": row["id"], "title": row["title"], "start": row["start_at"],
-                                            "end": row["end_at"], "channel_id": channel_id},
-                              "note": clash.message if clash else ""}, status=201)
+                                            "end": row["end_at"], "channel_id": channel_id,
+                                            "source": "partner" if theirs else "local"},
+                              "note": note}, status=201)
 
 
 async def app_recording_patch(request: web.Request) -> web.Response:
@@ -1177,6 +1327,14 @@ async def app_recording_patch(request: web.Request) -> web.Response:
     limit = (24 if _is_manager(request) else 4) * 3600
     if end <= start or end - start > limit or end <= time.time():
         return _error("VALIDATION_ERROR", f"End must be after start, in the future, at most {limit // 3600} h", 422)
+    if await _partner_rec(request, rec):
+        status, answer = await _partner_forward(request, rec, "PATCH", "", {"start": start, "end": end,
+                                                                          "title": str(data.get("title", rec["title"]))})
+        if status != 200:
+            return _partner_error(status, answer)
+        await request.config_dict["recordings"].update(rec["id"], start_at=start, end_at=end,
+                                                       title=str(data.get("title", rec["title"]))[:200])
+        return web.json_response({"ok": True, "note": (answer or {}).get("note", "") if isinstance(answer, dict) else ""})
     clash = await asyncio.to_thread(check_conflict, _db_path(request), rec["channel_id"], start, end, rec["id"],
                                     rec.get("radio_id") or 0)
     if clash and clash.blocking:
@@ -1196,6 +1354,14 @@ async def app_recording_cancel(request: web.Request) -> web.Response:
     if rec["status"] not in ("scheduled", "recording"):
         return _error("INVALID_STATE", "Only scheduled or running recordings can be cancelled", 409)
     store = request.config_dict["recordings"]
+    if await _partner_rec(request, rec):
+        status, answer = await _partner_forward(request, rec, "POST", "/cancel")
+        if status not in (200, 404):
+            return _partner_error(status, answer)
+        skipped = await _run(_db_path(request), lambda db: ar.skip_recording(db, rec["id"], "cancelled in the app"))
+        from . import partner as partner_mod
+        await asyncio.to_thread(partner_mod.forget, _db_path(request), rec["id"])
+        return web.json_response({"cancelled": rec["id"], "was": rec["status"], "autorecord_skipped": bool(skipped)})
     if rec.get("radio_id"):
         # a radio recording: stop it, but keep what was recorded
         return await _stop_recording(request, rec, keep=True)
@@ -1229,6 +1395,16 @@ async def app_recording_stop(request: web.Request) -> web.Response:
     rec = await _own_recording(request)
     if rec["status"] not in ("scheduled", "recording"):
         return _error("INVALID_STATE", "Only a running recording can be stopped", 409)
+    if await _partner_rec(request, rec):
+        status, answer = await _partner_forward(request, rec, "POST", "/stop")
+        if status not in (200, 404):
+            return _partner_error(status, answer)
+        from . import partner as partner_mod
+        if rec["status"] == "scheduled" or status == 404:
+            await asyncio.to_thread(partner_mod.forget, _db_path(request), rec["id"])
+            return web.json_response({"stopped": rec["id"], "was": rec["status"], "kept": False})
+        await request.config_dict["recordings"].update(rec["id"], end_at=time.time())
+        return web.json_response({"stopped": rec["id"], "was": rec["status"], "kept": True})
     return await _stop_recording(request, rec, keep=True)
 
 
@@ -1236,6 +1412,13 @@ async def app_recording_delete(request: web.Request) -> web.Response:
     rec = await _own_recording(request)
     if rec["status"] in ("scheduled", "recording", "cancelling", "uploading"):
         return _error("INVALID_STATE", "Cancel scheduled or running recordings instead", 409)
+    if await _partner_rec(request, rec):
+        status, answer = await _partner_forward(request, rec, "DELETE")
+        if status not in (204, 200, 404):
+            return _partner_error(status, answer)
+        from . import partner as partner_mod
+        await asyncio.to_thread(partner_mod.forget, _db_path(request), rec["id"])
+        return web.Response(status=204)
     path = Path(rec["local_path"]) if rec.get("local_path") else None
     root = _recording_dir().resolve()
     if path and path.is_file() and path.resolve().is_relative_to(root):
@@ -1249,6 +1432,8 @@ async def app_recording_file(request: web.Request) -> web.StreamResponse:
     """The recording file, with Range; ?skip=<byte> starts it at a jump point."""
     from .media import serve_from
     rec = await _own_recording(request)
+    if await _partner_rec(request, rec):
+        return await _partner_redirect(request, rec, "file")
     path = Path(rec["local_path"]) if rec.get("local_path") else None
     root = _recording_dir().resolve()
     if rec["status"] != "completed" or not path or not path.is_file() or not path.resolve().is_relative_to(root):
@@ -1323,6 +1508,8 @@ async def app_recording_live(request: web.Request) -> web.StreamResponse:
     can keep a buffer of everything recorded so far. The answer is 206 with an
     open-ended Content-Range (the length is not known until the recording ends)."""
     rec = await _own_recording(request)
+    if await _partner_rec(request, rec):
+        return await _partner_redirect(request, rec, "live")
     if rec["status"] != "recording" or not rec.get("local_path"):
         return _error("NOT_RECORDING", "This recording is not running", 409)
     store = request.config_dict["recordings"]
@@ -2456,6 +2643,8 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/app/latest", app_latest)
     r.add_get("/app/download/{file}", app_download)
     r.add_get("/media-link", app_media_link)
+    r.add_get("/live-link/{id}", app_live_link)            # docs/PARTNER.md
+    r.add_get("/recordings/state", app_recordings_state)
     r.add_get("/adult", app_adult)
     r.add_post("/adult/unlock", app_adult_unlock)
     r.add_post("/adult/pin", app_adult_pin)

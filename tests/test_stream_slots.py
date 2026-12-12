@@ -295,8 +295,9 @@ async def test_streams_status_hides_names_from_non_managers(app, provider, monke
     monkeypatch.setattr(app_api, "_is_manager", lambda request: False)
     st = await (await client.get(f"{API}/streams/status", headers=H(token))).json()
     assert st["uses"][0]["who"] is None and st["uses"][0]["channel"] == "NL: NPO 1"
-    assert set(st) == {"total", "in_use", "free", "uses"}
-    assert set(st["uses"][0]) == {"kind", "channel_id", "channel", "title", "who", "mine", "viewers", "since"}
+    assert set(st) == {"total", "in_use", "free", "uses", "sources"}
+    assert set(st["uses"][0]) == {"kind", "channel_id", "channel", "title", "who", "mine", "viewers", "since",
+                                  "source"}
     g.close()
     assert await _wait(lambda: state["open"] == 0)
 
@@ -304,7 +305,9 @@ async def test_streams_status_hides_names_from_non_managers(app, provider, monke
 async def test_streams_status_when_nothing_plays(app):  # noqa: F811
     client, stores, data, token = app
     st = await (await client.get(f"{API}/streams/status", headers=H(token))).json()
-    assert st == {"total": 1, "in_use": 0, "free": 1, "uses": []}
+    assert st == {"total": 1, "in_use": 0, "free": 1, "uses": [],
+                  "sources": [{"source": "local", "name": "", "reachable": True, "total": 1, "in_use": 0, "free": 1,
+                               "uses": []}]}
 
 
 # ---- conflicts, auto-record, the recorder and the media relay with 2 slots -----------------------------------------

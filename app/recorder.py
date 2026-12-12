@@ -151,7 +151,10 @@ class RecorderWorker:
         RECORDING_DIR.mkdir(parents=True, exist_ok=True)
         # A restart killed the old ffmpeg, but its part files are on disk: a recording still running goes on
         # (a few seconds missing), one whose end passed gets its parts joined.
+        theirs = self._theirs()
         for row in await self.stores["recordings"].list_all():
+            if row.get("channel_id") in theirs:
+                continue
             if row["status"] == "recording":
                 parts = _parts(Path(row["local_path"])) if row.get("local_path") else []
                 if row["end_at"] > time.time() or parts:
@@ -189,8 +192,11 @@ class RecorderWorker:
         store = self.stores["recordings"]
         now = time.time()
         await self._clear_stuck()
+        theirs = self._theirs()
         for row in await store.due(now):
             rid = row["id"]
+            if row.get("channel_id") in theirs:
+                continue
             if rid in self.tasks:
                 continue
             if row["end_at"] <= now:
@@ -222,6 +228,14 @@ class RecorderWorker:
             self.waiting.discard(rid)
             self.streaming.add(rid)             # claimed before the task even runs
             self.tasks[rid] = asyncio.create_task(self._record(row))
+
+    def _theirs(self) -> set[int]:
+        """The partner server's channels (app/partner.py): their recordings are made there, never here."""
+        path = getattr(self.stores.get("recordings"), "path", None)
+        if not isinstance(path, str) or not path:
+            return set()
+        from .partner import channel_ids_path
+        return channel_ids_path(path)
 
     def _capacity(self) -> int:
         """How many provider streams the recordings may use at once (the connection's slots)."""
@@ -255,8 +269,9 @@ class RecorderWorker:
     async def _cancel_requested(self) -> None:
         """Stop recordings the admin page cancelled; delete their files and rows."""
         store = self.stores["recordings"]
+        theirs = self._theirs()
         for row in await store.list_all():
-            if row["status"] != "cancelling":
+            if row["status"] != "cancelling" or row.get("channel_id") in theirs:
                 continue
             task = self.tasks.pop(row["id"], None)
             if task and not task.done():
@@ -281,8 +296,11 @@ class RecorderWorker:
         from the TV for ever."""
         store = self.stores["recordings"]
         now = time.time()
+        theirs = self._theirs()
         for row in await store.by_status("recording"):
             rid = row["id"]
+            if row.get("channel_id") in theirs:
+                continue
             if rid in self.streaming or rid in self.tasks:
                 continue
             if (row.get("start_at") or 0) > now - 120:

@@ -437,7 +437,7 @@ def test_matches_of_today_merge_the_variants_and_the_reruns(tmp_path):
     gs = out[2]
     assert gs["competition"] == "Champions League" and gs["live"] is False and gs["recording"] is None
     assert gs["channels"] == [{"channel_id": ch["TR: TRT TabiiSpor FHD"], "name": "TR: TRT TabiiSpor FHD",
-                               "start": local(day, 21), "end": local(day, 23)}]
+                               "start": local(day, 21), "end": local(day, 23), "source": "local"}]
     assert p_hd and p_fhd
     # only the viewer's channels
     assert [m["title"] for m in today.build_matches(d, [ch["TR: TRT TabiiSpor FHD"]], [], now)] == ["Galatasaray – Aston Villa"]

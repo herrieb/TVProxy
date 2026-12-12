@@ -443,16 +443,20 @@ def add_ts_copies(live: str, slugs: tuple, group: str = "Test .ts") -> str:
 
 
 def _recordings_query(db_path: str, sql: str, params: tuple) -> list[dict]:
+    """The rows, without the partner server's recordings (app/partner.py: they use its stream, not ours)."""
+    from .partner import channel_ids_path
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
-        return [dict(r) for r in conn.execute(sql, params)]
+        rows = [dict(r) for r in conn.execute(sql, params)]
     finally:
         conn.close()
+    theirs = channel_ids_path(db_path) if rows else set()
+    return [r for r in rows if r.get("channel_id") not in theirs] if theirs else rows
 
 
 _REC_COLUMNS = ("SELECT id, COALESCE(NULLIF(title, ''), 'Recording ' || id) AS title,"
-                " status, start_at, end_at,"
+                " status, start_at, end_at, channel_id,"
                 " (SELECT slug FROM channels WHERE channels.id = recordings.channel_id) AS slug"
                 " FROM recordings")
 
@@ -504,8 +508,10 @@ def recording_has_priority(db_path: str, lead: int, now: float | None = None,
         db_path,
         _REC_COLUMNS + " WHERE COALESCE(channel_id, -1) <> 0 AND (status = 'recording'"
         "    OR (status = 'scheduled' AND start_at <= ? AND end_at > ?))"
-        " ORDER BY start_at" + (" LIMIT 1" if capacity <= 1 else ""),
+        " ORDER BY start_at",
         (now + lead, now))
+    if capacity <= 1:
+        rows = rows[:1]
     if not rows:
         return None
     channels: list = []
@@ -529,11 +535,12 @@ def recording_warning(db_path: str, window: int, now: float | None = None) -> st
     rows = _recordings_query(
         db_path,
         "SELECT COALESCE(NULLIF(r.title, ''), 'a recording') AS title, r.start_at, r.status,"
-        " COALESCE(c.display_name, '') AS channel FROM recordings r LEFT JOIN channels c ON c.id = r.channel_id"
+        " COALESCE(c.display_name, '') AS channel, r.channel_id FROM recordings r"
+        " LEFT JOIN channels c ON c.id = r.channel_id"
         " WHERE COALESCE(r.channel_id, -1) <> 0 AND (r.status = 'recording'"
         "    OR (r.status = 'scheduled' AND r.start_at <= ? AND r.end_at > ?))"
-        " ORDER BY r.start_at LIMIT 1",
-        (now + window, now))
+        " ORDER BY r.start_at",
+        (now + window, now))[:1]
     if not rows or rows[0]["status"] == "recording":
         return None                     # nothing soon, or the recorder already has the stream
     from app.stream_slots import db_capacity

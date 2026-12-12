@@ -924,7 +924,8 @@ def _day_bounds(now: float) -> tuple[dt.date, float, float]:
 
 def _viewer_channels(db, allowed: list[int]) -> dict[int, dict]:
     from .app_api import _NOT_VOD
-    sql, params = _in_playlist(db, f"SELECT id, display_name FROM channels WHERE enabled=1 AND {_NOT_VOD}", allowed or None)
+    sql, params = _in_playlist(db, "SELECT id, display_name, (upstream_path LIKE 'partner:%') AS partner FROM channels "
+                                   f"WHERE enabled=1 AND {_NOT_VOD}", allowed or None)
     return {r["id"]: dict(r) for r in db.execute(sql, params)}
 
 
@@ -976,12 +977,14 @@ def _match_channels(progs: list[dict], channels: dict[int, dict]) -> list[dict]:
     by_base: dict[str, dict] = {}
     for p in progs:
         name = channels[p["channel_id"]]["display_name"]
-        base = _channel_base(name)
+        theirs = bool(channels[p["channel_id"]].get("partner"))
+        # the partner server's channel is another stream than ours of the same name (app/partner.py)
+        base = ("partner|" if theirs else "") + _channel_base(name)
         rank = _quality_rank(name)
         cur = by_base.get(base)
         if cur is None:
             by_base[base] = {"channel_id": p["channel_id"], "name": name, "start": p["start_at"],
-                             "end": p["end_at"], "rank": rank}
+                             "end": p["end_at"], "rank": rank, "source": "partner" if theirs else "local"}
         else:
             cur["start"] = min(cur["start"], p["start_at"])
             cur["end"] = max(cur["end"], p["end_at"])
@@ -999,7 +1002,8 @@ def _match_channels(progs: list[dict], channels: dict[int, dict]) -> list[dict]:
                 other_c["end"] = max(other_c["end"], cur["end"])
                 del by_base[base]
                 break
-    return [{"channel_id": c["channel_id"], "name": c["name"], "start": c["start"], "end": c["end"]}
+    return [{"channel_id": c["channel_id"], "name": c["name"], "start": c["start"], "end": c["end"],
+             "source": c["source"]}
             for c in sorted(by_base.values(), key=lambda c: (c["start"], c["rank"], c["name"]))]
 
 

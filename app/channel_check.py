@@ -107,7 +107,11 @@ def recording_running(db_path: str) -> bool:
     """Is a recording running? Then the provider's stream is in use."""
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
     try:
-        row = db.execute("SELECT COUNT(*) FROM recordings WHERE status='recording'").fetchone()
+        from .partner import CHANNELS_SQL
+        try:
+            row = db.execute(f"SELECT COUNT(*) FROM recordings WHERE status='recording' AND channel_id NOT IN {CHANNELS_SQL}").fetchone()
+        except sqlite3.OperationalError:
+            row = db.execute("SELECT COUNT(*) FROM recordings WHERE status='recording'").fetchone()
         return bool(row and row[0])
     except sqlite3.Error:
         return False

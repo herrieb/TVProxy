@@ -39,6 +39,10 @@ def check(db_path: str, channel_id: int, start: float, end: float,
 
     A radio recording has its own stream: it does not fight a TV recording, but two
     recordings of the same station do fight each other."""
+    from .partner import channel_ids_path
+    theirs = channel_ids_path(db_path)
+    if channel_id in theirs:
+        return None                               # the partner server records it and checks it itself
     conn = sqlite3.connect(db_path, timeout=10)
     conn.row_factory = sqlite3.Row
     try:
@@ -67,6 +71,7 @@ def check(db_path: str, channel_id: int, start: float, end: float,
             auto = set()
     finally:
         conn.close()
+    rows = [r for r in rows if r["channel_id"] not in theirs]     # the partner's recordings use its own stream
     if radio_id:
         # the station's own stream: only another recording of the same station is a clash
         for r in rows:
