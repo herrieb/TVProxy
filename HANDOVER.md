@@ -328,6 +328,22 @@ A webOS row wins over a TSV row with the same English text. In Kotlin use
 `t("English text")`; server texts are localised in Python (e.g.
 `taste_ask.TEXT`).
 
+### Website (`site/`, served at `/`)
+
+Plain HTML/CSS in `site/` (`site/README.md`), served by `app/main.py` (`/`,
+`/setup.html`, `/style.css`, `/img/`); `deploy/update-srv01.sh` installs it too.
+**`/apps` ("Get Berrie TV", 12 Dec)** is made by the server (`app/site_apps.py`,
+no file in `site/`): one card per platform with only what is published —
+Android from `/var/lib/tv-proxy/app/latest.json` (version, the day the file was
+written, size, the `/dl` button, the QR code of `<public_url>/dl` made by
+`app/qr.py`, phone and Android TV steps), Windows/Ubuntu from
+`desktop/latest-*.json` (the button is `/admin/app/download/<platform>`, which
+asks to sign in; there is no public desktop link), LG TV "installed by the
+admin" (the server does not know the webOS version), and "What is new" from the
+`notes` of those files (only the current versions: there is no history).
+No JavaScript, no external requests (no Google Fonts on this page), light and
+dark. The home page's Download section links to it. Tests: `tests/test_site_apps.py`.
+
 ## 6. Build and test
 
 ```bash
