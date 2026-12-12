@@ -563,6 +563,9 @@ body.radio-lyrics .radio-history { display: none; }
 /* the second screen: its video, the frame round the screen with the sound, the backdrop */
 #video2 { position: absolute; left: 960px; top: 270px; width: 960px; height: 540px; background: #000; display: none; }
 body.playing #video2 { display: block; }
+#split-wait { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; padding: 22px 36px; border-radius: 16px;
+  background: rgba(5,7,13,.85); font-size: 32px; pointer-events: none; }
+#split-bg.bd-over { background: transparent; z-index: 2; pointer-events: none; }
 #split-frame { position: absolute; border: 5px solid var(--primary, #4fd8eb); border-radius: 4px; z-index: 3; pointer-events: none; display: none; }
 #split-bg { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
 body.split-on #video { background: #000; }

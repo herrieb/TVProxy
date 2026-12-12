@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.35.0';
+  var VERSION = '1.36.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -2222,7 +2222,7 @@
         row(T('Theme'), THEME_NAMES[profileTheme()] + T(' · your own colours and background; everyone in the family can have their own'),
           [btn(T('Choose a theme…'), themeDialog, null, 'theme')]),
         row(T('Split screen'), T(LAYOUT_NAMES[splitLayout()]) + ' · ' + T(BACKDROP_NAMES[splitBackdrop()]) + ' · 🔊 ' + T(SOUND_NAMES[splitSound()]) +
-          (store.get('splitFail', null) ? T(' · did not work on this TV last time') : ''), [btn(T('Split screen…'), function () { splitSettings(); }, null, 'split-settings')]),
+          (store.get('splitFail', null) && !comboWanted() ? T(' · did not work on this TV last time') : ''), [btn(T('Split screen…'), function () { splitSettings(); }, null, 'split-settings')]),
         row(T('Subtitles'), subSummary(), [btn(T('Subtitle settings…'), function () { subSettingsDialog(); }, null, 'subs-settings')]),
         profilesRow(row),
         S.adult.available ? row(T('Adult section'), T('Show the locked Adult section in the menu. Until Berrie TV is closed: it is hidden again at the next start. Hide also locks it again'),
@@ -2311,6 +2311,11 @@
   function onVideo(ev, fn) { videoHandlers.push([ev, fn]); video.addEventListener(ev, fn); }
 
   function playUrl(url, startS) {
+    if (SPLIT.cmb) {                     // 1.36: one combined video (made on the partner server): screen 1 changed
+      if (splitHost(S.playing)) { comboScreen1(startS); return; }
+      closeSplit(true);
+    }
+    if (S.playing) delete S.playing.frozen;
     if (S.radio) { var keep = S.view; stopRadio(); S.view = keep; }
     if (TS.cid && !(S.playing && S.playing.mode === 'live')) tsDrop();      // a film/recording: free the provider
     document.body.classList.add('playing');
@@ -2416,7 +2421,7 @@
     return true;
   }
   function tsPause(p) {
-    if (p.pausedAt || noShift(p)) return;
+    if (p.pausedAt || noShift(p) || comboNoPause()) return;
     p.pausedAt = liveAt(p);
     video.pause();
     renderOsd(true);
@@ -2427,7 +2432,7 @@
     tsPlay(p, at);
   }
   function tsSeek(p, delta) {
-    if (noShift(p)) return;
+    if (noShift(p) || comboNoPause()) return;
     if (!p.tsOk) { toast(T('Rewinding starts a moment after the channel starts')); return; }
     var from = p.seekAt !== undefined ? p.seekAt : liveAt(p);
     p.seekAt = Math.min(nowS(), Math.max(TS.since || from, from + delta));
@@ -2531,12 +2536,13 @@
   }
   function playRecLive(id, title, fromStart) {
     saveProgress(false);
-    S.playing = { mode: 'reclive', recId: id, recTitle: title, title: title + T(' · recording') };
+    S.playing = { mode: 'reclive', recId: id, recTitle: title, title: title + T(' · recording'), cmbAt: fromStart ? 'start' : null };
     mediaLink('/recordings/' + id + '/live' + (fromStart ? '?from=start' : '')).then(function (url) { playUrl(url, 0); }, function (e) { stopVideo(); toast(e.message); });
   }
   /** The timeshift of a recording that is being recorded: the file grows while we watch it, so we
    * ask the server for the bytes at that moment (the TV cannot seek in a TS stream). */
   function recLiveAt(p, at) {
+    p.cmbAt = at;
     mediaLink('/recordings/' + p.recId + '/live?at=' + at.toFixed(1)).then(function (url) {
       if (S.playing !== p) return;
       playUrl(url, 0);
@@ -2549,7 +2555,7 @@
   function stopVideoQuiet() {
     if (!S.playing) return;
     if (panelOpen()) closePanel();
-    closeSplit();
+    closeSplit(false, 'stop');
     if (S.playing.mode === 'live') tsDrop();
     saveProgress(false); clearSubs(); S.playing = null;
     var ad = document.getElementById('adskip'); if (ad) ad.remove();
@@ -2701,7 +2707,7 @@
   /** The film (not an episode) or recording playing, when watched to the end; else null. */
   function rateItem(p, ended) {
     if (!p || p.mode !== 'recording' || !p.rec || p.rec.episode) return null;
-    var pos = p.offset + (video.currentTime || 0), dur = p.rec.duration_s || (isFinite(video.duration) ? video.duration : 0);
+    var pos = p.offset + vtime(), dur = p.rec.duration_s || (isFinite(video.duration) && !SPLIT.cmb ? video.duration : 0);
     if (!Logic.finished(pos, dur, ended)) return null;
     return { kind: p.rec.film ? 'film' : 'recording', item: String(p.rec.id), title: p.rec.title || '', year: p.rec.year || '' };
   }
@@ -2733,7 +2739,7 @@
 
   function stopVideo(ended) {
     if (panelOpen()) closePanel();
-    closeSplit();
+    closeSplit(false, 'stop');
     var rate = rateItem(S.playing, ended === true);
     if (S.playing && S.playing.mode === 'live') tsDrop();
     saveProgress(false);
@@ -2749,7 +2755,7 @@
   function saveProgress(ended) {
     var p = S.playing;
     if (!p || p.mode !== 'recording' || !S.token) return;
-    var pos = p.offset + (video.currentTime || 0), dur = p.rec.duration_s || (isFinite(video.duration) ? video.duration : 0);
+    var pos = p.offset + vtime(), dur = p.rec.duration_s || (isFinite(video.duration) && !SPLIT.cmb ? video.duration : 0);
     var watched = ended || (dur > 0 && pos >= dur * 0.95);
     if (pos < 5 && !watched) return;
     // remembered here too, so T('Resume') is offered straight away (the list is not loaded again)
@@ -2783,11 +2789,12 @@
   setInterval(checkAds, 1000);
   progressTimer = setInterval(function () {
     if (S.playing && S.playing.mode === 'recording' && !video.paused) saveProgress(false);
-    if (SPLIT.on && SPLIT.kind === 'rec' && SPLIT.el && !SPLIT.el.paused) splitSaveProgress(false);      // 1.35: screen 2
+    if (SPLIT.on && SPLIT.kind === 'rec' && (SPLIT.el ? !SPLIT.el.paused : SPLIT.cmb && SPLIT.cmb.t0)) splitSaveProgress(false);      // 1.35: screen 2
   }, 15000);
 
   onVideo('error', function () {
     var p = S.playing; if (!p) return;
+    if (SPLIT.cmb) { comboError(video.error ? video.error.code : 0); return; }
     if (video.crossOrigin && !p.eqOff) { eqFallback(p, T('media error ') + (video.error ? video.error.code : 0)); return; }
     var code = video.error ? video.error.code : 0;
     report('player', T('Cannot play ') + p.title + T(' (media error ') + code + ')', (video.error && video.error.message) || '', p.mode + ' ' + (video.currentSrc || '').split('?')[0].slice(-80));
@@ -2801,6 +2808,7 @@
   });
   onVideo('ended', function () {
     var p = S.playing; if (!p) return;
+    if (SPLIT.cmb) { comboFail(T('The combined video stopped')); return; }
     if ((p.mode === 'recording' || p.mode === 'reclive') && SPLIT.on && splitHost(p)) { if (p.mode === 'recording') saveProgress(true); splitShowEnded(0); return; }
     if (p.mode === 'recording') { saveProgress(true); stopVideo(true); if (p.rec.episode) nextUp(p.rec.show, p.rec.episode); else toast(T('The end')); }
     else if (p.mode === 'live' && p.shift) tsLive(p);                    // the Pi's buffer ended: live again
@@ -2809,7 +2817,7 @@
     else { stopVideo(); toast(T('The recording has ended')); }
   });
   onVideo('waiting', function () { renderOsd(); });
-  onVideo('playing', function () { renderOsd(); });
+  onVideo('playing', function () { if (SPLIT.cmb) comboPlaying(); renderOsd(); });
 
   function busy(rec) {
     var ov = document.getElementById('overlay'); ov.innerHTML = '';
@@ -2826,7 +2834,13 @@
   // Seeking in recordings: every ◀ ▶ ⏪ ⏩ press is one minute; presses add up and
   // the jump happens 0.8 s after the last one (one jump, not one per press).
   var SEEK_STEP = 60, seekTimer = null;
-  function position() { var p = S.playing; return p ? p.offset + (video.currentTime || 0) : 0; }
+  function position() { var p = S.playing; return p ? p.offset + vtime() : 0; }
+  /** The seconds played: of the <video>, or (1.36) of the combined split screen video since it started. */
+  function vtime() {
+    if (SPLIT.cmb && SPLIT.cmb.touched) return comboEl();
+    if (S.playing && S.playing.frozen) return 0;
+    return video.currentTime || 0;
+  }
   function seekBy(delta) {
     var p = S.playing; if (!p || (p.mode !== 'recording' && p.mode !== 'adult')) return;
     var dur = p.mode === 'adult' ? (p.item.duration_s || 0) : (p.rec.duration_s || 0);
@@ -2843,6 +2857,7 @@
       renderOsd(true, true); return;
     }
     if (nativeSeek(p.rec)) { try { video.currentTime = Math.max(0, t); } catch (e) { toast(T('Cannot jump in this film')); } renderOsd(true, true); return; }
+    if (SPLIT.cmb) { comboRebase(); p.offset = t; p.byte = 0; splitEndedOff(0); comboApply(true); renderOsd(true, true); return; }
     if (p.rec.convertAudio) { playFrom(p.rec, t); return; }        // converted sound: the stream again from there
     // Start the file again at the matching byte. The TV's own seek (currentTime)
     // does nothing on a TS stream on webOS 6 (found on the 75UP7700: back did not move).
@@ -2946,6 +2961,7 @@
   /** Films, series, recordings: pause or play, with the bar showing it. */
   function togglePause() {
     var p = S.playing; if (!p) return;
+    if (comboNoPause()) return;
     if (video.paused) { var r = video.play(); if (r && r.catch) r.catch(function () {}); }
     else { video.pause(); if (p.mode === 'recording') saveProgress(false); }
     var keep = Nav.currentId();
@@ -4505,6 +4521,7 @@
   /** Where the videos go: full screen, left of the panel, or the split layout (in the space left of the panel). */
   function layoutVideos() {
     var W = panelOpen() ? 1344 : 1920, H = 1080, frame = document.getElementById('split-frame');
+    if (SPLIT.on && SPLIT.cmb) { comboLayout(); return; }
     if (SPLIT.on && SPLIT.el) {
       var l = splitLayout(), r = Logic.splitRects(l, SPLIT.big, W, H);
       place(video, r[0]); place(SPLIT.el, r[1]);
@@ -4744,7 +4761,7 @@
   }
   /** This TV could not play two videos last time: ask first (Try again runs `again`). */
   function splitFailedAsk(again, matchId) {
-    if (!store.get('splitFail', null)) return false;
+    if (!store.get('splitFail', null) || comboWanted()) return false;      // 1.36: one combined video works on every TV
     dialog(T('Second screen'), [h('p', { text: T('This TV could not play two videos at the same time last time.') })], [
       btn(T('Try again'), function () { closeDialog(); store.set('splitFail', null); again(); }, 'primary', 'sp2-retry'),
       matchId ? btn('⚽ ' + T('Match info instead'), function () { closeDialog(); openPanel(matchId); }, null, 'sp2-info') : null,
@@ -4796,9 +4813,14 @@
     clearInterval(SPLIT.tick); SPLIT.tick = setInterval(function () { sportDayFresh(true).then(renderBackdrop, function () {}); }, 30000);
     return el;
   }
-  function startSplit(g, v, matchId) {
+  function startSplit(g, v, matchId, legacy) {
     var url = (v.streams && (v.streams.ts || v.streams.direct)) || '';
     if (!url) { toast(T('This channel has no stream')); return; }
+    if (!legacy && comboWanted()) {
+      comboBegin({ kind: 'live', g: g, v: v, matchId: matchId }, function () { startSplit(g, v, matchId, true); });
+      toast(T('Second screen: ') + g.name + (screenIsRec(0) ? T(' · ◀ ▶ 1 min on the selected recording · OK other screen · Back closes') : T(' · ◀ ▶ sound · YELLOW layout · Back closes')));
+      return;
+    }
     splitBegin({ kind: 'live', g: g, v: v, url: url, matchId: matchId });
     toast(T('Second screen: ') + g.name + (screenIsRec(0) ? T(' · ◀ ▶ 1 min on the selected recording · OK other screen · Back closes') : T(' · ◀ ▶ sound · YELLOW layout · Back closes')));
   }
@@ -4813,6 +4835,13 @@
     if (!splitHost(p)) return;
     if (!force && splitFailedAsk(function () { startSplitRec(e, how, true); }, null)) return;
     if (!e.live && !orderedSources(r).length) { toast(T('This recording is not reachable from here')); return; }
+    if (how !== 'legacy' && comboWanted()) {
+      var rp0 = { rec: r, live: !!e.live, byte: 0, offset: e.live ? 0 : resumeAt(r) || 0, at0: e.live ? (how === 'start' ? (r.start || 0) : nowS()) : 0, start: e.live && how === 'start' };
+      comboBegin({ kind: 'rec', matchId: e.match ? e.match.id : null, rp: rp0 }, function () { startSplitRec(e, e.live ? how : 'legacy', true); });
+      toast(T('Second screen: ') + r.title + T(' · ◀ ▶ 1 min on the selected recording · OK other screen · Back closes'));
+      return;
+    }
+    if (how === 'legacy') how = null;
     splitBegin({ kind: 'rec', matchId: e.match ? e.match.id : null });
     SPLIT.rp = { rec: r, live: !!e.live, byte: 0, offset: 0, at0: 0 };
     if (e.live) splitRecLiveAt(how === 'start' ? (r.start || 0) : null);
@@ -4834,6 +4863,7 @@
     var rp = SPLIT.rp; if (!rp) return;
     var r = rp.rec, src = orderedSources(r)[0];
     splitEndedOff(1);
+    if (SPLIT.cmb) { comboRebase(); rp.offset = Math.max(0, t); rp.byte = 0; comboApply(true); return; }
     var byte = Logic.seekByte(t, r.duration_s || 0, Logic.recSize(r));
     rp.byte = byte; rp.offset = byte > 0 ? t : 0;
     var startS = byte > 0 ? 0 : t;
@@ -4844,14 +4874,16 @@
   function splitRecLiveAt(at) {
     var rp = SPLIT.rp; if (!rp) return;
     splitEndedOff(1);
+    if (SPLIT.cmb) comboRebase();
     rp.at0 = at === null ? nowS() : at; rp.offset = 0;
+    if (SPLIT.cmb) { rp.start = at !== null && at <= (rp.rec.start || 0) + 1; comboApply(true); return; }
     var q = at === null ? '' : at <= (rp.rec.start || 0) + 1 ? '?from=start' : '?at=' + at.toFixed(1);
     mediaLink('/recordings/' + rp.rec.id + '/live' + q).then(function (url) { if (SPLIT.rp === rp) splitSrc(url, 0); },
       function (x) { if (SPLIT.rp === rp) { toast(x.message); closeSplit(); } });
   }
   /** Where screen 2's recording is: seconds into it, or (being recorded) the moment on screen. */
   function splitRecPos() {
-    var rp = SPLIT.rp, t = SPLIT.el ? SPLIT.el.currentTime || 0 : 0;
+    var rp = SPLIT.rp, t = SPLIT.cmb ? comboEl() : SPLIT.el ? SPLIT.el.currentTime || 0 : 0;
     return rp ? (rp.live ? rp.at0 + t : rp.offset + t) : 0;
   }
   /** ◀ ▶ ⏪ ⏩ on screen 2: one minute a press; presses add up, the jump comes 0.8 s after the last. */
@@ -4882,8 +4914,8 @@
   /** Screen 2's progress, like normal playback (PUT /progress/{id}); not for one being recorded (as on screen 1). */
   function splitSaveProgress(ended) {
     var rp = SPLIT.on && SPLIT.kind === 'rec' ? SPLIT.rp : null;
-    if (!rp || rp.live || !S.token || !SPLIT.el) return;
-    var r = rp.rec, pos = splitRecPos(), dur = r.duration_s || (isFinite(SPLIT.el.duration) ? SPLIT.el.duration : 0);
+    if (!rp || rp.live || !S.token || (!SPLIT.el && !SPLIT.cmb)) return;
+    var r = rp.rec, pos = splitRecPos(), dur = r.duration_s || (SPLIT.el && isFinite(SPLIT.el.duration) ? SPLIT.el.duration : 0);
     var watched = Logic.finished(pos, dur, ended);
     if (pos < 5 && !watched) return;
     r.progress = { position_s: pos, position_byte: rp.byte || 0, duration_s: dur, watched: watched ? 1 : 0, updated_at: now() };
@@ -4910,6 +4942,7 @@
   /** Replay the ended recording of screen i from the start. */
   function splitReplay(i) {
     if (i === 1) { var rp = SPLIT.rp; if (!rp) return; if (rp.live) splitRecLiveAt(rp.rec.start || 0); else splitRecAt(0); return; }
+    if (SPLIT.cmb && S.playing && S.playing.mode === 'recording') { comboRebase(); S.playing.offset = 0; S.playing.byte = 0; splitEndedOff(0); comboApply(true); return; }
     var p = S.playing; if (!p) return;
     if (p.mode === 'recording') playRecording(p.rec, 0, 0, 0);
     else if (p.mode === 'reclive') playRecLive(p.recId, p.recTitle || p.title, true);
@@ -4953,6 +4986,7 @@
       if (sel === 1) { toast(T('The second screen is live: it stays live')); return true; }
       return false;                    // screen 1 live: pause and rewind as always
     }
+    if ((k === K.PAUSE || k === K.PLAY) && SPLIT.cmb) { comboNoPause(); return true; }
     if ((k === K.PAUSE || k === K.PLAY) && sel === 1 && SPLIT.kind === 'rec' && SPLIT.el && !SPLIT.ended) {
       var el = SPLIT.el;
       if (k === K.PLAY && el.paused || k === K.PAUSE && !el.paused) {
@@ -4979,7 +5013,7 @@
   }
   /** The split screen buttons of the OSD (live and recordings on screen 1). */
   function splitButtons(b) {
-    if (!SPLIT.on) { b('⧉ ' + (store.get('splitFail', null) ? T('Second screen (did not work on this TV)') : T('Second screen')), function () { pickSecond(); }, 'ctl-split'); return; }
+    if (!SPLIT.on) { b('⧉ ' + (store.get('splitFail', null) && !comboWanted() ? T('Second screen (did not work on this TV)') : T('Second screen')), function () { pickSecond(); }, 'ctl-split'); return; }
     b('⊞ ' + T('Layout'), function () { cycleLayout(); }, 'ctl-layout');
     b('🔊 ' + T(SOUND_NAMES[splitSound()]), function () { cycleSound(); renderOsd(true); }, 'ctl-sound');
     b('⇄ ' + T('Other screen'), function () { splitOther(); renderOsd(true); }, 'ctl-other');
@@ -5015,8 +5049,9 @@
     if (!SPLIT.retried) { SPLIT.retried = true; SPLIT.el.src = SPLIT.url; SPLIT.el.load(); var r = SPLIT.el.play(); if (r && r.catch) r.catch(function () {}); return; }
     splitFail('ended');
   }
-  function closeSplit(quiet) {
+  function closeSplit(quiet, why) {
     if (SPLIT.on && SPLIT.kind === 'rec' && !SPLIT.ended) splitSaveProgress(false);
+    var back = SPLIT.cmb ? comboEnd(quiet || why === 'stop') : null;
     clearTimeout(SPLIT.timer); clearInterval(SPLIT.tick); clearInterval(SPLIT.bgTimer); SPLIT.bgTimer = null;
     clearTimeout(SPLIT.seekTimer); clearTimeout(SPLIT.posTimer);
     var el = document.getElementById('video2');
@@ -5028,8 +5063,210 @@
     document.body.classList.remove('split-on');
     video.muted = false; video.volume = 1;
     if (!quiet) layoutVideos();
+    if (back) back();
     return was;
   }
+  // --- 1.36: the split screen as ONE video (docs/PARTNER.md "Split screen on the TV") -------------------------------
+  // An LG plays one <video> at a time. The partner server (srv01) makes one video of both screens (POST /split/start
+  // on the Pi); a change of layout, sound, backdrop, the big screen or a jump in a recording = /split/update (a new
+  // video). Screens 1 and 2 keep their state (S.playing, SPLIT.g/v/rp); their positions follow the combined video's
+  // clock (comboEl). A server without /split (an older Pi): the two <video>s of 1.32-1.35.
+  function comboWanted() { return !S.comboOff; }
+  function comboEl() { var c = SPLIT.cmb; return c && c.t0 ? Math.max(0, (Date.now() - c.t0) / 1000) : 0; }
+  function comboNoPause() {
+    if (!SPLIT.cmb) return false;
+    toast(T('Pause and rewind are not available while both screens are combined'));
+    return true;
+  }
+  /** Start the combined video; o: {kind 'live'|'rec', g, v, rp, matchId}; legacy: the two-video way (an old server). */
+  function comboBegin(o, legacy) {
+    if (panelOpen()) closePanel();
+    var p = S.playing;
+    closeSplit(true);
+    SPLIT.on = true; SPLIT.el = null; SPLIT.kind = o.kind; SPLIT.g = o.g || null; SPLIT.v = o.v || null; SPLIT.rp = o.rp || null;
+    SPLIT.ended = false; SPLIT.url = ''; SPLIT.matchId = o.matchId || null; SPLIT.started = false; SPLIT.retried = false;
+    SPLIT.big = 0; SPLIT.sel = splitSound() === '2' ? 1 : 0;
+    if (p.mode === 'recording' && !p.splitMatch) { var m0 = Logic.recMatch(dayLeagues(), p.rec); p.splitMatch = m0 ? m0.id : null; }
+    SPLIT.cmb = { id: null, url: '', t0: null, sig: '', seq: 0, timer: null, legacy: legacy, tries: 0, touched: false };
+    document.body.classList.add('split-on');
+    hideOsd();
+    comboWait(true);
+    if (p.mode === 'live' && Logic.partnerOnly(p.group)) {      // its server has one stream: the combining needs it
+      SPLIT.cmb.touched = true; video.pause(); video.removeAttribute('src'); video.load();
+    }
+    comboApply(true, true);
+    clearInterval(SPLIT.tick); SPLIT.tick = setInterval(function () { sportDayFresh(true).then(renderBackdrop, function () {}); }, 30000);
+  }
+  /** The positions so far become the start of the next combined video (its clock stops until it plays). */
+  function comboRebase(skip0) {
+    var c = SPLIT.cmb; if (!c || !c.t0) return;
+    var el = comboEl(), p = S.playing, rp = SPLIT.rp;
+    if (!skip0 && p) {
+      if (p.mode === 'recording') p.offset += el;
+      else if (p.mode === 'reclive' && typeof p.cmbAt === 'number') p.cmbAt += el;
+    }
+    if (rp) { if (rp.live) { rp.at0 += el; rp.start = false; } else rp.offset += el; }
+    c.t0 = null;
+  }
+  function themeColors() {
+    var cs = window.getComputedStyle ? getComputedStyle(document.body) : null;
+    return cs ? [cs.getPropertyValue('--accent-a').trim(), cs.getPropertyValue('--accent-b').trim()].filter(Boolean) : [];
+  }
+  /** The request: both screens with their positions, the layout, the sound and the backdrop. */
+  function comboBody() {
+    var p = S.playing, rp = SPLIT.rp, a, b;
+    if (p.mode === 'live') a = { channel: p.variant.id };
+    else if (p.mode === 'recording') a = { recording: p.rec.id, offset: Math.max(0, Math.round(position())) };
+    else a = p.cmbAt === 'start' ? { recording: p.recId, start: true } : { recording: p.recId, at: typeof p.cmbAt === 'number' ? Math.round(p.cmbAt + vtime()) : 0 };
+    if (SPLIT.kind === 'live') b = { channel: SPLIT.v.id };
+    else b = rp.live ? (rp.start ? { recording: rp.rec.id, start: true } : { recording: rp.rec.id, at: Math.round(rp.at0) })
+      : { recording: rp.rec.id, offset: Math.max(0, Math.round(rp.offset || 0)) };
+    var m0 = screenMatch(0), m1 = screenMatch(1), m = screenMatch(SPLIT.sel) || m0 || m1;
+    var kind = Logic.backdropKind(splitBackdrop(), !!m);
+    var colors = kind === 'clubs' ? [clubColor(m.home, '#0670b3'), clubColor(m.away, '#ef3b2f')] : kind === 'theme' ? themeColors() : [];
+    return { a: a, b: b, layout: splitLayout(), big: SPLIT.big, backdrop: kind, audio: splitSound(), sel: SPLIT.sel, colors: colors,
+      playing: p.mode === 'live' ? [p.variant.id] : [] };
+  }
+  /** What makes a new video: the look and the sound (the positions only on a jump). */
+  function comboSig(b) {
+    return [b.layout, b.big, b.backdrop, b.audio, b.audio === 'both' || b.backdrop === 'blur' ? b.sel : '', b.colors.join(',')].join('|');
+  }
+  /** Ask for a new combined video when the look or sound changed (force: a jump), 0.7 s after the last change. */
+  function comboApply(force, first) {
+    var c = SPLIT.cmb; if (!c || !SPLIT.on || !S.playing) return;
+    var sig = comboSig(comboBody());
+    if (!force && sig === c.sig) return;
+    c.sig = sig;
+    clearTimeout(c.timer);
+    c.timer = setTimeout(comboSend, first ? 0 : 700);
+  }
+  function comboSend() {
+    var c = SPLIT.cmb; if (!c || !S.playing) return;
+    comboRebase();
+    var body = comboBody(); c.sig = comboSig(body); c.sentA = body.a;
+    if (c.id) body.id = c.id;
+    var seq = ++c.seq;
+    comboWait(true);
+    api('POST', c.id ? '/split/update' : '/split/start', body, { timeout: 70000 }).then(function (r) {
+      if (SPLIT.cmb !== c || seq !== c.seq) return;
+      if (!r || !r.url) { comboLegacy(); return; }           // an older server: two videos as before
+      c.id = r.id; c.url = r.url; c.server = r.server || ''; c.tries = 0;
+      comboPlay(r.url);
+    }, function (e) {
+      if (SPLIT.cmb !== c || seq !== c.seq) return;
+      if (e.status === 404 && e.code === 'HTTP_404') { comboLegacy(); return; }
+      comboFail(e.message || String(e));
+    });
+  }
+  function comboPlay(url) {
+    var c = SPLIT.cmb, p = S.playing, a = c.sentA || {};
+    // screen 1 from now on follows the combined video's clock, from where it was asked for
+    if (p.mode === 'recording') { p.offset = a.offset || 0; p.byte = 0; }
+    else if (p.mode === 'reclive') p.cmbAt = a.start ? 'start' : a.at ? a.at : null;
+    c.touched = true; c.t0 = null;
+    clearSubs();
+    video.pause();
+    video.src = url; video.load();
+    var r = video.play(); if (r && r.catch) r.catch(function () {});
+    document.body.classList.add('playing');
+    clearTimeout(SPLIT.timer);
+    SPLIT.timer = setTimeout(function () { if (SPLIT.cmb === c && !c.t0) comboFail(T('No picture from the combined video')); }, 40000);
+    layoutVideos();
+  }
+  function comboPlaying() {
+    var c = SPLIT.cmb;
+    if (!c.url || c.t0) return;
+    c.t0 = Date.now(); SPLIT.started = true;
+    clearTimeout(SPLIT.timer);
+    comboWait(false);
+    layoutVideos();
+  }
+  function comboError(code) {
+    var c = SPLIT.cmb;
+    if (!c.t0 && c.url && c.tries < 2) { c.tries++; setTimeout(function () { if (SPLIT.cmb === c && !c.t0) comboPlay(c.url); }, 2000); return; }
+    comboFail(T('The combined video stopped') + (code ? ' (' + code + ')' : ''));
+  }
+  /** It did not work: screen 1 goes on alone, the reason on screen, the match info panel when there is a match. */
+  function comboFail(why) {
+    if (!SPLIT.cmb) return;
+    var p = S.playing, mid = SPLIT.matchId || (p && (p.matchId || p.splitMatch)) || null;
+    report('player', 'Combined split screen failed: ' + why, navigator.userAgent, 'split combined');
+    closeSplit();
+    toast(T('Both screens could not be combined: ') + why);
+    if (mid && S.playing) openPanel(mid);
+  }
+  function comboLegacy() {
+    var legacy = SPLIT.cmb.legacy;
+    S.comboOff = true;
+    closeSplit();                        // screen 1 plays alone again (when it was stopped)
+    legacy();
+  }
+  /** Stop the combined video (closeSplit); a function that plays screen 1 alone again, or null. */
+  function comboEnd(noReplay) {
+    var c = SPLIT.cmb;
+    comboRebase();
+    clearTimeout(c.timer); clearTimeout(SPLIT.timer);
+    comboWait(false);
+    if (c.id) api('POST', '/split/stop', { id: c.id }).catch(function () {});
+    SPLIT.cmb = null;
+    var p = S.playing;
+    if (p && c.touched) p.frozen = true;      // the <video> holds the combined one until screen 1 plays again
+    if (noReplay || !c.touched || !p) return null;
+    return function () {
+      if (S.playing !== p) return;
+      if (p.mode === 'live') tsLive(p);
+      else if (p.mode === 'recording') playFrom(p.rec, p.offset);
+      else if (p.cmbAt === 'start') playRecLive(p.recId, p.recTitle || p.title, true);
+      else if (typeof p.cmbAt === 'number') recLiveAt(p, p.cmbAt);
+      else recLiveLive(p);
+    };
+  }
+  /** Screen 1 changed while combined (another channel, a jump, replay): the same combined video with it. */
+  function comboScreen1(startS) {
+    var p = S.playing;
+    comboRebase(true);
+    if (p.mode === 'recording') { p.offset = (p.offset || 0) + (startS || 0); p.byte = 0; }
+    splitEndedOff(0);
+    comboApply(true);
+    renderOsd(true, true);
+  }
+  /** "Combining both screens on the Turkey server…" while it starts. */
+  function comboWait(on) {
+    var el = document.getElementById('split-wait');
+    if (!on) { if (el) el.remove(); return; }
+    el = splitPart('split-wait', 'div');
+    el.textContent = T('Combining both screens on the %s server…').replace('%s', srcLabel('partner'));
+  }
+  /** The frame of the selected screen and the boxes over the combined picture (it fills the screen). */
+  function comboLayout() {
+    var pan = panelOpen(), s = pan ? 1344 / 1920 : 1, top = pan ? Math.round((1080 - 1080 * s) / 2) : 0;
+    if (pan) place(video, Logic.fitRect(0, 0, 1344, 1080)); else unplace(video);
+    video.muted = false; video.volume = 1;
+    var r = Logic.splitRects(splitLayout(), SPLIT.big, 1920, 1080).map(function (x) {
+      return { left: Math.round(x.left * s), top: Math.round(x.top * s) + top, width: Math.round(x.width * s), height: Math.round(x.height * s) };
+    });
+    var frame = splitPart('split-frame', 'div');
+    place(frame, r[SPLIT.sel]); frame.style.display = SPLIT.cmb.t0 ? 'block' : 'none';
+    [0, 1].forEach(function (i) { var e = document.getElementById('split-end' + i); if (e) { place(e, r[i]); e.classList.toggle('sel', SPLIT.sel === i); } });
+    var ps = document.getElementById('split-pos'); if (ps) place(ps, { left: r[1].left, top: r[1].top + r[1].height - 64, width: r[1].width, height: 64 });
+    renderBackdrop();
+  }
+  /** The server draws the colours or the blur; the scoreboard and live info go over the picture (side by side). */
+  function comboBackdrop() {
+    var m0 = screenMatch(0), m1 = screenMatch(1), m = screenMatch(SPLIT.sel) || m0 || m1;
+    var kind = Logic.backdropKind(splitBackdrop(), !!m), bg = document.getElementById('split-bg');
+    if (!((kind === 'score' || kind === 'info') && splitLayout() === 'side' && SPLIT.cmb.t0)) { if (bg) bg.remove(); return; }
+    bg = splitPart('split-bg', 'div');
+    bg.className = 'bd-' + kind + ' bd-over'; bg.innerHTML = '';
+    bdExtras(bg, kind, m0, m1, m);
+  }
+  // A recording on a screen of the combined video ended (the video goes on): "Ended" on it.
+  setInterval(function () {
+    if (!SPLIT.cmb || !SPLIT.cmb.t0) return;
+    var p = S.playing, rp = SPLIT.rp;
+    if (p && p.mode === 'recording' && !p.ended && p.rec.duration_s && position() >= p.rec.duration_s - 1) { saveProgress(true); splitShowEnded(0); }
+    if (rp && !rp.live && !SPLIT.ended && rp.rec.duration_s && splitRecPos() >= rp.rec.duration_s - 1) { splitSaveProgress(true); splitShowEnded(1); }
+  }, 1000);
   function cycleLayout() {
     var l = Logic.nextLayout(splitLayout()); store.set('splitLayout', l); layoutVideos(); toast(T(LAYOUT_NAMES[l]));
   }
@@ -5059,6 +5296,7 @@
   /** The space around the videos: 6 views (the "Split screen" sheet); without a match: the theme's colours. */
   function renderBackdrop() {
     if (!SPLIT.on) return;
+    if (SPLIT.cmb) { comboApply(); comboBackdrop(); return; }
     var bg = splitPart('split-bg', 'div', video);
     var m0 = screenMatch(0), m1 = screenMatch(1), m = screenMatch(SPLIT.sel) || m0 || m1;
     var kind = Logic.backdropKind(splitBackdrop(), !!m);
@@ -5068,20 +5306,8 @@
     if (kind === 'clubs') {
       bg.style.background = 'linear-gradient(90deg, ' + clubColor(m.home, '#0670b3') + ' 0%, #05070d 50%, ' + clubColor(m.away, '#ef3b2f') + ' 100%)';
       bg.appendChild(teamLogo(m.home, 'bd-crest left')); bg.appendChild(teamLogo(m.away, 'bd-crest right'));
-    } else if (kind === 'score') {
-      bg.appendChild(h('div', { class: 'bd-bar' }, [m0, m1].filter(Boolean).map(function (x) {
-        var hid = scoreHidden(x);
-        return h('div', { class: 'bd-match' }, teamLogo(x.home, 'small'), h('span', { text: (x.home.short || x.home.name) + '  ' + scoreText(x, hid) + '  ' + (x.away.short || x.away.name) }),
-          teamLogo(x.away, 'small'), matchClock(x));
-      })));
-    } else if (kind === 'info') {
-      var others = Logic.liveOthers(dayLeagues(), m.id).filter(function (x) { return [m0 && m0.id, m1 && m1.id].indexOf(x.id) < 0; }).slice(0, 6);
-      var goals = [];
-      [m0, m1].filter(Boolean).forEach(function (x) { if (!scoreHidden(x)) (x.goals || []).forEach(function (g) { goals.push((g.minute || '') + ' ⚽ ' + (g.player || '') + ' (' + (g.team === 'home' ? x.home.short || x.home.name : x.away.short || x.away.name) + ')'); }); });
-      bg.appendChild(h('div', { class: 'bd-strip' },
-        goals.length ? h('div', { class: 'bd-goals ellipsis', text: goals.slice(-4).join('   ') }) : null,
-        h('div', { class: 'bd-others ellipsis', text: others.length ? T('Also live: ') + others.map(function (x) {
-          return (x.home.short || x.home.name) + ' ' + scoreText(x, scoreHidden(x)) + ' ' + (x.away.short || x.away.name) + ' ' + (x.clock || ''); }).join('  ·  ') : T('No other live matches right now') })));
+    } else if (kind === 'score' || kind === 'info') {
+      bdExtras(bg, kind, m0, m1, m);
     } else if (kind === 'blur') {
       var cv = h('canvas', { class: 'bd-canvas' }); cv.width = 64; cv.height = 36;
       bg.appendChild(cv);
@@ -5097,6 +5323,24 @@
       };
       draw();
       if (bg.className === 'bd-blur') SPLIT.bgTimer = setInterval(draw, 1000);    // 1 frame a second: cheap
+    }
+  }
+  /** The scoreboard or the live info line of the backdrop (also over a combined video, 1.36). */
+  function bdExtras(bg, kind, m0, m1, m) {
+    if (kind === 'score') {
+      bg.appendChild(h('div', { class: 'bd-bar' }, [m0, m1].filter(Boolean).map(function (x) {
+        var hid = scoreHidden(x);
+        return h('div', { class: 'bd-match' }, teamLogo(x.home, 'small'), h('span', { text: (x.home.short || x.home.name) + '  ' + scoreText(x, hid) + '  ' + (x.away.short || x.away.name) }),
+          teamLogo(x.away, 'small'), matchClock(x));
+      })));
+    } else {
+      var others = Logic.liveOthers(dayLeagues(), m.id).filter(function (x) { return [m0 && m0.id, m1 && m1.id].indexOf(x.id) < 0; }).slice(0, 6);
+      var goals = [];
+      [m0, m1].filter(Boolean).forEach(function (x) { if (!scoreHidden(x)) (x.goals || []).forEach(function (g) { goals.push((g.minute || '') + ' ⚽ ' + (g.player || '') + ' (' + (g.team === 'home' ? x.home.short || x.home.name : x.away.short || x.away.name) + ')'); }); });
+      bg.appendChild(h('div', { class: 'bd-strip' },
+        goals.length ? h('div', { class: 'bd-goals ellipsis', text: goals.slice(-4).join('   ') }) : null,
+        h('div', { class: 'bd-others ellipsis', text: others.length ? T('Also live: ') + others.map(function (x) {
+          return (x.home.short || x.home.name) + ' ' + scoreText(x, scoreHidden(x)) + ' ' + (x.away.short || x.away.name) + ' ' + (x.clock || ''); }).join('  ·  ') : T('No other live matches right now') })));
     }
   }
   /** The "Split screen" sheet: layout, backdrop and sound, with small pictures of each (per profile). */
