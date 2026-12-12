@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -338,6 +339,7 @@ private fun SportMatchPage(state: AppState) {
     val d = page?.details
     Column(Modifier.fillMaxSize()) {
         AppBar(m.leagueName.ifBlank { T("Sport") }, navigationIcon = { BackIcon { model.back() } })
+        val nextSt = uk.berrie.tv.ui.common.rememberStreamsStatus(state, SportPlay.nextTo(state, m) != null)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             item(key = "hero") { Hero(m, show) }
             if (ask) item(key = "spoiler") {
@@ -353,7 +355,15 @@ private fun SportMatchPage(state: AppState) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
                     SportLogic.watchableRecording(m)?.let { r -> Button(onClick = { SportPlay.recording(ctx, m, r) }) { Text("▶ " + T("Watch recording")) } }
                     SportLogic.watchLabel(m)?.let { label -> Button(onClick = { SportPlay.watch(ctx, state, m) }) { Text("▶ $label") } }
-                    SportPlay.nextTo(state, m)?.let { g -> OutlinedButton(onClick = { SportPlay.watchNextTo(ctx, state, m, g) }) { Text("⧉ " + T("Watch next to %s", g.name)) } }
+                    SportPlay.nextTo(state, m)?.let { g ->
+                        val pa = SportPlay.nextToAvail(nextSt, state, m, g)
+                        OutlinedButton(onClick = { SportPlay.nextToPress(ctx, state, m, g, pa) }) {
+                            Column(Modifier.alpha(if (pa.ok) 1f else .5f)) {
+                                Text(SportPlay.nextToLabel(g, pa))
+                                if (!pa.ok && pa.reason.isNotBlank()) Text(pa.reason, fontSize = 11.sp, maxLines = 1)
+                            }
+                        }
+                    }
                     val now = Fmt.now()
                     when (TodayLogic.recordAction(m.programId, SportLogic.endOf(m), m.recording, now)) {
                         RecordAction.RECORD -> OutlinedButton(onClick = { scope.launch { state.say(TodayActions.record(state, m.programId!!, m.title)) } }) { Text("● " + T("Record")) }

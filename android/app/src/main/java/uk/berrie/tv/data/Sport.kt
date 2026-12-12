@@ -283,12 +283,13 @@ object SportLogic {
     fun channelLine(m: SportMatch, empty: String = T("Not in your channels")): String {
         val cs = m.channels
         if (cs.isEmpty()) return empty
-        return if (cs.size > 1) "${cs.first().name} +${cs.size - 1}" else cs.first().name
+        val first = SourceLogic.matchChannel(cs.first())
+        return if (cs.size > 1) "$first +${cs.size - 1}" else first
     }
 
-    /** "ESPN 1 20:00, ESPN 3 21:00" (Where to watch). */
+    /** "ESPN 1 20:00, 🇹🇷 TR: beIN Sports 1 21:00" (Where to watch; a partner channel with its badge). */
     fun channelsWithTime(m: SportMatch): String =
-        m.channels.joinToString(", ") { c -> if (c.start > 0) "${c.name} ${Fmt.time(c.start)}" else c.name }
+        m.channels.joinToString(", ") { c -> SourceLogic.matchChannel(c) + if (c.start > 0) " ${Fmt.time(c.start)}" else "" }
 
     /** "Watch · ESPN 1": the first channel, without the country. */
     fun watchLabel(m: SportMatch): String? = m.channels.firstOrNull()?.let { T("Watch") + " · " + it.name.replace(Regex("^[A-Z]{2}:\\s*"), "") }

@@ -166,7 +166,7 @@ private fun LibraryList(state: AppState) {
 private fun ContinueCard(r: Recording, onClick: () -> Unit) {
     Card(onClick = onClick, modifier = Modifier.width(220.dp).glass(RoundedCornerShape(16.dp)), shape = RoundedCornerShape(16.dp), colors = glassCardColors()) {
         Column(Modifier.padding(14.dp)) {
-            Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(40.dp))
+            Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.recordingBadge(r.source), r.title), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(40.dp))
             Text(T("%s of %s", Fmt.duration(r.resumeAt ?: 0.0), Fmt.duration(r.durationS)), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             LinearProgressIndicator(progress = { ((r.resumeAt ?: 0.0) / r.durationS.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f) },
@@ -183,13 +183,13 @@ private fun RecordingCard(r: Recording, home: Boolean, dl: Downloads.Info? = nul
         shape = RoundedCornerShape(16.dp), colors = glassCardColors()) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.Top) {
-                Text(r.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.recordingBadge(r.source), r.title), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (r.watched) Icon(Icons.Filled.CheckCircle, T("Watched"), tint = Tone.ok, modifier = Modifier.padding(start = 8.dp).size(20.dp))
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
                 Text("${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)} · ${r.channel}", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (r.sources.any { it.where == "server" }) Icon(Icons.Filled.Cloud, T("On the server"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                if (r.sources.any { uk.berrie.tv.data.SourceLogic.onServer(it.where) }) Icon(Icons.Filled.Cloud, T("On the server"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
                 if (home) Icon(Icons.Filled.Home, T("At home (srv01)"), tint = Tone.ok, modifier = Modifier.size(14.dp))
                 when {
                     dl?.done == true -> Icon(Icons.Filled.DownloadDone, T("On this device"), tint = Tone.ok, modifier = Modifier.size(14.dp))
@@ -222,7 +222,7 @@ fun RecordingSheet(state: AppState, r: Recording, onDismiss: () -> Unit) {
     val playable = state.orderedSources(r).isNotEmpty() || dl?.done == true
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp)) {
-            Text(r.title, style = MaterialTheme.typography.headlineSmall)
+            Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.recordingBadge(r.source), r.title), style = MaterialTheme.typography.headlineSmall)
             Text("${r.channel} · ${Fmt.dayTime(r.start)}–${Fmt.time(r.end)} · ${Fmt.duration(r.durationS)}",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             if (!playable) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 12.dp)) {
@@ -254,7 +254,7 @@ fun RecordingSheet(state: AppState, r: Recording, onDismiss: () -> Unit) {
                 state.refreshLibrary(); onDismiss()
             }
         }
-        if (r.sources.any { it.where == "server" }) SheetAction(Icons.Filled.Delete, T("Delete from the server"), tint = MaterialTheme.colorScheme.error) { confirmDelete = true }
+        if (r.sources.any { uk.berrie.tv.data.SourceLogic.onServer(it.where) }) SheetAction(Icons.Filled.Delete, T("Delete from the server"), tint = MaterialTheme.colorScheme.error) { confirmDelete = true }
         Spacer(Modifier.height(24.dp))
     }
     if (confirmDelete) AlertDialog(
@@ -295,7 +295,7 @@ private fun UpcomingList(state: AppState) {
                                 u.badges.forEach { Badge(badgeLabel(it), badgeColor(it)) }
                                 if (manager && u.viewer.isNotBlank()) Text(u.viewer, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(u.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+                            Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.recordingBadge(u.source), u.title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
                             Text("${Fmt.time(u.start ?: 0.0)}–${u.end?.let { Fmt.time(it) } ?: ""} · ${u.channel}",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             u.rule?.let { Text(T("Auto-record: %s", it.name), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }

@@ -14,6 +14,9 @@ data class ChannelGroup(
     val variants: List<Channel>,
 ) {
     val ids get() = variants.map { it.id }
+    /** "local" or "partner" (all qualities of a group come from one server: the partner's groups start with its name). */
+    val source: String get() = variants.firstOrNull()?.source ?: SourceLogic.LOCAL
+    val sourceName: String get() = variants.firstOrNull()?.sourceName ?: ""
     fun contains(channelId: Long) = variants.any { it.id == channelId }
 
     /** The variant to play: [quality] is "auto", "FHD", "HD" or "SD". */
@@ -36,6 +39,7 @@ private val QUALITY_SUFFIX = Regex("""\s*(\b(FHD|UHD|4K|HD|SD)\s+(25|30|50|60)\b
 fun cleanName(name: String): String = name.replace(QUALITY_SUFFIX, "").trim().ifEmpty { name }
 
 fun groupChannels(channels: List<Channel>): List<ChannelGroup> {
+    channels.firstOrNull { SourceLogic.isPartner(it.source) && it.sourceName.isNotBlank() }?.let { SourceLogic.partnerName = it.sourceName }
     val byKey = LinkedHashMap<String, MutableList<Channel>>()
     for (c in channels) {
         val key = (c.baseName.ifBlank { cleanName(c.name) }).lowercase() + "|" + c.group

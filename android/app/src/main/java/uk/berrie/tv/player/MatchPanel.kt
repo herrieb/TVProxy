@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -82,6 +83,8 @@ fun MatchPanel(
     onSecond: ((SportMatch, Long) -> Unit)?,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Can a channel open as the second screen now (per source, data/Sources.kt); null: not known. */
+    avail: (Long) -> uk.berrie.tv.data.Playable? = { null },
 ) {
     val st by info.state.collectAsState()
     val m = st.match ?: return
@@ -153,7 +156,7 @@ fun MatchPanel(
                 PanelTab.OTHER -> {
                     val lines = LiveMatchLogic.others(st.day?.leagues ?: emptyList(), m.id, show, has)
                     if (lines.isEmpty()) item(key = "none") { Text(T("No other live matches"), color = Muted, fontSize = 13.sp) }
-                    items(lines, key = { "o" + it.match.id }) { o -> OtherRow(o, onSwitch, onSecond) }
+                    items(lines, key = { "o" + it.match.id }) { o -> OtherRow(o, onSwitch, onSecond, o.channelId?.let(avail)) }
                 }
                 PanelTab.LINEUPS -> {
                     val lus = LiveMatchLogic.lineups(m)
@@ -193,7 +196,7 @@ private fun Head(m: SportMatch, show: Boolean) {
 
 /** A live match elsewhere: OK / tap switches to its channel; "Add as second screen" when that is possible. */
 @Composable
-private fun OtherRow(o: OtherLine, onSwitch: (Long) -> Unit, onSecond: ((SportMatch, Long) -> Unit)?) {
+private fun OtherRow(o: OtherLine, onSwitch: (Long) -> Unit, onSecond: ((SportMatch, Long) -> Unit)?, p: uk.berrie.tv.data.Playable?) {
     val m = o.match
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Pressable({ o.channelId?.let(onSwitch) }) {
@@ -207,9 +210,18 @@ private fun OtherRow(o: OtherLine, onSwitch: (Long) -> Unit, onSecond: ((SportMa
                 Text(o.clock, color = SportColors.live, fontSize = 12.sp)
             }
         }
-        Text(if (o.channelId != null) SportLogic.channelLine(m) else T("Not in your channels"), color = Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 10.dp))
+        Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            p?.let { uk.berrie.tv.ui.common.SourceBadge(it.badge, Modifier.padding(end = 4.dp), 10) }
+            Text(if (o.channelId != null) SportLogic.channelLine(m) else T("Not in your channels"), color = Muted, fontSize = 11.sp)
+        }
+        // the second screen: normal with a green "Free", or dimmed with the reason (selecting it says why)
         if (onSecond != null && o.channelId != null) Pressable({ onSecond(m, o.channelId) }) {
-            Text("⧉ " + T("Add as second screen"), color = Focus, fontSize = 12.sp)
+            val ok = p?.ok != false
+            Column(Modifier.alpha(if (ok) 1f else .5f)) {
+                Text("⧉ " + T("Add as second screen") + (if (p?.avail == uk.berrie.tv.data.Avail.FREE) " · ● " + T("Free") else ""),
+                    color = if (ok) Focus else Muted, fontSize = 12.sp)
+                if (!ok && p != null && p.reason.isNotBlank()) Text(p.reason, color = Color(0xFFFFB74D), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

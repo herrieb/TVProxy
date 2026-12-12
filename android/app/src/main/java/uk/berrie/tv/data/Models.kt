@@ -76,6 +76,10 @@ data class Channel(
     @SerialName("quality_rank") val qualityRank: Int = 9,
     val favorite: Boolean = false,
     val streams: Streams = Streams(),
+    /** "local" (this server's provider) or "partner" (a second server's, docs/PARTNER.md; plays by a redirect to HLS). */
+    val source: String = "local",
+    /** The partner's name ("Turkey"), "" for the server's own channels. */
+    @SerialName("source_name") val sourceName: String = "",
 )
 
 @Serializable
@@ -199,6 +203,8 @@ data class Recording(
     val markers: List<Marker> = emptyList(),
     val ads: List<AdBreak> = emptyList(),
     val progress: Progress? = null,
+    /** "local" or "partner" (made on the partner server, docs/PARTNER.md). */
+    val source: String = "local",
 ) {
     val watched get() = (progress?.watched ?: 0) != 0
     val resumeAt get() = progress?.takeIf { it.watched == 0 && it.positionS > 30 }?.positionS
@@ -278,6 +284,8 @@ data class Upcoming(
     val rule: RuleRef? = null,
     @SerialName("can_cancel") val canCancel: Boolean = false,
     @SerialName("can_edit") val canEdit: Boolean = false,
+    /** "local" or "partner" (recorded on the partner server). */
+    val source: String = "local",
 )
 
 @Serializable
@@ -468,7 +476,9 @@ data class Tip(
 /** A channel a match is on: the name and the time it is on there (a rerun is on another channel later). */
 @Serializable
 data class MatchChannel(@SerialName("channel_id") val channelId: Long, val name: String = "",
-                         val start: Double = 0.0, val end: Double = 0.0)
+                         val start: Double = 0.0, val end: Double = 0.0,
+                         /** "local" or "partner" (a partner channel is its own entry, docs/API_SPLIT.md). */
+                         val source: String = "local")
 
 /** A planned/running/finished recording of a programme on the Today page. */
 @Serializable

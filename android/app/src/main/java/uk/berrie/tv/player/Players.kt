@@ -84,6 +84,19 @@ object Players {
     }
 
     /**
+     * A live channel: the server's own channels are continuous MPEG-TS ([source]); a partner channel's link answers a
+     * redirect to an HLS playlist on the partner server ([hls], docs/PARTNER.md), which OkHttp follows (the token
+     * header is dropped on the other host; the signed link is enough) and the HLS source plays (its segments are
+     * resolved against the playlist's address after the redirect).
+     */
+    fun live(api: Api?, url: String, hls: Boolean, transfer: TransferListener? = null): MediaSource {
+        if (!hls) return source(api, url, live = true, transfer = transfer)
+        val ds = OkHttpDataSource.Factory(httpFor(api, live = true)).setUserAgent("TVProxy-Android").setTransferListener(transfer)
+        return androidx.media3.exoplayer.hls.HlsMediaSource.Factory(ds)
+            .createMediaSource(MediaItem.Builder().setUri(url).setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8).build())
+    }
+
+    /**
      * Ears only (§8): a channel's sound only (`/audio/live/<id>`): MPEG-TS with only audio, or ADTS. The
      * format is detected from the data (no fixed MIME type).
      */

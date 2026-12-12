@@ -659,6 +659,21 @@ internal object I18nRows {
         arrayOf("Screen 2", "Scherm 2", "Ekran 2"),
         arrayOf("Both", "Beide", "İkisi"),
         arrayOf("Other matches", "Andere wedstrijden", "Diğer maçlar"),
+        arrayOf("Partner server", "Partnerserver", "Ortak sunucu"),
+        arrayOf("Netherlands", "Nederland", "Hollanda"),
+        arrayOf("Free", "Vrij", "Boş"),
+        arrayOf("Free · already playing, no extra stream", "Vrij · speelt al, geen extra stream", "Boş · zaten oynuyor, ek yayın gerekmez"),
+        arrayOf("On screen now", "Nu in beeld", "Şu an ekranda"),
+        arrayOf("On the other screen", "Op het andere scherm", "Diğer ekranda"),
+        arrayOf("%s is not reachable", "%s is niet bereikbaar", "%s erişilemiyor"),
+        arrayOf("%s: no stream information", "%s: geen informatie over de streams", "%s: yayın bilgisi yok"),
+        arrayOf("%s stream in use", "Stream van %s in gebruik", "%s yayını kullanımda"),
+        arrayOf("Free now: ", "Nu vrij: ", "Şu an boş: "),
+        arrayOf("Checking the streams…", "Streams controleren…", "Yayınlar kontrol ediliyor…"),
+        arrayOf("Which match or channel next to this one?", "Welke wedstrijd of zender ernaast?", "Yanına hangi maç ya da kanal?"),
+        arrayOf("Which channel next to this one?", "Welke zender ernaast?", "Yanına hangi kanal?"),
+        arrayOf("Choose a channel…", "Kies een zender…", "Kanal seç…"),
+        arrayOf("Pause and rewind are not available for %s channels", "Pauzeren en terugspoelen kan niet bij zenders van %s", "%s kanallarında duraklatma ve geri sarma yok"),
         arrayOf("%s h %s min", "%s u %s min", "%s sa %s dk"),
         arrayOf("%s min", "%s min", "%s dk"),
         arrayOf("Record this station", "Deze zender opnemen", "Bu istasyonu kaydet"),
@@ -754,6 +769,9 @@ internal object I18nRows {
         arrayOf("Not enough space on this device: %s needed, %s free", "Niet genoeg ruimte op dit apparaat: %s nodig, %s vrij", "Bu cihazda yeterli yer yok: %s gerekli, %s boş"),
         arrayOf("Download waits for Wi-Fi (setting: download only on Wi-Fi)", "Download wacht op wifi (instelling: alleen downloaden via wifi)", "İndirme Wi-Fi bekliyor (ayar: sadece Wi-Fi’de indir)"),
         arrayOf("Downloading from srv01 (home); you can start watching right away", "Downloaden van srv01 (thuis); je kunt meteen beginnen met kijken", "srv01’den (ev) indiriliyor; hemen izlemeye başlayabilirsin"),
+    )
+
+    private fun part5(): List<Array<String>> = listOf(
         arrayOf("Downloading from the server; you can start watching right away", "Downloaden van de server; je kunt meteen beginnen met kijken", "Sunucudan indiriliyor; hemen izlemeye başlayabilirsin"),
         arrayOf("Downloading while it records; watch it from the start with a growing buffer", "Downloaden terwijl hij opneemt; kijk vanaf het begin met een groeiende buffer", "Kaydederken indiriliyor; büyüyen bir arabellekle baştan izle"),
         arrayOf("Downloading “%s”; see More → Downloads", "“%s” wordt gedownload; zie Meer → Downloads", "“%s” indiriliyor; bak: Daha fazla → İndirilenler"),
@@ -769,9 +787,6 @@ internal object I18nRows {
         arrayOf("Leave %s’s profile · the parent PIN", "Profiel van %s verlaten · de ouderpincode", "%s profilinden çık · ebeveyn PIN’i"),
         arrayOf("Delete %s · the parent PIN", "%s verwijderen · de ouderpincode", "%s sil · ebeveyn PIN’i"),
         arrayOf("%s has had enough TV today. Tomorrow there is more.", "%s heeft vandaag genoeg tv gekeken. Morgen is er weer meer.", "%s bugün yeterince TV izledi. Yarın yine var."),
-    )
-
-    private fun part5(): List<Array<String>> = listOf(
         arrayOf("%s more minutes today", "Vandaag %s minuten extra", "Bugün %s dakika daha"),
         arrayOf("“%s” is waiting to be converted", "“%s” wacht op omzetten", "“%s” dönüştürülmeyi bekliyor"),
         arrayOf("The home server cannot be reached", "De thuisserver is niet bereikbaar", "Ev sunucusuna ulaşılamıyor"),
@@ -907,6 +922,9 @@ internal object I18nRows {
         arrayOf("Downloads wait for Wi-Fi instead of using mobile data", "Downloads wachten op wifi in plaats van mobiele data te gebruiken", "İndirmeler mobil veri kullanmak yerine Wi-Fi bekler"),
         arrayOf(" · on this device · %s · tap to play", " · op dit apparaat · %s · tik om af te spelen", " · bu cihazda · %s · oynatmak için dokun"),
         arrayOf("Failed", "Mislukt", "Başarısız"),
+    )
+
+    private fun part6(): List<Array<String>> = listOf(
         arrayOf(" · while it records", " · terwijl hij opneemt", " · kaydederken"),
         arrayOf("Delete from this device", "Verwijderen van dit apparaat", "Bu cihazdan sil"),
         arrayOf("Download a film, an episode or a recording from its page to watch it without a connection, or with a big buffer.", "Download een film, aflevering of opname vanaf de pagina ervan om hem zonder verbinding te kijken, of met een grote buffer.", "Bir filmi, bölümü veya kaydı bağlantısız ya da büyük bir arabellekle izlemek için sayfasından indir."),
@@ -922,9 +940,6 @@ internal object I18nRows {
         arrayOf("Not enough space for new recordings", "Niet genoeg ruimte voor nieuwe opnames", "Yeni kayıtlar için yeterli yer yok"),
         arrayOf("Reserve %s · %s for recordings", "Reserve %s · %s voor opnames", "Yedek %s · kayıtlar için %s"),
         arrayOf("Load %s", "Belasting %s", "Yük %s"),
-    )
-
-    private fun part6(): List<Array<String>> = listOf(
         arrayOf("Up %s", "Aan sinds %s", "Çalışma süresi %s"),
         arrayOf("Memory free %s of %s", "Geheugen vrij %s van %s", "Boş bellek %s / %s"),
         arrayOf("Disk free %s of %s", "Schijf vrij %s van %s", "Boş disk %s / %s"),
@@ -1060,6 +1075,9 @@ internal object I18nRows {
         arrayOf("Keep watching", "Blijven kijken", "İzlemeye devam et"),
         arrayOf("This channel starts again by itself when the recording ends.", "Deze zender start vanzelf weer als de opname klaar is.", "Kayıt bitince bu kanal kendiliğinden yeniden başlar."),
         arrayOf("Watch “%s” live from the recording", "“%s” live kijken vanuit de opname", "“%s” kanalını kayıttan canlı izle"),
+    )
+
+    private fun part7(): List<Array<String>> = listOf(
         arrayOf("the recording", "de opname", "kayıt"),
         arrayOf("Jump to", "Springen naar", "Atla"),
         arrayOf("Play on another device", "Afspelen op een ander apparaat", "Başka bir cihazda oynat"),
@@ -1075,9 +1093,6 @@ internal object I18nRows {
         arrayOf("from srv01 (home)", "van srv01 (thuis)", "srv01’den (ev)"),
         arrayOf("from the server", "van de server", "sunucudan"),
         arrayOf("Delete the download?", "De download verwijderen?", "İndirme silinsin mi?"),
-    )
-
-    private fun part7(): List<Array<String>> = listOf(
         arrayOf("“%s” is on this device (%s). Delete it to free the space?", "“%s” staat op dit apparaat (%s). Verwijderen om ruimte vrij te maken?", "“%s” bu cihazda (%s). Yer açmak için silinsin mi?"),
         arrayOf("Also delete it from the Pi", "Ook van de Pi verwijderen", "Pi’den de sil"),
         arrayOf("Deleted from the Pi: %s", "Van de Pi verwijderd: %s", "Pi’den silindi: %s"),
@@ -1111,6 +1126,7 @@ internal object I18nRows {
         arrayOf("sound only", "alleen geluid", "yalnızca ses"),
         arrayOf("You recorded this match: the score stays hidden", "Je hebt deze wedstrijd opgenomen: de stand blijft verborgen", "Bu maçı kaydettin: skor gizli kalıyor"),
         arrayOf("No events yet", "Nog geen gebeurtenissen", "Henüz olay yok"),
+        arrayOf("Not for %s channels", "Niet bij zenders van %s", "%s kanallarında yok"),
         arrayOf("Channel, programme, film, series, radio…", "Zender, programma, film, serie, radio…", "Kanal, program, film, dizi, radyo…"),
         arrayOf("Type at least 2 letters", "Typ minstens 2 letters", "En az 2 harf yaz"),
         arrayOf("Nothing found for “%s”", "Niets gevonden voor “%s”", "“%s” için bir şey bulunamadı"),
@@ -1212,6 +1228,9 @@ internal object I18nRows {
         arrayOf("New PIN again", "Nieuwe pincode nog een keer", "Yeni PIN tekrar"),
         arrayOf("Which viewer does this device watch as?", "Als welke kijker kijkt dit apparaat?", "Bu cihaz hangi izleyici olarak izliyor?"),
         arrayOf("Server address", "Serveradres", "Sunucu adresi"),
+    )
+
+    private fun part8(): List<Array<String>> = listOf(
         arrayOf("The Pi and srv01 each have their own accounts and recordings.", "De Pi en srv01 hebben elk hun eigen accounts en opnames.", "Pi ve srv01’in her birinin kendi hesapları ve kayıtları var."),
         arrayOf("If something goes wrong, Berrie TV can send the error to your server, so we can see a clear list of what is going wrong. It sends the kind of error, the message with its stack trace, the app version, the device model and the Android version. Nothing else: no passwords, no tokens, no viewing history. You can change this in the settings.", "Als er iets misgaat, kan Berrie TV de fout naar je server sturen, zodat we een duidelijk overzicht hebben van wat er misgaat. Hij stuurt het soort fout, de melding met de stacktrace, de app-versie, het apparaatmodel en de Android-versie. Verder niets: geen wachtwoorden, geen tokens, geen kijkgeschiedenis. Je kunt dit wijzigen in de instellingen.", "Bir şey ters giderse Berrie TV hatayı sunucuna gönderebilir, böylece neyin ters gittiğini net bir listede görürüz. Hata türünü, yığın izli mesajı, uygulama sürümünü, cihaz modelini ve Android sürümünü gönderir. Başka hiçbir şey: şifre yok, token yok, izleme geçmişi yok. Bunu ayarlardan değiştirebilirsin."),
         arrayOf("Yes, send them", "Ja, stuur ze", "Evet, gönder"),
@@ -1228,9 +1247,6 @@ internal object I18nRows {
         arrayOf("The player could not start (%s)", "De speler kon niet starten (%s)", "Oynatıcı başlatılamadı (%s)"),
         arrayOf("mpv is not installed: sudo apt install mpv", "mpv is niet geïnstalleerd: sudo apt install mpv", "mpv yüklü değil: sudo apt install mpv"),
         arrayOf("Cannot play %s", "Kan %s niet afspelen", "%s oynatılamıyor"),
-    )
-
-    private fun part8(): List<Array<String>> = listOf(
         arrayOf("This recording is not reachable from here (only on srv01 at home)", "Deze opname is van hieruit niet bereikbaar (alleen op srv01 thuis)", "Bu kayda buradan ulaşılamıyor (yalnızca evdeki srv01’de)"),
         arrayOf("%s is still being converted", "%s wordt nog omgezet", "%s hâlâ dönüştürülüyor"),
         arrayOf("%s cannot be played: not signed in", "%s kan niet worden afgespeeld: niet ingelogd", "%s oynatılamıyor: oturum açılmamış"),

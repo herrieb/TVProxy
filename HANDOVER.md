@@ -37,7 +37,7 @@ A home IPTV system for one family, branded **Berrie** (public names
 |---|---|---|---|---|
 | Server | `0042dfc` (12 Dec evening: **partner server** `app/partner.py`, Admin → Partner, docs/PARTNER.md; srv01 channel list re-imported from the HLS URL (573 channels) · before: `51dfebb` (12 Dec: nightly DB backup `app/backup.py` + Admin → System "Last backup", not on the Pi yet · before: `b6a3bf2` N provider streams / stream slots, `GET /streams/status`, admin Streams section; docs/API_SPLIT.md · before: `8d1f5e8` goal alerts, teams, no spoilers, remote, weekly pick, review) | — | Pi: `cbb25bb` (12 Dec: partner link to srv01 ON: Turkey, srv01 viewer twan; backups, /apps) · srv01: **`0042dfc`** (12 Dec 17:23 UTC, `update-srv01.sh --no-pull`, 605 tests passed there) | Pi `/opt/tv-proxy` |
 | webOS | 1.34.0 (12 Dec: **partner server** in the app: split screen per server (`sources` of /streams/status), the second-screen pickers show each channel free or dimmed with the reason and "Free now: Turkey (1) · Netherlands (0)", server badge on partner channels/recordings/match channels, no pause/rewind for partner channels; not built · before: 1.33.1 film.ts for converted films) | 1.33.1 (12 Dec) | **1.33.1 on the LG TV** (12 Dec) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.41, code 41 (12 Dec: "Berrie server is not reachable" / "is back" notification, channel Server status, also on Android TV; not built · 40: the 10 TV themes per profile, synced with GET/PUT /theme, picture backgrounds, PSV/Galatasaray crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Android | 2026.12.42, code 42 (12 Dec: **partner server** channels: source badges 🇹🇷, second screen per server ("Free now: …", each channel playable or dimmed with the reason, every 15 s), partner live as HLS after the redirect, no pause/ears/Cast for partner channels, partner recordings; not built · 41: "Berrie server is not reachable" / "is back" notification, channel Server status, also on Android TV; not built · 40: the 10 TV themes per profile, synced with GET/PUT /theme, picture backgrounds, PSV/Galatasaray crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
 | Windows | 2026.12.41 (12 Dec: server-not-reachable banner + notification; not built · 40: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
 | Ubuntu | 2026.12.41 (12 Dec: server-not-reachable banner + notification; not built · 40: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
@@ -529,6 +529,12 @@ public host); behind cloudflared the segment URLs use `X-Forwarded-Proto`; a pla
 may keep the Pi's `Authorization` header, so a valid signed link now wins over a header token.
 **State**: code installed on srv01 (see the Versions table); the Pi needs the deploy, then the user makes the token
 on srv01 and pastes it on the Pi (docs/PARTNER.md "Setup"). Apps: the client work follows docs/API_SPLIT.md "Changes".
+**Android/desktop 2026.12.42**: shared `data/Sources.kt` (`SourceLogic`: badge 🇹🇷/🇳🇱 or the name, the partner's
+name taken from the channel list, `availability`/`pair` per source, `freeLine`, `unsupported`, `liveHls`, `onServer`)
+and `ui/common/SourceUi.kt` (`PickRow`, `SourceBadge`, `FreeNowLine`; both in desktop `syncShared`).
+`StreamsLogic.check/refused` take the channel's `source`. Android plays a partner channel with an HLS source
+(`Players.live`, OkHttp follows the 302); desktop mpv follows it by itself. The server's own source has name "" and
+is shown as "Netherlands". Partner recordings (`where: "partner"`) count as server copies (play, delete).
 
 ## 8. Open items (also see docs/STATUS.md "Open items")
 

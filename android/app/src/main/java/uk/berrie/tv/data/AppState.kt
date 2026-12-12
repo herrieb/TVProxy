@@ -926,7 +926,7 @@ class AppState(private val context: Context) {
     fun orderedSources(r: Recording): List<Source> {
         val mode = settings.value.homeMode
         val home = r.sources.filter { it.where == "home" && (mode == "home" || _homeOk.value[origin(it.url)] == true) }
-        val server = r.sources.filter { it.where == "server" }
+        val server = r.sources.filter { uk.berrie.tv.data.SourceLogic.onServer(it.where) }
         return when (mode) {
             "server" -> server.ifEmpty { home }
             else -> home + server

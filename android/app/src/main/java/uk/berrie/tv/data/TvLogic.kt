@@ -356,12 +356,13 @@ object TodayLogic {
     fun matchChannels(m: Match): String {
         val cs = m.channels
         if (cs.isEmpty()) return ""
-        return if (cs.size > 1) "${cs.first().name} +${cs.size - 1}" else cs.first().name
+        val first = SourceLogic.matchChannel(cs.first())
+        return if (cs.size > 1) "$first +${cs.size - 1}" else first
     }
 
-    /** The channels of a match with the time they are on: "ESPN 1 20:00, ESPN 3 21:00". */
+    /** The channels of a match with the time they are on: "ESPN 1 20:00, ESPN 3 21:00" (a partner one with its badge). */
     fun matchChannelsWithTime(m: Match): String =
-        m.channels.joinToString(", ") { c -> if (c.start > 0) "${c.name} ${Fmt.time(c.start)}" else c.name }
+        m.channels.joinToString(", ") { c -> SourceLogic.matchChannel(c) + if (c.start > 0) " ${Fmt.time(c.start)}" else "" }
 
     /** "6°" (rounded), "" without a value. */
     fun degrees(c: Double?): String = c?.let { "${Math.round(it)}°" } ?: ""

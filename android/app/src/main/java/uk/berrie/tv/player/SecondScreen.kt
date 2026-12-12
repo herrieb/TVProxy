@@ -72,7 +72,7 @@ class SecondScreen(
                 val a = app.api ?: return@launch
                 val ids = g.ids
                 val st = runCatching { a.streamsStatus() }.getOrElse { e -> onFail(e.message ?: T("Could not reach the server")); return@launch }
-                when (val c = StreamsLogic.check(st, ids, deviceCannot())) {
+                when (val c = StreamsLogic.check(st, ids, deviceCannot(), g.source)) {
                     SplitCheck.Ok -> start(g, channelId, m)
                     is SplitCheck.OneStream -> onFail(c.message)
                     is SplitCheck.Busy -> onFail(c.message)
@@ -104,11 +104,11 @@ class SecondScreen(
                 scope.launch {
                     val st = runCatching { app.api?.streamsStatus() }.getOrNull()
                     close()
-                    onFail(if (st != null && StreamsLogic.refused(st, g.ids)) StreamsLogic.busyMessage(st) else T("The second screen stopped"))
+                    onFail(if (st != null && StreamsLogic.refused(st, g.ids, g.source)) StreamsLogic.refusedMessage(st, g.source) else T("The second screen stopped"))
                 }
             }
         })
-        p.setMediaSource(Players.source(app.api, url, live = true))
+        p.setMediaSource(Players.live(app.api, url, uk.berrie.tv.data.SourceLogic.liveHls(v)))
         applyVolumes()
         p.prepare(); p.play()
         watchJob = scope.launch {
@@ -127,7 +127,7 @@ class SecondScreen(
         val st = runCatching { app.api?.streamsStatus() }.getOrNull()
         close()
         // refused for want of a slot: not the device
-        if (st != null && g != null && StreamsLogic.refused(st, g.ids)) { onFail(StreamsLogic.busyMessage(st)); return }
+        if (st != null && g != null && StreamsLogic.refused(st, g.ids, g.source)) { onFail(StreamsLogic.refusedMessage(st, g.source)); return }
         if (!SecondStart.deviceError(why) && !why.startsWith("no picture")) { onFail(T("The second screen did not start") + " ($why)"); return }
         rememberCannot()
         app.reportError("player", "Split screen: the second video did not start ($why)",

@@ -241,7 +241,7 @@ private fun GridRow(
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         ) {
             Logo(g.logo, 30)
-            Text(g.name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.rowBadge(g), g.name), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
         Box(Modifier.weight(1f).fillMaxHeight().horizontalScroll(hs)) {
             Box(Modifier.width(totalWidth).fillMaxHeight()) {
@@ -381,7 +381,7 @@ fun ChannelPicker(groups: List<ChannelGroup>, onDismiss: () -> Unit, onPick: (Ch
                 LazyColumn(Modifier.heightIn(max = 420.dp).padding(top = 8.dp)) {
                     items(list, key = { it.key }) { g ->
                         ListItem(
-                            headlineContent = { Text((if (g.favorite) "★ " else "") + g.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            headlineContent = { Text((if (g.favorite) "★ " else "") + uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.rowBadge(g), g.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingContent = { Logo(g.logo, 32) },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             modifier = Modifier.clickable { onPick(g) },

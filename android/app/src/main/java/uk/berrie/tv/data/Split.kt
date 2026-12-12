@@ -275,6 +275,8 @@ data class StreamUse(
     val mine: Boolean = false,
     val viewers: Int = 0,
     val since: Double = 0.0,
+    /** "local" or "partner" (docs/API_SPLIT.md 7). */
+    val source: String = SourceLogic.LOCAL,
 )
 
 @Serializable
@@ -283,6 +285,8 @@ data class StreamsStatus(
     @kotlinx.serialization.SerialName("in_use") val inUse: Int = 0,
     val free: Int = 0,
     val uses: List<StreamUse> = emptyList(),
+    /** Per server (the own one, plus the partner's): check the source of the channel to open, not the sums above. */
+    val sources: List<StreamSource> = emptyList(),
 )
 
 /** The answer of the check before a second screen opens. */
@@ -321,18 +325,33 @@ object StreamsLogic {
         return head + st.uses.joinToString(", ") { use(it) } + "."
     }
 
-    /** Before the second screen opens on one of [channelIds] (its qualities); [deviceCannot]: it failed here before. */
-    fun check(st: StreamsStatus, channelIds: Collection<Long>, deviceCannot: Boolean): SplitCheck = when {
-        deviceCannot -> SplitCheck.Device(T("This device cannot play two videos at the same time"))
-        st.uses.any { it.channelId != null && it.channelId in channelIds } -> SplitCheck.Ok
-        st.total < 2 -> SplitCheck.OneStream(T("Split screen needs a second stream from the provider"))
-        st.free >= 1 -> SplitCheck.Ok
-        else -> SplitCheck.Busy(busyMessage(st))
+    /**
+     * Before the second screen opens on one of [channelIds] (its qualities) of [source]; [deviceCannot]: it failed
+     * here before. Per source (docs/API_SPLIT.md 4, 7): a Dutch channel next to a Turkish one needs a free stream on
+     * each server, two channels of one server need two there.
+     */
+    fun check(st: StreamsStatus, channelIds: Collection<Long>, deviceCannot: Boolean, source: String? = SourceLogic.LOCAL): SplitCheck {
+        val p = SourceLogic.availability(st, channelIds, source, deviceCannot)
+        return when (p.avail) {
+            Avail.DEVICE -> SplitCheck.Device(p.reason)
+            Avail.FREE, Avail.SHARED, Avail.UNKNOWN, Avail.PLAYING -> SplitCheck.Ok
+            Avail.ONE_STREAM -> SplitCheck.OneStream(p.reason)
+            Avail.BUSY, Avail.UNREACHABLE -> SplitCheck.Busy(p.reason)
+        }
     }
 
-    /** A live stream failed: it was refused for want of a slot (free 0 and the channel not open). */
-    fun refused(st: StreamsStatus, channelIds: Collection<Long>): Boolean =
-        st.free == 0 && st.uses.none { it.channelId != null && it.channelId in channelIds }
+    /** A live stream of [source] failed: it was refused for want of a slot there (none free, the channel not open). */
+    fun refused(st: StreamsStatus, channelIds: Collection<Long>, source: String? = SourceLogic.LOCAL): Boolean {
+        val s = SourceLogic.sourceOf(st, source) ?: return true
+        return (s.free == 0 || !s.reachable) && s.uses.none { it.channelId != null && it.channelId in channelIds }
+    }
+
+    /** The message after [refused]: "Both streams are in use: …" (one server) or "Turkey stream in use: …". */
+    fun refusedMessage(st: StreamsStatus, source: String? = SourceLogic.LOCAL): String {
+        if (!SourceLogic.twoServers(st)) return busyMessage(st)
+        val s = SourceLogic.sourceOf(st, source) ?: return T("%s: no stream information", SourceLogic.name(source, ""))
+        return if (!s.reachable) T("%s is not reachable", SourceLogic.name(s.source, s.name)) else SourceLogic.busyLine(s) + "."
+    }
 }
 
 /**

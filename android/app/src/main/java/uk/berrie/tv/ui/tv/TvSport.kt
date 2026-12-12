@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -317,6 +318,7 @@ private fun SportMatchPage(state: AppState, close: (() -> Unit)?) {
     val show = showSetting && !ask
     val d = page?.details
     val hidden = SportLogic.hidden(m, show)
+    val nextSt = uk.berrie.tv.ui.common.rememberStreamsStatus(state, SportPlay.nextTo(state, m) != null)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item(key = "hero") { TvHero(m, show) }
         if (ask) item(key = "spoiler") {
@@ -332,7 +334,15 @@ private fun SportMatchPage(state: AppState, close: (() -> Unit)?) {
             Row(Modifier.focusRequester(focus), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SportLogic.watchableRecording(m)?.let { r -> TvButton(TvStyle.Primary, onClick = { SportPlay.recording(ctx, m, r) }) { Text("▶ " + T("Watch recording")) } }
                 SportLogic.watchLabel(m)?.let { label -> TvButton(TvStyle.Primary, onClick = { SportPlay.watch(ctx, state, m) }) { Text("▶ $label") } }
-                SportPlay.nextTo(state, m)?.let { g -> TvButton(TvStyle.Secondary, onClick = { SportPlay.watchNextTo(ctx, state, m, g) }) { Text("⧉ " + T("Watch next to %s", g.name)) } }
+                SportPlay.nextTo(state, m)?.let { g ->
+                    val pa = SportPlay.nextToAvail(nextSt, state, m, g)
+                    TvButton(TvStyle.Secondary, onClick = { SportPlay.nextToPress(ctx, state, m, g, pa) }) {
+                        Column(Modifier.alpha(if (pa.ok) 1f else .5f)) {
+                            Text(SportPlay.nextToLabel(g, pa))
+                            if (!pa.ok && pa.reason.isNotBlank()) Text(pa.reason, fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+                }
                 when (TodayLogic.recordAction(m.programId, SportLogic.endOf(m), m.recording, Fmt.now())) {
                     RecordAction.RECORD -> TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(TodayActions.record(state, m.programId!!, m.title)) } }) { Text(T("● Record")) }
                     RecordAction.CANCEL, RecordAction.STOP -> TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(TodayActions.cancel(state, m.programId!!, m.recording!!, m.title)) } }) {

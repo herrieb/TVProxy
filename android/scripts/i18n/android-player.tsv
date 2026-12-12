@@ -97,3 +97,5 @@ paused TV	gepauzeerde tv	duraklatılmış TV
 sound only	alleen geluid	yalnızca ses
 You recorded this match: the score stays hidden	Je hebt deze wedstrijd opgenomen: de stand blijft verborgen	Bu maçı kaydettin: skor gizli kalıyor
 No events yet	Nog geen gebeurtenissen	Henüz olay yok
+# two servers (docs/PARTNER.md): what a partner channel cannot do
+Not for %s channels	Niet bij zenders van %s	%s kanallarında yok

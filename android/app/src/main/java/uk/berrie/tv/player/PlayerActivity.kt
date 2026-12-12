@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -64,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -451,7 +453,15 @@ class PlayerActivity : ComponentActivity() {
     // --- §8 ears only (phone) ----------------------------------------------------------
 
     /** Films, recordings and live: a button on the player (not the Adult section). */
-    private fun earsAllowed() = !isTv && mode != "adult"
+    private fun earsAllowed() = !isTv && mode != "adult" && partnerWhy() == null
+
+    /**
+     * A partner channel plays (docs/PARTNER.md 6): pause live TV, ears only and Cast are not there for it; the short
+     * reason on those buttons ("Not for Turkey channels"), else null.
+     */
+    private fun partnerWhy(): String? = if (mode == "live") uk.berrie.tv.data.SourceLogic.unsupported(variant) else null
+
+    private fun partnerToast() { partnerWhy()?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() } }
 
     private fun startEarsService(p: ExoPlayer) {
         val open = android.app.PendingIntent.getActivity(this, 3, Intent(this, PlayerActivity::class.java)
@@ -532,7 +542,8 @@ class PlayerActivity : ComponentActivity() {
         if (busy != null && busy.id == followId) { playRecordingLive(busy, false); return }
         if (busy != null) { showBusy(busy); return }
         busyRec = null
-        if (tsCid != chosen.id || tsJob?.isActive != true) tsKeep(chosen.id)     // pause & rewind: the Pi keeps this channel
+        if (uk.berrie.tv.data.SourceLogic.isPartner(chosen.source)) tsDrop()      // no pause live TV for a partner channel
+        else if (tsCid != chosen.id || tsJob?.isActive != true) tsKeep(chosen.id)     // pause & rewind: the Pi keeps this channel
         val url = chosen.streams.ts.ifBlank { chosen.streams.direct }
         val p = ensurePlayer(live = true)
         // L12: the audio language chosen earlier on this channel, else the device default
@@ -549,7 +560,7 @@ class PlayerActivity : ComponentActivity() {
             p.prepare(); p.play()
             return
         }
-        p.setMediaSource(Players.source(app.api, url, live = true, transfer = transfer))
+        p.setMediaSource(Players.live(app.api, url, uk.berrie.tv.data.SourceLogic.liveHls(chosen), transfer))
         p.prepare(); p.play()
     }
 
@@ -720,7 +731,7 @@ class PlayerActivity : ComponentActivity() {
         tsPlay(at)
     }
 
-    private fun tsToggle() { if (tsPausedAt != null) tsResume() else tsPause() }
+    private fun tsToggle() { if (partnerWhy() != null) partnerToast() else if (tsPausedAt != null) tsResume() else tsPause() }
 
     /** The timeshift of a recording that is being recorded: the file grows while we watch it, so
      * we ask the server for the bytes at that moment. */
@@ -981,7 +992,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** What "Play on…" sends: the channel, the film/episode or the recording playing (null: cannot be sent). */
     private fun castItem(): uk.berrie.tv.data.CastItem? = when (mode) {
-        "live" -> variant?.id?.let { uk.berrie.tv.data.CastLogic.live(it) }
+        "live" -> variant?.takeIf { partnerWhy() == null }?.id?.let { uk.berrie.tv.data.CastLogic.live(it) }
         "film" -> film?.let { uk.berrie.tv.data.CastLogic.film(it, showId) }
         "recording" -> recording?.let { uk.berrie.tv.data.CastLogic.recording(it.id) }
         else -> null
@@ -1105,6 +1116,17 @@ class PlayerActivity : ComponentActivity() {
                         triedDirect = true
                         player?.setMediaSource(Players.source(app.api, v.streams.direct, live = true, transfer = transfer))
                         player?.prepare(); player?.play()
+                        return
+                    }
+                    // a partner channel (docs/PARTNER.md): its own server's stream; /streams/status says why
+                    val pv = variant
+                    if (pv != null && uk.berrie.tv.data.SourceLogic.isPartner(pv.source)) {
+                        error = T("Cannot play this channel (%s)", e.errorCodeName)
+                        lifecycleScope.launch {
+                            val st = runCatching { app.api?.streamsStatus() }.getOrNull()
+                            if (st != null && variant?.id == pv.id && uk.berrie.tv.data.StreamsLogic.refused(st, group?.ids ?: listOf(pv.id), pv.source))
+                                error = uk.berrie.tv.data.StreamsLogic.refusedMessage(st, pv.source)
+                        }
                         return
                     }
                     val other = app.status.value.streams.firstOrNull { it.kind == "viewer" && !it.mine }
@@ -1410,8 +1432,10 @@ class PlayerActivity : ComponentActivity() {
             } else Box(videoMod) { firstVideo(Modifier.fillMaxSize()) }
             if (panelOn) MatchPanel(info, show, isTv, has = { app.groupOf(it) != null }, onShowScores = { app.toggleScores() },
                 onSwitch = { cid -> app.groupOf(cid)?.let { g -> playLive(g, g.variants.firstOrNull { it.id == cid }) } },
-                onSecond = if (split) null else { m, cid -> app.groupOf(cid)?.let { g -> openSecond(g, cid, m) } },
-                onClose = { info.close() }, modifier = panelMod)
+                onSecond = if (split) null else { m, cid -> app.groupOf(cid)?.let { g -> pickSecond(g, cid, m, secondAvail(g)) } },
+                onClose = { info.close() }, modifier = panelMod,
+                avail = { cid -> app.groupOf(cid)?.let { g -> secondAvail(g) } })
+            if (panelOn && !split) PickStatusLoop()
             if (inPip) return@BoxWithConstraints
 
             val g = group
@@ -1499,25 +1523,74 @@ class PlayerActivity : ComponentActivity() {
         LaunchedEffect(isTv) { if (isTv) runCatching { first.requestFocus() } }
     }
 
-    /** "Second screen": the other live matches with a channel (from the sport data). */
+    /** /streams/status while the second screen picker (or the channel list during split screen) is open. */
+    private var pickStatus by mutableStateOf<uk.berrie.tv.data.StreamsStatus?>(null)
+
+    /** Refreshes [pickStatus] now and every 15 s while the caller is shown. */
+    @Composable
+    private fun PickStatusLoop() {
+        LaunchedEffect(Unit) {
+            while (true) {
+                app.api?.let { a -> runCatching { a.streamsStatus() }.onSuccess { pickStatus = it } }
+                delay(uk.berrie.tv.data.SourceLogic.REFRESH_MS)
+            }
+        }
+    }
+
+    /** Can [g] open as the second screen now (per source)? */
+    private fun secondAvail(g: ChannelGroup): uk.berrie.tv.data.Playable =
+        uk.berrie.tv.data.SourceLogic.availability(pickStatus, g, second.deviceCannot(), group?.ids ?: emptyList())
+
+    /** A row of the picker was selected: open it, or (not playable) say why and offer the info panel. */
+    private fun pickSecond(g: ChannelGroup, cid: Long?, m: uk.berrie.tv.data.SportMatch?, p: uk.berrie.tv.data.Playable) {
+        showSecondPicker = false
+        if (p.ok) openSecond(g, cid, m) else splitFailed(p.reason)
+    }
+
+    /**
+     * "Second screen": the other live matches with a channel, then every channel; each says whether it can open now
+     * (its own server has a free stream, docs/API_SPLIT.md 7) or why not, with its source badge. The playable ones
+     * come first. "Free now: Turkey (1) · Netherlands (0)" on top; refreshed every 15 s while open.
+     */
     @Composable
     private fun SecondPicker(day: uk.berrie.tv.data.SportDay?, currentId: String?, show: Boolean) {
-        val lines = uk.berrie.tv.data.LiveMatchLogic.others(day?.leagues ?: emptyList(), currentId, show) { app.groupOf(it) != null }.filter { it.channelId != null }
+        PickStatusLoop()
+        val st = pickStatus
+        val cannot = remember { second.deviceCannot() }
+        val playing = group?.ids ?: emptyList()
+        fun avail(g: ChannelGroup) = uk.berrie.tv.data.SourceLogic.availability(st, g, cannot, playing)
+        val lines = uk.berrie.tv.data.LiveMatchLogic.others(day?.leagues ?: emptyList(), currentId, show) { app.groupOf(it) != null }
+            .filter { it.channelId != null }
+            .mapNotNull { o -> app.groupOf(o.channelId!!)?.let { g -> Triple(o, g, avail(g)) } }
+            .sortedBy { if (it.third.ok) 0 else 1 }
+        val hidden = app.settings.value.hiddenGroups
+        val channels = uk.berrie.tv.data.SourceLogic.playableFirst(
+            app.groups.collectAsState().value.filter { it.group !in hidden }.sortedBy { if (it.favorite) 0 else 1 }) { avail(it) }
+        val focus = remember { FocusRequester() }
         Dialog(onDismissRequest = { showSecondPicker = false }) {
             Surface(shape = RoundedCornerShape(16.dp), color = Palette.surface) {
-                Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()).width(if (isTv) 520.dp else 320.dp)) {
-                    Section(T("Second screen"))
-                    if (lines.isEmpty()) Text(T("No other live matches on your channels"), color = Palette.muted, modifier = Modifier.padding(8.dp))
-                    lines.forEach { o ->
-                        Opt(o.match.home.name + " " + o.score + " " + o.match.away.name + " · " + o.clock) {
-                            showSecondPicker = false
-                            app.groupOf(o.channelId!!)?.let { g -> openSecond(g, o.channelId, o.match) }
-                        }
+                LazyColumn(Modifier.padding(20.dp).width(if (isTv) 560.dp else 340.dp).heightIn(max = if (isTv) 600.dp else 560.dp)) {
+                    item {
+                        Section(T("Second screen"))
+                        uk.berrie.tv.ui.common.FreeNowLine(st?.let { uk.berrie.tv.data.SourceLogic.freeLine(it) } ?: T("Checking the streams…"))
                     }
-                    Opt("⚙ " + T("Split screen…")) { showSecondPicker = false; showSplitSettings = true }
+                    if (lines.isEmpty()) item { Text(T("No other live matches on your channels"), color = Palette.muted, modifier = Modifier.padding(8.dp)) }
+                    else items(lines.size) { i ->
+                        val (o, g, p) = lines[i]
+                        uk.berrie.tv.ui.common.PickRow(o.match.home.name + " " + o.score + " " + o.match.away.name + " · " + o.clock, g.name, p,
+                            { pickSecond(g, o.channelId, o.match, p) }, if (i == 0) Modifier.focusRequester(focus) else Modifier, big = isTv)
+                    }
+                    item { Section(T("Channels")) }
+                    items(channels.size, key = { "c" + channels[it].first.key }) { i ->
+                        val (g, p) = channels[i]
+                        uk.berrie.tv.ui.common.PickRow("${g.number}  ${g.name}", app.nowFor(g)?.now?.title, p,
+                            { pickSecond(g, null, null, p) }, if (lines.isEmpty() && i == 0) Modifier.focusRequester(focus) else Modifier, big = isTv)
+                    }
+                    item { Opt("⚙ " + T("Split screen…")) { showSecondPicker = false; showSplitSettings = true } }
                 }
             }
         }
+        LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     }
 
     /** The split screen settings (per profile), as in Settings. */
@@ -1603,7 +1676,8 @@ class PlayerActivity : ComponentActivity() {
                 if (mode == "live") IconButton(onClick = { showList = true }) { Icon(Icons.Filled.List, T("Channels"), tint = Color.White) }
                 if (mode == "live" && busyRec == null && error == null) IconButton(onClick = { tsToggle() }) {
                     val p = tsPausedAt != null
-                    Icon(if (p) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (p) T("Play") else T("Pause"), tint = Color.White)
+                    Icon(if (p) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (p) T("Play") else T("Pause"),
+                        tint = if (partnerWhy() != null) Color.White.copy(alpha = .35f) else Color.White)
                 }
                 if (vod) IconButton(onClick = { togglePlay() }) {
                     Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (paused) T("Play") else T("Pause"), tint = Color.White)
@@ -1617,6 +1691,11 @@ class PlayerActivity : ComponentActivity() {
                 }
                 if (earsAllowed()) IconButton(onClick = { switchEars(!ears) }) {
                     Icon(Icons.Filled.Headphones, if (ears) T("Back to the picture") else T("Ears only"), tint = if (ears) Palette.cyan else Color.White)
+                }
+                // a partner channel: Cast and ears only are not there, the dimmed buttons say why
+                partnerWhy()?.let { why ->
+                    IconButton(onClick = { partnerToast() }) { Icon(Icons.Filled.Devices, T("Play on…") + " · " + why, tint = Color.White.copy(alpha = .35f)) }
+                    IconButton(onClick = { partnerToast() }) { Icon(Icons.Filled.Headphones, T("Ears only") + " · " + why, tint = Color.White.copy(alpha = .35f)) }
                 }
                 if (!ears) IconButton(onClick = { enterPip() }) { Icon(Icons.Filled.PictureInPictureAlt, T("Picture-in-picture"), tint = Color.White) }
                 IconButton(onClick = { showOptions = true }) { Icon(Icons.Filled.Settings, T("Options"), tint = Color.White) }
@@ -1834,6 +1913,8 @@ class PlayerActivity : ComponentActivity() {
     /** The channel list over the picture: the group tabs of Live TV, opening on the group of the channel playing. */
     @Composable
     private fun ChannelListOverlay(@Suppress("UNUSED_PARAMETER") guideIds: Set<Long>) {
+        val splitOn = second.active
+        if (splitOn) PickStatusLoop()
         val tabs = remember { Tabs.channelTabs(app.groups.value, app.watch.value, Fmt.now(), app.settings.value.hiddenGroups) }
         var shown by remember {
             mutableStateOf(tabs.firstOrNull { it.key == group?.group }?.key ?: Tabs.pick(tabs, app.settings.value.liveTab))
@@ -1865,7 +1946,12 @@ class PlayerActivity : ComponentActivity() {
                             val (heading, g) = rows[i]
                             val nn = app.nowFor(g)
                             val selected = g.key == group?.key
-                            var mod = Modifier.fillMaxWidth().clickable { showList = false; playLive(g) }
+                            // split screen open: can this channel replace the first screen (its server's stream)?
+                            val pa = if (splitOn) uk.berrie.tv.data.SourceLogic.availability(pickStatus, g, false, emptyList(), freeing = group?.source) else null
+                            var mod = Modifier.fillMaxWidth().clickable {
+                                showList = false
+                                if (pa != null && !pa.ok && !selected) splitFailed(pa.reason) else playLive(g)
+                            }
                                 .background(if (selected) Palette.surface2 else Color.Transparent)
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                             if (i == start.coerceAtLeast(0)) mod = Modifier.focusRequester(focus).then(mod)
@@ -1874,9 +1960,16 @@ class PlayerActivity : ComponentActivity() {
                                     Text(it, color = Palette.cyan, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
                                         modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp))
                                 }
-                                Column(mod) {
-                                    Text("${g.number}  ${g.name}", color = if (selected) Palette.cyan else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(mod.alpha(if (pa == null || pa.ok || selected) 1f else .45f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        uk.berrie.tv.ui.common.SourceBadge(if (pa != null) pa.badge else uk.berrie.tv.data.SourceLogic.rowBadge(g), Modifier.padding(end = 6.dp))
+                                        Text("${g.number}  ${g.name}", color = if (selected) Palette.cyan else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false))
+                                        if (pa?.avail == uk.berrie.tv.data.Avail.FREE) Text("  ● " + T("Free"), color = Color(0xFF4CAF50), fontSize = 12.sp)
+                                    }
                                     nn?.now?.let { Text("${Fmt.time(it.start)} ${it.title}", color = Palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    if (pa != null && !pa.ok && !selected && pa.reason.isNotBlank())
+                                        Text(pa.reason, color = Color(0xFFFFB74D), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -1917,6 +2010,10 @@ class PlayerActivity : ComponentActivity() {
                     if (earsAllowed()) {
                         Section(T("Sound"))
                         Opt((if (ears) "● " else "   ") + "🎧 " + T("Ears only")) { showOptions = false; switchEars(!ears) }
+                    } else if (!isTv) partnerWhy()?.let { why ->
+                        Section(T("Sound"))
+                        Opt("   🎧 " + T("Ears only") + " · " + why) { partnerToast() }
+                        Opt("   " + T("📺 Play on…") + " · " + why) { partnerToast() }
                     }
                     if (isTv) {
                         Section(T("Equal volume"))
@@ -2063,7 +2160,7 @@ class PlayerActivity : ComponentActivity() {
     private fun DeleteDownloadDialog(dl: uk.berrie.tv.download.Downloads.Info) {
         // the server copy: only offered when it is there and on this server
         val onServer = dl.meta.server == app.api?.baseUrl &&
-            app.library.value?.firstOrNull { it.id == dl.meta.recordingId }?.sources?.any { it.where == "server" } == true
+            app.library.value?.firstOrNull { it.id == dl.meta.recordingId }?.sources?.any { uk.berrie.tv.data.SourceLogic.onServer(it.where) } == true
         var alsoServer by remember { mutableStateOf(false) }
         val focus = remember { FocusRequester() }
         androidx.compose.material3.AlertDialog(

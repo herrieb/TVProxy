@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -198,6 +199,19 @@ fun GoalBannerBar(follow: uk.berrie.tv.data.SportFollow, modifier: Modifier = Mo
 }
 
 
+/** /streams/status while [on] (the match page with "Watch next to …"): now and every 15 s. */
+@Composable
+fun rememberStreamsStatus(state: uk.berrie.tv.data.AppState, on: Boolean): uk.berrie.tv.data.StreamsStatus? {
+    var st by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<uk.berrie.tv.data.StreamsStatus?>(null) }
+    androidx.compose.runtime.LaunchedEffect(on) {
+        while (on) {
+            state.api?.let { a -> runCatching { a.streamsStatus() }.onSuccess { st = it } }
+            kotlinx.coroutines.delay(uk.berrie.tv.data.SourceLogic.REFRESH_MS)
+        }
+    }
+    return st
+}
+
 /** "Watch recording" of a match (docs/API_DEC12.md C): a finished one from the start, a running one from its start too. */
 object SportPlay {
     /** The match page's Watch: the first of its channels in the viewer's list, with the match known (the info panel). */
@@ -216,6 +230,25 @@ object SportPlay {
         val g = state.groupByKey(state.settings.value.lastChannelKey) ?: return null
         val cid = uk.berrie.tv.data.LiveMatchLogic.channelOf(m) { state.groupOf(it) != null } ?: return null
         return g.takeIf { !it.contains(cid) && m.channelIds.none { id -> it.contains(id) } }
+    }
+
+    /** Can [first] and the match's channel open side by side now (per source, data/Sources.kt)? */
+    fun nextToAvail(st: uk.berrie.tv.data.StreamsStatus?, state: uk.berrie.tv.data.AppState, m: SportMatch,
+                    first: uk.berrie.tv.data.ChannelGroup): uk.berrie.tv.data.Playable {
+        val g = uk.berrie.tv.data.LiveMatchLogic.channelOf(m) { state.groupOf(it) != null }?.let { state.groupOf(it) }
+            ?: return uk.berrie.tv.data.Playable(uk.berrie.tv.data.Avail.UNKNOWN)
+        return uk.berrie.tv.data.SourceLogic.pair(st, first.ids, first.source, g.ids, g.source, false, g.sourceName)
+    }
+
+    /** "⧉ Watch next to NPO 1 · ● Free" (or the label alone; the reason goes under it, data/Sources.kt). */
+    fun nextToLabel(first: uk.berrie.tv.data.ChannelGroup, p: uk.berrie.tv.data.Playable): String =
+        uk.berrie.tv.data.SourceLogic.withBadge(if (p.avail == uk.berrie.tv.data.Avail.UNKNOWN) "" else p.badge, "⧉ " + T("Watch next to %s", first.name)) +
+            if (p.avail == uk.berrie.tv.data.Avail.FREE) " · ● " + T("Free") else ""
+
+    /** The match page's "Watch next to …": opens both, or (not possible now) says why. */
+    fun nextToPress(ctx: android.content.Context, state: uk.berrie.tv.data.AppState, m: SportMatch,
+                    first: uk.berrie.tv.data.ChannelGroup, p: uk.berrie.tv.data.Playable) {
+        if (p.ok) watchNextTo(ctx, state, m, first) else state.say(p.reason)
     }
 
     /** Plays [first] with [m] as the second screen next to it. */

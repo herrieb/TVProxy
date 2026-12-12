@@ -337,7 +337,7 @@ private fun ChannelTile(state: AppState, g: ChannelGroup) {
         .clickable { uk.berrie.tv.player.PlayerActivity.live(ctx, g.key) }.padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Logo(g.logo, 32)
-            Text(g.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.rowBadge(g), g.name), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 8.dp))
         }
         Text(nn?.now?.title ?: T("No guide"), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,

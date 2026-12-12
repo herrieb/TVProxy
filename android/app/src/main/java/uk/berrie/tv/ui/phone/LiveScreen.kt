@@ -234,7 +234,7 @@ private fun ChannelRow(g: ChannelGroup, nn: NowNext?, onClick: () -> Unit, onLon
         },
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.rowBadge(g), g.name), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (g.favorite) Icon(Icons.Filled.Star, T("Favourite"), tint = Tone.warn, modifier = Modifier.padding(start = 4.dp).size(16.dp))
             }
         },

@@ -445,7 +445,7 @@ internal fun ChannelCard(state: AppState, g: ChannelGroup, focus: FocusRequester
                 Box(Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)).background(Palette.surface2)) {
                     if (g.logo.isNotBlank()) AsyncImage(g.logo, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(3.dp))
                 }
-                Text("${g.number} ${g.name}", fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+                Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.rowBadge(g), "${g.number} ${g.name}"), fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
             }
             Text(nn?.now?.title ?: "", fontSize = 12.sp, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             progressOf(nn)?.let { f ->
@@ -461,7 +461,7 @@ internal fun ChannelCard(state: AppState, g: ChannelGroup, focus: FocusRequester
 internal fun RecordingCard(r: Recording, onClick: () -> Unit) {
     TvCard(onClick = onClick, modifier = Modifier.width(260.dp).height(118.dp)) {
         Column(Modifier.padding(12.dp)) {
-            Text(r.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+            Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.recordingBadge(r.source), r.title), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
             Text("${Fmt.dayTime(r.start)} · ${Fmt.duration(r.durationS)}", color = Palette.muted, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
                 if (r.watched) Text(T("✓ watched"), color = Palette.green, fontSize = 11.sp)
@@ -552,7 +552,7 @@ private fun UpcomingTab(state: AppState, open: (TvPage) -> Unit) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(Actions.stateText(u), color = badgeColor(if (u.state == "recording now") "recording" else u.state), modifier = Modifier.width(220.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(u.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.recordingBadge(u.source), u.title), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${Fmt.range(u.start, u.end)} · ${u.channel}" + (u.rule?.let { " · ${it.name}" } ?: ""), color = Palette.muted, fontSize = 13.sp)
                     }
                 }
@@ -728,7 +728,7 @@ private fun GuideTab(state: AppState, open: (TvPage) -> Unit) {
             items(choices, key = { it.key }) { g ->
                 TvCard(onClick = { selected = g }, modifier = Modifier.fillMaxWidth(), focusedScale = 1.03f) {
                     val on = g.key == selected?.key
-                    Text("${g.number} ${g.name}", color = if (on) Color.White else Palette.text,
+                    Text(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.rowBadge(g), "${g.number} ${g.name}"), color = if (on) Color.White else Palette.text,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().selectedFill(on, 16.dp).padding(10.dp))
                 }
             }
@@ -956,7 +956,7 @@ private fun UpcomingPage(state: AppState, u: Upcoming, back: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
-    DetailFrame(u.title, "${Actions.stateText(u)} · ${Fmt.range(u.start, u.end)} · ${u.channel}", u.note.takeIf { u.state != "scheduled" } ?: "") {
+    DetailFrame(uk.berrie.tv.data.SourceLogic.withBadge(uk.berrie.tv.data.SourceLogic.recordingBadge(u.source), u.title), "${Actions.stateText(u)} · ${Fmt.range(u.start, u.end)} · ${u.channel}", u.note.takeIf { u.state != "scheduled" } ?: "") {
         if (u.state == "recording" && u.id != null) {
             TvButton(TvStyle.Primary, onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title) }) { Text(T("Watch live")) }
             TvButton(TvStyle.Primary, onClick = { PlayerActivity.recordingLive(ctx, u.id, u.title, fromStart = true) }) { Text(T("From the start")) }
