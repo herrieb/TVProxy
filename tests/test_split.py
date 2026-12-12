@@ -401,6 +401,31 @@ async def test_nobody_watching_stops_it(tmp_path, monkeypatch):
     await comp.close()
 
 
+async def test_stopping_a_replaced_compose_does_not_crash(tmp_path, monkeypatch):
+    """The idle loop takes a replaced compose off the retired list; stopping it at the same time must not raise
+    (12 Dec: ValueError: list.remove(x): x not in list, the TV's /split/stop got a 500)."""
+    async def supervise(self, c):
+        while not c.stopped:
+            await asyncio.sleep(0.05)
+    monkeypatch.setattr(compose.Composer, "_supervise", supervise)
+    comp = compose.Composer(str(tmp_path))
+    old = await comp.start("tv", [{"src": "a", "live": True}, {"src": "b", "live": True}], compose.clean_options({}))
+    await comp.start("tv", [{"src": "a", "live": True}, {"src": "b", "live": True}], compose.clean_options({}),
+                      replace=old.id)
+    assert comp.by_token(old.token) is old, "the old video still plays"
+
+    real_stop = compose.Composer._stop
+
+    async def stop_with_the_idle_loop(self, c):
+        # the idle loop takes the compose off the list while it is being stopped
+        if c in comp.retiring:
+            comp.retiring.remove(c)
+        await real_stop(self, c)
+    monkeypatch.setattr(compose.Composer, "_stop", stop_with_the_idle_loop)
+    assert await comp.stop(old.id) is True, "no crash"
+    await comp.close()
+
+
 async def test_ffmpeg_that_fails_falls_back_and_gives_up(tmp_path, monkeypatch):
     script = tmp_path / "ffmpeg"
     log = tmp_path / "calls"

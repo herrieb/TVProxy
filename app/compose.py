@@ -324,7 +324,7 @@ class Composer:
                 self.current = None
                 for old in reversed(self.retiring):      # the one the TV was watching is the last one
                     self.current = old
-                    self.retiring.remove(old)
+                    self._forget(old)
                     kept = old
                     break
             await self._stop(c)
@@ -348,14 +348,19 @@ class Composer:
                 for old in list(self.retiring):
                     if not old.stopped and (not cid or cid == old.id):
                         await self._stop(old)
-                        self.retiring.remove(old)
+                        self._forget(old)
                         return True
                 return False
             await self._stop(c)
             for old in list(self.retiring):
                 await self._stop(old)
-                self.retiring.remove(old)
+                self._forget(old)
             return True
+
+    def _forget(self, c: Compose) -> None:
+        """Take a compose off the retired list (the idle loop may have taken it off already)."""
+        if c in self.retiring:
+            self.retiring.remove(c)
 
     async def close(self) -> None:
         if self._watch:
@@ -388,14 +393,14 @@ class Composer:
             # a replaced compose: the TV still fetches its URL until it has the new one; after that it stops
             for old in list(self.retiring):
                 if old.stopped:
-                    self.retiring.remove(old)
+                    async with self._lock:
+                        self._forget(old)
                     continue
                 seen = old.last_fetch or 0
                 if (seen and now - seen > IDLE_STOP) or (not seen and now - old.started > FIRST_FETCH):
                     logger.info("compose-idle-old id=%s", old.id)
                     async with self._lock:
-                        if old in self.retiring:
-                            self.retiring.remove(old)
+                        self._forget(old)
                     await self._stop(old)
             c = self.current
             if not c or c.stopped:
