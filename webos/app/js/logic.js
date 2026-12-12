@@ -370,7 +370,76 @@
    *  (spoiler) is hidden whatever "Show scores" says. */
   function scoreHidden(m, showScores) { return !!m && m.state !== 'pre' && (!showScores || !!m.spoiler); }
 
-  var L = { moveItem: moveItem, mineFirst: mineFirst, scoreHidden: scoreHidden, tableAsShown: tableAsShown, formationRows: formationRows, adAt: adAt, shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
+  // --- 1.32: the match info panel and the second screen ---------------------------------------------------------
+  /** The match on a channel now: one of the channel's ids (all its variants) is a channel of the match, that
+   *  programme is on at t and the kickoff is within it. A live match first, then the kickoff closest to t. */
+  function matchForChannel(leagues, ids, t) {
+    var best = null, bestScore = Infinity;
+    (leagues || []).forEach(function (lg) {
+      (lg.matches || []).forEach(function (m) {
+        (m.channels || []).forEach(function (c) {
+          if ((ids || []).indexOf(c.channel_id) < 0) return;
+          var ok = c.start && c.end ? c.start <= t && c.end > t && m.kickoff >= c.start - 900 && m.kickoff < c.end : m.state === 'in';
+          if (!ok || m.state === 'post' && m.kickoff + 3 * 3600 < t) return;
+          var score = (m.state === 'in' ? 0 : 1e6) + Math.abs(t - m.kickoff);
+          if (score < bestScore) { bestScore = score; best = m; }
+        });
+      });
+    });
+    return best;
+  }
+  /** The other matches being played now (state "in"), the ones with a channel first. */
+  function liveOthers(leagues, exceptId) {
+    var out = [];
+    (leagues || []).forEach(function (lg) { (lg.matches || []).forEach(function (m) { if (m.state === 'in' && String(m.id) !== String(exceptId)) out.push(m); }); });
+    return out.filter(function (m) { return (m.channels || []).length; }).concat(out.filter(function (m) { return !(m.channels || []).length; }));
+  }
+  /** Split screen layouts; the key cycles them in this order. */
+  var SPLIT_LAYOUTS = ['side', 'pip-br', 'pip-bl', 'pip-tl', 'pip-tr', 'big', 'stack'];
+  function nextLayout(l) { return SPLIT_LAYOUTS[(SPLIT_LAYOUTS.indexOf(l) + 1) % SPLIT_LAYOUTS.length]; }
+  function fit(x, y, w, h) { var vw = Math.min(w, h * 16 / 9), vh = vw * 9 / 16; return { left: Math.round(x + (w - vw) / 2), top: Math.round(y + (h - vh) / 2), width: Math.round(vw), height: Math.round(vh) }; }
+  /** Where the two videos go in a W x H stage: [rect of video 0, rect of video 1]. big = the index of the big one
+   *  (pip, big + small) or the left/top one (side by side, stacked). */
+  function splitRects(layout, big, W, H) {
+    var a, b, m = 32;
+    if (layout === 'side') { a = fit(0, 0, W / 2, H); b = fit(W / 2, 0, W / 2, H); }
+    else if (layout === 'stack') { a = fit(0, 0, W, H / 2); b = fit(0, H / 2, W, H / 2); }
+    else if (layout === 'big') { var bw = Math.round(W * 0.7); a = fit(0, 0, bw, H); b = fit(bw + 16, 0, W - bw - 16, H); }
+    else {
+      a = fit(0, 0, W, H);
+      var sw = Math.round(W * 0.28), sh = Math.round(sw * 9 / 16), c = layout.slice(4) || 'br';
+      b = { left: c.charAt(1) === 'l' ? a.left + m : a.left + a.width - sw - m, top: c.charAt(0) === 't' ? a.top + m : a.top + a.height - sh - m, width: sw, height: sh };
+    }
+    var out = [null, null]; out[big ? 1 : 0] = a; out[big ? 0 : 1] = b;
+    return out;
+  }
+  /** Is video i the small one (pip, big + small)? */
+  function isSmall(layout, big, i) { return (layout.indexOf('pip') === 0 || layout === 'big') && i !== big; }
+  /** The sound: "1" or "2" (only that screen), "both" (the selected one at 100 %, the other at 40 %). */
+  function splitAudio(sound, sel) {
+    if (sound === 'both') return [{ muted: false, volume: sel === 0 ? 1 : 0.4 }, { muted: false, volume: sel === 1 ? 1 : 0.4 }];
+    var on = sound === '2' ? 1 : 0;
+    return [{ muted: on !== 0, volume: 1 }, { muted: on !== 1, volume: 1 }];
+  }
+  /** The backdrop that can be shown: the views that need a match fall back to the theme without one. */
+  var BACKDROPS = ['black', 'theme', 'blur', 'clubs', 'score', 'info'];
+  function backdropKind(kind, hasMatch) {
+    if (BACKDROPS.indexOf(kind) < 0) return 'theme';
+    if ((kind === 'clubs' || kind === 'score' || kind === 'info') && !hasMatch) return 'theme';
+    return kind;
+  }
+
+  /** May a second live channel be opened (docs/API_SPLIT.md 4)? GET /streams/status and the channel's ids:
+   *  "single" (one stream from the provider: no split screen), "shared" (that channel is open already),
+   *  "free" (a slot is free), "busy" (all in use). */
+  function splitCheck(st, ids) {
+    if (!st || !(st.total >= 2)) return 'single';
+    if ((st.uses || []).some(function (u) { return (ids || []).indexOf(u.channel_id) >= 0; })) return 'shared';
+    return st.free >= 1 ? 'free' : 'busy';
+  }
+
+  var L = { matchForChannel: matchForChannel, splitCheck: splitCheck, liveOthers: liveOthers, SPLIT_LAYOUTS: SPLIT_LAYOUTS, nextLayout: nextLayout, splitRects: splitRects, isSmall: isSmall, splitAudio: splitAudio, BACKDROPS: BACKDROPS, backdropKind: backdropKind, fitRect: fit,
+    moveItem: moveItem, mineFirst: mineFirst, scoreHidden: scoreHidden, tableAsShown: tableAsShown, formationRows: formationRows, adAt: adAt, shiftVtt: shiftVtt, songAt: songAt, lyricLine: lyricLine, addHourWatch: addHourWatch, usualNow: usualNow, clockText: clockText, weatherKind: weatherKind, episodeCode: episodeCode, nextEpisode: nextEpisode, cleanName: cleanName, groupChannels: groupChannels, pick: pick, search: search, dedupe: dedupe, origin: origin,
     orderedSources: orderedSources, homeSkipUrl: homeSkipUrl, filePath: filePath, resumeAt: resumeAt, finished: finished, plannedFor: plannedFor,
     seekTarget: seekTarget, seekByte: seekByte, recSize: recSize,
     orderFavourites: orderFavourites, addRecent: addRecent, greeting: greeting, addWatch: addWatch, watchScore: watchScore, orderKey: orderKey,

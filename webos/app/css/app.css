@@ -534,3 +534,62 @@ body.radio-lyrics .radio-history { display: none; }
 .rv-note { margin-top: 12px; }
 .rv-facts { margin: 4px 0 0; padding-left: 36px; font-size: 28px; }
 .rv-facts li { margin-bottom: 8px; }
+
+/* 1.32: the match info panel (right 30 %; the video is placed left of it by app.js) */
+.mpanel { position: absolute; right: 0; top: 0; width: 576px; height: 1080px; background: rgba(10,14,22,.96); border-left: 1px solid var(--glass-edge, rgba(255,255,255,.12));
+  padding: 32px 24px 24px; overflow: hidden; }
+.mp-head { text-align: center; margin-bottom: 14px; }
+.mp-score { display: flex; align-items: center; justify-content: center; margin: 8px 0; font-size: 30px; }
+.mp-score b { font-size: 46px; margin: 0 14px; color: var(--primary); }
+.mp-score b.hidden { color: var(--muted); }
+.mp-t { max-width: 130px; margin: 0 8px; font-weight: 600; }
+.mp-tabs { display: flex; flex-wrap: wrap; margin: 0 -4px 12px; }
+.mp-tabs .btn { font-size: 21px; padding: 10px 14px; margin: 4px; }
+.mp-body { position: absolute; left: 24px; right: 24px; top: 300px; bottom: 64px; overflow: hidden; }
+.mp-hint { position: absolute; left: 24px; bottom: 18px; font-size: 20px; }
+.mp-row, .mp-ev { display: flex; align-items: center; min-height: 48px; padding: 4px 12px; border-radius: 12px; font-size: 23px; margin-bottom: 3px; background: rgba(255,255,255,.03); }
+.mp-row.mine { background: rgba(var(--primary-rgb, 79,216,235), .22); font-weight: 700; }
+.mp-ev.away { flex-direction: row; padding-left: 40px; }
+.mp-ev .sm-min, .mp-rank { width: 56px; flex: none; color: var(--muted); }
+.mp-num { width: 54px; flex: none; text-align: right; }
+.mp-row .st-now { margin: 0 8px; }
+.mp-other { margin-bottom: 10px; }
+.mp-other .mp-add { font-size: 20px; padding: 8px 16px; margin: 4px 0 0 56px; }
+.mp-reveal { padding: 20px 8px; }
+.mp-reveal .btn { margin-top: 16px; }
+.mpanel .sm-stat { width: 100%; margin: 0 0 14px; border-radius: 12px; padding: 4px 8px; }
+/* the second screen: its video, the frame round the screen with the sound, the backdrop */
+#video2 { position: absolute; left: 960px; top: 270px; width: 960px; height: 540px; background: #000; display: none; }
+body.playing #video2 { display: block; }
+#split-frame { position: absolute; border: 5px solid var(--primary, #4fd8eb); border-radius: 4px; z-index: 3; pointer-events: none; display: none; }
+#split-bg { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+body.split-on #video { background: #000; }
+#split-bg.bd-black { background: #000; }
+#split-bg.bd-theme { background: linear-gradient(135deg, var(--accent-a, #ef3b2f), #05070d 50%, var(--accent-b, #0670b3)); }
+#split-bg .bd-canvas { position: absolute; left: -60px; top: -60px; width: 2040px; height: 1200px; filter: blur(28px) brightness(.4); object-fit: cover; }
+#split-bg .bd-crest { position: absolute; top: 340px; width: 400px; height: 400px; opacity: .25; }
+#split-bg .bd-crest.left { left: 40px; } #split-bg .bd-crest.right { right: 40px; }
+#split-bg .bd-crest img { width: 100%; height: 100%; }
+#split-bg.bd-score { background: linear-gradient(180deg, #0b1020, #05070d); }
+.bd-bar { position: absolute; left: 0; right: 0; top: 90px; display: flex; justify-content: space-around; font-size: 40px; font-weight: 700; }
+.bd-match { display: flex; align-items: center; }
+.bd-match > * { margin: 0 10px; }
+#split-bg.bd-info { background: linear-gradient(180deg, #0b1020, #05070d); }
+.bd-strip { position: absolute; left: 60px; right: 60px; bottom: 60px; font-size: 30px; }
+.bd-goals { color: var(--warn); margin-bottom: 14px; }
+.bd-others { color: var(--muted); }
+/* the "Split screen" sheet */
+.ss-dialog { width: 1500px; max-width: 1500px; }
+.ss-row { display: flex; flex-wrap: wrap; margin: 6px -8px 18px; }
+.ss-item { width: 208px; margin: 8px; padding: 8px; border-radius: 14px; background: rgba(255,255,255,.05); text-align: center; }
+.ss-item.on { box-shadow: 0 0 0 3px var(--primary) inset; }
+.ss-thumb { position: relative; width: 192px; height: 108px; background: #05070d; border-radius: 8px; overflow: hidden; }
+.ss-thumb i { position: absolute; display: block; border-radius: 3px; }
+.ss-thumb i.a { background: #8fa3b8; } .ss-thumb i.b { background: #4fd8eb; border: 2px solid #0b1020; }
+.ss-name { font-size: 19px; margin-top: 6px; line-height: 1.2; }
+.ss-bd-black { background: #000; }
+.ss-bd-theme { background: linear-gradient(135deg, var(--accent-a, #ef3b2f), #05070d 50%, var(--accent-b, #0670b3)); }
+.ss-bd-blur { background: radial-gradient(circle at 30% 40%, #5a7a5a, #1d2a33 70%); }
+.ss-bd-clubs { background: linear-gradient(90deg, #e3001b, #05070d 50%, #0670b3); }
+.ss-bd-score { background: linear-gradient(180deg, #0b1020 0 25%, #05070d 25%); border-top: 10px solid #ffd54f; }
+.ss-bd-info { background: linear-gradient(180deg, #05070d 75%, #0b1020 75%); border-bottom: 10px solid #90caf9; }

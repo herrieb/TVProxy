@@ -3,14 +3,15 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.31.0';
+  var VERSION = '1.32.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
 
   // Family profiles (app/family.py): these settings are kept per profile on this TV; the rest is the TV's own.
   var PERSONAL = ['askLog', 'recent', 'watch', 'watchHours', 'subSettings', 'subLang', 'seriesSeason', 'lastChannel', 'lastStation', 'vizMode',
-    'toldEpisodes', 'filmGenre', 'hiddenGroups', 'startLast', 'eqMode', 'liveTab', 'radioTab', 'lang', 'theme', 'showScores', 'goalAlerts'];
+    'toldEpisodes', 'filmGenre', 'hiddenGroups', 'startLast', 'eqMode', 'liveTab', 'radioTab', 'lang', 'theme', 'showScores', 'goalAlerts',
+    'splitLayout', 'splitSound', 'splitBackdrop'];
   var PROFILE = null;
   try { PROFILE = JSON.parse(localStorage.getItem('tvproxy.profile') || 'null'); } catch (e) { PROFILE = null; }
   function skey(k) { return 'tvproxy.' + (PROFILE && PROFILE.id && PERSONAL.indexOf(k) >= 0 ? 'p' + PROFILE.id + '.' : '') + k; }
@@ -2185,6 +2186,8 @@
           Logic.EQ_MODES.map(function (m) { return btn(T(Logic.eqLabel(m)), function () { store.set('eqMode', m); render(); }, eqMode() === m ? 'on primary' : '', 'eqs-' + m); })),
         row(T('Theme'), THEME_NAMES[profileTheme()] + T(' · your own colours and background; everyone in the family can have their own'),
           [btn(T('Choose a theme…'), themeDialog, null, 'theme')]),
+        row(T('Split screen'), T(LAYOUT_NAMES[splitLayout()]) + ' · ' + T(BACKDROP_NAMES[splitBackdrop()]) + ' · 🔊 ' + T(SOUND_NAMES[splitSound()]) +
+          (store.get('splitFail', null) ? T(' · did not work on this TV last time') : ''), [btn(T('Split screen…'), function () { splitSettings(); }, null, 'split-settings')]),
         row(T('Subtitles'), subSummary(), [btn(T('Subtitle settings…'), function () { subSettingsDialog(); }, null, 'subs-settings')]),
         profilesRow(row),
         S.adult.available ? row(T('Adult section'), T('Show the locked Adult section in the menu. Until Berrie TV is closed: it is hidden again at the next start. Hide also locks it again'),
@@ -2292,6 +2295,8 @@
       video.addEventListener('loadedmetadata', once);
     }
     var p = video.play(); if (p && p.catch) p.catch(function () { /* autoplay is allowed on webOS */ });
+    if (!(S.playing && S.playing.mode === 'live')) { if (panelOpen()) closePanel(); closeSplit(true); }
+    layoutVideos();
     renderOsd(true, true);    // without the jump buttons: ◀ ▶ seek straight away (OK shows them)
   }
   function playLive(g, variant, tried) {
@@ -2308,6 +2313,7 @@
     playUrl(url, 0);
     watchStart(S.playing);
     tsKeep(S.playing);
+    linkMatch(S.playing);
   }
 
   // --- pause & rewind live TV (the Pi keeps the channel watched: app/timeshift.py) -----------------------------------
@@ -2497,6 +2503,8 @@
   /** Leave the player without the redraw (the caller draws the next screen). */
   function stopVideoQuiet() {
     if (!S.playing) return;
+    if (panelOpen()) closePanel();
+    closeSplit();
     if (S.playing.mode === 'live') tsDrop();
     saveProgress(false); clearSubs(); S.playing = null;
     var ad = document.getElementById('adskip'); if (ad) ad.remove();
@@ -2679,6 +2687,8 @@
   }
 
   function stopVideo(ended) {
+    if (panelOpen()) closePanel();
+    closeSplit();
     var rate = rateItem(S.playing, ended === true);
     if (S.playing && S.playing.mode === 'live') tsDrop();
     saveProgress(false);
@@ -2797,7 +2807,7 @@
   function renderOsd(show, seeking) {
     var p = S.playing; if (!p) return;
     var ov = document.getElementById('overlay');
-    if (ov.querySelector('.chlist') || ov.querySelector('.busy') || ov.querySelector('.scrim')) return;
+    if (ov.querySelector('.chlist') || ov.querySelector('.busy') || ov.querySelector('.scrim') || ov.querySelector('.mpanel')) return;
     if (!show && !ov.querySelector('.osd')) return;
     var keep = p.controls ? Nav.currentId() : null;           // the button with the focus keeps it
     ov.innerHTML = '';
@@ -2858,6 +2868,14 @@
       b('CH\u2212', function () { zap(-1); }, 'ctl-chdown');
       b('CH+', function () { zap(1); }, 'ctl-chup');
       b('\u2630 ' + T('Channels'), function () { channelList(); }, 'ctl-list');
+      if (p.matchId) b('\u26BD ' + T('Match info'), function () { openPanel(); }, 'ctl-info');
+      if (p.matchId && !SPLIT.on) b('\u29C9 ' + (store.get('splitFail', null) ? T('Second screen (did not work on this TV)') : T('Second screen')), function () { pickSecond(p.matchId); }, 'ctl-split');
+      if (SPLIT.on) {
+        b('\u229E ' + T('Layout'), function () { cycleLayout(); }, 'ctl-layout');
+        b('\uD83D\uDD0A ' + T(SOUND_NAMES[splitSound()]), function () { cycleSound(); renderOsd(true); }, 'ctl-sound');
+        b('\u2699 ' + T('Split screen'), function () { splitSettings(); }, 'ctl-splitset');
+        b('\u2715 ' + T('Close second screen'), function () { closeSplit(); renderOsd(true); }, 'ctl-split-close');
+      }
     } else if (p.mode === 'reclive') {
       // a recording that is being recorded: the timeshift of the growing file
       b('\u23EA ' + T('1 min'), function () { recLiveSeek(p, -TS_STEP); }, 'ctl-rew');
@@ -3421,7 +3439,8 @@
     var spoil = !!(m.spoiler || P.keepHidden);       // recorded and not watched: hidden until "Show the score"
     var item = { program_id: m.program_id, start: m.kickoff, end: m.kickoff + 2 * 3600, title: m.home.name + ' – ' + m.away.name, recording: m.recording, channels: m.channels };
     var actions = [];
-    if (m.channels && m.channels.length) actions.push(btn('▶ ' + T('Watch') + ' · ' + m.channels[0].name.replace(/^[A-Z]{2}:\s*/, ''), function () { watchChannel(matchIds(m)); }, 'primary', 'sm-watch'));
+    if (m.channels && m.channels.length) actions.push(btn('▶ ' + T('Watch') + ' · ' + m.channels[0].name.replace(/^[A-Z]{2}:\s*/, ''), function () { watchMatch(m); }, 'primary', 'sm-watch'));
+    if (m.state === 'in' && m.channels && m.channels.length) actions.push(btn('\u29C9 ' + T('Watch next to …'), function () { watchNextTo(m); }, null, 'sm-watch2'));
     recordButtons(item, false).forEach(function (b) { b.setAttribute('data-id', 'sm-rec'); actions.push(b); });
     var rb = reminderButton(item); if (rb) { rb.setAttribute('data-id', 'sm-remind'); actions.push(rb); }
     if (m.recording && m.recording.watchable) actions.unshift(btn('▶ ' + T('Watch recording'), function () { watchMatchRecording(m); }, 'primary', 'sm-watch-rec'));
@@ -4128,6 +4147,446 @@
     }, function () {});
   }
 
+  // --- 1.32: the match info panel next to a live match (blue key, OSD "Match info") --------------------------------
+  // The picture shrinks to the left 70 % (all of it stays visible), the panel takes the right 30 %: tabs Live, Stats,
+  // Table, Other matches, Lineups; refreshed every 30 s. The match page is asked with reveal=0 (looking at the panel is
+  // not "opening the match page"); hidden scores and spoilers: "Show scores" first. The video keeps playing.
+  var MI = { matchId: null, match: null, table: null, day: null, dayAt: 0, tab: 'live', reveal: false, timer: null, error: null };
+  var MI_TABS = [['live', 'Live'], ['stats', 'Stats'], ['table', 'Table'], ['other', 'Other matches'], ['lineups', 'Lineups']];
+  /** /sport/day of all competitions, kept a minute (finding the match of a channel, the other live matches). */
+  function sportDayFresh(force) {
+    if (!force && MI.day && now() - MI.dayAt < 60) return Promise.resolve(MI.day);
+    return api('GET', '/sport/day?all=1').then(function (r) { if (r && r.leagues) { MI.day = r; MI.dayAt = now(); } return MI.day; });
+  }
+  function dayLeagues() { return (MI.day && MI.day.leagues) || []; }
+  function matchById(id) {
+    var out = null;
+    dayLeagues().forEach(function (lg) { (lg.matches || []).forEach(function (m) { if (String(m.id) === String(id)) out = m; }); });
+    return out;
+  }
+  /** The match on the channel of p (a live channel): p.matchId, set by the match page's Watch or found here. */
+  function linkMatch(p) {
+    if (!p || p.mode !== 'live' || p.matchId) return Promise.resolve(p && p.matchId);
+    return sportDayFresh().then(function () {
+      var m = Logic.matchForChannel(dayLeagues(), p.group.ids, now());
+      if (m && !p.matchId) p.matchId = m.id;
+      return p.matchId || null;
+    }, function () { return null; });
+  }
+  function panelOpen() { return !!document.querySelector('#overlay .mpanel'); }
+  /** Opens the panel for match id (else the match of the selected screen). */
+  function openPanel(id) {
+    var p = SPLIT.on && SPLIT.sel === 1 ? SPLIT : S.playing;
+    if (!S.playing) return Promise.resolve();
+    var find = id ? Promise.resolve(id) : (p === SPLIT ? Promise.resolve(SPLIT.matchId) : linkMatch(S.playing));
+    return find.then(function (mid) {
+      if (!mid) { toast(T('No match found on this channel right now')); return; }
+      if (MI.matchId !== mid) { MI.match = matchById(mid); MI.table = null; MI.reveal = false; MI.error = null; }
+      MI.matchId = mid;
+      var ov = document.getElementById('overlay'); ov.innerHTML = '';
+      clearTimeout(osdTimer); S.playing.controls = false;
+      ov.appendChild(h('div', { class: 'mpanel layer', id: 'mpanel' }));
+      layoutVideos();
+      renderPanel('mp-tab-' + MI.tab);
+      clearInterval(MI.timer); MI.timer = setInterval(loadPanel, 30000);
+      return loadPanel();
+    });
+  }
+  function closePanel() {
+    clearInterval(MI.timer); MI.timer = null;
+    var el = document.querySelector('#overlay .mpanel'); if (el) el.remove();
+    layoutVideos();
+    Nav.refresh();
+  }
+  function loadPanel() {
+    if (!panelOpen()) { clearInterval(MI.timer); return Promise.resolve(); }
+    var id = MI.matchId;
+    return Promise.all([api('GET', '/sport/match/' + id + '?reveal=0&lang=' + T.lang()), sportDayFresh(true).catch(function () { return null; })]).then(function (r) {
+      if (MI.matchId !== id) return;
+      MI.match = r[0]; MI.error = null;
+      if (MI.match && MI.match.has_table && MI.match.league) {
+        return api('GET', '/sport/table/' + encodeURIComponent(MI.match.league)).then(function (t) { if (MI.matchId === id) MI.table = t; }, function () {});
+      }
+    }).then(function () { renderPanel(); }, function (e) { MI.error = e.message; renderPanel(); });
+  }
+  /** Is the score of m hidden in the panel? The panel's "Show scores" shows them; a spoiler only for this match. */
+  function panelHides(m) {
+    if (!m || m.state === 'pre') return false;
+    if (m.spoiler) return !(MI.reveal && String(m.id) === String(MI.matchId));
+    return !(S.showScores || MI.reveal);
+  }
+  function panelReveal() {
+    MI.reveal = true;
+    var m = MI.match;
+    // a recorded match not watched yet: showing its score here is opening it (the server stops calling it a spoiler)
+    if (m && m.spoiler) api('GET', '/sport/match/' + m.id + '?lang=' + T.lang()).then(function (r) { if (r && MI.matchId === m.id) { MI.match = r; renderPanel(); } }, function () {});
+    renderPanel('mp-tab-' + MI.tab);
+  }
+  function panelScore(m, hide) { return m.state === 'pre' || m.home.score == null ? T('vs') : hide ? '? – ?' : m.home.score + ' – ' + m.away.score; }
+  function setPanelTab(key) { if (MI.tab === key) return; MI.tab = key; renderPanel('mp-tab-' + key); }
+  function revealButton() {
+    return h('div', { class: 'mp-reveal' }, h('div', { class: 'sub', text: MI.match && MI.match.spoiler ? '🎞 ' + T('You recorded this match and have not watched it yet: the score stays hidden') : T('Scores are hidden') }),
+      btn('👁 ' + T('Show scores'), panelReveal, 'primary', 'mp-show'));
+  }
+  function renderPanel(focusId) {
+    var el = document.getElementById('mpanel'); if (!el) return;
+    var keep = focusId || Nav.currentId();
+    var m = MI.match, hide = panelHides(m), D = (m && m.details) || {};
+    el.innerHTML = '';
+    if (!m) { el.appendChild(h('div', { class: 'sub', text: MI.error || T('Loading…') })); Nav.refresh(); return; }
+    el.appendChild(h('div', { class: 'mp-head' },
+      h('div', { class: 'sub ellipsis', text: m.league_name || '' }),
+      h('div', { class: 'mp-score' }, teamLogo(m.home, 'small'), h('span', { class: 'mp-t ellipsis', text: m.home.short || m.home.name }),
+        h('b', { class: hide ? 'hidden' : '', text: panelScore(m, hide) }),
+        h('span', { class: 'mp-t ellipsis', text: m.away.short || m.away.name }), teamLogo(m.away, 'small')),
+      h('div', {}, matchClock(m))));
+    el.appendChild(h('div', { class: 'tabs mp-tabs' }, MI_TABS.map(function (t) {
+      var b = btn(T(t[1]), function () { setPanelTab(t[0]); }, MI.tab === t[0] ? 'on' : '', 'mp-tab-' + t[0]);
+      b.setAttribute('data-tab', t[0]); return b;
+    })));
+    var body = h('div', { class: 'scroll mp-body' });
+    var tab = MI.tab;
+    if (tab === 'live') {
+      if (hide) body.appendChild(revealButton());
+      else {
+        var evs = (D.events || []).filter(function (e) { return e.kind !== 'halftime' && e.kind !== 'fulltime'; }).slice().reverse();
+        if (!evs.length) body.appendChild(h('div', { class: 'sub', text: m.state === 'pre' ? T('Not started yet') : T('Nothing happened yet') }));
+        evs.forEach(function (e, i) {
+          body.appendChild(h('div', { class: 'mp-ev f ' + e.team, 'data-id': 'mp-ev-' + i }, h('span', { class: 'sm-min', text: e.minute }),
+            h('span', { text: (EVENT_ICONS[e.kind] || '•') + ' ' + e.player + (e.kind === 'own_goal' ? ' (' + T('own goal') + ')' : e.kind === 'penalty' ? ' (' + T('penalty') + ')' : '') }),
+            h('span', { class: 'sub', text: ' ' + (e.team === 'home' ? m.home.short || m.home.name : m.away.short || m.away.name) })));
+        });
+      }
+    } else if (tab === 'stats') {
+      if (hide) body.appendChild(revealButton());
+      else if (!(D.stats || []).length) body.appendChild(h('div', { class: 'sub', text: T('No stats yet') }));
+      else D.stats.forEach(function (st, i) { var s = statBar(st); s.className += ' f'; s.setAttribute('data-id', 'mp-st-' + i); body.appendChild(s); });
+    } else if (tab === 'table') {
+      var t = MI.table;
+      if (!m.has_table) body.appendChild(h('div', { class: 'sub', text: T('No table for this competition') }));
+      else if (!t) body.appendChild(h('div', { class: 'sub', text: T('Loading…') }));
+      else {
+        var spoilOk = !t.spoiler || (MI.reveal && (t.spoiler_matches || []).every(function (x) { return String(x) === String(MI.matchId); }));
+        var showLive = t.live && !hide && spoilOk;
+        if (t.live && !showLive) body.appendChild(revealButton());
+        var ids = [String(m.home.id), String(m.away.id)];
+        (t.groups || []).forEach(function (g, gi) {
+          var rows = Logic.tableAsShown(g.rows, showLive);
+          if ((t.groups || []).length > 1 && !rows.some(function (r) { return ids.indexOf(String(r.team_id)) >= 0; })) return;
+          rows.forEach(function (r, i) {
+            body.appendChild(h('div', { class: 'mp-row f' + (ids.indexOf(String(r.team_id)) >= 0 ? ' mine' : ''), 'data-id': 'mp-tr-' + gi + '-' + i },
+              h('span', { class: 'mp-rank', text: String(r.rank) }), h('span', { class: 'grow ellipsis', text: r.team }),
+              showLive && r.live ? h('span', { class: 'st-now ' + r.live.result, text: r.live.score }) : null,
+              h('span', { class: 'mp-num', text: String(r.played) }), h('span', { class: 'mp-num', text: (r.gd > 0 ? '+' : '') + r.gd }),
+              h('b', { class: 'mp-num', text: String(r.points) })));
+          });
+        });
+      }
+    } else if (tab === 'other') {
+      var others = Logic.liveOthers(dayLeagues(), m.id);
+      if (!others.length) body.appendChild(h('div', { class: 'sub', text: T('No other live matches right now') }));
+      others.forEach(function (o) {
+        var oh = panelHides(o), has = (o.channels || []).length;
+        body.appendChild(h('div', { class: 'mp-other' },
+          h('div', { class: 'mp-row f', 'data-id': 'mp-o-' + o.id, onclick: function () { if (has) switchToMatch(o); else toast(T('This match is not in your channels')); } },
+            h('span', { class: 'sp-live', text: o.clock || '' }), h('span', { class: 'grow ellipsis', text: (o.home.short || o.home.name) + '  ' + panelScore(o, oh) + '  ' + (o.away.short || o.away.name) }),
+            has ? h('span', { class: 'sub', text: '▶' }) : null),
+          has ? btn('⧉ ' + T('Add as second screen'), function () { secondScreen(o); }, 'mp-add', 'mp-2-' + o.id) : null));
+      });
+    } else if (tab === 'lineups') {
+      var lus = D.lineups || [];
+      if (!lus.length) body.appendChild(h('div', { class: 'sub', text: T('No lineups yet') }));
+      lus.forEach(function (lu, li) {
+        body.appendChild(h('div', { class: 'section', text: (lu.team === 'home' ? m.home.name : m.away.name) + (lu.formation ? ' · ' + lu.formation : '') }));
+        (lu.starters || []).forEach(function (pl, i) {
+          body.appendChild(h('div', { class: 'mp-row f', 'data-id': 'mp-lu-' + li + '-' + i }, h('span', { class: 'mp-rank', text: pl.number || '' }), h('span', { class: 'grow ellipsis', text: pl.name })));
+        });
+      });
+    }
+    el.appendChild(body);
+    el.appendChild(h('div', { class: 'sub mp-hint', text: T('◀ ▶ tabs · Back closes') }));
+    var f = (keep && el.querySelector('[data-id="' + keep + '"]')) || el.querySelector('[data-id="mp-tab-' + MI.tab + '"]');
+    if (f) Nav.focus(f); else Nav.refresh();
+  }
+  /** Other matches: OK plays that match's channel; the panel follows it. */
+  function switchToMatch(o) {
+    watchChannel(matchIds(o));
+    if (S.playing) S.playing.matchId = o.id;
+    MI.matchId = o.id; MI.match = o; MI.table = null; MI.reveal = false; MI.tab = 'live';
+    if (!panelOpen()) return openPanel(o.id);
+    renderPanel('mp-tab-live');
+    return loadPanel();
+  }
+  /** The match page's Watch: the channel, linked to this match (for the panel). */
+  function watchMatch(m) {
+    watchChannel(matchIds(m));
+    if (S.playing && S.playing.mode === 'live') S.playing.matchId = m.id;
+  }
+  /** The match page's "Watch next to …": this match, and another live match as the second screen. */
+  function watchNextTo(m) {
+    return sportDayFresh().then(function () {
+      var others = Logic.liveOthers(dayLeagues(), m.id).filter(function (o) { return (o.channels || []).length; });
+      if (!others.length) { toast(T('No other live matches with a channel right now')); return; }
+      dialog(T('Watch next to …'), [h('div', { class: 'sub', text: m.home.name + ' – ' + m.away.name })], others.slice(0, 8).map(function (o, i) {
+        return btn((o.home.short || o.home.name) + ' – ' + (o.away.short || o.away.name) + ' · ' + matchChannels(o), function () {
+          closeDialog(); watchMatch(m); if (S.playing) secondScreen(o);
+        }, i ? null : 'primary', 'wn-' + o.id);
+      }).concat([btn(T('Close'), closeDialog)]));
+    }, function (e) { toast(e.message); });
+  }
+  /** Keys while the panel is open; true when handled. */
+  function panelKey(k, e) {
+    if (k === K.BACK || k === K.ESC || k === K.BACKSPACE || k === K.BLUE) { closePanel(); return true; }
+    var cur = Nav.current(), tabs = MI_TABS.map(function (t) { return t[0]; });
+    if ((k === K.LEFT || k === K.RIGHT) && cur && cur.getAttribute('data-tab')) {
+      var i = tabs.indexOf(MI.tab) + (k === K.LEFT ? -1 : 1);
+      if (i >= 0 && i < tabs.length) setPanelTab(tabs[i]);
+      return true;
+    }
+    if (k === K.CH_UP || k === K.CH_DOWN) return false;
+    Nav.handle(e);
+    return true;
+  }
+
+  // --- 1.32: a second screen (docs/API_SPLIT.md): a second live channel in a second <video> ---------------------------
+  // Layouts, backdrop and sound are the viewer's choice (per profile, the "Split screen" sheet); YELLOW cycles the
+  // layouts, ◀ ▶ select a screen (the sound follows unless "Both"), OK on the small one swaps, Back closes it.
+  // An LG that cannot decode two videos: the second fails or does not start within 10 s -> closed, remembered on this
+  // TV (splitFail), reported, and the match info panel instead.
+  var SPLIT = { on: false, el: null, g: null, v: null, url: '', matchId: null, sel: 0, big: 0, timer: null, started: false, retried: false, bgTimer: null, tick: null, CHECK_MS: 10000 };
+  var LAYOUT_NAMES = { side: 'Side by side', 'pip-br': 'Picture in picture, bottom right', 'pip-bl': 'Picture in picture, bottom left',
+    'pip-tl': 'Picture in picture, top left', 'pip-tr': 'Picture in picture, top right', big: 'Big + small', stack: 'One above the other' };
+  var BACKDROP_NAMES = { black: 'Black', theme: 'Theme colours', blur: 'Blurred picture', clubs: 'Club colours', score: 'Scoreboard', info: 'Live info' };
+  var SOUND_NAMES = { '1': 'Screen 1', '2': 'Screen 2', both: 'Both' };
+  function splitLayout() { var l = store.get('splitLayout', 'side'); return Logic.SPLIT_LAYOUTS.indexOf(l) >= 0 ? l : 'side'; }
+  function splitSound() { var s = store.get('splitSound', '1'); return s === '2' || s === 'both' ? s : '1'; }
+  function splitBackdrop() { var b = store.get('splitBackdrop', 'theme'); return Logic.BACKDROPS.indexOf(b) >= 0 ? b : 'theme'; }
+  function place(el, r) { el.style.left = r.left + 'px'; el.style.top = r.top + 'px'; el.style.width = r.width + 'px'; el.style.height = r.height + 'px'; }
+  function unplace(el) { el.style.left = ''; el.style.top = ''; el.style.width = ''; el.style.height = ''; el.style.zIndex = ''; }
+  function splitPart(id, cls, before) {
+    var el = document.getElementById(id);
+    if (!el) { el = h(cls === 'video' ? 'video' : 'div', { id: id }); document.body.insertBefore(el, before || document.getElementById('app')); }
+    return el;
+  }
+  /** Where the videos go: full screen, left of the panel, or the split layout (in the space left of the panel). */
+  function layoutVideos() {
+    var W = panelOpen() ? 1344 : 1920, H = 1080, frame = document.getElementById('split-frame');
+    if (SPLIT.on && SPLIT.el) {
+      var l = splitLayout(), r = Logic.splitRects(l, SPLIT.big, W, H);
+      place(video, r[0]); place(SPLIT.el, r[1]);
+      video.style.zIndex = Logic.isSmall(l, SPLIT.big, 0) ? '2' : '1';
+      SPLIT.el.style.zIndex = Logic.isSmall(l, SPLIT.big, 1) ? '2' : '1';
+      frame = splitPart('split-frame', 'div');
+      place(frame, r[SPLIT.sel]); frame.style.display = 'block';
+      applySound();
+      renderBackdrop();
+      return;
+    }
+    if (frame) frame.style.display = 'none';
+    if (panelOpen()) place(video, Logic.fitRect(0, 0, W, H)); else unplace(video);
+  }
+  function applySound() {
+    if (!SPLIT.on || !SPLIT.el) { video.muted = false; video.volume = 1; return; }
+    var a = Logic.splitAudio(splitSound(), SPLIT.sel);
+    video.muted = a[0].muted; video.volume = a[0].volume;
+    SPLIT.el.muted = a[1].muted; SPLIT.el.volume = a[1].volume;
+  }
+  /** "Both streams are in use: ESPN 1 (recording 'PSV – Ajax'), NPO 1 (watching)." from /streams/status. */
+  function busyText(st) {
+    var n = st.total || 1;
+    var head = n === 1 ? T('The stream is in use: ') : n === 2 ? T('Both streams are in use: ') : T('All %s streams are in use: ').replace('%s', n);
+    return head + (st.uses || []).map(function (u) {
+      var what = u.kind === 'recording' ? T('recording') + (u.title ? " '" + u.title + "'" : '') : u.kind === 'film' ? T('a film') : T('watching');
+      return (u.channel || '?') + ' (' + what + (u.who ? ' · ' + u.who : '') + ')';
+    }).join(', ') + '.';
+  }
+  /** The other live matches with a channel, to pick the second screen from. */
+  function pickSecond(main) {
+    return sportDayFresh().then(function () {
+      var others = Logic.liveOthers(dayLeagues(), main).filter(function (o) { return (o.channels || []).length; });
+      if (!others.length) { toast(T('No other live matches with a channel right now')); return; }
+      dialog(T('Second screen'), [h('div', { class: 'sub', text: T('Which match next to this one?') })], others.slice(0, 8).map(function (o, i) {
+        return btn((o.home.short || o.home.name) + ' – ' + (o.away.short || o.away.name) + ' · ' + matchChannels(o), function () { closeDialog(); secondScreen(o); }, i ? null : 'primary', 'sp2-' + o.id);
+      }).concat([btn(T('Close'), closeDialog)]));
+    }, function (e) { toast(e.message); });
+  }
+  /** Open match o (or a channel group) as the second screen, after asking /streams/status. */
+  function secondScreen(o, force) {
+    var p = S.playing;
+    if (!p || p.mode !== 'live') { toast(T('Start a live channel first')); return Promise.resolve(); }
+    var ids = matchIds(o), g = null, v = null;
+    for (var i = 0; i < ids.length && !g; i++) { g = groupOf(ids[i]); if (g) v = g.variants.filter(function (x) { return x.id === ids[i]; })[0] || pick(g); }
+    if (!g) { toast(T('This channel is not in your channel list')); return Promise.resolve(); }
+    if (g === p.group) { toast(T('That match is on this channel already')); return Promise.resolve(); }
+    var failed = store.get('splitFail', null);
+    if (failed && !force) {
+      dialog(T('Second screen'), [h('p', { text: T('This TV could not play two videos at the same time last time.') })], [
+        btn(T('Try again'), function () { closeDialog(); store.set('splitFail', null); secondScreen(o, true); }, 'primary', 'sp2-retry'),
+        btn('⚽ ' + T('Match info instead'), function () { closeDialog(); openPanel(o.id); }, null, 'sp2-info'),
+        btn(T('Close'), closeDialog)]);
+      return Promise.resolve();
+    }
+    return api('GET', '/streams/status').then(function (st) {
+      var c = Logic.splitCheck(st, g.ids);
+      if (c === 'single' || c === 'busy') {
+        dialog(T('Second screen'), [h('p', { text: c === 'single' ? T('Split screen needs a second stream from the provider') : busyText(st) })], [
+          btn('⚽ ' + T('Match info instead'), function () { closeDialog(); openPanel(o.id); }, 'primary', 'sp2-info'),
+          btn(T('Close'), closeDialog)]);
+        return;
+      }
+      startSplit(g, v, o.id);
+    }, function (e) { toast(e.message); });
+  }
+  function startSplit(g, v, matchId) {
+    var url = (v.streams && (v.streams.ts || v.streams.direct)) || '';
+    if (!url) { toast(T('This channel has no stream')); return; }
+    if (panelOpen()) closePanel();
+    closeSplit(true);
+    var el = splitPart('video2', 'video', video.nextSibling);
+    el.setAttribute('preload', 'auto');
+    el.onplaying = function () { SPLIT.started = true; clearTimeout(SPLIT.timer); };
+    el.onerror = function () { splitFail('error ' + (el.error ? el.error.code : 0)); };
+    el.onended = function () { splitEnded(); };
+    SPLIT.on = true; SPLIT.el = el; SPLIT.g = g; SPLIT.v = v; SPLIT.url = url; SPLIT.matchId = matchId; SPLIT.started = false; SPLIT.retried = false;
+    SPLIT.big = 0; SPLIT.sel = splitSound() === '2' ? 1 : 0;
+    document.body.classList.add('split-on');
+    el.muted = true; el.src = url; el.load();
+    var r = el.play(); if (r && r.catch) r.catch(function () {});
+    layoutVideos();
+    hideOsd();                         // ◀ ▶ YELLOW OK work on the screens straight away
+    clearTimeout(SPLIT.timer); SPLIT.timer = setTimeout(splitCheckStart, SPLIT.CHECK_MS);
+    clearInterval(SPLIT.tick); SPLIT.tick = setInterval(function () { sportDayFresh(true).then(renderBackdrop, function () {}); }, 30000);
+    toast(T('Second screen: ') + g.name + T(' · ◀ ▶ sound · YELLOW layout · Back closes'));
+  }
+  function splitCheckStart() { if (SPLIT.on && !SPLIT.started) splitFail('no picture within ' + Math.round(SPLIT.CHECK_MS / 1000) + ' s'); }
+  /** The second video failed: close it, remember it on this TV, report it, the match info instead. */
+  function splitFail(why) {
+    if (!SPLIT.on) return;
+    var mid = SPLIT.matchId, name = SPLIT.g ? SPLIT.g.name : '';
+    if (SPLIT.started) {          // it played: a lost stream, not this TV (a recording may have taken the slot)
+      closeSplit();
+      api('GET', '/streams/status').then(function (st) { toast(st && st.free === 0 ? busyText(st) : T('The second screen stopped')); }, function () { toast(T('The second screen stopped')); });
+      return;
+    }
+    closeSplit();
+    store.set('splitFail', { at: now(), why: why });
+    report('player', 'Second screen (split) failed: ' + why, navigator.userAgent, 'split ' + name);
+    toast(T('This TV cannot play two videos at the same time'));
+    if (mid) openPanel(mid);
+  }
+  function splitEnded() {
+    if (!SPLIT.on) return;
+    if (!SPLIT.retried) { SPLIT.retried = true; SPLIT.el.src = SPLIT.url; SPLIT.el.load(); var r = SPLIT.el.play(); if (r && r.catch) r.catch(function () {}); return; }
+    splitFail('ended');
+  }
+  function closeSplit(quiet) {
+    clearTimeout(SPLIT.timer); clearInterval(SPLIT.tick); clearInterval(SPLIT.bgTimer); SPLIT.bgTimer = null;
+    var el = document.getElementById('video2');
+    if (el) { el.onerror = null; el.onended = null; el.onplaying = null; try { el.pause(); el.removeAttribute('src'); el.load(); } catch (e) { /* gone */ } el.remove(); }
+    ['split-frame', 'split-bg'].forEach(function (id) { var x = document.getElementById(id); if (x) x.remove(); });
+    var was = SPLIT.on;
+    SPLIT.on = false; SPLIT.el = null; SPLIT.g = null; SPLIT.matchId = null; SPLIT.sel = 0; SPLIT.big = 0;
+    document.body.classList.remove('split-on');
+    video.muted = false; video.volume = 1;
+    if (!quiet) layoutVideos();
+    return was;
+  }
+  function cycleLayout() {
+    var l = Logic.nextLayout(splitLayout()); store.set('splitLayout', l); layoutVideos(); toast(T(LAYOUT_NAMES[l]));
+  }
+  function setSound(s) { store.set('splitSound', s); if (s !== 'both') SPLIT.sel = s === '2' ? 1 : 0; layoutVideos(); }
+  function cycleSound() { var order = ['1', '2', 'both'], s = order[(order.indexOf(splitSound()) + 1) % 3]; setSound(s); toast('🔊 ' + T(SOUND_NAMES[s])); }
+  /** ◀ ▶: select the screen on that side (the sound goes with it, unless "Both": then it is the loud one). */
+  function splitSelect(k) {
+    var r = Logic.splitRects(splitLayout(), SPLIT.big, 1920, 1080), c0 = r[0].left + r[0].width / 2, c1 = r[1].left + r[1].width / 2;
+    var sel = Math.abs(c0 - c1) < 40 ? 1 - SPLIT.sel : (k === K.LEFT) === (c0 < c1) ? 0 : 1;
+    SPLIT.sel = sel;
+    if (splitSound() !== 'both') store.set('splitSound', sel ? '2' : '1');
+    layoutVideos();
+  }
+  /** OK on the small screen: it becomes the big one. */
+  function splitOk() {
+    if (!Logic.isSmall(splitLayout(), SPLIT.big, SPLIT.sel)) return false;
+    SPLIT.big = SPLIT.sel; layoutVideos(); return true;
+  }
+  /** The match of screen i (0 the first, 1 the second), from /sport/day. */
+  function screenMatch(i) {
+    if (i === 1) return SPLIT.matchId ? matchById(SPLIT.matchId) : null;
+    return S.playing && S.playing.matchId ? matchById(S.playing.matchId) : null;
+  }
+  function clubColor(t, d) { var c = (t && t.color) || ''; return c ? (c.charAt(0) === '#' ? c : '#' + c) : d; }
+  /** The space around the videos: 6 views (the "Split screen" sheet); without a match: the theme's colours. */
+  function renderBackdrop() {
+    if (!SPLIT.on) return;
+    var bg = splitPart('split-bg', 'div', video);
+    var m0 = screenMatch(0), m1 = screenMatch(1), m = screenMatch(SPLIT.sel) || m0 || m1;
+    var kind = Logic.backdropKind(splitBackdrop(), !!m);
+    if (kind !== 'blur') { clearInterval(SPLIT.bgTimer); SPLIT.bgTimer = null; }
+    if (kind === 'blur' && SPLIT.bgTimer && bg.className === 'bd-blur') return;     // the canvas keeps drawing
+    bg.className = 'bd-' + kind; bg.innerHTML = ''; bg.style.background = '';
+    if (kind === 'clubs') {
+      bg.style.background = 'linear-gradient(90deg, ' + clubColor(m.home, '#0670b3') + ' 0%, #05070d 50%, ' + clubColor(m.away, '#ef3b2f') + ' 100%)';
+      bg.appendChild(teamLogo(m.home, 'bd-crest left')); bg.appendChild(teamLogo(m.away, 'bd-crest right'));
+    } else if (kind === 'score') {
+      bg.appendChild(h('div', { class: 'bd-bar' }, [m0, m1].filter(Boolean).map(function (x) {
+        var hid = scoreHidden(x);
+        return h('div', { class: 'bd-match' }, teamLogo(x.home, 'small'), h('span', { text: (x.home.short || x.home.name) + '  ' + scoreText(x, hid) + '  ' + (x.away.short || x.away.name) }),
+          teamLogo(x.away, 'small'), matchClock(x));
+      })));
+    } else if (kind === 'info') {
+      var others = Logic.liveOthers(dayLeagues(), m.id).filter(function (x) { return [m0 && m0.id, m1 && m1.id].indexOf(x.id) < 0; }).slice(0, 6);
+      var goals = [];
+      [m0, m1].filter(Boolean).forEach(function (x) { if (!scoreHidden(x)) (x.goals || []).forEach(function (g) { goals.push((g.minute || '') + ' ⚽ ' + (g.player || '') + ' (' + (g.team === 'home' ? x.home.short || x.home.name : x.away.short || x.away.name) + ')'); }); });
+      bg.appendChild(h('div', { class: 'bd-strip' },
+        goals.length ? h('div', { class: 'bd-goals ellipsis', text: goals.slice(-4).join('   ') }) : null,
+        h('div', { class: 'bd-others ellipsis', text: others.length ? T('Also live: ') + others.map(function (x) {
+          return (x.home.short || x.home.name) + ' ' + scoreText(x, scoreHidden(x)) + ' ' + (x.away.short || x.away.name) + ' ' + (x.clock || ''); }).join('  ·  ') : T('No other live matches right now') })));
+    } else if (kind === 'blur') {
+      var cv = h('canvas', { class: 'bd-canvas' }); cv.width = 64; cv.height = 36;
+      bg.appendChild(cv);
+      var draw = function () {
+        var src = SPLIT.sel === 1 && SPLIT.el ? SPLIT.el : video;
+        try { cv.getContext('2d').drawImage(src, 0, 0, 64, 36); }
+        catch (e) {                     // the TV's video plane cannot be drawn: a blurred logo of the channel
+          clearInterval(SPLIT.bgTimer); SPLIT.bgTimer = null;
+          var g = SPLIT.sel === 1 ? SPLIT.g : S.playing && S.playing.group;
+          bg.innerHTML = ''; bg.className = g && g.logo ? 'bd-blur still' : 'bd-theme';
+          if (g && g.logo) bg.appendChild(h('img', { class: 'bd-canvas', src: g.logo }));
+        }
+      };
+      draw();
+      if (bg.className === 'bd-blur') SPLIT.bgTimer = setInterval(draw, 1000);    // 1 frame a second: cheap
+    }
+  }
+  /** The "Split screen" sheet: layout, backdrop and sound, with small pictures of each (per profile). */
+  function splitSettings(focusId) {
+    var cur = splitLayout(), bd = splitBackdrop(), snd = splitSound();
+    var redo = function (id) { closeDialog(); splitSettings(id); };
+    var thumb = function (l) {
+      var r = Logic.splitRects(l, 0, 192, 108);
+      return h('div', { class: 'ss-thumb' }, r.map(function (x, i) {
+        return h('i', { class: i ? 'b' : 'a', style: { left: x.left + 'px', top: x.top + 'px', width: x.width + 'px', height: x.height + 'px', zIndex: Logic.isSmall(l, 0, i) ? 2 : 1 } });
+      }));
+    };
+    var layouts = Logic.SPLIT_LAYOUTS.map(function (l) {
+      return h('div', { class: 'ss-item f' + (l === cur ? ' on' : ''), 'data-id': 'ss-l-' + l, onclick: function () { store.set('splitLayout', l); layoutVideos(); redo('ss-l-' + l); } },
+        thumb(l), h('div', { class: 'ss-name', text: T(LAYOUT_NAMES[l]) }));
+    });
+    var backs = Logic.BACKDROPS.map(function (b) {
+      return h('div', { class: 'ss-item f' + (b === bd ? ' on' : ''), 'data-id': 'ss-b-' + b, onclick: function () { store.set('splitBackdrop', b); renderBackdrop(); redo('ss-b-' + b); } },
+        h('div', { class: 'ss-thumb ss-bd-' + b }, h('i', { class: 'a', style: { left: '0px', top: '27px', width: '96px', height: '54px' } }), h('i', { class: 'b', style: { left: '96px', top: '27px', width: '96px', height: '54px' } })),
+        h('div', { class: 'ss-name', text: T(BACKDROP_NAMES[b]) }));
+    });
+    var sounds = ['1', '2', 'both'].map(function (s) { return btn('🔊 ' + T(SOUND_NAMES[s]), function () { setSound(s); redo('ss-s-' + s); }, s === snd ? 'on' : '', 'ss-s-' + s); });
+    dialog(T('Split screen'), [
+      h('div', { class: 'section', text: T('Layout') + ' · ' + T('YELLOW switches') }), h('div', { class: 'ss-row' }, layouts),
+      h('div', { class: 'section', text: T('Around the pictures') }), h('div', { class: 'ss-row' }, backs),
+      h('div', { class: 'section', text: T('Sound') }), h('div', { class: 'sub', text: T('Both: the selected screen loud, the other one softer') }), h('div', { class: 'ss-row' }, sounds),
+    ], [btn(T('Close'), closeDialog, null, 'ss-close')]);
+    var dlg = document.querySelector('#overlay .scrim:last-child .dialog'); if (dlg) dlg.classList.add('ss-dialog');
+    if (focusId) Nav.refresh(focusId); else Nav.refresh('ss-l-' + cur);
+  }
+
   // --- keys ----------------------------------------------------------------------------------------------------
 
   document.addEventListener('keydown', function (e) {
@@ -4140,9 +4599,11 @@
     if (k === K.BACK || k === K.ESC || (k === K.BACKSPACE && !(Nav.current() && Nav.current().tagName === 'INPUT'))) {
       e.preventDefault();
       if (hasDialog) { closeDialog(); return; }
+      if (S.playing && panelOpen()) { closePanel(); return; }
       if (S.radio) { stopRadio(); return; }
       if (ov.querySelector('.chlist')) { ov.innerHTML = ''; return; }
       if (S.playing && S.playing.controls && ov.querySelector('.osd .ctl')) { hideOsd(); return; }
+      if (S.playing && SPLIT.on) { closeSplit(); toast(T('Second screen closed')); return; }
       if (S.playing) { stopVideo(); return; }
       if (S.view === 'details') { closeDetails(); return; }
       if (S.view === 'films' && S.seriesShow) { closeShow(); return; }
@@ -4150,8 +4611,17 @@
       return;   // webOS: the system handles Back on the start screen (leaves the app)
     }
     if (hasDialog && S.pinOpen && k >= 48 && k <= 57) { S.pinOpen(k - 48); e.preventDefault(); return; }
+    if (S.playing && !hasDialog && panelOpen()) {
+      if (panelKey(k, e)) { e.preventDefault(); return; }
+    }
     if (S.playing && !hasDialog && !ov.querySelector('.chlist') && !ov.querySelector('.busy')) {
       var p = S.playing;
+      if (k === K.BLUE && p.mode === 'live') { openPanel(SPLIT.on && SPLIT.sel === 1 ? SPLIT.matchId : null); e.preventDefault(); return; }
+      if (SPLIT.on && !ov.querySelector('.osd .f')) {
+        if (k === K.LEFT || k === K.RIGHT) { splitSelect(k); e.preventDefault(); return; }
+        if (k === K.YELLOW) { cycleLayout(); e.preventDefault(); return; }
+        if (k === K.OK) { splitOk(); e.preventDefault(); return; }
+      }
       // the buttons on the screen stay while they are used
       if (p.controls && ov.querySelector('.osd .ctl') && !video.paused) { clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 10000); }
       if (k === K.CH_UP) { zap(1); e.preventDefault(); return; }
@@ -4212,7 +4682,8 @@
 
   // for the tests (node + jsdom): run the timer work now instead of waiting for it
   window.TVProxyApp = { state: S, deviceId: DEVICE_ID, tick: function () { checkReminders(); checkSoon(); return loadStatus(); },
-    pollCast: function () { return pollCast(); }, pollGoals: function () { return pollGoals(); }, goalQueue: GOAL, remote: REMOTE, vizReal: function () { return !!(viz && viz.isReal()); }, hello: function () { return hello(); }, tickClock: function () { tickClock(); } };
+    pollCast: function () { return pollCast(); }, pollGoals: function () { return pollGoals(); }, goalQueue: GOAL, remote: REMOTE, vizReal: function () { return !!(viz && viz.isReal()); }, hello: function () { return hello(); }, tickClock: function () { tickClock(); },
+    split: SPLIT, panel: MI, splitCheckStart: function () { splitCheckStart(); }, loadPanel: function () { return loadPanel(); } };
 
   start();
 })();
