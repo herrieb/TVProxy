@@ -1329,7 +1329,7 @@ async def _open_upstream_inner(request, session, upstream_url, headers, timeout,
 
     # Record session: mark this viewer as currently active.
     sessions = request.app["sessions"]
-    sessions.touch(viewer["id"], channel["id"], request, started_at=None)
+    await sessions.touch(viewer["id"], channel["id"], request, started_at=None)
 
     return web.Response(
         text=rewritten,
