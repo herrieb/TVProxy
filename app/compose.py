@@ -1,0 +1,552 @@
+"""Two screens in one video (docs/PARTNER.md "Split screen on the TV"): the partner server (srv01) side.
+
+An LG TV can play only one <video> at a time, so its split screen is made here: one ffmpeg reads both inputs,
+puts them in the TV's layout on a backdrop, mixes the chosen sound and writes 1920x1080 H.264 + AAC as HLS.
+VAAPI (the Intel GPU) when it works, else software x264 (fewer frames). One at a time on this server.
+
+The leading server (the Pi) calls `POST /api/app/v1/compose/start` with the partner token (or the owner does);
+the inputs are a URL the Pi made (a short-lived signed live/recording link on the Pi), a channel of this server
+or a recording of this server. The answer has a URL under `/compose/<token>/index.m3u8`: the token is random and
+lives as long as the compose, so the TV's <video> needs no header. A change (layout, sound, backdrop, a seek in a
+recording) is a new compose with `replace`: a new token, the TV loads the new URL. Nobody fetching for
+IDLE_STOP seconds, `POST /compose/stop`, or a newer compose ends it.
+
+Nothing here logs a token or a provider URL: ffmpeg's output is masked before it is logged or answered.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import logging
+import os
+import re
+import secrets
+import shutil
+import tempfile
+import time
+from pathlib import Path
+
+logger = logging.getLogger("tvproxy.compose")
+
+W, H = 1920, 1080
+LAYOUTS = ("side", "pip-br", "pip-bl", "pip-tl", "pip-tr", "big", "stack")
+BACKDROPS = ("black", "theme", "blur", "clubs", "score", "info")
+IDLE_STOP = 30.0              # nobody fetched the playlist or a segment this long: stop
+FIRST_FETCH = 60.0            # ... but give the TV this long for its first fetch
+READY_WAIT = 25.0             # start waits this long for the first segments
+SEGMENTS_READY = 2
+MAX_FAILS = 6                 # ffmpeg runs that made nothing, in a row: give up
+RETRY_DELAY = 3.0             # provider B refuses a new stream for a moment after the last one ended
+IDLE_CHECK = 5.0
+VAAPI_DEVICE = os.environ.get("TVPROXY_VAAPI_DEVICE", "/dev/dri/renderD128")
+FFMPEG = os.environ.get("TVPROXY_FFMPEG", "ffmpeg")
+HEX = re.compile(r"^#?[0-9a-fA-F]{6}$")
+TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+NAME = re.compile(r"^(index\.m3u8|s\d{5}\.ts)$")
+
+
+class ComposeError(Exception):
+    def __init__(self, code: str, message: str, status: int = 400):
+        super().__init__(message)
+        self.code, self.message, self.status = code, message, status
+
+
+# ---- geometry (the same as the TV's Logic.splitRects, webos/app/js/logic.js) ------------------------------------
+
+def _fit(x: float, y: float, w: float, h: float) -> dict:
+    vw = min(w, h * 16 / 9)
+    vh = vw * 9 / 16
+    return {"left": round(x + (w - vw) / 2), "top": round(y + (h - vh) / 2), "width": round(vw), "height": round(vh)}
+
+
+def split_rects(layout: str, big: int = 0, w: int = W, h: int = H) -> list[dict]:
+    """[rect of screen 0, rect of screen 1]; big = the big one (pip, big + small) or the left/top one."""
+    m = 32
+    if layout == "side":
+        a, b = _fit(0, 0, w / 2, h), _fit(w / 2, 0, w / 2, h)
+    elif layout == "stack":
+        a, b = _fit(0, 0, w, h / 2), _fit(0, h / 2, w, h / 2)
+    elif layout == "big":
+        bw = round(w * 0.7)
+        a, b = _fit(0, 0, bw, h), _fit(bw + 16, 0, w - bw - 16, h)
+    else:
+        a = _fit(0, 0, w, h)
+        sw = round(w * 0.28)
+        sh = round(sw * 9 / 16)
+        c = layout[4:] or "br"
+        b = {"left": a["left"] + m if c[1] == "l" else a["left"] + a["width"] - sw - m,
+             "top": a["top"] + m if c[0] == "t" else a["top"] + a["height"] - sh - m, "width": sw, "height": sh}
+    return [b, a] if big else [a, b]
+
+
+def is_small(layout: str, big: int, i: int) -> bool:
+    return (layout.startswith("pip") or layout == "big") and i != big
+
+
+def _even(rect: dict) -> dict:
+    """yuv420 wants even sizes and positions."""
+    return {k: int(v) // 2 * 2 for k, v in rect.items()}
+
+
+# ---- the request ------------------------------------------------------------------------------------------------
+
+def clean_options(body: dict) -> dict:
+    """layout, big, backdrop, audio ('1', '2', 'both'), sel (the loud / selected screen), colors."""
+    layout = body.get("layout") if body.get("layout") in LAYOUTS else "side"
+    backdrop = body.get("backdrop") if body.get("backdrop") in BACKDROPS else "theme"
+    audio = str(body.get("audio") or "1")
+    audio = {"a": "1", "b": "2", "A": "1", "B": "2"}.get(audio, audio)
+    if audio not in ("1", "2", "both"):
+        audio = "1"
+    sel = 1 if str(body.get("sel", "")) == "1" else (1 if audio == "2" else 0)
+    big = 1 if str(body.get("big", "0")) == "1" else 0
+    colors = []
+    for c in (body.get("colors") or [])[:3]:
+        if isinstance(c, str) and HEX.match(c):
+            colors.append("#" + c.lstrip("#").lower())
+    return {"layout": layout, "big": big, "backdrop": backdrop, "audio": audio, "sel": sel, "colors": colors}
+
+
+def _gradient_colors(opts: dict) -> list[str]:
+    cols = opts["colors"]
+    if opts["backdrop"] in ("score", "info"):
+        return ["#0b1020", "#05070d"]
+    if opts["backdrop"] == "clubs":
+        return [cols[0] if cols else "#0670b3", "#05070d", cols[1] if len(cols) > 1 else "#ef3b2f"]
+    return [cols[0] if cols else "#ef3b2f", "#05070d", cols[1] if len(cols) > 1 else "#0670b3"]      # theme
+
+
+# ---- the ffmpeg command -----------------------------------------------------------------------------------------
+
+def build_command(inputs: list[dict], opts: dict, mode: str, out_dir: str, silent: tuple = ()) -> list[str]:
+    """The ffmpeg command for two inputs. inputs: [{"src": path or URL, "live": bool, "offset": s}, ...];
+    mode 'vaapi' or 'software'; silent: the inputs whose sound is missing (a silent source instead)."""
+    fps = 50 if mode == "vaapi" else 25
+    cmd = [os.environ.get("TVPROXY_FFMPEG", FFMPEG), "-hide_banner", "-nostats", "-loglevel", "warning", "-nostdin"]
+    if mode == "vaapi":
+        cmd += ["-init_hw_device", f"vaapi=va:{VAAPI_DEVICE}", "-filter_hw_device", "va"]
+    for inp in inputs:
+        src = str(inp["src"])
+        http = src.startswith(("http://", "https://"))
+        cmd += ["-thread_queue_size", "1024"]
+        if mode == "vaapi":
+            cmd += ["-hwaccel", "vaapi", "-hwaccel_device", "va", "-hwaccel_output_format", "vaapi"]
+        if http:
+            cmd += ["-rw_timeout", "20000000"]
+        if not inp.get("live"):
+            cmd += ["-re"]                       # a recording: as fast as it plays, not as fast as it reads
+            if float(inp.get("offset") or 0) > 0:
+                cmd += ["-ss", f"{float(inp['offset']):.1f}"]
+        elif http and not src.split("?")[0].endswith(".m3u8"):
+            cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "4"]
+        cmd += ["-i", src]
+    n = len(inputs)
+    if silent:
+        cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+    rects = [_even(r) for r in split_rects(opts["layout"], opts["big"])]
+    parts = []
+    # the backdrop: drawn once and repeated (cheap), or black, or the blurred picture of the selected screen
+    if opts["backdrop"] in ("theme", "clubs", "score", "info"):
+        cols = _gradient_colors(opts)
+        if opts["backdrop"] == "clubs":
+            pos = f"x0=0:y0={H // 2}:x1={W}:y1={H // 2}"
+        elif opts["backdrop"] in ("score", "info"):
+            pos = f"x0={W // 2}:y0=0:x1={W // 2}:y1={H}"
+        else:
+            pos = f"x0=0:y0=0:x1={W}:y1={H}"
+        cs = ":".join(f"c{i}={c.replace('#', '0x')}" for i, c in enumerate(cols))
+        parts.append(f"gradients=s={W}x{H}:{cs}:nb_colors={len(cols)}:{pos}:speed=0:r={fps}:d={1 / fps:.3f},"
+                     f"format=yuv420p,loop=loop=-1:size=1,setpts=N/{fps}/TB[bg]")
+    else:
+        parts.append(f"color=c=black:s={W}x{H}:r={fps},format=yuv420p[bg]")
+    for i in range(n):
+        r = rects[i]
+        if mode == "vaapi":
+            parts.append(f"[{i}:v:0]format=nv12|vaapi,hwupload,deinterlace_vaapi=auto=1,scale_vaapi=w={r['width']}:h={r['height']}:format=nv12,"
+                         f"hwdownload,format=nv12,setpts=PTS-STARTPTS,fps={fps},setsar=1[v{i}]")
+        else:
+            parts.append(f"[{i}:v:0]yadif=deint=interlaced,scale={r['width']}:{r['height']}:flags=bilinear,"
+                         f"setpts=PTS-STARTPTS,fps={fps},setsar=1,format=yuv420p[v{i}]")
+    base = "bg"
+    if opts["backdrop"] == "blur" and n:
+        s = min(opts["sel"], n - 1)
+        parts.append(f"[v{s}]split[v{s}][bs]")
+        parts.append(f"[bs]scale=64:36,boxblur=2:1,eq=brightness=-0.25,scale={W}:{H}:flags=bilinear,setsar=1[bl]")
+        parts.append("[bg][bl]overlay=eof_action=pass:format=yuv420[bgb]")
+        base = "bgb"
+    order = sorted(range(n), key=lambda i: 1 if is_small(opts["layout"], opts["big"], i) else 0)
+    for k, i in enumerate(order):
+        out = f"o{k}"
+        parts.append(f"[{base}][v{i}]overlay=x={rects[i]['left']}:y={rects[i]['top']}:eof_action=pass:format=yuv420[{out}]")
+        base = out
+    if mode == "vaapi":
+        parts.append(f"[{base}]format=nv12,hwupload[vout]")
+    else:
+        parts.append(f"[{base}]format=yuv420p[vout]")
+    # the sound: screen 1, screen 2, or both (the selected one loud, the other at 40 %)
+    def a_in(i: int) -> str:
+        return f"[{n}:a:0]" if i in silent else f"[{i}:a:0]"
+    want = [0] if opts["audio"] == "1" else [1] if opts["audio"] == "2" else [0, 1]
+    want = [i for i in want if i < n] or [0]
+    for i in want:
+        parts.append(f"{a_in(i)}asetpts=PTS-STARTPTS,aresample=48000:async=1000,"
+                     f"aformat=sample_fmts=fltp:channel_layouts=stereo[a{i}]")
+    if len(want) == 2:
+        w0, w1 = (1, 0.4) if opts["sel"] == 0 else (0.4, 1)
+        parts.append(f"[a0][a1]amix=inputs=2:duration=longest:normalize=0:weights={w0} {w1}[aout]")
+    else:
+        parts.append(f"[a{want[0]}]anull[aout]")
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[vout]", "-map", "[aout]"]
+    if mode == "vaapi":
+        cmd += ["-c:v", "h264_vaapi", "-b:v", "6M", "-maxrate", "8M", "-bufsize", "12M", "-g", str(fps * 2)]
+    else:
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", "5M", "-maxrate", "6M",
+                "-bufsize", "10M", "-g", str(fps * 2), "-pix_fmt", "yuv420p"]
+    cmd += ["-c:a", "aac", "-b:a", "160k", "-ac", "2",
+            "-f", "hls", "-hls_time", "2", "-hls_list_size", "10", "-hls_delete_threshold", "4",
+            "-hls_flags", "delete_segments+append_list+discont_start+independent_segments+omit_endlist",
+            "-hls_segment_filename", os.path.join(out_dir, "s%05d.ts"), os.path.join(out_dir, "index.m3u8")]
+    return cmd
+
+
+_URL = re.compile(r"(https?://[^/\s'\"]+)[^\s'\"]*")
+
+
+def mask(text: str) -> str:
+    """ffmpeg's output without tokens: every URL becomes its scheme and host."""
+    return _URL.sub(lambda m: m.group(1) + "/…", text or "")
+
+
+def vaapi_ok() -> bool:
+    if os.environ.get("TVPROXY_COMPOSE_VAAPI", "1") == "0":
+        return False
+    return os.access(VAAPI_DEVICE, os.R_OK | os.W_OK)
+
+
+# ---- the running compose ----------------------------------------------------------------------------------------
+
+class Compose:
+    def __init__(self, who: str, inputs: list[dict], opts: dict, base: Path, label: str = ""):
+        self.id = secrets.token_hex(8)
+        self.token = secrets.token_urlsafe(18)
+        self.who, self.inputs, self.opts, self.label = who, inputs, opts, label
+        self.dir = base / self.token
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.started = time.time()
+        self.last_fetch = 0.0
+        self.stopped = False
+        self.mode = ""
+        self.error = ""
+        self.runs = 0
+        self.proc: asyncio.subprocess.Process | None = None
+        self.task: asyncio.Task | None = None
+        self.tail: collections.deque = collections.deque(maxlen=40)
+
+    def segments(self) -> int:
+        try:
+            return (self.dir / "index.m3u8").read_text().count("#EXTINF")
+        except OSError:
+            return 0
+
+    def made_since(self, t: float) -> bool:
+        try:
+            return any(p.stat().st_mtime >= t for p in self.dir.glob("s*.ts"))
+        except OSError:
+            return False
+
+    def ready(self) -> bool:
+        return self.segments() >= SEGMENTS_READY
+
+    def public(self, base_url: str) -> dict:
+        return {"id": self.id, "url": f"{base_url}/api/app/v1/compose/{self.token}/index.m3u8", "encoder": self.mode,
+                "ready": self.ready(), "since": round(self.started, 1), "error": self.error,
+                "layout": self.opts["layout"], "backdrop": self.opts["backdrop"], "audio": self.opts["audio"]}
+
+
+class Composer:
+    """At most one compose at a time; owns the ffmpeg and its folder."""
+
+    def __init__(self, base: str | None = None):
+        self.base = Path(base or os.path.join(tempfile.gettempdir(), "berrie-compose"))
+        self.current: Compose | None = None
+        self._lock = asyncio.Lock()
+        self._watch: asyncio.Task | None = None
+
+    def by_token(self, token: str) -> Compose | None:
+        c = self.current
+        return c if c and not c.stopped and secrets.compare_digest(c.token, token) else None
+
+    async def start(self, who: str, inputs: list[dict], opts: dict, replace: str = "", label: str = "") -> Compose:
+        async with self._lock:
+            c = self.current
+            if c and not c.stopped:
+                if replace != c.id and who != c.who:
+                    since = time.strftime("%H:%M", time.localtime(c.started))
+                    raise ComposeError("COMPOSE_BUSY", f"This server already combines two screens (since {since}"
+                                       f"{', for ' + c.label if c.label else ''}). Only one at a time.", 409)
+                await self._stop(c)
+            c = Compose(who, inputs, opts, self.base, label)
+            self.current = c
+            c.task = asyncio.create_task(self._supervise(c))
+            if self._watch is None or self._watch.done():
+                self._watch = asyncio.create_task(self._idle_loop())
+            return c
+
+    async def wait_ready(self, c: Compose, timeout: float = READY_WAIT) -> bool:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and not c.stopped:
+            if c.ready():
+                return True
+            if c.task is not None and c.task.done():
+                break                                # it gave up
+            await asyncio.sleep(0.3)
+        return c.ready()
+
+    async def stop(self, cid: str = "") -> bool:
+        async with self._lock:
+            c = self.current
+            if not c or c.stopped or (cid and cid != c.id):
+                return False
+            await self._stop(c)
+            return True
+
+    async def close(self) -> None:
+        if self._watch:
+            self._watch.cancel()
+        if self.current:
+            await self._stop(self.current)
+
+    async def _stop(self, c: Compose) -> None:
+        c.stopped = True
+        if c.proc and c.proc.returncode is None:
+            try:
+                c.proc.terminate()
+                await asyncio.wait_for(c.proc.wait(), 5)
+            except (ProcessLookupError, asyncio.TimeoutError):
+                try:
+                    c.proc.kill()
+                except ProcessLookupError:
+                    pass
+        if c.task and not c.task.done() and c.task is not asyncio.current_task():
+            c.task.cancel()
+        shutil.rmtree(c.dir, ignore_errors=True)
+        logger.info("compose-stop id=%s runs=%d encoder=%s", c.id, c.runs, c.mode)
+
+    async def _idle_loop(self) -> None:
+        while True:
+            await asyncio.sleep(IDLE_CHECK)
+            c = self.current
+            if not c or c.stopped:
+                continue
+            seen = c.last_fetch or 0
+            if (seen and time.time() - seen > IDLE_STOP) or (not seen and time.time() - c.started > FIRST_FETCH):
+                logger.info("compose-idle id=%s", c.id)
+                await self.stop(c.id)
+
+    async def _supervise(self, c: Compose) -> None:
+        modes = ["vaapi", "software"] if vaapi_ok() else ["software"]
+        mode_i, fails, silent = 0, 0, set()
+        while not c.stopped:
+            c.mode = modes[mode_i]
+            cmd = build_command(c.inputs, c.opts, c.mode, str(c.dir), tuple(sorted(silent)))
+            wall0 = time.time()
+            c.runs += 1
+            t0 = time.monotonic()
+            logger.info("compose-run id=%s run=%d encoder=%s layout=%s audio=%s", c.id, c.runs, c.mode,
+                        c.opts["layout"], c.opts["audio"])
+            try:
+                c.proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.DEVNULL,
+                                                              stdout=asyncio.subprocess.DEVNULL,
+                                                              stderr=asyncio.subprocess.PIPE)
+            except OSError as exc:
+                c.error = f"ffmpeg did not start ({type(exc).__name__})"
+                break
+            assert c.proc.stderr is not None
+            async for raw in c.proc.stderr:
+                line = mask(raw.decode("utf-8", "replace").rstrip())
+                if line:
+                    c.tail.append(line)
+            rc = await c.proc.wait()
+            if c.stopped:
+                break
+            text = "\n".join(c.tail)
+            made = c.made_since(wall0)
+            logger.warning("compose-exit id=%s rc=%s encoder=%s after=%.0fs made=%s last=%s", c.id, rc, c.mode,
+                           time.monotonic() - t0, made, (c.tail[-1] if c.tail else "")[:200])
+            missing = re.findall(r"Stream specifier ':a:0' in filtergraph description .*?\[(\d+):a:0\]", text) \
+                or re.findall(r"\[(\d+):a:0\].*matches no streams", text)
+            if missing:
+                silent |= {int(x) for x in missing}
+                continue
+            if made and time.monotonic() - t0 > 30:
+                fails = 0
+            else:
+                fails += 1
+            hw = re.search(r"vaapi|VAAPI|hwaccel|hwupload|hwdownload|Impossible to convert|Failed to (create|init)", text)
+            if c.mode == "vaapi" and (hw or fails >= 2) and mode_i + 1 < len(modes):
+                mode_i += 1
+                logger.warning("compose-fallback id=%s to software", c.id)
+                continue
+            if fails >= MAX_FAILS:
+                c.error = (c.tail[-1] if c.tail else f"ffmpeg ended ({rc})")[:300]
+                break
+            await asyncio.sleep(RETRY_DELAY)
+        if not c.stopped and c.error:
+            logger.warning("compose-gave-up id=%s why=%s", c.id, c.error)
+
+
+# ---- the App API (this server as the partner; the owner may use it too) --------------------------------------------
+
+def _loopback() -> str:
+    from .main import LISTEN_HOST, LISTEN_PORT
+    host = LISTEN_HOST if LISTEN_HOST not in ("", "0.0.0.0", "::") else "127.0.0.1"
+    return f"http://{host}:{LISTEN_PORT}"
+
+
+async def resolve_input(request, side: dict) -> dict:
+    """One input of a compose: {"url": ..., "live": bool, "offset": s} (made by the leading server),
+    {"channel": id} (a channel of this server) or {"recording": id, "offset": s, "at": unix} (a recording here)."""
+    from urllib.parse import quote
+    from . import app_api
+    if not isinstance(side, dict):
+        raise ComposeError("BAD_INPUT", "Each screen needs a channel, a recording or a URL")
+    offset = max(0.0, app_api._float(side.get("offset"), 0.0))
+    if side.get("url"):
+        url = str(side["url"])
+        if not url.startswith(("http://", "https://")) or len(url) > 4000:
+            raise ComposeError("BAD_INPUT", "Only http(s) URLs can be combined")
+        return {"src": url, "live": bool(side.get("live")), "offset": 0.0 if side.get("live") else offset}
+    db_path = app_api._db_path(request)
+    if side.get("channel") is not None:
+        from .main import make_live_token
+        cid = app_api._int(side.get("channel"))
+        channel = await request.config_dict["channels"].get(cid) if cid is not None else None
+        allowed = app_api._allowed_ids(request["viewer"])
+        if not channel or not channel.get("enabled") or (allowed and cid not in allowed):
+            raise ComposeError("CHANNEL_NOT_ALLOWED", "This channel is not available here", 403)
+        value, _ = make_live_token(db_path, request["viewer"]["id"], channel["slug"])
+        return {"src": f"{_loopback()}/live/{quote(channel['slug'], safe='')}.m3u8?lk={quote(value)}", "live": True,
+                "offset": 0.0}
+    if side.get("recording") is not None:
+        rid = app_api._int(side.get("recording"))
+        rec = await request.config_dict["recordings"].get(rid) if rid is not None else None
+        if not rec or not (rec["viewer_id"] == request["viewer"]["id"] or app_api._is_manager(request)):
+            raise ComposeError("NOT_FOUND", "No such recording here", 404)
+        path = Path(rec["local_path"]) if rec.get("local_path") else None
+        if rec["status"] == "completed" and path and path.is_file():
+            return {"src": str(path), "live": False, "offset": offset}
+        if rec["status"] == "recording":
+            at = app_api._float(side.get("at"), 0.0)
+            sub = f"/recordings/{rec['id']}/live"
+            pairs = [("from", "start")] if side.get("start") else [("at", f"{at:.1f}")] if at > 0 else []
+            exp = int(time.time()) + app_api.MEDIA_LINK_TTL
+            dev = request["device"]["id"]
+            sig = app_api._link_sig(db_path, app_api._link_canonical(sub, pairs, dev, exp))
+            qs = "&".join([f"{k}={quote(v)}" for k, v in pairs] + [f"dev={dev}", f"exp={exp}", f"sig={sig}"])
+            return {"src": f"{_loopback()}/api/app/v1{sub}?{qs}", "live": False, "offset": 0.0}
+        raise ComposeError("NOT_ON_SERVER", "This recording is not on this server (any more)", 404)
+    raise ComposeError("BAD_INPUT", "Each screen needs a channel, a recording or a URL")
+
+
+def _composer(request) -> Composer:
+    return request.config_dict["composer"]
+
+
+async def _base_url(request) -> str:
+    from . import app_api
+    public = await app_api._public_url(request)
+    if public:
+        return public
+    scheme = (request.headers.get("X-Forwarded-Proto") or request.scheme or "http").split(",")[0].strip()
+    return f"{scheme}://{request.host}"
+
+
+async def app_compose_start(request):
+    """POST /compose/start {"inputs": [a, b], "layout", "big", "backdrop", "audio", "sel", "colors", "who",
+    "label", "replace", "wait"} -> {"id", "url", "encoder", "ready", ...}. Owner / partner token only."""
+    from aiohttp import web
+    from . import app_api
+    if not app_api._is_manager(request):
+        return app_api._error("FORBIDDEN", "Only the owner or the partner server can combine screens", 403)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("inputs"), list) or len(body["inputs"]) != 2:
+        return app_api._error("BAD_INPUT", "Two inputs are needed", 400)
+    try:
+        inputs = [await resolve_input(request, x) for x in body["inputs"]]
+        who = f"dev{request['device']['id']}:{str(body.get('who') or '')[:60]}"
+        c = await _composer(request).start(who, inputs, clean_options(body), str(body.get("replace") or ""),
+                                           str(body.get("label") or "")[:60])
+    except ComposeError as exc:
+        return app_api._error(exc.code, exc.message, exc.status)
+    logger.info("compose-start id=%s who=%s layout=%s backdrop=%s audio=%s kinds=%s", c.id, who, c.opts["layout"],
+                c.opts["backdrop"], c.opts["audio"],
+                ",".join("live" if i["live"] else "file" for i in inputs))
+    if body.get("wait", True):
+        await _composer(request).wait_ready(c)
+        if c.error and not c.ready():
+            return app_api._error("COMPOSE_FAILED", f"Combining did not start: {c.error}", 502)
+    return web.json_response(c.public(await _base_url(request)))
+
+
+async def app_compose_stop(request):
+    """POST /compose/stop {"id"?}: stop it (the id given, or whatever runs)."""
+    from aiohttp import web
+    from . import app_api
+    if not app_api._is_manager(request):
+        return app_api._error("FORBIDDEN", "Only the owner or the partner server can stop it", 403)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    cid = str((body or {}).get("id") or "") if isinstance(body, dict) else ""
+    return web.json_response({"stopped": await _composer(request).stop(cid)})
+
+
+async def app_compose_status(request):
+    from aiohttp import web
+    from . import app_api
+    if not app_api._is_manager(request):
+        return app_api._error("FORBIDDEN", "Owner or partner only", 403)
+    c = _composer(request).current
+    if not c or c.stopped:
+        return web.json_response({"active": False, "vaapi": vaapi_ok()})
+    out = c.public(await _base_url(request))
+    out.update(active=True, who=c.who, runs=c.runs, vaapi=vaapi_ok())
+    return web.json_response(out)
+
+
+async def app_compose_output(request):
+    """GET /compose/<token>/index.m3u8 and its segments: no header (a TV's <video>); the token is the key."""
+    from aiohttp import web
+    token, name = request.match_info["token"], request.match_info["name"]
+    c = _composer(request).by_token(token) if TOKEN.match(token) and NAME.match(name) else None
+    if c is None:
+        return web.json_response({"error": {"code": "NOT_FOUND", "message": "This combined video has ended"}},
+                                 status=404)
+    c.last_fetch = time.time()
+    path = c.dir / name
+    if name == "index.m3u8":
+        end = time.monotonic() + 20
+        while not c.ready() and time.monotonic() < end and not c.stopped and not c.error:
+            await asyncio.sleep(0.3)
+            c.last_fetch = time.time()
+    try:
+        data = await asyncio.to_thread(path.read_bytes)
+    except OSError:
+        return web.json_response({"error": {"code": "NOT_FOUND", "message": "Not (yet) there"}}, status=404)
+    kind = "application/vnd.apple.mpegurl" if name.endswith(".m3u8") else "video/mp2t"
+    return web.Response(body=data, headers={"Content-Type": kind, "Cache-Control": "no-cache, no-store"})
+
+
+OUTPUT_PATH = re.compile(r"^/compose/[A-Za-z0-9_-]{16,64}/(index\.m3u8|s\d{5}\.ts)$")
+
+
+def routes(r) -> None:
+    r.add_post("/compose/start", app_compose_start)
+    r.add_post("/compose/stop", app_compose_stop)
+    r.add_get("/compose/status", app_compose_status)
+    r.add_get(r"/compose/{token:[A-Za-z0-9_-]{16,64}}/{name}", app_compose_output)

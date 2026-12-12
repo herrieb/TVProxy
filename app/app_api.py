@@ -44,6 +44,7 @@ from . import radio as radio_mod
 from . import adskip as adskip_mod
 from . import markers as markers_mod
 from . import tmdb as tmdb_mod
+from . import compose as compose_mod
 
 logger = logging.getLogger("tvproxy.app_api")
 
@@ -556,6 +557,8 @@ async def app_auth_middleware(request: web.Request, handler):
         return await handler(request)      # (radio logos are public pictures: a TV's <img> sends no header)
     if sub.startswith("/cg/"):
         return await handler(request)      # Google Cast: the signature is in the path (gcast.check)
+    if sub.startswith("/compose/") and request.method == "GET" and compose_mod.OUTPUT_PATH.match(sub):
+        return await handler(request)      # a combined split screen (app/compose.py): the random token is the key
     auth = request.headers.get("Authorization", "")
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
     # a valid signed link counts even with a header: a player that follows a redirect from the leading server
@@ -980,6 +983,11 @@ async def app_status(request: web.Request) -> web.Response:
 
 async def app_streams_status(request: web.Request) -> web.Response:
     """GET /streams/status: the provider's stream slots and what uses them (docs/API_SPLIT.md)."""
+    return web.json_response(await streams_status_data(request))
+
+
+async def streams_status_data(request: web.Request) -> dict:
+    """The answer of GET /streams/status (also the split screen's check, app/split.py)."""
     from .stream_slots import db_total
     slots = request.config_dict.get("stream_slots")
     uses = slots.snapshot() if slots is not None else []
@@ -1002,12 +1010,10 @@ async def app_streams_status(request: web.Request) -> web.Response:
     from . import partner as partner_mod
     theirs = await partner_mod.streams_status(_db_path(request))
     if theirs is None:                    # no partner: exactly as before, plus the one source
-        return web.json_response({"total": total, "in_use": len(out), "free": max(0, total - len(out)),
-                                  "uses": out, "sources": [local]})
+        return {"total": total, "in_use": len(out), "free": max(0, total - len(out)), "uses": out, "sources": [local]}
     sources = [local, theirs]
-    return web.json_response({"total": sum(x["total"] for x in sources), "in_use": sum(x["in_use"] for x in sources),
-                              "free": sum(x["free"] for x in sources), "uses": out + theirs["uses"],
-                              "sources": sources})
+    return {"total": sum(x["total"] for x in sources), "in_use": sum(x["in_use"] for x in sources),
+            "free": sum(x["free"] for x in sources), "uses": out + theirs["uses"], "sources": sources}
 
 
 def _versions_db(db, viewer_id: int) -> dict:
@@ -2644,6 +2650,14 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/app/download/{file}", app_download)
     r.add_get("/media-link", app_media_link)
     r.add_get("/live-link/{id}", app_live_link)            # docs/PARTNER.md
+    from . import split as split_mod
+    app["composer"] = compose_mod.Composer()                # two screens in one video (the partner's side)
+
+    async def _close_composer(a):
+        await a["composer"].close()
+    app.on_cleanup.append(_close_composer)
+    compose_mod.routes(r)
+    split_mod.routes(r)                                     # the TV's split screen (the leading server's side)
     r.add_get("/recordings/state", app_recordings_state)
     r.add_get("/adult", app_adult)
     r.add_post("/adult/unlock", app_adult_unlock)

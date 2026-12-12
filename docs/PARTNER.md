@@ -1,6 +1,7 @@
 # The partner server: two servers, two providers, one set of apps
 
-Written 12 Dec 2026. Code: `app/partner.py` (the leading server's side), `app/admin_partner.py` (Admin → Partner on
+Written 12 Dec 2026. Code: `app/partner.py` (the leading server's side), `app/split.py` + `app/compose.py` (the
+TV's split screen as one video, below), `app/admin_partner.py` (Admin → Partner on
 both servers), the partner's side is the normal App API plus `GET /live-link/{id}` and `GET /recordings/state`
 (`app/app_api.py`) and signed live links in `app/main.py`. Tests: `tests/test_partner.py` (two real app instances).
 
@@ -94,6 +95,51 @@ Everything else uses the normal App API of srv01 with that token.
 
 Without a partner (no URL/token, or "Use it" off) nothing changes; `/streams/status` only gets the
 `sources` list with the one local source, and channels/recordings get `"source": "local"`.
+
+## Split screen on the TV: one combined video (12 Dec night, `app/split.py`, `app/compose.py`)
+
+An LG TV plays **one `<video>` at a time** (LG's FAQ; a second one turns the first black). So the TV's split
+screen (webOS 1.36.0) is made on srv01 as **one** video; Android and desktop keep their two real players.
+
+1. The TV asks the Pi `POST /api/app/v1/split/start` with both screens (a channel, a recording with its position,
+   or a recording being recorded with its moment), the layout (the TV's names: side, pip-br/bl/tl/tr, big,
+   stack, plus which one is big), the backdrop, the sound (screen 1, screen 2, both: the selected one at 100 %,
+   the other at 40 %) and the channels it plays itself now.
+2. The Pi checks the streams per source (as `/streams/status`: a Dutch channel needs the Pi's stream, a Turkish
+   one srv01's, a recording none; a channel already open is shared; the TV's own channel makes way). It turns
+   each screen into something srv01 can open: a **Pi channel** = a signed live link on `https://tv.berrie.uk`
+   (`/live/<slug>.m3u8?lk=…`, the same as the partner's live links: no token in it), a **Pi recording** = a signed
+   media link to `/recordings/<id>/file?skip=<byte>` (or `/live?at=`), a **Turkish channel or a recording on
+   srv01** = srv01's own id. Then it calls srv01 `POST /compose/start` with the partner token.
+3. srv01 (`app/compose.py`) runs **one ffmpeg**: both inputs (VAAPI decode on the Intel HD 630, deinterlace and
+   scale on the GPU), the screens laid out on the backdrop in software, H.264 on the GPU (`h264_vaapi`, 6 Mbit,
+   50 frames/s) + AAC, written as HLS (2 s segments) in a private temp folder. No VAAPI, or VAAPI fails: x264
+   veryfast at 25 frames/s. A Turkish channel is read from srv01's own `/live/…?lk=` over 127.0.0.1 (its stream
+   slot, its HLS proxy); a recording on srv01 from its file (`-ss` = the position); recordings are read at their
+   own speed (`-re`). The answer (after the first two segments, up to 25 s) is
+   `https://tv2.berrie.uk/api/app/v1/compose/<random token>/index.m3u8`: the TV plays that in its one `<video>`.
+4. Backdrops: black; theme (the TV sends its two theme colours: a diagonal gradient); blurred picture (the
+   selected screen, small, blurred and darker); club colours (the two clubs' colours left/right); scoreboard and
+   live info (a dark gradient; the TV puts the scoreboard / the goals line over the picture, side by side only).
+5. A change of layout, sound (◀ ▶ moves the sound with the selection), backdrop, the big screen (OK on the small
+   one), the second screen, or a jump in a recording (◀ ▶ ⏪ ⏩ on a recording screen) = `POST /split/update` =
+   a new ffmpeg with the new options and positions and a **new URL** (a few seconds without picture). The TV
+   keeps each screen's position from the combined video's clock (progress, "Ended" with Replay/Close).
+   Pause/rewind are not available while combined (the TV says so).
+6. It ends with `POST /split/stop` (Back, Close second screen, Stop), when nobody fetched the playlist or a
+   segment for 30 s (60 s before the first fetch), or when a newer one replaces it. **One at a time** on srv01:
+   a second TV gets `409 COMPOSE_BUSY` ("Turkey: This server already combines two screens (since 21:05, for
+   twan). Only one at a time."); the same TV replaces its own.
+7. Provider B refuses a new stream for a moment after the previous one ended: ffmpeg is retried (3 s apart, up
+   to 6 runs that made nothing). When the TV played a Turkish channel itself, it stops it before asking.
+8. Errors to the TV: `503 SPLIT_NEEDS_PARTNER` (no partner, or srv01 does not answer), `409 STREAMS_BUSY`,
+   `409 COMPOSE_BUSY`, `502 COMPOSE_FAILED`. The TV then shows the reason, screen 1 goes on alone, and the match
+   info panel opens when there is a match. An older Pi without `/split/start` (404): the TV uses its two
+   `<video>`s as in 1.35.
+9. srv01 needs the GPU inside tv-proxy's sandbox: `deploy/srv01/tv-proxy-vaapi.conf` (a systemd drop-in:
+   `SupplementaryGroups=render`, `BindPaths=/dev/dri/renderD128`, `DeviceAllow=… rw`), installed by
+   `deploy/update-srv01.sh`. `GET /compose/status` (owner/partner) says `"vaapi": true` when it can open it.
+   Nothing logs a URL with a token: ffmpeg's messages are masked (`http://host/…`).
 
 ## Setup (the user)
 

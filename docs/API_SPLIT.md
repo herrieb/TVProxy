@@ -6,6 +6,25 @@ Base: `/api/app/v1`, the same auth as every App API call (`Authorization: Bearer
 
 ## Changes
 
+- 12 Dec (night), **the TV's split screen as one video** (docs/PARTNER.md "Split screen on the TV"): an LG plays
+  one `<video>` at a time, so webOS 1.36.0 asks the Pi `POST /split/start` and plays the one URL it gets (a
+  combined 1920x1080 HLS made on srv01). New App API calls on the Pi, additive (Android and desktop keep their two
+  players and do not use them):
+  - `POST /split/start` `{"a": screen, "b": screen, "layout": "side"|"pip-br"|"pip-bl"|"pip-tl"|"pip-tr"|"big"|"stack",
+    "big": 0|1, "backdrop": "black"|"theme"|"blur"|"clubs"|"score"|"info", "audio": "1"|"2"|"both", "sel": 0|1,
+    "colors": ["#rrggbb", …], "playing": [channel ids this TV plays now]}`; a screen is `{"channel": id}`,
+    `{"recording": id, "offset": s}` or (being recorded) `{"recording": id, "at": unix}` / `{"recording": id,
+    "start": true}` → `200 {"id", "url", "encoder": "vaapi"|"software", "ready", "server": "Turkey", "layout",
+    "backdrop", "audio"}`. The URL needs no header (a random token in the path; CORS on).
+  - `POST /split/update` (same body, plus `"id"`): a new combined video with the new look / sound / positions
+    (a **new URL**; the old one ends). `POST /split/stop` `{"id"}` ends it (also: nobody fetching for 30 s).
+  - The check is the one of section 4 per source (a Dutch channel needs a Pi stream, a Turkish one srv01's,
+    recordings none); the channels in `playing` count as free (the TV lets them go).
+  - Errors: `503 SPLIT_NEEDS_PARTNER` (no partner, or it does not answer), `409 STREAMS_BUSY` (with the uses),
+    `409 COMPOSE_BUSY` ("Turkey: This server already combines two screens … Only one at a time."), `502
+    COMPOSE_FAILED`, `404 NOT_ON_SERVER`, `403 CHANNEL_NOT_ALLOWED`.
+  - On srv01 (partner token or owner): `POST /compose/start`, `POST /compose/stop`, `GET /compose/status`,
+    output `GET /api/app/v1/compose/<token>/index.m3u8` + segments.
 - 12 Dec (evening), **the partner server** (docs/PARTNER.md): the Pi can show a second server's channels (srv01,
   provider B, its own stream). New fields, all additive (nothing old changes meaning when no partner is set up):
   - `/channels` items: `"source": "local" | "partner"`, `"source_name"` (`""` or e.g. `"Turkey"`); a partner

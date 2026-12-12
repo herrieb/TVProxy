@@ -37,6 +37,12 @@ sudo -u tvproxy $DEST/venv/bin/python -c "import sqlite3,os; p=os.environ.get('T
 rsync -a --delete --exclude __pycache__ --chown=root:tvproxy --chmod=D755,F644 $SRC/app/ $DEST/app/
 rsync -a --delete --exclude tools --exclude README.md --chown=root:tvproxy --chmod=D755,F644 $SRC/site/ $DEST/site/
 echo "$COMMIT" > $DEST/VERSION
+if [ -e /dev/dri/renderD128 ] && ! cmp -s $SRC/deploy/srv01/tv-proxy-vaapi.conf /etc/systemd/system/tv-proxy.service.d/vaapi.conf; then
+  # the GPU for the TV's combined split screen (app/compose.py); ffmpeg falls back to software without it
+  install -D -m 644 $SRC/deploy/srv01/tv-proxy-vaapi.conf /etc/systemd/system/tv-proxy.service.d/vaapi.conf
+  systemctl daemon-reload
+  echo "   VAAPI drop-in installed (tv-proxy.service.d/vaapi.conf)"
+fi
 echo "   backup: $DEST/app.bak-$TS and mappings.db.bak-$TS"
 
 if pgrep -u tvproxy -f "ffmpeg.*-i http" >/dev/null; then
