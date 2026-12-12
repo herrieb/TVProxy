@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.32.0';
+  var VERSION = '1.33.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -35,6 +35,9 @@
     return id;
   }
   applyTheme(store.get('theme', 'berrie'));
+  // the club themes show the club's crest where Berrie's logo is (menu)
+  var THEME_LOGOS = { psv: 'img/themes/psv-logo.png', galatasaray: 'img/themes/galatasaray-logo.png' };
+  function themeLogo() { return THEME_LOGOS[store.get('theme', 'berrie')] || null; }
   function profileLang() {
     var p = S.profile || (S.profiles || []).filter(function (x) { return x.id === 0; })[0];
     return (p && p.lang) || store.get('lang', 'en');
@@ -386,27 +389,57 @@
     };
   }
 
+  // the menu: always open, with groups (Live, Media) whose items show under them when the group is chosen
+  var MENU_GROUPS = {
+    live: { label: 'Live', icon: '📺', views: ['live', 'guide', 'radio', 'recordings'] },
+    media: { label: 'Media', icon: '🎬', views: ['films', 'series', 'provider', 'picks'] }
+  };
+  function menuGroupOf(view) {
+    if (view === 'films') return 'media';
+    for (var g in MENU_GROUPS) if (MENU_GROUPS[g].views.indexOf(view) >= 0) return g;
+    return null;
+  }
   function menu() {
-    // a rail of icons; with the focus in it, it opens over the page with the names (zone-focus, nav.js)
-    function item(view, label, icon) {
-      return h('div', { class: 'item f' + (S.view === view ? ' active' : ''), 'data-id': 'menu-' + view,
-        onclick: function () {
-          if (view === 'today') { openToday(); return; }
-          if (view === 'search') { S.view = 'search'; render(); Nav.refresh('search-in'); return; }
-          if (view === 'films' && S.view === 'films') S.seriesShow = null;     // Films again: the list
-          S.view = view; render(); Nav.refresh('menu-' + view);
-          var list = { recordings: 'library', films: 'films', radio: 'radio' }[view];
-          if (list) sync(list);
-          if (view === 'films') sync('series');                      // a quick "anything new?" (usually 304)
-          if (view === 'recordings') loadUpcoming(); // the page that changes most: always checked
-          if (view === 'picks' && (!S.picks || S.picks.error)) loadPicks();
-          if (view === 'sport') { S.sport.sub = null; loadSport(S.sport.date); }
-        } }, h('span', { class: 'ic', text: icon }), h('span', { class: 'lb', text: label }));
+    function go(view, tab) {
+      if (view === 'today') { S.menuOpen = null; openToday(); return; }
+      S.menuOpen = menuGroupOf(view);
+      if (view === 'search') { S.view = 'search'; render(); Nav.refresh('search-in'); return; }
+      if (view === 'films') { S.filmTab = tab || null; S.filmQ = ''; S.seriesShow = null; }   // Films: the page picks its tab
+      S.view = view; render(); Nav.refresh('menu-' + (tab && tab !== 'films' ? tab : view));
+      var list = { recordings: 'library', films: 'films', radio: 'radio' }[view];
+      if (list) sync(list);
+      if (view === 'films') sync('series');                      // a quick "anything new?" (usually 304)
+      if (view === 'recordings') loadUpcoming(); // the page that changes most: always checked
+      if (view === 'picks' && (!S.picks || S.picks.error)) loadPicks();
+      if (view === 'sport') { S.sport.sub = null; loadSport(S.sport.date); }
+    }
+    function active(view, tab) {
+      if (view === 'films') return S.view === 'films' && (tab ? S.filmTab === tab : !S.filmTab || S.filmTab === 'films');
+      return S.view === view;
+    }
+    function item(view, label, icon, tab, sub) {
+      return h('div', { class: 'item f' + (sub ? ' sub-item' : '') + (active(view, tab) ? ' active' : ''), 'data-id': 'menu-' + (tab && tab !== 'films' ? tab : view),
+        onclick: function () { go(view, tab); } }, h('span', { class: 'ic', text: icon }), h('span', { class: 'lb', text: label }));
     }
     var kid = isKid();
-    var links = [item('today', T('Today'), '☀'), item('live', T('Live TV'), '📺'), item('guide', T('Guide'), '📅'),
-      item('search', T('Search'), '🔍'), item('ask', T('Ask Berrie'), '💬'), item('picks', T('Berrie picks'), '👍'), item('sport', T('Sport'), '⚽'),
-      kid ? null : item('recordings', T('Recordings'), '⏺'), item('films', T('Films'), '🎬'), item('radio', T('Radio'), '📻')];
+    var cur = S.view === 'films' ? 'media' : menuGroupOf(S.view);
+    var open = S.menuOpen === undefined ? cur : S.menuOpen;
+    function group(key, children) {
+      var g = MENU_GROUPS[key], isOpen = open === key || cur === key;
+      var head = h('div', { class: 'item f group-head' + (cur === key ? ' in-group' : '') + (isOpen ? ' open' : ''), 'data-id': 'menu-g-' + key,
+        onclick: function () { if (isOpen && cur === key) { S.menuOpen = null; render(); Nav.refresh('menu-g-' + key); return; } children[0].click(); } },
+        h('span', { class: 'ic', text: g.icon }), h('span', { class: 'lb', text: T(g.label) }), h('span', { class: 'chev', text: isOpen ? '▾' : '▸' }));
+      return h('div', { class: 'menu-group' + (isOpen ? ' open' : '') }, head, h('div', { class: 'subs' }, children));
+    }
+    var hasProvider = (S.films || []).some(function (f) { return f.kind === 'provider'; });
+    var live = [item('live', T('TV'), '📺', null, true), item('guide', T('Guide'), '📅', null, true), item('radio', T('Radio'), '📻', null, true)];
+    if (!kid) live.push(item('recordings', T('Recordings'), '⏺', null, true));
+    var media = [item('films', T('Films'), '🎬', null, true)];
+    if (hasProvider) media.push(item('films', T('Provider films'), '🎞', 'provider', true));
+    if (S.series && S.series.length) media.push(item('films', T('Series'), '📺', 'series', true));
+    media.push(item('picks', T('Berrie picks'), '👍', null, true));
+    var links = [item('today', T('Today'), '☀'), group('live', live), group('media', media), item('sport', T('Sport'), '⚽'),
+      item('ask', T('Ask Berrie'), '💬'), item('search', T('Search'), '🔍')];
     // only after Settings → Adult section → Show; never remembered: hidden again when Berrie TV starts
     if (!kid && S.adult.available && S.adult.shown) links.push(item('adult', T('Adult'), '🔒'));
     links.push(h('div', { class: 'spacer' }));
@@ -414,7 +447,7 @@
       h('span', { class: 'ic', text: kid ? '🧸' : '👤' }), h('span', { class: 'lb', text: S.profile ? S.profile.name : profileName(0) })));
     if (!kid) links.push(item('settings', T('Settings'), '⚙'));
     return h('div', { class: 'menu-slot', 'data-zone': 'menu' }, h('div', { class: 'menu' },
-      h('div', { class: 'logo' }, h('img', { src: 'icon.png' }), h('span', { text: 'Berrie TV' })), links));
+      h('div', { class: 'logo' }, h('img', { src: themeLogo() || 'icon.png' }), h('span', { text: 'Berrie TV' })), links));
   }
 
   function statusText(s) {

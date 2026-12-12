@@ -33,7 +33,7 @@ test('the language follows the profile; the main profile sets its own language',
   d.querySelector('[data-id="prof-4"]').click(); await settle(); await settle();
   assert.strictEqual(app.state.profile.id, 4);
   const menu = d.querySelector('#app .menu').textContent;
-  assert.match(menu, /Bugün/); assert.match(menu, /Canlı TV/);
+  assert.match(menu, /Bugün/); assert.match(menu, /Canlı/); assert.match(menu, /Medya/);
   assert.strictEqual(d.documentElement.lang, 'tr');
   d.querySelector('[data-id="menu-settings"]').click(); await settle();
   assert.match(d.getElementById('app').textContent, /Profiller/);

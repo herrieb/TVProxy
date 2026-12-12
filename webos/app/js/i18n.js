@@ -471,6 +471,9 @@
     ['Thanks! Berrie will remember that.', 'Bedankt! Berrie onthoudt het.', 'Teşekkürler! Berrie bunu hatırlayacak.'],
     ['With ', 'Met ', 'Oyuncular: '],
     ['Remote: GREEN like · YELLOW don\'t know · RED don\'t like', 'Afstandsbediening: GROEN leuk · GEEL ken ik niet · ROOD niet leuk', 'Kumanda: YEŞİL beğendim · SARI bilmiyorum · KIRMIZI beğenmedim'],
+    // ---- the menu groups
+    ['Media', 'Media', 'Medya'],
+    ['Provider films', 'Films van de provider', 'Sağlayıcı filmleri'],
     // ---- Sport (matches per league and day, the table, the match page)
     ['Sport', 'Sport', 'Spor'],
     ['Formula 1', 'Formule 1', 'Formula 1'],

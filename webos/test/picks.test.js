@@ -56,14 +56,21 @@ test('Berrie picks: a card with everything, votes by button and colour key, back
   assert.match(d.getElementById('app').textContent, /Film 200/);
 });
 
-test('the menu is a rail of icons that opens with the focus in it', async () => {
+test('the menu stays open, with Live and Media as groups', async () => {
   const { d } = bootPicks();
   await settle(); await settle();
   const slot = d.querySelector('#app .menu-slot');
-  assert.ok(slot && slot.querySelector('[data-id="menu-today"] .ic') && slot.querySelector('[data-id="menu-today"] .lb'));
-  assert.ok(!slot.classList.contains('zone-focus'), 'closed while the focus is on the page');
-  d.defaultView.Nav.focus(d.querySelector('[data-id="menu-live"]')); await settle();   // into the menu (jsdom has no layout)
-  assert.ok(d.querySelector('#app .menu-slot').classList.contains('zone-focus'), 'open with the focus in it');
+  assert.ok(slot.querySelector('[data-id="menu-today"] .lb'), 'the names are always there');
+  const live = slot.querySelector('[data-id="menu-g-live"]').parentNode, media = slot.querySelector('[data-id="menu-g-media"]').parentNode;
+  assert.ok(live.querySelector('[data-id="menu-live"]') && live.querySelector('[data-id="menu-guide"]') && live.querySelector('[data-id="menu-radio"]') && live.querySelector('[data-id="menu-recordings"]'));
+  assert.ok(media.querySelector('[data-id="menu-films"]') && media.querySelector('[data-id="menu-picks"]'));
+  assert.ok(!live.classList.contains('open') && !media.classList.contains('open'), 'closed on Today');
+  d.querySelector('[data-id="menu-g-live"]').click(); await settle();
+  assert.ok(d.querySelector('[data-id="menu-g-live"]').parentNode.classList.contains('open'), 'Live opens');
+  assert.ok(d.querySelector('[data-id="menu-live"]').classList.contains('active'), 'and goes to TV');
+  d.querySelector('[data-id="menu-g-media"]').click(); await settle();
+  assert.ok(d.querySelector('[data-id="menu-films"]').classList.contains('active'), 'Media goes to Films');
+  assert.ok(!d.querySelector('[data-id="menu-g-live"]').parentNode.classList.contains('open'), 'one group open at a time');
 });
 
 test('a question round: actors as cards, the answer goes into the steering, undo takes it back', async () => {

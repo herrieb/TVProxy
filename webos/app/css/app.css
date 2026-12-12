@@ -56,22 +56,24 @@ body.playing #app { display: none; }
 .ch.f.focused, .prog.f.focused { background-color: rgba(var(--container-rgb), .55); }
 
 .shell { display: flex; height: 1080px; position: relative; z-index: 1; }
-/* the menu: a rail of icons; with the focus in it (.zone-focus, nav.js) it opens over the page with the names */
-.menu-slot { width: 124px; flex: none; position: relative; z-index: 5; }
-.menu { position: absolute; top: 0; left: 0; bottom: 0; width: 124px; padding: 36px 16px; display: flex; flex-direction: column;
-  overflow: hidden; -webkit-transition: width .16s ease-out; transition: width .16s ease-out;
-  background: linear-gradient(180deg, rgba(var(--deep-rgb), .62), rgba(var(--deep-rgb), .48)); border-right: 1px solid var(--glass-edge); }
-.menu-slot.zone-focus .menu { width: 360px; background: linear-gradient(180deg, rgba(var(--deep-rgb), .97), rgba(var(--deep-rgb), .94));
-  box-shadow: 16px 0 48px rgba(0,0,0,.55); }
-.menu .logo { display: flex; align-items: center; margin: 0 0 30px 14px; font-size: 31px; font-weight: 700; white-space: nowrap; }
+/* the menu: always open, with names; Live and Media are groups whose items show under them */
+.menu-slot { width: 330px; flex: none; position: relative; z-index: 5; }
+.menu { position: absolute; top: 0; left: 0; bottom: 0; width: 330px; padding: 36px 18px; display: flex; flex-direction: column; overflow: hidden;
+  background: linear-gradient(180deg, rgba(var(--deep-rgb), .78), rgba(var(--deep-rgb), .62)); border-right: 1px solid var(--glass-edge); }
+.menu .logo { display: flex; align-items: center; margin: 0 0 28px 14px; font-size: 31px; font-weight: 700; white-space: nowrap; }
 .menu .logo span { background: linear-gradient(90deg, var(--title-a), var(--title-b)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.menu .logo img { width: 56px; height: 56px; margin-right: 16px; border-radius: 14px; flex: none; }
-.menu .item { display: flex; align-items: center; white-space: nowrap; padding: 11px 18px; border-radius: 28px; margin-bottom: 5px;
+.menu .logo img { width: 56px; height: 56px; margin-right: 16px; border-radius: 14px; flex: none; object-fit: contain; }
+.menu .item { display: flex; align-items: center; white-space: nowrap; padding: 10px 18px; border-radius: 28px; margin-bottom: 4px;
   font-size: 28px; color: var(--muted); }
-.menu .item .ic { width: 50px; flex: none; text-align: center; font-size: 32px; margin-right: 22px; }
-.menu .item .lb { opacity: 0; -webkit-transition: opacity .12s; transition: opacity .12s; overflow: hidden; text-overflow: ellipsis; }
-.menu-slot.zone-focus .menu .item .lb { opacity: 1; }
+.menu .item .ic { width: 44px; flex: none; text-align: center; font-size: 30px; margin-right: 18px; }
+.menu .item .lb { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .menu .item.active { background: var(--active); color: #fff; box-shadow: 0 6px 22px rgba(var(--red-rgb), .45); }
+.menu .group-head .chev { font-size: 22px; opacity: .6; margin-left: 8px; }
+.menu .group-head.in-group { color: var(--text, #fff); }
+.menu .menu-group .subs { display: none; margin: 2px 0 8px 30px; padding-left: 12px; border-left: 2px solid var(--glass-edge); }
+.menu .menu-group.open .subs { display: block; }
+.menu .item.sub-item { font-size: 25px; padding: 7px 16px; border-radius: 22px; margin-bottom: 2px; }
+.menu .item.sub-item .ic { width: 34px; font-size: 24px; margin-right: 14px; }
 .menu .spacer { flex: 1; }
 .page { flex: 1; padding: 48px 64px 0 56px; overflow: hidden; position: relative; background: rgba(var(--deep-rgb), .22); }
 .title { font-size: 48px; font-weight: 400; margin: 0 0 24px; }

@@ -71,7 +71,7 @@ test('without a session: the sign-in screen, and signing in', async () => {
   const login = calls.find((c) => c[1].endsWith('/login'));
   assert.ok(login, 'login was sent');
   assert.strictEqual(JSON.parse(login[2]).platform, 'tv-webos');
-  assert.match(text(d), /Live TV/);
+  assert.match(text(d), /Live.*TV.*Guide/);
   assert.strictEqual(JSON.parse(w.localStorage.getItem('tvproxy.token')), fixture('login').token);
   assert.deepStrictEqual(errors, []);
 });
