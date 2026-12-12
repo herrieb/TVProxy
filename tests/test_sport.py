@@ -149,6 +149,10 @@ async def test_day_table_and_match_page(app, espn):
     t = await (await client.get(f"{API}/sport/table/eredivisie", headers=H(token))).json()
     assert t["groups"][0]["rows"][0]["team"] == "PSV Eindhoven" and t["live"] is False
     assert (await client.get(f"{API}/sport/table/knvb%20beker", headers=H(token))).status == 404
+    sport.put(d, "st:tur.1", sport.parse_standings(ST))                    # a name with a space: "super lig"
+    for name in ("super%20lig", "super+lig"):                                # Android sent "+" for the space
+        r = await client.get(f"{API}/sport/table/{name}", headers=H(token))
+        assert r.status == 200 and (await r.json())["groups"][0]["rows"], name
     page = await (await client.get(f"{API}/sport/match/{AJAX_UTRECHT}?lang=nl", headers=H(token))).json()
     assert page["home"]["name"] == "Ajax Amsterdam" and page["league_name"] == "Eredivisie"
     assert page["details"]["lineups"] and page["details"]["stats"] and page["channels"]

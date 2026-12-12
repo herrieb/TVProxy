@@ -759,7 +759,8 @@ async def app_sport_table(request: web.Request) -> web.Response:
     from .app_api import _allowed_ids, _db_path, _error, _img_url, _public_url, _run, _who
     db_path = _db_path(request)
     public = await _public_url(request)
-    cid = request.match_info["league"]
+    # "super lig": Android (2026.12.38 and older) sends the space as "+" (form encoding)
+    cid = request.match_info["league"].replace("+", " ")
     who, allowed, vid = _who(request), _allowed_ids(request["viewer"]), request["viewer"]["id"]
 
     def go(db):
