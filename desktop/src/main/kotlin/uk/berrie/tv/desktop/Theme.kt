@@ -70,6 +70,9 @@ import androidx.compose.ui.unit.sp
 import org.jetbrains.skia.FilterBlurMode
 import org.jetbrains.skia.MaskFilter
 import kotlin.math.sqrt
+import androidx.compose.ui.graphics.lerp
+import uk.berrie.tv.data.ThemeSpec
+import uk.berrie.tv.data.Themes
 
 // The look of the LG webOS app: red (#E52521) and blue (#049CD8) light drifting under glass panels.
 // The reference is webos/app/css/app.css (:root, #app::before/::after, .menu, .card, .dialog, .login).
@@ -136,13 +139,17 @@ data class Look(
     val blobs: List<Blob>,
     val lines: Color,
     val title: Brush,
+    /** the "active/selected" fill (--active) */
+    val selected: Brush = Brush.linearGradient(listOf(Color(0xFFEF3B2F), Color(0xFFB8141B))),
+    /** the theme (data/Themes.kt) */
+    val theme: ThemeSpec = Themes.spec(Themes.DEFAULT),
 )
 
 /** One soft light of the aurora: centre and horizontal radius as fractions of the window width/height. */
 data class Blob(val x: Float, val y: Float, val r: Float, val ratio: Float, val color: Color)
 
-/** The "active/selected" fill: .menu .item.active in the webOS app. */
-val SelectedBrush = Brush.linearGradient(listOf(Color(0xFFEF3B2F), Color(0xFFB8141B)))
+/** The "active/selected" fill: .menu .item.active in the webOS app, in the theme's --active colours. */
+val SelectedBrush: Brush @Composable get() = LocalLook.current.selected
 
 // listed bottom to top (the CSS lists them top to bottom)
 private fun blobs(red: Float, blue: Float, blueSoft: Float, redSoft: Float) = listOf(
@@ -183,8 +190,57 @@ object Tone {
     val muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 }
 
+private fun c(v: Long) = Color(v)
+
+/** A picture theme's look: its colours, darker glass over the picture, no lights and no lines (themes.css). */
+private fun themedLook(t: ThemeSpec) = Look(
+    dark = true,
+    glass = c(t.deep).copy(alpha = 0.46f), glassEdge = Color.White.copy(alpha = 0.12f),
+    panel = c(t.deep).copy(alpha = 0.80f),
+    focus = c(t.primary), selectedGlow = c(t.activeA).copy(alpha = 0.45f),
+    blobs = emptyList(), lines = Color.Transparent,
+    title = Brush.horizontalGradient(listOf(c(t.titleA), c(t.titleB))),
+    selected = Brush.linearGradient(listOf(c(t.activeA), c(t.activeB))),
+    theme = t,
+)
+
+/** A dark scheme in a theme's colours (every theme but Berrie is dark, like on the TV). */
+private fun themedScheme(t: ThemeSpec) = darkColorScheme(
+    primary = c(t.primary), onPrimary = c(t.onPrimary),
+    primaryContainer = c(t.primaryContainer), onPrimaryContainer = c(t.onPrimaryContainer),
+    secondary = Color(0xFFC3C9D6), onSecondary = c(t.deep),
+    secondaryContainer = lerp(c(t.focusBg), Color.White, 0.10f), onSecondaryContainer = Color(0xFFE6E9F0),
+    tertiary = c(t.titleB), onTertiary = c(t.onPrimary),
+    tertiaryContainer = c(t.container), onTertiaryContainer = Color.White,
+    error = Color(0xFFFFB4AB), onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
+    background = c(t.bg), onBackground = Color(0xFFE6E9F0),
+    surface = c(t.bg), onSurface = Color(0xFFE6E9F0),
+    surfaceVariant = lerp(c(t.focusBg), Color.White, 0.12f), onSurfaceVariant = Color(0xFFC3C9D6),
+    outline = Color(0xFF8A93A6), outlineVariant = lerp(c(t.focusBg), Color.White, 0.18f),
+    inverseSurface = Color(0xFFE6E9F0), inverseOnSurface = c(t.focusBg), inversePrimary = c(t.container),
+    surfaceDim = c(t.bg), surfaceBright = lerp(c(t.focusBg), Color.White, 0.12f),
+    // dialogs (surfaceContainerHigh) and menus (surfaceContainer): opaque, in the theme's deep colour
+    surfaceContainerLowest = c(t.deep), surfaceContainerLow = c(t.focusBg),
+    surfaceContainer = c(t.focusBg), surfaceContainerHigh = c(t.focusBg),
+    surfaceContainerHighest = lerp(c(t.focusBg), Color.White, 0.12f),
+)
+
+/**
+ * [mode]: system | light | dark, for the Berrie theme only; [theme]: the profile's theme (data/Themes.kt, synced
+ * with the server); the other themes are dark with their picture behind the app, like on the TV.
+ */
 @Composable
-fun AppTheme(mode: String, content: @Composable () -> Unit) {
+fun AppTheme(mode: String, theme: String = Themes.DEFAULT, content: @Composable () -> Unit) {
+    val spec = Themes.spec(theme)
+    if (!Themes.followsLightDark(spec.id)) {
+        val look = remember(spec) { themedLook(spec) }
+        val scheme = remember(spec) { themedScheme(spec) }
+        CompositionLocalProvider(LocalStatus provides DarkStatus, LocalLook provides look) {
+            MaterialTheme(colorScheme = scheme, content = content)
+        }
+        return
+    }
     val dark = when (mode) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
     CompositionLocalProvider(LocalStatus provides if (dark) DarkStatus else LightStatus, LocalLook provides if (dark) DarkLook else LightLook) {
         MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
@@ -216,6 +272,7 @@ private fun drift(t: Float): Triple<Float, Float, Float> {
 fun AuroraBackground(modifier: Modifier = Modifier, animate: Boolean = true, content: @Composable BoxScope.() -> Unit) {
     val look = LocalLook.current
     val scheme = MaterialTheme.colorScheme
+    if (look.theme.picture) { ThemePicture(look.theme, modifier) { CompositionLocalProvider(LocalContentColor provides scheme.onBackground) { content() } }; return }
     val phase: State<Float> = if (animate) {
         rememberInfiniteTransition(label = "aurora")
             .animateFloat(0f, 1f, infiniteRepeatable(tween(36_000, easing = LinearEasing), RepeatMode.Reverse), label = "drift")
@@ -334,7 +391,7 @@ fun Segmented(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modi
     }
 }
 
-/** The app name in the red → light-blue gradient. */
+/** The app name in the theme's title gradient (Berrie: red → light blue). */
 @Composable
 fun BrandTitle(style: TextStyle, modifier: Modifier = Modifier) {
     Text("Berrie TV", style = style.copy(brush = LocalLook.current.title, fontWeight = FontWeight.Bold), modifier = modifier, maxLines = 1)

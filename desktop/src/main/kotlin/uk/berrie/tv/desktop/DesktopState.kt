@@ -19,6 +19,7 @@ import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import uk.berrie.tv.data.Api
+import uk.berrie.tv.data.Themes
 import uk.berrie.tv.data.ApiException
 import uk.berrie.tv.data.ChannelGroup
 import uk.berrie.tv.data.ChannelPage
@@ -502,6 +503,37 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         settings = Personal.view(store.settings, profileId)
     }
 
+    /** The TV theme of the profile watching (data/Themes.kt), synced with the server (GET/PUT /theme). */
+    var theme by mutableStateOf(Themes.parse(settings.tvTheme)); private set
+
+    private fun showTheme(id: String) {
+        val t = Themes.parse(id)
+        theme = t
+        if (settings.tvTheme != t) updateSettings { it.copy(tvTheme = t) }
+    }
+
+    /** The profile's theme: at once from this computer and the profile list, then as the server says (another device may have changed it). */
+    private suspend fun updateTheme() {
+        showTheme(Themes.current(null, currentProfile().theme, settings.tvTheme))
+        val asked = profileId
+        val server = guard(quiet = true) { it.theme() } ?: return
+        if (profileId == asked) showTheme(Themes.of(server))
+    }
+
+    /** Settings → Theme: shows it at once and keeps it for this profile on the server; back to the old one when that fails. */
+    fun chooseTheme(id: String) = scope.launch {
+        val was = theme
+        showTheme(id)
+        val a = api ?: return@launch
+        runCatching { a.setTheme(Themes.parse(id)) }.onSuccess { r ->
+            val saved = Themes.of(r)
+            showTheme(saved)
+            val pid = currentProfile().id
+            profiles = profiles?.let { l -> l.copy(items = l.items.map { if (it.id == pid) it.copy(theme = saved) else it }) }
+            say(T("Theme: ") + Themes.name(saved))
+        }.onFailure { showTheme(was); say(T("The theme could not be saved")) }
+    }
+
     /** The profile's language; kept here too, so the app starts in it before the server answers. */
     private fun updateLang() {
         val stored = settings.lang
@@ -522,6 +554,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
             if (fresh != chosen) { profile = fresh; store.update { it.copy(profile = fresh) } }
         }
         updateLang()
+        updateTheme()
         startUsage()
         if (atStart && Family.askAtStart(profile, list)) familyAsk = FamilyAsk.Who
     }
@@ -541,6 +574,8 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         library = null; upcoming = null; films = null; stations = null; series = null; today = null; continueItems = null; todayAt = 0
         channelsRaw = emptyList(); groups = emptyList(); nowNext = emptyMap()
         updateLang()
+        theme = Themes.parse(settings.tvTheme)       // this profile's, as this computer knows it; the server's follows
+        launch { updateTheme() }
         runCatching { loadCopies(a) }
         say(Family.Text.watchingAs(currentProfile().name))
         refreshAll().join()

@@ -225,7 +225,7 @@ fun main() {
                     .diskCache { DiskCache.Builder().directory(java.io.File(store.dir, "images").toOkioPath()).maxSizeBytes(600L * 1024 * 1024).build() }
                     .build()
             }
-            AppTheme(state.settings.theme) {
+            AppTheme(state.settings.theme, state.theme) {
                 App(state, fullscreen = windowState.placement == WindowPlacement.Fullscreen) { on ->
                     windowState.placement = if (on) WindowPlacement.Fullscreen else WindowPlacement.Floating
                 }
@@ -306,6 +306,8 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                 modifier = Modifier.background(look.glass).edgeLine(look.glassEdge, right = true),
                 header = {
                     Column(Modifier.padding(top = 12.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        // a club theme: the club's crest in place of the app's mark
+                        if (!ThemeCrest(state.theme, 48.dp))
                         Box(Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
                             Icon(Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         }

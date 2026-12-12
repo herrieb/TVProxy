@@ -216,6 +216,7 @@ fun LoginScreen(state: DesktopState) {
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(Modifier.width(484.dp).glass(RoundedCornerShape(28.dp), strong = true).padding(32.dp)) {
+            if (!ThemeCrest(state.theme, 64.dp))
             Box(Modifier.size(64.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(34.dp))
             }
@@ -795,6 +796,7 @@ private fun UpcomingList(state: DesktopState) {
 
 // --- settings ---------------------------------------------------------------------------------------------------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Unit) {
     val s = state.settings
@@ -857,8 +859,16 @@ fun SettingsScreen(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boo
                     }
                 }
             }
+            SectionTitle(T("Theme"))
+            Card { Column(Modifier.padding(16.dp)) {
+                Text(uk.berrie.tv.data.Themes.name(state.theme) + T(" · your own colours and background; everyone in the family can have their own"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    uk.berrie.tv.data.Themes.ALL.forEach { t -> ThemeCardView(t, t.id == state.theme) { state.chooseTheme(t.id) } }
+                }
+            } }
             SectionTitle(T("Appearance"))
-            Card { Row2(T("Theme"), null) { Seg(listOf("system" to T("System"), "light" to T("Light"), "dark" to T("Dark")), s.theme) { v -> state.updateSettings { it.copy(theme = v) } } } }
+            Card { Row2(T("Light or dark"), if (uk.berrie.tv.data.Themes.followsLightDark(state.theme)) null else T("Only with the Berrie theme; the other themes are dark")) { Seg(listOf("system" to T("System"), "light" to T("Light"), "dark" to T("Dark")), s.theme) { v -> state.updateSettings { it.copy(theme = v) } } } }
             SectionTitle(T("Window"))
             Card {
                 Row2(T("Berrie TV window"), T("F11 switches between full screen and windowed; size and position are remembered")) {
