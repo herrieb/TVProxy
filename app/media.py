@@ -486,19 +486,41 @@ def forced_busy(path: str, now: float | None = None) -> dict | None:
         if until > now else None
 
 
-def recording_has_priority(db_path: str, lead: int, now: float | None = None) -> dict | None:
+def recording_has_priority(db_path: str, lead: int, now: float | None = None,
+                           capacity: int | None = None) -> dict | None:
     """The recording that is running or starts within `lead` seconds, else None.
 
     A radio recording (channel_id 0) has its own stream: it does not take the
-    provider's connection, so it never takes priority over what the TV watches."""
+    provider's connection, so it never takes priority over what the TV watches.
+
+    With N provider streams (stream_slots.py) recordings only take priority when they
+    need all N: then the answer also has "slugs", the channels they record (a viewer of
+    one of those shares the stream)."""
     now = time.time() if now is None else now
+    if capacity is None:
+        from app.stream_slots import db_capacity
+        capacity = db_capacity(db_path)
     rows = _recordings_query(
         db_path,
         _REC_COLUMNS + " WHERE COALESCE(channel_id, -1) <> 0 AND (status = 'recording'"
         "    OR (status = 'scheduled' AND start_at <= ? AND end_at > ?))"
-        " ORDER BY start_at LIMIT 1",
+        " ORDER BY start_at" + (" LIMIT 1" if capacity <= 1 else ""),
         (now + lead, now))
-    return rows[0] if rows else None
+    if not rows:
+        return None
+    channels: list = []
+    for r in rows:
+        key = r["slug"] if r["slug"] is not None else f"#{r['id']}"
+        if key not in channels:
+            channels.append(key)
+    if len(channels) < capacity:
+        return None
+    return {**rows[0], "slugs": [c for c in channels[:capacity] if not c.startswith("#")]}
+
+
+def priority_blocks(busy: dict | None, slug: str) -> bool:
+    """A recording has priority and this channel is not one it records (so it cannot share)."""
+    return bool(busy) and slug not in (busy.get("slugs") or [busy.get("slug")])
 
 
 def recording_warning(db_path: str, window: int, now: float | None = None) -> str | None:
@@ -514,6 +536,10 @@ def recording_warning(db_path: str, window: int, now: float | None = None) -> st
         (now + window, now))
     if not rows or rows[0]["status"] == "recording":
         return None                     # nothing soon, or the recorder already has the stream
+    from app.stream_slots import db_capacity
+    cap = db_capacity(db_path)
+    if cap > 1 and recording_has_priority(db_path, window, now, cap) is None:
+        return None                     # N streams: the recordings leave one for the TV
     r = rows[0]
     minutes = max(0, int((r["start_at"] - now + 59) // 60))
     channel = re.sub(r"^[A-Z]{2,3}\s*[:|-]\s*", "", r["channel"]).strip()
@@ -775,7 +801,7 @@ def create_app(config: Config) -> web.Application:
         tv-proxy does all auth and limits; this only relays the bytes."""
         code, slug = request.match_info["code"], request.match_info["slug"]
         busy = await priority_check()
-        if busy and busy.get("slug") == slug:
+        if busy and not priority_blocks(busy, slug):
             # same channel: tv-proxy shares the one provider stream with the recorder
             logger.info("ts stream %s shares the stream with recording %r", slug, busy["title"])
             busy = None
@@ -790,7 +816,8 @@ def create_app(config: Config) -> web.Application:
             async with request.app[HTTP_KEY].get(url, headers=headers, timeout=timeout) as up:
                 if up.status != 200:
                     body, status, ctype = await up.read(), up.status, up.content_type
-                    refused = status == 502 and b"upstream-non-200" in body
+                    refused = ((status == 502 and b"upstream-non-200" in body)
+                               or (status == 503 and b"STREAMS_BUSY" in body))
                     up.release()
                     if refused and await other_device_watching():
                         logger.info("ts stream %s: provider busy with another device", slug)
@@ -839,7 +866,7 @@ def create_app(config: Config) -> web.Application:
                         if time.monotonic() >= next_check:
                             next_check = time.monotonic() + PRIORITY_CHECK_SECONDS
                             busy = await priority_check()
-                            if busy and busy.get("slug") != slug:   # same channel: shared, keep going
+                            if priority_blocks(busy, slug):   # same channel: shared, keep going
                                 logger.info("ts stream %s stopped: recording %r has priority",
                                             slug, busy["title"])
                                 break   # closes tv-proxy's (and the provider's) stream

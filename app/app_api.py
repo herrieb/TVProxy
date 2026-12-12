@@ -897,6 +897,28 @@ async def app_status(request: web.Request) -> web.Response:
     return web.json_response(await _status(request))
 
 
+async def app_streams_status(request: web.Request) -> web.Response:
+    """GET /streams/status: the provider's stream slots and what uses them (docs/API_SPLIT.md)."""
+    from .stream_slots import db_total
+    slots = request.config_dict.get("stream_slots")
+    uses = slots.snapshot() if slots is not None else []
+    ids = sorted({v for u in uses for v in u["viewer_ids"]})
+
+    def names(db):
+        return (db_total(db), {r[0]: r[1] for r in db.execute(
+            "SELECT id, name FROM viewers WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))})
+    total, who = await _run(_db_path(request), names)
+    me, manager = request["viewer"]["id"], _is_manager(request)
+    out = []
+    for u in uses:
+        mine = me in u["viewer_ids"]
+        shown = u["viewer_ids"] if manager else ([me] if mine else [])
+        out.append({"kind": u["kind"], "channel_id": u["channel_id"], "channel": u["channel"], "title": u["title"],
+                    "who": ", ".join(who.get(v) or f"viewer {v}" for v in shown) or None,
+                    "mine": mine, "viewers": u["viewers"], "since": round(u["since"], 1)})
+    return web.json_response({"total": total, "in_use": len(out), "free": max(0, total - len(out)), "uses": out})
+
+
 def _versions_db(db, viewer_id: int) -> dict:
     lib = db.execute("SELECT COALESCE(MAX(updated_at),0), COUNT(*) FROM recordings WHERE viewer_id=?",
                      (viewer_id,)).fetchone()
@@ -1491,7 +1513,8 @@ async def _vod_source(request: web.Request):
         return _error("NOT_FOUND", "Unknown film", 404)
 
     def row(db):
-        r = db.execute("SELECT c.upstream_path, c.enabled, k.base_url, k.auth_header FROM channels c "
+        r = db.execute("SELECT c.id, c.display_name, c.connection_id, c.upstream_path, c.enabled, k.base_url, "
+                       "k.auth_header FROM channels c "
                        "JOIN connections k ON k.id=c.connection_id WHERE c.id=?", (cid,)).fetchone()
         return dict(r) if r else None
     ch = await _run(_db_path(request), row)
@@ -1503,7 +1526,41 @@ async def _vod_source(request: web.Request):
     headers = {"User-Agent": request.headers.get("User-Agent", "Mozilla/5.0")}
     if ch.get("auth_header"):
         headers["Authorization"] = ch["auth_header"]
+    request["vod_channel"] = ch
     return url, headers
+
+
+def busy_error(exc) -> web.Response:
+    """503 STREAMS_BUSY: every provider stream slot is taken (docs/API_SPLIT.md). The uses carry no names."""
+    return _error("STREAMS_BUSY", exc.message, 503, total=exc.total, uses=public_uses(exc.uses))
+
+
+def public_uses(uses: list[dict]) -> list[dict]:
+    """StreamSlots.snapshot() without the viewer ids (for error answers)."""
+    return [{"kind": u["kind"], "channel_id": u["channel_id"], "channel": u["channel"], "title": u["title"],
+             "viewers": u["viewers"], "since": round(u["since"], 1)} for u in uses]
+
+
+async def take_film_slot(config, ch: dict, viewer_id):
+    """A provider stream slot for film/episode `ch` (one per film and viewer: the player's Range requests
+    share it); None without an allocator. Raises stream_slots.StreamsBusy."""
+    slots = config.get("stream_slots")
+    if slots is None:
+        return None
+    conn = await config["connections"].get(ch["connection_id"])
+    if not conn:
+        return None
+    return await slots.acquire(conn, kind="film", channel_id=ch["id"], channel=ch.get("display_name") or "",
+                               viewer_id=viewer_id, key=("film", ch["id"], viewer_id))
+
+
+async def film_slot(request: web.Request, ch: dict):
+    """take_film_slot for this request, or a 503 STREAMS_BUSY response."""
+    from .stream_slots import StreamsBusy
+    try:
+        return await take_film_slot(request.config_dict, ch, request["viewer"]["id"])
+    except StreamsBusy as exc:
+        return busy_error(exc)
 
 
 async def app_vod_info(request: web.Request) -> web.Response:
@@ -1512,7 +1569,14 @@ async def app_vod_info(request: web.Request) -> web.Response:
     src = await _vod_source(request)
     if isinstance(src, web.StreamResponse):
         return src
-    return await vod_audio.info(request, src[0], src[1], _db_path(request))
+    slot = await film_slot(request, request["vod_channel"])
+    if isinstance(slot, web.StreamResponse):      # no stream free: we cannot look now
+        return web.json_response({"audio": "", "duration_s": 0, "convert": False, "known": False})
+    try:
+        return await vod_audio.info(request, slot.url(src[0]) if slot else src[0], src[1], _db_path(request))
+    finally:
+        if slot is not None:
+            slot.release()
 
 
 async def app_vod(request: web.Request) -> web.StreamResponse:
@@ -1524,6 +1588,21 @@ async def app_vod(request: web.Request) -> web.StreamResponse:
     if isinstance(src, web.StreamResponse):
         return src
     url, headers = src
+    slot = await film_slot(request, request["vod_channel"])
+    if isinstance(slot, web.StreamResponse):
+        return slot
+    if slot is None:
+        return await _vod_stream(request, url, headers)
+    slot.attach()
+    try:
+        return await _vod_stream(request, slot.url(url), headers)
+    finally:
+        slot.detach()
+        slot.release()
+
+
+async def _vod_stream(request: web.Request, url: str, headers: dict) -> web.StreamResponse:
+    import aiohttp
     if request.query.get("audio") == "ac3":
         from . import vod_audio
         return await vod_audio.converted(request, url, headers)
@@ -2310,6 +2389,7 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/guide/now", app_guide_now)
     r.add_get("/guide/search", app_guide_search)
     r.add_get("/status", app_status)
+    r.add_get("/streams/status", app_streams_status)
     r.add_get("/events", app_events)
     r.add_get("/library", app_library)
     r.add_get("/upcoming", app_upcoming)

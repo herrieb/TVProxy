@@ -19,7 +19,8 @@ before until M minutes after". Every run (systemd timer, every 30 minutes):
    record it once, on the preferred channel (FHD > HD > plain > 4K/UHD > SD);
 4. schedule it as a normal recording for the rule's viewer; if the guide time
    moves before it starts, the scheduled recording moves with it;
-5. overlapping recordings: the provider allows one stream at a time, so the rule
+5. overlapping recordings: the provider allows N streams at a time (stream_slots.py,
+   normally 1), so where more than N overlap the rule
    with the higher priority is recorded in full and the other is trimmed around
    it (possibly into two parts) or cancelled if nothing useful is left.
 
@@ -47,6 +48,7 @@ import unicodedata
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from .stream_slots import db_capacity
 
 DB_PATH = os.environ.get("TVPROXY_DB_PATH", "/var/lib/tv-proxy/mappings.db")
 HORIZON = 8 * 24 * 3600          # look this far ahead in the guide
@@ -440,9 +442,12 @@ def _overlaps(a_start, a_end, b_start, b_end) -> bool:
     return a_start < b_end and b_start < a_end
 
 
-def free_parts(start: float, end: float, busy: list[dict]) -> list[tuple[float, float]]:
+def free_parts(start: float, end: float, busy: list[dict], capacity: int = 1) -> list[tuple[float, float]]:
     """The pieces of [start, end) not covered by busy slots (with SLOT_GAP around
-    them); pieces shorter than MIN_PART are dropped."""
+    them); pieces shorter than MIN_PART are dropped. With `capacity` streams a moment
+    is only taken when `capacity` busy slots cover it."""
+    if capacity > 1:
+        return _free_parts_n(start, end, busy, capacity)
     parts = [(start, end)]
     for b in busy:
         b0, b1 = b["start_at"] - SLOT_GAP, b["end_at"] + SLOT_GAP
@@ -457,6 +462,26 @@ def free_parts(start: float, end: float, busy: list[dict]) -> list[tuple[float, 
                 nxt.append((b1, s1))
         parts = nxt
     return [(a, b) for a, b in sorted(parts) if b - a >= MIN_PART]
+
+
+def _free_parts_n(start: float, end: float, busy: list[dict], capacity: int) -> list[tuple[float, float]]:
+    """free_parts for N streams: the moments where fewer than `capacity` padded busy slots overlap."""
+    edges = {start, end}
+    for b in busy:
+        for t in (b["start_at"] - SLOT_GAP, b["end_at"] + SLOT_GAP):
+            if start < t < end:
+                edges.add(t)
+    pts = sorted(edges)
+    parts: list[list[float]] = []
+    for a, z in zip(pts, pts[1:]):
+        n = sum(1 for b in busy if b["start_at"] - SLOT_GAP <= a and z <= b["end_at"] + SLOT_GAP)
+        if n >= capacity:
+            continue
+        if parts and parts[-1][1] == a:
+            parts[-1][1] = z
+        else:
+            parts.append([a, z])
+    return [(a, b) for a, b in parts if b - a >= MIN_PART]
 
 
 def _short(title: str) -> str:
@@ -479,8 +504,8 @@ def apply(db: sqlite3.Connection, plans: list[Plan], now: float | None = None,
           dry_run: bool = False) -> list[str]:
     """Turn plans into recordings, highest priority (lowest number) first.
 
-    Only one stream at a time: a lower-priority programme is trimmed around the
-    slots already taken (it can become two parts), or cancelled if nothing is
+    N streams at a time (normally one): a lower-priority programme is trimmed where all N
+    slots are already taken (it can become two parts), or cancelled if nothing is
     left. This is recomputed every run, so a higher-priority programme that
     appears later in the guide still pushes an already scheduled one aside.
     Recordings that are already running are never touched. A plan with a
@@ -517,7 +542,7 @@ def apply(db: sqlite3.Connection, plans: list[Plan], now: float | None = None,
         if rec is not None and rec["status"] == "recording":
             return "running"                        # running: leave it alone (already busy)
 
-        parts = free_parts(pl.start_at, pl.end_at, busy)
+        parts = free_parts(pl.start_at, pl.end_at, busy, db_capacity(db, pl.program.channel_id))
         if not parts:
             clash = next((b for b in busy if _overlaps(pl.start_at, pl.end_at, b["start_at"], b["end_at"])), None)
             note = f"overlaps with '{clash['title']}'" if clash else "no free slot"

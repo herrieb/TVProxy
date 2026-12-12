@@ -224,8 +224,9 @@ Mark them "Solved" in Admin → Errors once the fixed version is out.
   buttons are there but nobody has pressed them. The webOS app is built
   (1.28.5) but **not** on the TV (the user asked not to touch the TV).
 
-- **Split screen for two matches at the same time**: waits for a second provider connection (12 Dec idea 4).
-  The provider allows one stream at a time, so two live matches next to each other are not possible now.
+- **Split screen for two matches at the same time**: the server side is done (12 Dec, `app/stream_slots.py`,
+  docs/API_SPLIT.md): N provider streams once the second login is entered in the admin page (Connections →
+  Edit → Streams). Not yet tested with the real second login; the apps' split screen is client work.
 
 ## Tests (30 Nov, evening)
 

@@ -73,6 +73,7 @@ from .streaming import (
 )
 from .epg import EPG_ROOT, EpgStore, run_daily
 from .theme import theme_middleware
+from .stream_slots import StreamSlots, StreamsBusy, busy_message
 
 
 APP_VERSION = "1.2.0"
@@ -1037,6 +1038,7 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
         sock_connect=UPSTREAM_CONNECT_TIMEOUT,
         sock_read=UPSTREAM_READ_TIMEOUT,
     )
+    info = await _use_info(request, viewer, channel)
     # One provider stream per channel: join it when it is already open (sharing.py).
     hub = request.app.get("stream_hub")
     lock = _HeldLock(hub.lock(channel["id"])) if hub is not None else None
@@ -1046,11 +1048,48 @@ async def handle_playlist(request: web.Request, session: aiohttp.ClientSession):
         shared = hub.get(channel["id"]) if hub is not None else None
         if shared is not None:
             logger.info("stream-shared slug=%s viewers=%d", slug, len(shared.subscribers) + 1)
-            return await _serve_shared(request, shared, shared.subscribe(joiner=True), viewer, channel, slug, lock)
-        return await _open_upstream(request, session, upstream_url, headers, timeout, viewer, channel, slug, token, hub, lock)
+            return await _serve_shared(request, shared, shared.subscribe(joiner=True, info=info),
+                                       viewer, channel, slug, lock)
+        # a new provider stream: it needs a free slot (stream_slots.py)
+        slot = await take_slot(request.app, channel, info)
+        if isinstance(slot, StreamsBusy):
+            return web.json_response({"error": "streams-busy", "code": "STREAMS_BUSY", "message": slot.message},
+                                     status=503, headers={"Retry-After": "10"})
+        if slot is not None:
+            upstream_url = slot.url(upstream_url)
+        return await _open_upstream(request, session, upstream_url, headers, timeout, viewer, channel, slug, token,
+                                    hub, lock, slot, info)
     finally:
         if lock is not None:
             lock.release()
+
+
+async def _use_info(request, viewer: dict, channel: dict) -> dict:
+    """Who uses a live stream: the recorder (its URL carries rec=<running recording of this viewer>) or a viewer."""
+    info = {"kind": "live", "viewer_id": viewer["id"]}
+    rec_id = request.query.get("rec") or ""
+    if rec_id.isdigit():
+        rec = await request.app["recordings"].get(int(rec_id))
+        if rec and rec.get("status") == "recording" and rec.get("viewer_id") == viewer["id"]:
+            info = {"kind": "recording", "viewer_id": viewer["id"], "title": rec.get("title") or ""}
+    return info
+
+
+async def take_slot(app, channel: dict, info: dict):
+    """A provider stream slot for `channel` (stream_slots.Slot), StreamsBusy when none is free, or None when
+    this app has no slot allocator (some tests)."""
+    slots = app.get("stream_slots")
+    if slots is None:
+        return None
+    conn = await app["connections"].get(channel["connection_id"])
+    if not conn:
+        return None
+    try:
+        return await slots.acquire(conn, kind=info.get("kind") or "live", channel_id=channel["id"],
+                                   channel=channel.get("display_name") or channel.get("slug") or "",
+                                   viewer_id=info.get("viewer_id"), title=info.get("title"))
+    except StreamsBusy as exc:
+        return exc
 
 
 async def channel_upstream(app, channel: dict, forward: dict | None = None):
@@ -1071,14 +1110,20 @@ async def channel_upstream(app, channel: dict, forward: dict | None = None):
     return upstream_url, headers
 
 
-async def join_live(app, session: aiohttp.ClientSession, channel: dict, user_agent: str = ""):
+async def join_live(app, session: aiohttp.ClientSession, channel: dict, user_agent: str = "",
+                    kind: str = "", viewer_id=None):
     """For consumers inside tv-proxy (audio-only): the channel's provider stream, shared.
 
     Joins the stream that is already open for the channel (a TV, the recorder) or opens it
     the same way handle_playlist does, so it never takes a second provider connection.
     Returns ("shared", (SharedStream, Subscriber)); ("url", (provider URL, headers)) when the
     provider answers with an HLS playlist (that cannot be shared; the caller reads the URL
-    itself); or ("error", code)."""
+    itself); or ("error", code). The code is "streams-busy" (a BusyCode, with .message) when
+    every provider stream slot is taken. `kind` (audio, timeshift, cast) and `viewer_id` say
+    who uses it (/streams/status)."""
+    if not kind:
+        kind = {"TVProxy-timeshift": "timeshift", "TVProxy-cast": "cast"}.get(user_agent, "audio")
+    info = {"kind": kind, "viewer_id": viewer_id}
     found = await channel_upstream(app, channel, {"User-Agent": user_agent} if user_agent else None)
     if isinstance(found, str):
         return "error", found
@@ -1090,14 +1135,25 @@ async def join_live(app, session: aiohttp.ClientSession, channel: dict, user_age
     async with hub.lock(channel["id"]):
         shared = hub.get(channel["id"])
         if shared is not None:
-            logger.info("stream-shared slug=%s viewers=%d (audio)", channel["slug"], len(shared.subscribers) + 1)
-            return "shared", (shared, shared.subscribe(joiner=True))
+            logger.info("stream-shared slug=%s viewers=%d (%s)", channel["slug"], len(shared.subscribers) + 1, kind)
+            return "shared", (shared, shared.subscribe(joiner=True, info=info))
+        slot = await take_slot(app, channel, info)
+        if isinstance(slot, StreamsBusy):
+            return "error", BusyCode(slot)
+        if slot is not None:
+            upstream_url = slot.url(upstream_url)
         try:
             resp = await session.get(upstream_url, headers=headers, allow_redirects=True,
                                      timeout=timeout, auto_decompress=False)
         except aiohttp.ClientError as exc:
+            if slot is not None:
+                slot.release()
             logger.warning("upstream-connect-fail slug=%s err=%s", channel["slug"], type(exc).__name__)
             return "error", "upstream-fetch-fail"
+        except BaseException:
+            if slot is not None:
+                slot.release()
+            raise
         owned = False
         try:
             if resp.status != 200:
@@ -1109,12 +1165,23 @@ async def join_live(app, session: aiohttp.ClientSession, channel: dict, user_age
             if looks_like_playlist(upstream_url, resp.headers.get("Content-Type", "")):
                 return "url", (upstream_url, headers)
             copied = {k: resp.headers[k] for k in ("content-type", "cache-control") if k in resp.headers}
-            shared = hub.start(channel["id"], resp, copied, CHUNK_SIZE)
+            shared = hub.start(channel["id"], resp, copied, CHUNK_SIZE, slot)
             owned = True
-            return "shared", (shared, shared.subscribe(joiner=False))
+            return "shared", (shared, shared.subscribe(joiner=False, info=info))
         finally:
             if not owned:
+                if slot is not None:       # an HLS playlist is read by the caller itself: not counted
+                    slot.release()
                 await resp.release()
+
+
+class BusyCode(str):
+    """join_live's error code when no provider stream slot is free; `.message` says what uses them."""
+
+    def __new__(cls, exc: StreamsBusy):
+        self = super().__new__(cls, "streams-busy")
+        self.message, self.total, self.uses = exc.message, exc.total, exc.uses
+        return self
 
 
 class _HeldLock:
@@ -1157,7 +1224,20 @@ async def _serve_shared(request, shared, sub, viewer, channel, slug, lock):
     return out
 
 
-async def _open_upstream(request, session, upstream_url, headers, timeout, viewer, channel, slug, token, hub, lock):
+async def _open_upstream(request, session, upstream_url, headers, timeout, viewer, channel, slug, token, hub, lock,
+                         slot=None, info=None):
+    """Open the provider stream; `slot` is given back unless the shared stream took it over."""
+    handed = [False]
+    try:
+        return await _open_upstream_inner(request, session, upstream_url, headers, timeout, viewer, channel, slug,
+                                          token, hub, lock, slot, info, handed)
+    finally:
+        if slot is not None and not handed[0]:
+            slot.release()
+
+
+async def _open_upstream_inner(request, session, upstream_url, headers, timeout, viewer, channel, slug, token, hub,
+                               lock, slot, info, handed):
     try:
         resp = await session.get(
             upstream_url, headers=headers, allow_redirects=True,
@@ -1171,6 +1251,11 @@ async def _open_upstream(request, session, upstream_url, headers, timeout, viewe
     try:
         if resp.status not in (200, 206):
             logger.warning("upstream-fetch-fail slug=%s code=%s", slug, resp.status)
+            if slot is not None and slot.overbooked:
+                # one slot and it was taken: the provider refused the second stream, say what uses it
+                others = slot.owner.snapshot(slot.conn_id, but=slot)
+                return web.json_response({"error": "upstream-non-200", "code": "STREAMS_BUSY",
+                                          "message": busy_message(1, others)}, status=502)
             return web.json_response({"error": "upstream-non-200"}, status=502)
         final_url = str(resp.url)
         final_host = safe_host(final_url)
@@ -1181,9 +1266,10 @@ async def _open_upstream(request, session, upstream_url, headers, timeout, viewe
         ctype = resp.headers.get("Content-Type", "")
         if not looks_like_playlist(upstream_url, ctype) and hub is not None and resp.status == 200:
             copied = {k: resp.headers[k] for k in ("content-type", "cache-control") if k in resp.headers}
-            shared = hub.start(channel["id"], resp, copied, CHUNK_SIZE)
-            owned = True
-            return await _serve_shared(request, shared, shared.subscribe(joiner=False), viewer, channel, slug, lock)
+            shared = hub.start(channel["id"], resp, copied, CHUNK_SIZE, slot)
+            owned = handed[0] = True
+            return await _serve_shared(request, shared, shared.subscribe(joiner=False, info=info),
+                                       viewer, channel, slug, lock)
         if not looks_like_playlist(upstream_url, ctype):
             out = web.StreamResponse(status=resp.status)
             for key in ("content-type", "content-length", "content-range",
@@ -1487,6 +1573,7 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app["active_streams"] = ActiveStreams(on_end=watch_log.recorder(stores["recordings"].path))
     from .sharing import StreamHub
     app["stream_hub"] = StreamHub()
+    app["stream_slots"] = StreamSlots()       # N provider streams at a time (stream_slots.py)
     app.on_response_prepare.append(_live_cors)
 
     app.router.add_get("/", handle_root)
@@ -1631,7 +1718,7 @@ async def _run() -> None:
         from .setup import setup_code
         setup_code(DB_PATH)
     from . import channel_check
-    check_task = asyncio.create_task(channel_check.run(DB_PATH, app.get("stream_hub")))  # the channel health check
+    check_task = asyncio.create_task(channel_check.run(DB_PATH, app.get("stream_hub"), app.get("stream_slots")))  # the channel health check
     from . import films as films_mod
     films_task = asyncio.create_task(films_mod.run_importer(DB_PATH))   # the provider's movies in one table
     search_task = asyncio.create_task(films_mod.run_searcher(DB_PATH))  # the TMDB ids of the films we do not know

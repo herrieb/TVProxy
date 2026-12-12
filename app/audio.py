@@ -123,7 +123,8 @@ async def _other_channel_has_priority(db_path: str, slug: str) -> bool:
     except Exception:   # never cut the sound because the check itself failed
         logger.exception("audio: recording priority check failed")
         return False
-    return bool(rec) and rec.get("slug") != slug
+    from .media import priority_blocks
+    return priority_blocks(rec, slug)
 
 
 async def app_audio_live(request: web.Request) -> web.StreamResponse:
@@ -149,7 +150,9 @@ async def app_audio_live(request: web.Request) -> web.StreamResponse:
     out = None
     try:
         kind, found = await main_mod.join_live(request.config_dict, request.config_dict["session"], channel,
-                                               "TVProxy-audio")
+                                               "TVProxy-audio", "audio", request["viewer"]["id"])
+        if kind == "error" and found == "streams-busy":
+            return api.busy_error(found)
         if kind == "error":
             return api._error("UPSTREAM", "The provider does not give this channel now (%s)" % found, 502)
         if kind == "shared":

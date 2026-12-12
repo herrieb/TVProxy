@@ -531,6 +531,7 @@ def make_admin_subapp(stores: dict) -> web.Application:
     sub.router.add_post("/connections/{id}", admin_connections_update)
     sub.router.add_post("/connections/{id}/delete", admin_connections_delete)
     sub.router.add_post("/connections/{id}/test", admin_connections_test)
+    sub.router.add_post("/connections/{id}/streams", admin_connection_streams)
     sub.router.add_get("/recordings", admin_recordings_get)
     sub.router.add_post("/recordings", admin_recordings_post)
     sub.router.add_post("/recordings/delete-selected", admin_recordings_delete_selected)
@@ -1054,14 +1055,154 @@ async def admin_connections_edit_get(request: web.Request) -> web.Response:
     csrf = await _emit_csrf_field(request)
     body = (
         f"<p><a href=\"/admin/connections\">&laquo; Back</a></p>"
+        + _flash_consume(request.app)
         + await _connection_form(
             request, conn,
             action=f"/admin/connections/{cid}",
             submit="Save changes",
         )
+        + _streams_section(request, conn, csrf)
     )
     return _render(request, f"Edit connection #{cid}",
                    "/admin/connections", body)
+
+
+def _streams_section(request: web.Request, conn: dict, csrf: str) -> str:
+    """Streams: the extra logins and the streams per login (stream_slots.py). Passwords are never shown."""
+    from . import stream_slots as ss
+    cid = conn["id"]
+    action = f"/admin/connections/{cid}/streams"
+    total = ss.capacity(conn)
+    slots = request.config_dict.get("stream_slots")
+    in_use = len(slots.held(cid)) if slots is not None else 0
+    rows = ""
+    for i, x in enumerate(ss.extra_logins(conn), 1):
+        rows += (
+            f"<tr><td>{i + 1}</td><td><code>{_html_escape(x['username'])}</code></td><td>••••••</td><td>"
+            f'<form class="inline" method="post" action="{action}">{csrf}'
+            f'<input type="hidden" name="index" value="{i}">'
+            '<button type="submit" name="do" value="test_saved">Test</button> '
+            '<button class="danger" type="submit" name="do" value="remove" '
+            'onclick="return confirm(\'Remove this login?\')">Remove</button></form>'
+            "</td></tr>"
+        )
+    main = ss.main_login(conn)
+    warn = "" if main else (
+        '<p class="muted"><strong>Note:</strong> this connection\'s M3U link has no <code>username=</code>/'
+        '<code>password=</code>, so an extra login cannot be put into its channel links. "Streams per login" '
+        "still works (the same login opening more streams).</p>")
+    return (
+        '<h2 style="margin-top:2rem">Streams</h2>'
+        f"<p>The provider gives <strong>{total}</strong> stream(s) at a time with these settings "
+        f"({in_use} in use now). Two different channels at once (split screen, a recording next to live TV, "
+        "two recordings) need 2. The same channel twice needs only 1.</p>" + warn
+        + "<table><thead><tr><th>#</th><th>Login</th><th>Password</th><th></th></tr></thead><tbody>"
+        + f'<tr><td>1</td><td colspan="3" class="muted">the login in the M3U link above</td></tr>' + rows
+        + "</tbody></table>"
+        f'<h3>Add a login</h3><form method="post" action="{action}" autocomplete="off">{csrf}'
+        '<div class="grid">'
+        '<div><label>Username</label><input name="username" type="text" autocomplete="off" spellcheck="false"></div>'
+        '<div><label>Password</label><input name="password" type="password" autocomplete="new-password"></div>'
+        "</div>"
+        '<p><button type="submit" name="do" value="test">Test</button> '
+        '<button class="primary" type="submit" name="do" value="add">Add login</button></p>'
+        '<p class="muted">Test asks the provider about the login and opens a live channel with it for 3 seconds '
+        "(it does not save anything). The second login of the same provider gives the same channels.</p></form>"
+        f'<form method="post" action="{action}">{csrf}'
+        '<label>Streams per login (what the provider allows one login; normally 1)</label>'
+        f'<input name="streams_per_login" type="number" min="1" max="10" value="{ss.per_login(conn)}" style="width:6rem">'
+        ' <button type="submit" name="do" value="per">Save</button></form>'
+    )
+
+
+async def admin_connection_streams(request: web.Request) -> web.Response:
+    """POST /admin/connections/{id}/streams: add/test/remove an extra login, or the streams per login.
+
+    The credentials are stored like the M3U link's (in the connections table) and never logged or audited."""
+    from . import stream_slots as ss
+    cid = int(request.match_info["id"])
+    back = f"/admin/connections/{cid}/edit"
+    conn = await request.app["connections"].get(cid)
+    if not conn:
+        _flash_set(request.app, "err", "Connection not found.")
+        raise web.HTTPFound("/admin/connections")
+    data = await request.post()
+    do = (data.get("do") or "").strip()
+    logins = ss.extra_logins(conn)
+    per = ss.per_login(conn)
+    if do == "per":
+        try:
+            per = max(1, min(10, int(data.get("streams_per_login") or 1)))
+        except ValueError:
+            _flash_set(request.app, "err", "Streams per login must be a number.")
+            raise web.HTTPFound(back)
+        await request.app["connections"].set_streams(cid, logins, per)
+        await _audit(request, "connection.streams", "connection", cid, {"streams_per_login": per})
+        _flash_set(request.app, "ok", f"Saved: {ss.capacity({**conn, 'streams_per_login': per})} stream(s) at a time.")
+        raise web.HTTPFound(back)
+    if do in ("test", "add"):
+        user = (data.get("username") or "").strip()
+        pw = (data.get("password") or "").strip()
+        if not user or not pw:
+            _flash_set(request.app, "err", "Type the username and the password of the login.")
+            raise web.HTTPFound(back)
+        main = ss.main_login(conn)
+        if main and (user, pw) == tuple(main) or any(x["username"] == user and x["password"] == pw for x in logins):
+            _flash_set(request.app, "err", "That login is already there.")
+            raise web.HTTPFound(back)
+        if do == "test":
+            result = await ss.test_login(conn, (user, pw), await _sample_live_url(request, cid))
+            _flash_set(request.app, "ok" if result["ok"] else "err", ("Test OK: " if result["ok"] else "Test failed: ")
+                       + result["msg"] + " (nothing saved)")
+            raise web.HTTPFound(back)
+        logins.append({"username": user, "password": pw})
+        await request.app["connections"].set_streams(cid, logins, per)
+        await _audit(request, "connection.login_add", "connection", cid, {"logins": len(logins) + 1})
+        _flash_set(request.app, "ok", f"Login added: {ss.capacity({**conn, 'extra_logins': json.dumps(logins)})} "
+                                      "stream(s) at a time now. Use Test to check it.")
+        raise web.HTTPFound(back)
+    if do in ("remove", "test_saved"):
+        try:
+            idx = int(data.get("index") or 0)
+        except ValueError:
+            idx = 0
+        if not 1 <= idx <= len(logins):
+            _flash_set(request.app, "err", "No such login.")
+            raise web.HTTPFound(back)
+        if do == "remove":
+            logins.pop(idx - 1)
+            await request.app["connections"].set_streams(cid, logins, per)
+            await _audit(request, "connection.login_remove", "connection", cid, {"logins": len(logins) + 1})
+            _flash_set(request.app, "ok", "Login removed (a stream that uses it now runs on until it ends).")
+            raise web.HTTPFound(back)
+        x = logins[idx - 1]
+        slots = request.config_dict.get("stream_slots")
+        busy = slots is not None and any(s.login_index == idx for s in slots.held(cid))
+        result = await ss.test_login(conn, (x["username"], x["password"]), await _sample_live_url(request, cid),
+                                     stream=not busy)
+        if busy:
+            result["msg"] += "; this login is streaming right now, so no stream test (that it streams shows it works)"
+        _flash_set(request.app, "ok" if result["ok"] else "err",
+                   ("Test OK: " if result["ok"] else "Test failed: ") + result["msg"])
+        raise web.HTTPFound(back)
+    _flash_set(request.app, "err", "Unknown action.")
+    raise web.HTTPFound(back)
+
+
+async def _sample_live_url(request: web.Request, cid: int) -> str:
+    """A live channel of the connection to test a login with (the one checked OK most recently)."""
+    conn = await request.app["connections"].get(cid)
+    best = ""
+    for c in await request.app["channels"].list_all():
+        p = c.get("upstream_path") or ""
+        if c.get("connection_id") != cid or not c.get("enabled", 1) or "/movie/" in p or "/series/" in p:
+            continue
+        if not p.startswith(("http://", "https://")):
+            p = (conn.get("base_url") or "").rstrip("/") + "/" + p.lstrip("/")
+        if c.get("last_check_ok"):
+            return p
+        best = best or p
+    return best
 
 
 async def admin_connections_update(request: web.Request) -> web.Response:

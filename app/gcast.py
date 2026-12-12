@@ -198,6 +198,8 @@ class CastSession:
         self.audio = ""
         self.restarts = 0
         self.last_restart = 0.0
+        self.viewer_id = None
+        self.slot = None                # a provider film: its stream slot (stream_slots.py), given back on stop
 
 
 class CastManager:
@@ -226,6 +228,7 @@ class CastManager:
         if s.feeder is not None:
             await asyncio.gather(s.feeder, return_exceptions=True)
         _close_errlog(s)
+        _free_slot(s)
         shutil.rmtree(s.folder, ignore_errors=True)
         logger.info("google cast %s stopped (%s)", s.id, why or "stop")
 
@@ -297,6 +300,12 @@ def _close_errlog(s: CastSession) -> None:
         s.errlog = None
 
 
+def _free_slot(s: CastSession) -> None:
+    if s.slot is not None:
+        s.slot.release()
+        s.slot = None
+
+
 async def _reset(s: CastSession) -> None:
     """Undo a start that did not work (same session, same folder, empty again)."""
     if s.feeder is not None:
@@ -307,6 +316,7 @@ async def _reset(s: CastSession) -> None:
     if s.feeder is not None:
         await asyncio.gather(s.feeder, return_exceptions=True)
     _close_errlog(s)
+    _free_slot(s)
     s.proc = s.feeder = s.shared = s.sub = None
     for f in s.folder.glob("*"):
         with contextlib.suppress(OSError):
@@ -344,7 +354,7 @@ async def _reconnect_live(s: CastSession) -> bool:
     if s.stopped:
         return False
     c = s.channel
-    kind, found = await main_mod.join_live(s.app, s.app["session"], c, "TVProxy-cast")
+    kind, found = await main_mod.join_live(s.app, s.app["session"], c, "TVProxy-cast", "cast", s.viewer_id)
     if kind == "error" or s.stopped:
         logger.info("google cast %s: reconnect %d to %s failed (%s)", s.id, s.restarts, c["display_name"], found)
         if kind == "shared":
@@ -385,9 +395,15 @@ async def _read_some(sub, size: int, wait: float) -> bytes:
 # --- what to cast --------------------------------------------------------------------------------------------------
 
 class NotCastable(Exception):
-    def __init__(self, message: str, status: int = 422, code: str = "NOT_CASTABLE") -> None:
+    def __init__(self, message: str, status: int = 422, code: str = "NOT_CASTABLE", **extra) -> None:
         super().__init__(message)
-        self.status, self.code = status, code
+        self.status, self.code, self.extra = status, code, extra
+
+
+def _busy(found) -> NotCastable:
+    """No provider stream slot free (stream_slots.py): 503 STREAMS_BUSY."""
+    from .app_api import public_uses
+    return NotCastable(found.message, 503, "STREAMS_BUSY", total=found.total, uses=public_uses(found.uses))
 
 
 _HIGH_FPS = re.compile(r"\b(P?50|P?60)\s*(FPS)?\b", re.I)
@@ -418,13 +434,18 @@ async def _start_live(request, s: CastSession, channel: dict) -> dict:
     # a version that already streams (the phone that is casting, a TV, a recording) goes first: the provider
     # gives one connection, so a second version would cut the first one off (or be refused: 407)
     candidates.sort(key=lambda c: hub is None or hub.get(c["id"]) is None)
+    s.viewer_id = request["viewer"]["id"]
+    busy = None
     for c in candidates:
         hit = _cached(("ch", c["id"]))
         if hit and hit[0] != "h264":
             tried_hevc = True
             continue
-        kind, found = await main_mod.join_live(request.config_dict, request.config_dict["session"], c, "TVProxy-cast")
+        kind, found = await main_mod.join_live(request.config_dict, request.config_dict["session"], c, "TVProxy-cast",
+                                               "cast", s.viewer_id)
         if kind == "error":
+            if found == "streams-busy":
+                busy = found
             continue
         first = b""
         if kind == "shared":
@@ -451,6 +472,8 @@ async def _start_live(request, s: CastSession, channel: dict) -> dict:
         await _reset(s)                              # does not start: the next (higher) quality
     if tried_hevc:
         raise NotCastable("This channel is only available in HEVC/4K; a Nest Hub cannot play it")
+    if busy is not None:
+        raise _busy(busy)
     raise NotCastable("This channel cannot be cast right now (the provider does not give it)", 502, "UPSTREAM")
 
 
@@ -461,7 +484,8 @@ async def _vod_source(request, vod: int) -> tuple[str, dict, dict]:
         raise NotCastable("Unknown film", 404, "NOT_FOUND")
 
     def row(db):
-        r = db.execute("SELECT c.display_name, c.logo_url, c.upstream_path, c.enabled, k.base_url, k.auth_header "
+        r = db.execute("SELECT c.id, c.connection_id, c.display_name, c.logo_url, c.upstream_path, c.enabled, "
+                       "k.base_url, k.auth_header "
                        "FROM channels c JOIN connections k ON k.id=c.connection_id WHERE c.id=?", (vod,)).fetchone()
         return dict(r) if r else None
     ch = await api._run(api._db_path(request), row)
@@ -546,7 +570,7 @@ async def app_cast_google(request: web.Request) -> web.Response:
             return web.json_response(await _radio(request, sid, public))
         return await _cast_video(request, kind, item, position, public, db_path)
     except NotCastable as exc:
-        return api._error(exc.code, str(exc), exc.status)
+        return api._error(exc.code, str(exc), exc.status, **exc.extra)
 
 
 async def _cast_video(request, kind, item, position, public, db_path) -> web.Response:
@@ -604,6 +628,15 @@ async def _start_kind(request, s, kind, item, position, public, db_path) -> dict
         if not vod:
             raise NotCastable("vod is required", 422, "VALIDATION_ERROR")
         url, headers, ch = await _vod_source(request, vod)
+        from .stream_slots import StreamsBusy
+        try:
+            s.slot = await api.take_film_slot(request.config_dict, ch, request["viewer"]["id"])
+        except StreamsBusy as exc:
+            raise _busy(exc)
+        if s.slot is not None:
+            url = s.slot.url(url)
+            manager = request.config_dict["gcast"]
+            s.slot.preempt = lambda: asyncio.ensure_future(manager.stop(s, "a recording needs the provider stream"))
         await _start_file(s, ("vod", vod), url, headers, position)
         return {"title": item.get("title") or ch["display_name"], "subtitle": "Film" if kind != "episode" else "Series",
                 "image": api._img_url(public, db_path, ch.get("logo_url") or "")}

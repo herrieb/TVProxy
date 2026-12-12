@@ -230,6 +230,11 @@ class _BaseStore:
                 admin_cols = {r[1] for r in conn.execute("PRAGMA table_info(admin_users)")}
                 if "viewer_id" not in admin_cols:     # account -> the viewer it watches as (app login)
                     conn.execute("ALTER TABLE admin_users ADD COLUMN viewer_id INTEGER")
+                conn_cols = {r[1] for r in conn.execute("PRAGMA table_info(connections)")}
+                if "extra_logins" not in conn_cols:   # more provider streams: extra logins (stream_slots.py)
+                    conn.execute("ALTER TABLE connections ADD COLUMN extra_logins TEXT NOT NULL DEFAULT '[]'")
+                if "streams_per_login" not in conn_cols:
+                    conn.execute("ALTER TABLE connections ADD COLUMN streams_per_login INTEGER NOT NULL DEFAULT 1")
                 rec_cols = {r[1] for r in conn.execute("PRAGMA table_info(recordings)")}
                 if "radio_id" not in rec_cols:
                     # a radio recording has no channel: the foreign key on channel_id has to go
@@ -333,6 +338,21 @@ class ConnectionStore(_BaseStore):
                     return True, "ok"
                 except sqlite3.IntegrityError as exc:
                     return False, f"name-exists: {exc}"
+            finally:
+                conn.close()
+        return await asyncio.to_thread(_do)
+
+    async def set_streams(self, cid: int, extra_logins: list[dict], streams_per_login: int) -> bool:
+        """The extra logins ([{"username", "password"}]) and the streams one login may open."""
+        payload = json.dumps([{"username": str(x["username"]), "password": str(x["password"])}
+                              for x in extra_logins])
+        per = max(1, min(10, int(streams_per_login)))
+        def _do():
+            conn = self._conn()
+            try:
+                cur = conn.execute("UPDATE connections SET extra_logins=?, streams_per_login=?, updated_at=? "
+                                   "WHERE id=?", (payload, per, time.time(), cid))
+                return cur.rowcount > 0
             finally:
                 conn.close()
         return await asyncio.to_thread(_do)

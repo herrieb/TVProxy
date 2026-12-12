@@ -193,7 +193,7 @@ async def sweep(db_path: str, failed_only: bool, limit: int = 0, busy=None) -> t
     return (tested, failed)
 
 
-async def run(db_path: str, hub=None) -> None:
+async def run(db_path: str, hub=None, slots=None) -> None:
     """Keep the channel list healthy: the full sweep at night, the failed ones during the day."""
     await asyncio.sleep(180)                   # the server starts first
     last_full = 0.0
@@ -201,7 +201,7 @@ async def run(db_path: str, hub=None) -> None:
 
     def busy() -> bool:
         """Is someone watching? Then the provider's stream is in use and we must not test."""
-        return bool(hub and hub.count()) or recording_running(db_path)
+        return bool(hub and hub.count()) or bool(slots and slots.held()) or recording_running(db_path)
 
     while True:
         try:

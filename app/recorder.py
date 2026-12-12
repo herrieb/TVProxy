@@ -80,8 +80,10 @@ def channel_variants(channel: dict, channels: list[dict], allowed_ids: list[int]
     return [channel] + sorted(others, key=lambda c: (_quality_rank(c["display_name"]), c["id"]))
 
 
-def _live_url(channel: dict, viewer: dict) -> str:
-    return f"{INTERNAL_URL.rstrip('/')}/live/{channel['slug']}.m3u8?token={viewer['token']}"
+def _live_url(channel: dict, viewer: dict, recording_id: int | None = None) -> str:
+    # rec=<id>: tv-proxy knows this is the recorder, so it may take a provider stream slot from a viewer
+    rec = f"&rec={recording_id}" if recording_id else ""
+    return f"{INTERNAL_URL.rstrip('/')}/live/{channel['slug']}.m3u8?token={viewer['token']}{rec}"
 
 
 _PART = re.compile(r"\.part(\d+)\.ts$")
@@ -175,10 +177,10 @@ class RecorderWorker:
             await asyncio.sleep(5)
 
     async def _start_due(self) -> None:
-        """Start due recordings, one TV channel at a time.
+        """Start due recordings, as many TV channels at a time as the provider gives streams.
 
-        The provider allows one stream: a second ffmpeg would knock the running
-        one off and the two would keep fighting. A recording that is due while
+        The provider allows N streams (stream_slots.py, normally 1): one ffmpeg too many
+        would knock a running one off and the two would keep fighting. A recording that is due while
         another one runs waits and records whatever is left once the stream is
         free; if nothing is left it is marked failed.
 
@@ -210,7 +212,7 @@ class RecorderWorker:
                 self.radio_streaming.add(rid)
                 self.tasks[rid] = asyncio.create_task(self._record(row))
                 continue
-            if self.streaming:
+            if len(self.streaming) >= self._capacity():
                 if rid not in self.waiting:
                     self.waiting.add(rid)
                     logger.warning("recording-waiting id=%s: stream in use by recording %s",
@@ -220,6 +222,14 @@ class RecorderWorker:
             self.waiting.discard(rid)
             self.streaming.add(rid)             # claimed before the task even runs
             self.tasks[rid] = asyncio.create_task(self._record(row))
+
+    def _capacity(self) -> int:
+        """How many provider streams the recordings may use at once (the connection's slots)."""
+        path = getattr(self.stores.get("recordings"), "path", None)
+        if not isinstance(path, str) or not path:
+            return 1
+        from .stream_slots import db_capacity
+        return db_capacity(path)
 
     def _write_markers(self, recording_id: int, path: Path, index: list) -> None:
         """Kick-off / 2nd half / start jump points for the TV (best effort)."""
@@ -340,7 +350,7 @@ class RecorderWorker:
         else:
             variants = channel_variants(channel, await self.stores["channels"].list_all(),
                                         viewer.get("allowed_channel_ids") or [])
-            url = _live_url(variants[0], viewer)
+            url = _live_url(variants[0], viewer, recording_id)
         current = 0
         short_failures = 0
         switch_notes: list[str] = []
@@ -422,7 +432,7 @@ class RecorderWorker:
                         old = variants[current]
                         current = (current + 1) % len(variants)
                         short_failures = 0
-                        url = _live_url(variants[current], viewer)
+                        url = _live_url(variants[current], viewer, recording_id)
                         note = (f"{time.strftime('%H:%M')} switched from {old['display_name']} "
                                 f"to {variants[current]['display_name']}")
                         switch_notes.append(note)

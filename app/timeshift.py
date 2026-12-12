@@ -114,7 +114,8 @@ class Buffer:
         from . import main as main_mod
         kind, found = await main_mod.join_live(app, session, self.channel, "TVProxy-timeshift")
         if kind != "shared":
-            self.why = "this channel cannot be buffered" if kind == "url" else f"no stream ({found})"
+            self.why = ("this channel cannot be buffered" if kind == "url"
+                        else getattr(found, "message", "") or f"no stream ({found})")
             return
         self.shared, self.sub = found
         while True:

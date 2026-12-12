@@ -194,7 +194,8 @@ These are standing rules from the user, also kept in Claude's memory
   - error answers are JSON `{"error": "CODE"}`.
 - `stores.py` (viewers, allowed channels), `epg.py` (+ `epg_auto.py`, the
   Turkish sources), `recorder.py`, `autorecord.py`, `streaming.py`,
-  `sharing.py` (one provider stream shared), `media.py` (srv01 media
+  `sharing.py` (one provider stream per channel, shared), `stream_slots.py` (**N provider streams
+  at a time**, see below), `media.py` (srv01 media
   service), `errors.py` (app error reports), `family.py` (profiles, PIN),
   `admin*.py` (the web admin).
 - `today.py`: the Today screen (greeting, usually on now, new episodes,
@@ -208,6 +209,16 @@ These are standing rules from the user, also kept in Claude's memory
   and the F1 races once an hour. `same_team()` matches our club names with
   ESPN's (`Inter` = `Internazionale`, `Amedspor` = `Amed SFK`); `match_fixture()`
   finds the fixture of a match in the guide (the closest kickoff).
+
+**N provider streams (12 Dec, `app/stream_slots.py`, docs/API_SPLIT.md).** The provider used to give one
+stream at a time; the server now counts "slots". Configured per connection in the admin page
+(Connections → Edit → **Streams**): extra logins (a second line of the same provider; stored in
+`connections.extra_logins`, the URLs get the other user/password) and "streams per login"
+(`connections.streams_per_login`). Slots = per login × (1 + extra logins). With 1 slot nothing changes
+(the server never refuses; the provider decides). With 2+: two different channels at once (split
+screen, live + recording, two recordings), a third is refused (503 `STREAMS_BUSY`), a recording ends the
+newest viewer stream, `conflicts.py`/`autorecord.py`/the recorder/the media relay use the capacity.
+`GET /api/app/v1/streams/status` says what uses them.
 
 **The matches of Today** (`app/today.py`, the feature of 3 Dec evening):
 
@@ -251,7 +262,7 @@ These are standing rules from the user, also kept in Claude's memory
 | File | What |
 |---|---|
 | `taste.py` | table `taste_votes` (who, tmdb_id, vote, note, at). `GET /taste` gives a round of 10 cards; `PUT /taste/{id}` `{vote, note?}` (`like`, **`superlike`** (counts twice), `dislike`, `unknown`); undo. `choose()` picks films from a pool scored by **what they said** (`said_fit`, ×3: the genres, the decade, the language, the people, the topics, the length), **what it learned** (`taste_match.fit`, ×2: the films like the ones they liked, minus the films like the ones they refused), the votes (×0.8), the year fit and the Talk steering, plus exploration. A liked genre is never pushed below -0.2 by a few dislikes. Every 3rd round is a question round from `taste_ask` instead. The response has `cards`, `theme` (null or the question round), `steer` (summary for "You told Berrie: …"). Table `taste_shown`: the films of a round, so the next round brings new ones. |
-| `channel_check.py` | **the health check of the channels**: at night (01:00-05:00, when nobody watches) every channel of the app's list is tested (does the provider answer, how fast, MPEG-TS or HLS, how many qualities); the ones that failed are tested again during the day (a batch of 10 every two hours). It never runs while the TV watches (`stream_hub.count()`) or a recording runs (`recordings.status='recording'`) — the provider allows one stream at a time. The result goes into `channels.last_check_at/ok/ms/msg` (the admin page shows it). The admin page's "Test" button uses the same code. |
+| `channel_check.py` | **the health check of the channels**: at night (01:00-05:00, when nobody watches) every channel of the app's list is tested (does the provider answer, how fast, MPEG-TS or HLS, how many qualities); the ones that failed are tested again during the day (a batch of 10 every two hours). It never runs while the TV watches (`stream_hub.count()`, any held stream slot) or a recording runs (`recordings.status='recording'`) — it would take a provider stream. The result goes into `channels.last_check_at/ok/ms/msg` (the admin page shows it). The admin page's "Test" button uses the same code. |
 | `taste_match.py` | **what it learned**: the similarity between two films (the genres, the director and the cast, the decade, the language, the words of the description, the length) and the fit of a candidate: like the films they liked (up), like the films they refused (down). `learned()` builds it from the votes (a super like counts twice). The films come from the table of `app/films.py` (numbers, not strings: the genres are a bit mask, the people and the topic words are ids) → the matching is arithmetic, not sets of strings. |
 | `films.py` | **the films of the provider in one short row each**: `provider_movies` (the whole M3U of the provider: 58 716 movies, our channel, the genre of the group, the poster) and `films` (the ones we know the TMDB id of: the genres as a bit mask, the people and the topic words as ids, the decade, the language, the length, the rating, how famous it is). `run_importer` reads the provider's file (`/var/lib/tv-proxy/provider.m3u`, 76 MB, downloaded once) every six hours and **only adds what is new**; `run_searcher` looks the films up on TMDB (300 a round) so the table grows. The voting pool is that table (all the provider's movies, not only the ones in your playlist); the watch button is only there when the channel is in your playlist. |
 | `taste_talk.py` | **Talk to Berrie**: `POST /taste/talk {text}` → the model (format json) returns a steer patch; `merge()` keeps per person: genres more/less, years, people/avoid_people, languages/avoid_languages, notes, decades; films the person names are looked up on TMDB and stored as votes. Table `taste_steer`. `DELETE /taste/steer` forgets. `steer_boost()` adds actor ±1, language +0.6/-0.8, decade +0.5/-0.7 to the film scores. 503 `ASSISTANT_OFF` without an Ollama key. |

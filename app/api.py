@@ -47,8 +47,12 @@ def _public_channel(row: dict) -> dict:
 def _public_connection(row: dict) -> dict:
     out = dict(row)
     out.pop("auth_header", None)
+    out.pop("extra_logins", None)        # the second login's credentials (stream_slots.py): never returned
     out["base_url"] = _safe_url(row.get("base_url", ""))
     out["auth_configured"] = bool(row.get("auth_header"))
+    from .stream_slots import capacity, extra_logins
+    out["extra_logins_count"] = len(extra_logins(row))
+    out["streams_total"] = capacity(row)
     return out
 
 
