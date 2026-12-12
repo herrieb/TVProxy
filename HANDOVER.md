@@ -35,11 +35,11 @@ A home IPTV system for one family, branded **Berrie** (public names
 
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
-| Server | `b6a3bf2` (12 Dec: N provider streams / stream slots, `GET /streams/status`, admin Streams section; docs/API_SPLIT.md · before: `8d1f5e8` goal alerts, teams, no spoilers, remote, weekly pick, review) | — | Pi: `7c8de5b` (12 Dec: 2 streams, table '+' fix, film.ts) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
+| Server | `51dfebb` (12 Dec: nightly DB backup `app/backup.py` + Admin → System "Last backup", not on the Pi yet · before: `b6a3bf2` N provider streams / stream slots, `GET /streams/status`, admin Streams section; docs/API_SPLIT.md · before: `8d1f5e8` goal alerts, teams, no spoilers, remote, weekly pick, review) | — | Pi: `7c8de5b` (12 Dec: 2 streams, table '+' fix, film.ts) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
 | webOS | 1.33.1 (film.ts for converted films) | 1.33.1 (12 Dec) | **1.33.1 on the LG TV** (12 Dec) | `webos/dist/` (sideloaded, no store) |
-| Android | 2026.12.40, code 40 (12 Dec: the 10 TV themes per profile, synced with GET/PUT /theme, picture backgrounds, PSV/Galatasaray crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
-| Windows | 2026.12.40 (12 Dec: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
-| Ubuntu | 2026.12.40 (12 Dec: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
+| Android | 2026.12.41, code 41 (12 Dec: "Berrie server is not reachable" / "is back" notification, channel Server status, also on Android TV; not built · 40: the 10 TV themes per profile, synced with GET/PUT /theme, picture backgrounds, PSV/Galatasaray crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
+| Windows | 2026.12.41 (12 Dec: server-not-reachable banner + notification; not built · 40: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
+| Ubuntu | 2026.12.41 (12 Dec: server-not-reachable banner + notification; not built · 40: the 10 TV themes, synced per profile, club crests; not built · 39: live info panel, split screen) | 2026.12.40 (12 Dec) | **2026.12.40** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
 
 The 3 Dec features (why popup, rate after watching, TV player buttons,
 recording tips, Talk to Berrie, question rounds) are in webOS 1.24.0, on the
@@ -454,6 +454,65 @@ are created on first use (`ensure()` in each module), so no migration step.
 Check the log afterwards: `S journalctl -u tv-proxy --since "-2 min" | grep -iE "error|traceback"`.
 Other Pi commands: `S journalctl -u tv-proxy -f`;
 `cd /opt/tv-proxy && S -u tvproxy venv/bin/python -m app.cli refresh-epg`.
+
+## 7b. Backups and the Pi watchdog (12 Dec)
+
+**Nightly database backup (on the Pi, by the server itself, `app/backup.py`).** Every night at 04:30 Amsterdam
+time a background task in `app/main.py` copies `mappings.db` with SQLite's backup API (one step, in its own thread
+at nice 19; WAL writers go on), gzips it to `/var/lib/tv-proxy/backups/mappings-YYYYMMDD.db.gz` and keeps the last
+7. Next to it `config-YYYYMMDD.tar.gz` with the small config the server owns (`epg/mappings.json`) and `last.json`
+(the last run: time, file, size, database size, seconds, or the error). Files 0640, folder 0750, group `tvproxy`.
+**Admin → System** shows "Last backup: date, file, size", the files kept and the next run (a failed run in red).
+Needs the deploy (not on the Pi yet).
+
+**Pull to srv01 (`deploy/pull-backups.sh`)**: every night at 05:15 Amsterdam time rsyncs the Pi's backups to
+`~/backups/berrie-pi/` (keeps 30 days; no `--delete`), checks the newest with `gzip -t` and `PRAGMA integrity_check`
+on a temporary copy (python3's sqlite3: srv01 has no `sqlite3` CLI), logs to `~/.local/state/berrie/backup.log`
+(`OK …` / `FAIL …` / `WARN … h old`). **One step for the user** (twan cannot read `/var/lib/tv-proxy`, which is
+`tvproxy:tvproxy 0750`): on the Pi run `sudo usermod -aG tvproxy twan` once (adds a group, changes no password);
+new ssh logins then get the group.
+
+**Pi watchdog (`deploy/watch-pi.sh`)**, every 5 min on srv01: `https://tv.berrie.uk/health` from outside **and**
+`curl 127.0.0.1:8080/health` on the Pi over ssh. States: `ok`, `tunnel-down` (Pi fine, public URL not: cloudflared
+/ nginx), `app-down` (ssh works, tv-proxy does not answer), `pi-down` (no ssh, no public URL, srv01 online),
+`ssh-down` (public fine, no ssh), `srv01-offline`. State in `~/.local/state/berrie/pi.state`
+(`<state> <since> <checked> …`), every change in `~/.local/state/berrie/watch.log`. It sends nothing anywhere.
+
+**Scheduling: systemd user timers, not cron** — srv01 has no cron installed (no `crontab`), and installing it needs
+sudo; twan has `Linger=yes`, so user timers run without a login. Units in `deploy/srv01/user/`, installed in
+`~/.config/systemd/user/`: `berrie-watch-pi.timer` (`OnCalendar=*:0/5`) and `berrie-pull-backups.timer`
+(`OnCalendar=*-*-* 05:15:00 Europe/Amsterdam`, `Persistent=true`). See them: `systemctl --user list-timers 'berrie-*'`;
+run one now: `systemctl --user start berrie-pull-backups.service`. (Install again after changing a unit:
+`install -m 644 deploy/srv01/user/berrie-* ~/.config/systemd/user/ && systemctl --user daemon-reload`.)
+If cron is wanted instead (`sudo apt install cron`), the lines are
+`*/5 * * * * /home/twan/tvproxy-work/deploy/watch-pi.sh` and `15 4 * * * /home/twan/tvproxy-work/deploy/pull-backups.sh`
+(srv01 is UTC: 04:15 UTC = 05:15 CET).
+
+**The apps notice too**: Android (phone: in the 15-minute `StatusWorker`; Android TV: a small `ServerWatchWorker`)
+and the desktop app (every 3 min while it runs) check `<server>/health`. Two failed checks in a row while the device
+itself is online (Android: the network is "validated"; desktop: a TCP connect to 1.1.1.1:443 or 8.8.8.8:53) =
+one notification "Berrie server is not reachable since HH:MM" (channel "Server status", switch in Settings, default
+on; desktop: a red banner + system notification), and when it answers again "Berrie server is back (down for N min)".
+The state machine is shared: `android/.../data/ServerWatch.kt` (tests `ServerWatchTest`, `ServerWatchDesktopTest`).
+
+**Restore** (on the Pi, with the service stopped; the user runs these, they need sudo):
+```bash
+# pick a backup: on the Pi /var/lib/tv-proxy/backups/, or copy one back from srv01 ~/backups/berrie-pi/
+sudo systemctl stop tv-proxy tv-proxy-media tv-proxy-recorder
+cd /var/lib/tv-proxy && sudo -u tvproxy cp mappings.db mappings.db.before-restore
+sudo -u tvproxy rm -f mappings.db-wal mappings.db-shm
+gunzip -c backups/mappings-YYYYMMDD.db.gz | sudo -u tvproxy tee mappings.db > /dev/null
+sudo -u tvproxy python3 -c 'import sqlite3; print(sqlite3.connect("mappings.db").execute("PRAGMA integrity_check").fetchone()[0])'   # ok
+sudo -u tvproxy tar -xzf backups/config-YYYYMMDD.tar.gz -C /var/lib/tv-proxy     # only if the guide mapping is lost
+sudo systemctl start tv-proxy tv-proxy-media tv-proxy-recorder
+```
+
+**Not backed up**: the recordings (`/var/lib/tv-proxy/recordings`; too big), `/etc/tv-proxy.env` (root's, holds the
+secrets: keep your own copy), `setup-code.txt`, the provider's channel file `provider.m3u` and the caches (fetched
+again), the published apps (`/var/lib/tv-proxy/app`: rebuilt from git). **On srv01 only, not backed up anywhere**
+(the user decides; never copy the signing key around without asking): `~/Android/keys/` (the Android signing key +
+`keystore.properties`: without it no update of the installed app is possible), `~/Android/releases/` (the published
+APKs), `~/backups/berrie-pi/` itself, `~/.local/state/berrie/`.
 
 ## 8. Open items (also see docs/STATUS.md "Open items")
 
