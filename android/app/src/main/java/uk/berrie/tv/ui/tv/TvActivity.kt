@@ -121,20 +121,20 @@ import uk.berrie.tv.ui.phone.guideDays
 import uk.berrie.tv.ui.phone.progressOf
 import uk.berrie.tv.ui.phone.statusText
 
-private val tvColors = darkColorScheme(
+private fun tvColors() = darkColorScheme(
     primary = Palette.cyan, onPrimary = Palette.onCyan, primaryContainer = Palette.primaryContainer, onPrimaryContainer = Palette.onPrimaryContainer,
     background = Palette.bg, onBackground = Palette.text,
     surface = Palette.surface, onSurface = Palette.text, surfaceVariant = Palette.surface2, onSurfaceVariant = Palette.muted,
-    secondary = Palette.green, secondaryContainer = Brand.red, onSecondaryContainer = Color.White, border = Palette.cyan,
+    secondary = Palette.green, secondaryContainer = Brand.redLight, onSecondaryContainer = Color.White, border = Palette.cyan,
 )
 
 // --- the look: glass cards over the aurora, a light blue ring and a pulsing glow on focus ----
 
 private val CardShape = RoundedCornerShape(16.dp)
-private val GlassFill = Color.White.copy(alpha = .06f)
-private val GlassEdge = Color.White.copy(alpha = .10f)
-/** behind a focused card: nearly opaque, so the text stays sharp over the moving light */
-private val FocusFill = Color(0xEB10182C)
+private val GlassFill get() = Palette.glass
+private val GlassEdge get() = Palette.glassEdge
+/** behind a focused card: nearly opaque, so the text stays sharp over the moving light or the picture */
+private val FocusFill get() = Palette.focusFill
 
 /**
  * The pulsing glow around the focused element (2.4 s): a light blue ring that
@@ -213,7 +213,7 @@ internal fun TvButton(style: TvStyle, onClick: () -> Unit, enabled: Boolean = tr
     val (bg, fg) = when (style) {
         TvStyle.Primary -> Palette.primaryContainer to Palette.onPrimaryContainer
         TvStyle.Secondary -> Color.White.copy(alpha = .12f) to Palette.text
-        TvStyle.Selected -> Brand.red to Color.White
+        TvStyle.Selected -> Brand.redLight to Color.White
     }
     Button(
         onClick = onClick, enabled = enabled,
@@ -290,11 +290,11 @@ class TvActivity : ComponentActivity() {
         }
         setContent {
             AppTheme(forceDark = true) {
-                MaterialTheme(colorScheme = tvColors) {
+                MaterialTheme(colorScheme = tvColors()) {
                     AuroraBackground {
                         val session by state.session.collectAsState()
                         when (val s = session) {
-                            SessionState.Loading -> Text("Berrie TV", style = logoStyle, fontSize = 32.sp, modifier = Modifier.align(Alignment.Center))
+                            SessionState.Loading -> uk.berrie.tv.ui.common.BerrieLogo(32.sp, Modifier.align(Alignment.Center))
                             is SessionState.SignedOut -> LoginScreen(state, s)
                             is SessionState.SignedIn -> TvMain(state)
                         }
@@ -403,6 +403,8 @@ private fun ProfileTab(state: AppState) {
     Column(Modifier.padding(6.dp)) {
         RowTitle(Family.Text.WHO)
         uk.berrie.tv.ui.common.ProfilePicker(state, autoFocus = false)
+        // a kid has no Settings: the theme is here too (webOS: "Choose a theme…" in the profile dialog)
+        if (state.isKid()) TvThemeRow(state)
     }
 }
 
@@ -416,7 +418,7 @@ private fun StatusStrip(state: AppState) {
     val (color, text) = statusText(status)
     Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("Berrie TV", style = logoStyle, fontSize = 20.sp)
+        uk.berrie.tv.ui.common.BerrieLogo(20.sp)
         Spacer(Modifier.width(24.dp))
         Box(Modifier.size(10.dp).background(color, CircleShape))
         Text(text, modifier = Modifier.padding(start = 8.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -793,6 +795,7 @@ private fun SettingsTab(state: AppState) {
                 }
             }
         }
+        item { TvThemeRow(state) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(T("Quality"), modifier = Modifier.width(220.dp).align(Alignment.CenterVertically))
@@ -1035,4 +1038,21 @@ internal fun RemindButton(state: AppState, p: Programme) {
     val scope = rememberCoroutineScope()
     val on = reminders.any { it.programmeId == p.id }
     TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(state.toggleReminder(p)) } }) { Text(if (on) T("🔔 Reminder on") else T("Remind me")) }
+}
+
+/** Settings → Theme (webOS themeDialog): the ten cards in a row; choosing one shows it at once and keeps it for this profile on the server. */
+@Composable
+internal fun TvThemeRow(state: AppState) {
+    val current by state.theme.collectAsState()
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(T("Theme"))
+        Text(uk.berrie.tv.data.Themes.name(current) + T(" · your own colours and background; everyone in the family can have their own"), color = Palette.muted)
+        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp)) {
+            items(uk.berrie.tv.data.Themes.ALL, key = { "th" + it.id }) { t ->
+                TvCard(onClick = { state.chooseTheme(t.id) }, modifier = Modifier.width(200.dp)) {
+                    uk.berrie.tv.ui.common.ThemeCard(t, t.id == current)
+                }
+            }
+        }
+    }
 }

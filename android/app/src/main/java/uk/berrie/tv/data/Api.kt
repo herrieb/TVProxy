@@ -226,6 +226,9 @@ class Api(
     suspend fun login(body: LoginRequest): LoginResponse = send("POST", "/login", body)
     suspend fun logout() = callNoBody(request("/logout").post(ByteArray(0).toRequestBody()).build())
     suspend fun me(): Me = get("/me")
+    /** The theme of the profile watching (X-Profile), and choosing it (no PIN: a kid may pick their own colours). */
+    suspend fun theme(): ThemeReply = get("/theme")
+    suspend fun setTheme(id: String): ThemeReply = send("PUT", "/theme", Themes.body(id))
     suspend fun reportCrash(report: String) = callNoBody(request("/crash").post(bodyOf(CrashReport(report))).build())
     suspend fun reportErrors(items: List<ErrorReport>) = callNoBody(request("/errors").post(bodyOf(ErrorReports(items))).build())
     suspend fun viewers(): ViewerList = get("/viewers")

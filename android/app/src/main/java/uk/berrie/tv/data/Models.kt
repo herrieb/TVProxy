@@ -881,6 +881,7 @@ data class Profile(
     val name: String = "",
     val kind: String = "adult",                                   // adult | kid
     val lang: String = "",                                        // en | nl | tr ("" = not chosen)
+    val theme: String = "",                                       // the TV theme (data/Themes.kt; "" = berrie)
     @SerialName("max_age") val maxAge: Int? = null,
     @SerialName("minutes_per_day") val minutesPerDay: Int = 0,    // 0 = no limit
     @SerialName("used_s") val usedS: Long = 0,

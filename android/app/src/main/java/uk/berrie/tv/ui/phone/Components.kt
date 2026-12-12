@@ -67,9 +67,13 @@ fun AppBar(title: String, subtitle: String? = null, navigationIcon: @Composable 
     TopAppBar(
         navigationIcon = navigationIcon,
         title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+            // a club theme: the club's crest where an app shows its logo
+            uk.berrie.tv.ui.common.ThemeCrest(30.dp, Modifier.padding(end = 10.dp))
             Column {
                 Text(title, style = MaterialTheme.typography.titleLarge)
                 subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
             }
         },
         actions = actions,

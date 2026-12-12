@@ -34,7 +34,7 @@ import uk.berrie.tv.data.Film
 import uk.berrie.tv.data.Films
 
 /** Behind a film without a poster (and while one loads): the theme's red to blue. */
-val PosterGradient: Brush = Brush.linearGradient(listOf(Brand.red.copy(alpha = .55f), Brand.blue.copy(alpha = .55f)))
+val PosterGradient: Brush get() = Brush.linearGradient(listOf(Brand.red.copy(alpha = .55f), Brand.blue.copy(alpha = .55f)))
 
 /**
  * A 2:3 film poster: the image from [url] (null: none reachable), else the

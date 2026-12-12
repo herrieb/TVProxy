@@ -1007,6 +1007,9 @@ internal object I18nRows {
         arrayOf("Waiting to download (Wi-Fi?)", "Wacht op downloaden (wifi?)", "İndirmeyi bekliyor (Wi-Fi?)"),
         arrayOf("you can watch already", "je kunt al kijken", "şimdiden izleyebilirsin"),
         arrayOf("Swipe: right like · up don't know · left don't like", "Veeg: rechts leuk · omhoog ken ik niet · links niet leuk", "Kaydır: sağa beğendim · yukarı bilmiyorum · sola beğenmedim"),
+        arrayOf("Your own colours and background, on every device; everyone in the family can have their own", "Je eigen kleuren en achtergrond, op elk apparaat; iedereen in het gezin kan een eigen thema hebben", "Kendi renklerin ve arka planın, her cihazda; ailede herkesin kendi teması olabilir"),
+        arrayOf("Light or dark", "Licht of donker", "Açık veya koyu"),
+        arrayOf("Only with the Berrie theme; the other themes are dark", "Alleen bij het Berrie-thema; de andere thema’s zijn donker", "Yalnızca Berrie temasında; diğer temalar koyu"),
         arrayOf("Pause", "Pauze", "Duraklat"),
         arrayOf("This recording is not available from here", "Deze opname is van hieruit niet beschikbaar", "Bu kayıt buradan kullanılamıyor"),
         arrayOf("Cannot play this film: not signed in to the server", "Kan deze film niet afspelen: niet ingelogd op de server", "Bu film oynatılamıyor: sunucuda oturum açık değil"),
@@ -1072,12 +1075,12 @@ internal object I18nRows {
         arrayOf("Keeps playing with the screen off · stop it in the notification", "Speelt door met het scherm uit · stop het in de melding", "Ekran kapalıyken çalmaya devam eder · bildirimden durdur"),
         arrayOf("⏸ Pause", "⏸ Pauze", "⏸ Duraklat"),
         arrayOf("No match on this channel", "Geen wedstrijd op deze zender", "Bu kanalda maç yok"),
-        arrayOf("This channel is playing already", "Deze zender speelt al", "Bu kanal zaten oynuyor"),
-        arrayOf("Opening the second screen…", "Het tweede scherm gaat open…", "İkinci ekran açılıyor…"),
-        arrayOf("Swap", "Wisselen", "Yer değiştir"),
     )
 
     private fun part7(): List<Array<String>> = listOf(
+        arrayOf("This channel is playing already", "Deze zender speelt al", "Bu kanal zaten oynuyor"),
+        arrayOf("Opening the second screen…", "Het tweede scherm gaat open…", "İkinci ekran açılıyor…"),
+        arrayOf("Swap", "Wisselen", "Yer değiştir"),
         arrayOf("No other live matches on your channels", "Geen andere live wedstrijden op je zenders", "Kanallarında başka canlı maç yok"),
         arrayOf("No other live matches", "Geen andere live wedstrijden", "Başka canlı maç yok"),
         arrayOf("Bench: ", "Bank: ", "Yedekler: "),
@@ -1225,12 +1228,12 @@ internal object I18nRows {
         arrayOf("The end of %s", "Het einde van %s", "%s sona erdi"),
         arrayOf("⏭ Skip ads (Enter)", "⏭ Reclame overslaan (Enter)", "⏭ Reklamları atla (Enter)"),
         arrayOf("Recording in %s min: %s", "Opname over %s min: %s", "%s dk sonra kayıt: %s"),
-        arrayOf("%s · starts %s. Open Berrie TV to cancel it, or to watch it while it records.", "%s · begint %s. Open Berrie TV om hem te annuleren, of om te kijken terwijl hij opneemt.", "%s · başlangıç %s. İptal etmek ya da kaydedilirken izlemek için Berrie TV’yi aç."),
-        arrayOf("Subtitles not available now", "Ondertiteling is nu niet beschikbaar", "Altyazı şu an kullanılamıyor"),
-        arrayOf("Reminder: 2 minutes before “%s” starts", "Herinnering: 2 minuten voordat “%s” begint", "Hatırlatıcı: “%s” başlamadan 2 dakika önce"),
     )
 
     private fun part8(): List<Array<String>> = listOf(
+        arrayOf("%s · starts %s. Open Berrie TV to cancel it, or to watch it while it records.", "%s · begint %s. Open Berrie TV om hem te annuleren, of om te kijken terwijl hij opneemt.", "%s · başlangıç %s. İptal etmek ya da kaydedilirken izlemek için Berrie TV’yi aç."),
+        arrayOf("Subtitles not available now", "Ondertiteling is nu niet beschikbaar", "Altyazı şu an kullanılamıyor"),
+        arrayOf("Reminder: 2 minutes before “%s” starts", "Herinnering: 2 minuten voordat “%s” begint", "Hatırlatıcı: “%s” başlamadan 2 dakika önce"),
         arrayOf("Playing on %s", "Speelt op %s", "%s üzerinde oynuyor"),
         arrayOf("This recording is not here (yet)", "Deze opname is hier (nog) niet", "Bu kayıt (henüz) burada değil"),
         arrayOf("Berrie TV is up to date (%s)", "Berrie TV is bijgewerkt (%s)", "Berrie TV güncel (%s)"),

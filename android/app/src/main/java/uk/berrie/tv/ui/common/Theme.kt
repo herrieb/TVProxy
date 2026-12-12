@@ -64,15 +64,31 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uk.berrie.tv.appState
+import uk.berrie.tv.data.ThemeSpec
+import uk.berrie.tv.data.Themes
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.lerp
 
-/** Fixed dark colours for the player and the TV interface (video looks best on dark). */
+/**
+ * The theme on screen now (data/Themes.kt): AppTheme sets it from the profile's theme. A snapshot state, so
+ * everything that reads [Palette] or [Brand] (in composition or while drawing) follows a change of theme.
+ */
+object ThemeNow {
+    var spec: ThemeSpec by mutableStateOf(Themes.spec(Themes.DEFAULT))
+}
+
+private fun c(v: Long) = Color(v)
+private val berrieNow get() = ThemeNow.spec.id == Themes.DEFAULT
+
+/** The dark colours of the player and the TV interface (video looks best on dark), in the theme's colours. */
 object Palette {
-    val bg = Color(0xFF0D1220)
-    val surface = Color(0xFF141B2E)
-    val surface2 = Color(0xFF252E45)
-    /** the light blue of focus and actions (#7FD3FF); the name stays for the existing call sites */
-    val cyan = Color(0xFF7FD3FF)
-    val onCyan = Color(0xFF00344F)
+    val bg: Color get() = c(ThemeNow.spec.bg)
+    val surface: Color get() = if (berrieNow) Color(0xFF141B2E) else c(ThemeNow.spec.focusBg)
+    val surface2: Color get() = if (berrieNow) Color(0xFF252E45) else lerp(c(ThemeNow.spec.focusBg), Color.White, .10f)
+    /** the colour of focus and actions (Berrie: the light blue #7FD3FF); the name stays for the existing call sites */
+    val cyan: Color get() = c(ThemeNow.spec.primary)
+    val onCyan: Color get() = c(ThemeNow.spec.onPrimary)
     val green = Color(0xFF81C784)
     val red = Color(0xFFFF8A80)
     val amber = Color(0xFFFFD54F)
@@ -80,20 +96,51 @@ object Palette {
     val text = Color(0xFFE6E9F0)
     val muted = Color(0xFFC3C9D6)
     val outline = Color(0xFF8A93A6)
-    val primaryContainer = Color(0xFF0B5C8A)
-    val onPrimaryContainer = Color(0xFFD4EEFF)
+    val primaryContainer: Color get() = c(ThemeNow.spec.primaryContainer)
+    val onPrimaryContainer: Color get() = c(ThemeNow.spec.onPrimaryContainer)
+    /** glass over the background: Berrie's light white, a picture theme's darker glass (themes.css --glass) */
+    val glass: Color get() = if (berrieNow) Color.White.copy(alpha = .06f) else c(ThemeNow.spec.deep).copy(alpha = .46f)
+    val glassEdge: Color get() = if (berrieNow) Color.White.copy(alpha = .10f) else Color.White.copy(alpha = .12f)
+    /** behind a focused element: nearly opaque (--focus-bg-rgb .92) */
+    val focusFill: Color get() = c(ThemeNow.spec.focusBg).copy(alpha = .92f)
 }
 
-/** The brand colours behind the aurora and the "selected" red. */
+/** The theme's two lights (Berrie: red and blue), the "selected" gradient and the title's gradient. */
 object Brand {
-    val red = Color(0xFFE52521)
-    val blue = Color(0xFF049CD8)
-    val redLight = Color(0xFFEF3B2F)
-    val redDark = Color(0xFFB8141B)
-    val logoStart = Color(0xFFFF6B5E)
-    val logoEnd = Color(0xFF7FD3FF)
-    /** the gradient of the "Berrie TV" logo text */
-    val logoBrush: Brush = Brush.horizontalGradient(listOf(logoStart, logoEnd))
+    val red: Color get() = c(ThemeNow.spec.red)
+    val blue: Color get() = c(ThemeNow.spec.blue)
+    /** --active: the selected fill, from [redLight] to [redDark] */
+    val redLight: Color get() = c(ThemeNow.spec.activeA)
+    val redDark: Color get() = c(ThemeNow.spec.activeB)
+    val logoStart: Color get() = c(ThemeNow.spec.titleA)
+    val logoEnd: Color get() = c(ThemeNow.spec.titleB)
+    /** the gradient of the "Berrie TV" logo text (--title-a → --title-b) */
+    val logoBrush: Brush get() = Brush.horizontalGradient(listOf(logoStart, logoEnd))
+}
+
+/** A dark scheme in a theme's colours (every theme but Berrie: they are dark, like on the TV). */
+fun themedScheme(t: ThemeSpec): ColorScheme {
+    val bg = c(t.bg); val panel = c(t.focusBg)
+    return darkColorScheme(
+        primary = c(t.primary), onPrimary = c(t.onPrimary),
+        primaryContainer = c(t.primaryContainer), onPrimaryContainer = c(t.onPrimaryContainer),
+        secondary = c(t.titleB), onSecondary = c(t.onPrimary),
+        secondaryContainer = c(t.secondaryContainer), onSecondaryContainer = Color.White,
+        tertiary = c(t.titleA), onTertiary = c(t.onPrimary),
+        tertiaryContainer = c(t.container), onTertiaryContainer = Color.White,
+        error = Color(0xFFFFB4AB), onError = Color(0xFF690005),
+        errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
+        background = bg, onBackground = Color(0xFFE6E9F0),
+        surface = bg, onSurface = Color(0xFFE6E9F0),
+        surfaceVariant = lerp(panel, Color.White, .12f), onSurfaceVariant = Color(0xFFC3C9D6),
+        outline = Color(0xFF8A93A6), outlineVariant = lerp(panel, Color.White, .18f),
+        inverseSurface = Color(0xFFE6E9F0), inverseOnSurface = panel, inversePrimary = c(t.container),
+        surfaceDim = bg, surfaceBright = lerp(panel, Color.White, .12f),
+        // dialogs, sheets and menus: opaque, in the theme's deep colour
+        surfaceContainerLowest = c(t.deep), surfaceContainerLow = panel,
+        surfaceContainer = panel, surfaceContainerHigh = panel,
+        surfaceContainerHighest = lerp(panel, Color.White, .10f),
+    )
 }
 
 private val Light = lightColorScheme(
@@ -156,21 +203,27 @@ data class Look(
         else Brush.linearGradient(selected, start = topLeft, end = Offset(topLeft.x + size.width, topLeft.y + size.height))
 }
 
-private val DarkLook = Look(
+private fun darkLook(): Look = if (berrieNow) Look(
     dark = true, auroraRed = .55f, auroraBlue = .60f, auroraBlue2 = .22f, auroraRed2 = .20f,
     lines = Color.White.copy(alpha = .035f),
     glassFill = Color.White.copy(alpha = .06f), glassEdge = Color.White.copy(alpha = .10f),
     selected = listOf(Brand.redLight, Brand.redDark), onSelected = Color.White, selectedGlow = Brand.red.copy(alpha = .45f),
+) else Look(
+    // a picture theme: no lights, no lines; darker glass so white text stays readable over a bright picture
+    dark = true, auroraRed = 0f, auroraBlue = 0f, auroraBlue2 = 0f, auroraRed2 = 0f,
+    lines = Color.Transparent,
+    glassFill = Palette.glass, glassEdge = Palette.glassEdge,
+    selected = listOf(Brand.redLight, Brand.redDark), onSelected = Color.White, selectedGlow = Brand.redLight.copy(alpha = .45f),
 )
 
-private val LightLook = Look(
+private fun lightLook(): Look = Look(
     dark = false, auroraRed = .18f, auroraBlue = .22f, auroraBlue2 = .08f, auroraRed2 = .07f,
     lines = Color.Black.copy(alpha = .03f),
     glassFill = Color.White.copy(alpha = .60f), glassEdge = Color.Black.copy(alpha = .06f),
     selected = listOf(Brand.red), onSelected = Color.White, selectedGlow = Brand.red.copy(alpha = .30f),
 )
 
-val LocalLook = staticCompositionLocalOf { DarkLook }
+val LocalLook = staticCompositionLocalOf { darkLook() }
 
 /** Status colours that Material 3 has no role for (live/recording, ok, warning, info). */
 data class StatusColors(val live: Color, val ok: Color, val warn: Color, val info: Color, val muted: Color)
@@ -190,28 +243,35 @@ object Tone {
 }
 
 /**
- * The app theme. Phone screens follow the setting (system / light / dark, and
- * optionally the wallpaper colours on Android 12+); the player and the TV
+ * The app theme. The profile's theme (data/Themes.kt, synced with the server) gives the colours and the
+ * background; with Berrie, phone screens follow the setting (system / light / dark, and optionally the
+ * wallpaper colours on Android 12+); the other themes are dark, like on the TV. The player and the TV
  * interface pass [forceDark].
  */
 @Composable
 fun AppTheme(forceDark: Boolean = false, content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val settings by ctx.appState.settings.collectAsState()
-    val dark = forceDark || when (settings.themeMode) {
+    val themeId by ctx.appState.theme.collectAsState()
+    val spec = Themes.spec(themeId)
+    // the root sets the theme before anything below reads it (no frame in the old colours)
+    if (ThemeNow.spec != spec) ThemeNow.spec = spec
+    val berrie = Themes.followsLightDark(spec.id)
+    val dark = forceDark || !berrie || when (settings.themeMode) {
         "light" -> false
         "dark" -> true
         else -> isSystemInDarkTheme()
     }
-    val dynamic = !forceDark && settings.dynamicColor && Build.VERSION.SDK_INT >= 31
+    val dynamic = berrie && !forceDark && settings.dynamicColor && Build.VERSION.SDK_INT >= 31
     val scheme: ColorScheme = when {
+        !berrie -> themedScheme(spec)
         dynamic && dark -> dynamicDarkColorScheme(ctx)
         dynamic -> dynamicLightColorScheme(ctx)
         dark -> Dark
         else -> Light
     }
     // status and navigation bar icons follow the chosen theme, not only the system's
-    if (!forceDark) LaunchedEffect(dark) {
+    if (!forceDark) LaunchedEffect(dark, spec.id) {
         (ctx as? ComponentActivity)?.enableEdgeToEdge(
             statusBarStyle = if (dark) SystemBarStyle.dark(Color.Transparent.toArgb())
             else SystemBarStyle.light(Color.Transparent.toArgb(), Color.Transparent.toArgb()),
@@ -220,7 +280,7 @@ fun AppTheme(forceDark: Boolean = false, content: @Composable () -> Unit) {
         )
         (ctx as? Activity)?.window?.decorView?.setBackgroundColor(scheme.background.toArgb())
     }
-    val base = if (dark) DarkLook else LightLook
+    val base = remember(dark, spec) { if (dark) darkLook() else lightLook() }
     // with Material You the selected item takes the wallpaper colour, flat
     val look = if (dynamic) base.copy(selected = listOf(scheme.secondaryContainer), onSelected = scheme.onSecondaryContainer,
         selectedGlow = Color.Transparent) else base
@@ -246,6 +306,8 @@ fun AuroraBackground(modifier: Modifier = Modifier, content: @Composable BoxScop
     val look = LocalLook.current
     val bg = MaterialTheme.colorScheme.background
     val moving = remember { animationsEnabled() }
+    val spec = ThemeNow.spec
+    if (spec.picture) { ThemePicture(spec, modifier, content); return }
     Box(modifier.fillMaxSize().clipToBounds().background(bg)) {
         val drift: State<Float>? = if (moving) {
             rememberInfiniteTransition(label = "aurora").animateFloat(
@@ -341,7 +403,7 @@ fun Modifier.selectedFill(selected: Boolean, corner: Dp? = null): Modifier = com
     if (!selected) this else this.drawBehind { drawPill(look, size, corner = corner) }
 }
 
-/** Text style for the "Berrie TV" logo: the red to light blue gradient. */
+/** Text style for the "Berrie TV" logo: the theme's title gradient (Berrie: red to light blue). */
 val logoStyle: TextStyle get() = TextStyle(brush = Brand.logoBrush, fontWeight = FontWeight.Bold)
 
 /** Small tonal label: "partial", "rerun", "recording", "conflict" ... */

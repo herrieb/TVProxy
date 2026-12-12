@@ -1,6 +1,8 @@
 package uk.berrie.tv.ui.phone
 
 import uk.berrie.tv.data.T
+import uk.berrie.tv.ui.common.themeCardFrame
+import androidx.compose.ui.platform.LocalConfiguration
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Intent
@@ -209,6 +211,17 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     modifier = Modifier.clickable(onClick = openAdult),
                 )
             }
+            // the theme of the profile watching (also for a kid: webOS lets a kid pick their own colours)
+            val themeId by state.theme.collectAsState()
+            SectionTitle(T("Theme"))
+            GroupCard {
+                SettingRow(icon = Icons.Filled.Palette, title = uk.berrie.tv.data.Themes.name(themeId),
+                    sub = T("Your own colours and background, on every device; everyone in the family can have their own"))
+                val cols = if (LocalConfiguration.current.screenWidthDp >= 600) 5 else 2
+                uk.berrie.tv.ui.common.ThemeGrid(themeId, cols, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) { id, chosen, m, content ->
+                    Box(m.themeCardFrame(chosen, MaterialTheme.colorScheme.primary) { state.chooseTheme(id) }) { content() }
+                }
+            }
             // a kids profile: no settings (webOS: no Settings in its menu)
             if (!kid) {
             Spacer(Modifier.height(12.dp))
@@ -253,7 +266,8 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
 
             SectionTitle(T("Appearance"))
             GroupCard {
-                SettingRow(icon = Icons.Filled.Brightness6, title = T("Theme"))
+                SettingRow(icon = Icons.Filled.Brightness6, title = T("Light or dark"),
+                    sub = if (uk.berrie.tv.data.Themes.followsLightDark(themeId)) null else T("Only with the Berrie theme; the other themes are dark"))
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                     listOf("system" to T("System"), "light" to T("Light"), "dark" to T("Dark")).forEachIndexed { i, (k, label) ->
                         SegmentedButton(selected = settings.themeMode == k, onClick = { set { it.copy(themeMode = k) } },

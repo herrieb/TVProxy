@@ -34,6 +34,8 @@ object Family {
         "show_scores",
         // split screen: the layout, the backdrop and the sound (data/Split.kt SplitPrefs, JSON)
         "split_prefs",
+        // the TV theme as the server last said (data/Themes.kt), so the app starts in it
+        "tv_theme",
     )
 
     /** The store key of setting [name] for profile [profileId]: "p<id>.<name>" for a personal one of another profile. */

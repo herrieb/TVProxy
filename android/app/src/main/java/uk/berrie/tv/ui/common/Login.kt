@@ -76,7 +76,8 @@ fun LoginScreen(state: AppState, signedOut: SessionState.SignedOut) {
     ) {
         // the sign-in form on a glass panel over the aurora
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().glass(androidx.compose.foundation.shape.RoundedCornerShape(28.dp)).padding(24.dp)) {
-            androidx.compose.foundation.layout.Box(
+            if (uk.berrie.tv.data.Themes.crest(ThemeNow.spec.id) != null) ThemeCrest(64.dp)      // a club theme: the crest
+            else androidx.compose.foundation.layout.Box(
                 Modifier.size(64.dp).background(MaterialTheme.colorScheme.primaryContainer, androidx.compose.foundation.shape.RoundedCornerShape(20.dp)),
                 contentAlignment = Alignment.Center,
             ) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(34.dp)) }

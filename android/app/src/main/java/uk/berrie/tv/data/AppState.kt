@@ -309,6 +309,43 @@ class AppState(private val context: Context) {
     private val _lang = MutableStateFlow(langPrefs.getString("lang", null).let { I18n.lang = it ?: "en"; I18n.lang })
     /** The language of the profile watching: en | nl | tr (G6 shows the UI in it). */
     val lang = _lang.asStateFlow()
+
+    private val themePrefs = context.getSharedPreferences("theme", Context.MODE_PRIVATE)
+    private val _theme = MutableStateFlow(Themes.parse(themePrefs.getString("theme", null)))
+    /** The TV theme of the profile watching (data/Themes.kt), synced with the server (GET/PUT /theme). */
+    val theme = _theme.asStateFlow()
+
+    private suspend fun showTheme(id: String) {
+        val t = Themes.parse(id)
+        _theme.value = t
+        themePrefs.edit().putString("theme", t).apply()
+        runCatching { if (sessions.personal("tv_theme") != t) sessions.setPersonal("tv_theme", t) }
+    }
+
+    /** The profile's theme: at once from the device and the profile list, then as the server says (another device may have changed it). */
+    private suspend fun updateTheme() {
+        val stored = runCatching { sessions.personal("tv_theme") }.getOrNull()
+        val listed = currentProfile().theme
+        showTheme(Themes.current(null, listed, stored))
+        val profileAsked = sessions.profile.value
+        val server = guard(quiet = true) { it.theme() } ?: return
+        if (sessions.profile.value == profileAsked) showTheme(Themes.of(server))
+    }
+
+    /** Settings → Theme: shows it at once and keeps it for this profile on the server; back to the old one when that fails. */
+    fun chooseTheme(id: String) = scope.launch {
+        val was = _theme.value
+        val t = Themes.parse(id)
+        showTheme(t)
+        val a = api ?: return@launch
+        runCatching { a.setTheme(t) }.onSuccess { r ->
+            val saved = Themes.of(r)
+            showTheme(saved)
+            val pid = currentProfile().id
+            _profiles.value = _profiles.value?.let { l -> l.copy(items = l.items.map { if (it.id == pid) it.copy(theme = saved) else it }) }
+            say(T("Theme: ") + Themes.name(saved))
+        }.onFailure { showTheme(was); say(T("The theme could not be saved")) }
+    }
     private val _timeLeft = MutableStateFlow<Long?>(null)
     /** A kids profile with a daily limit: seconds of TV left today (null: no limit, or not known yet). */
     val timeLeft = _timeLeft.asStateFlow()
@@ -356,6 +393,7 @@ class AppState(private val context: Context) {
             if (fresh != chosen) { _profile.value = fresh; runCatching { sessions.saveProfile(fresh) } }
         }
         updateLang()
+        updateTheme()
         startUsage()
         if (atStart && Family.askAtStart(_profile.value, list)) _familyAsk.value = FamilyAsk.Who
     }
@@ -375,6 +413,7 @@ class AppState(private val context: Context) {
         _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
         _watch.value = runCatching { sessions.watch() }.getOrDefault(emptyMap())
         updateLang()
+        launch { updateTheme() }
         runCatching { loadCopies(a) }
         say(Family.Text.watchingAs(currentProfile().name))
         refreshAll()
