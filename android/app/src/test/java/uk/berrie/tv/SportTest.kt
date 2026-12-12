@@ -200,4 +200,11 @@ class SportTest {
         assertTrue(SportLogic.matchLive(d.leagues[0].matches[0])); assertFalse(SportLogic.matchLive(d.leagues[0].matches[1]))
         assertTrue(SportLogic.tableLive(SportTable(liveMatches = 2))); assertFalse(SportLogic.tableLive(SportTable()))
     }
+
+    @Test fun aPathValueUsesPercent20NotPlus() {
+        // "super+lig" gave 404 for every competition with a space: a space in a URL path is %20
+        assertEquals("/sport/table/super%20lig", uk.berrie.tv.data.Api.sportTablePath("super lig"))
+        assertEquals("a%20b%2Fc%C3%BC", uk.berrie.tv.data.Api.encPath("a b/cü"))
+        assertEquals("eredivisie", uk.berrie.tv.data.Api.encPath("eredivisie"))
+    }
 }

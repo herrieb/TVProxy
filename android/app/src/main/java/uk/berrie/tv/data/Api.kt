@@ -66,6 +66,10 @@ class Api(
         /** Long-lived connections (/events). */
         val streamingHttp: OkHttpClient = defaultHttp.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
 
+        /** For a value in a URL path: a space is %20 ("+" is a plus there; the server gave 404 for "super+lig"). */
+        fun encPath(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+        fun sportTablePath(league: String) = "/sport/table/" + encPath(league)
+
         fun normalise(url: String): String {
             var u = url.trim().trimEnd('/')
             if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
@@ -332,9 +336,9 @@ class Api(
     /** The series (provider episodes grouped by show), synced by changes like /films. */
     suspend fun series(): SeriesList = getSynced("/series", "series", serializer())
     /** Follow a series (new episodes come on Today) / stop following / its new episodes are seen (app/follow.py). */
-    suspend fun followSeries(id: String) = callNoBody(request("/series/" + enc(id) + "/follow").put(ByteArray(0).toRequestBody()).build())
-    suspend fun unfollowSeries(id: String) = callNoBody(request("/series/" + enc(id) + "/follow").delete().build())
-    suspend fun seriesSeen(id: String) = callNoBody(request("/series/" + enc(id) + "/seen").post(ByteArray(0).toRequestBody()).build())
+    suspend fun followSeries(id: String) = callNoBody(request("/series/" + encPath(id) + "/follow").put(ByteArray(0).toRequestBody()).build())
+    suspend fun unfollowSeries(id: String) = callNoBody(request("/series/" + encPath(id) + "/follow").delete().build())
+    suspend fun seriesSeen(id: String) = callNoBody(request("/series/" + encPath(id) + "/seen").post(ByteArray(0).toRequestBody()).build())
     /** The last 20 things this account started and did not finish, newest first. */
     suspend fun continueWatching(): ContinueList = get("/continue")
     /** The competitions this person wants to see (the matches of Today). */
@@ -342,10 +346,10 @@ class Api(
     /** Sport (app/sport.py): the matches of a day per league ([date] null: today), the table, a match. */
     suspend fun sportDay(date: String?, all: Boolean): SportDay =
         get("/sport/day?" + (if (date != null) "date=" + enc(date) + "&" else "") + "all=" + (if (all) "1" else "0"))
-    suspend fun sportTable(league: String): SportTable = get("/sport/table/" + enc(league))
+    suspend fun sportTable(league: String): SportTable = get(sportTablePath(league))
     /** [reveal] false: the page without ending a spoiler (the info panel next to the player, prefetching). */
     suspend fun sportMatch(id: String, lang: String, reveal: Boolean = true): SportMatch =
-        get("/sport/match/" + enc(id) + "?lang=" + enc(lang) + if (reveal) "" else "&reveal=0")
+        get("/sport/match/" + encPath(id) + "?lang=" + enc(lang) + if (reveal) "" else "&reveal=0")
     /** docs/API_DEC12.md A/B: the goals after [since] (null: only the server's time is wanted), the followed teams. */
     suspend fun sportGoals(since: Double?): GoalList = get("/sport/goals" + if (since != null && since > 0) "?since=" + since else "")
     suspend fun sportPrefs(): SportPrefs = get("/sport/prefs")
@@ -373,8 +377,8 @@ class Api(
     suspend fun tasteTalk(message: String, lang: String): TasteTalkAnswer = send("POST", "/taste/talk", TasteTalkBody(message, lang))
     /** A question card answered (app/taste_ask.py): [kind] actor / genre / language / decade. */
     suspend fun tasteAsk(kind: String, key: String, vote: String, title: String): TasteAskAnswer =
-        send("PUT", "/taste/ask/$kind/" + enc(key), TasteAskVote(vote, title))
-    suspend fun tasteAskUndo(kind: String, key: String): TasteAskAnswer = call(request("/taste/ask/$kind/" + enc(key)).delete().build(), serializer())
+        send("PUT", "/taste/ask/$kind/" + encPath(key), TasteAskVote(vote, title))
+    suspend fun tasteAskUndo(kind: String, key: String): TasteAskAnswer = call(request("/taste/ask/$kind/" + encPath(key)).delete().build(), serializer())
     /** Forgets what was told to Berrie (the votes stay). */
     suspend fun tasteSteerClear(lang: String): TasteSteerAnswer = call(request("/taste/steer?lang=" + enc(lang)).delete().build(), serializer())
     /** Forgets every vote: start again. */
@@ -383,7 +387,7 @@ class Api(
     // --- rate after watching (app/ratings.py) ---
     suspend fun ratings(): RatingList = get("/ratings")
     /** [kind]: "film" or "recording". */
-    suspend fun rate(kind: String, item: String, body: RatingBody): RatingAnswer = send("PUT", "/ratings/$kind/" + enc(item), body)
+    suspend fun rate(kind: String, item: String, body: RatingBody): RatingAnswer = send("PUT", "/ratings/$kind/" + encPath(item), body)
 
     // --- family profiles (app/family.py) ---
     suspend fun profiles(): ProfileList = get("/profiles")
@@ -421,6 +425,7 @@ class Api(
     suspend fun adultDownloadState(id: Long): AdultDownloadState = get("/adult/download/$id")
 
     // --- details, subtitles, search, reminders, cast, song history (docs/MORE-FEATURES.md) ---
+    /** For a query value (form encoding: a space is "+"). */
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
     /** TMDB details of a home film ([film]), a provider film ([vod]) or a show ([show]); null when unknown (404). */
@@ -444,7 +449,7 @@ class Api(
         return get("/subtitles?$q")
     }
 
-    fun subtitlePath(id: String) = "/subtitles/" + enc(id) + ".vtt"
+    fun subtitlePath(id: String) = "/subtitles/" + encPath(id) + ".vtt"
     fun subtitleUrl(id: String) = apiRoot + subtitlePath(id)
 
     /** The WebVTT text of subtitle [id] (503 SUBTITLE_LIMIT when OpenSubtitles' daily limit is reached). */
