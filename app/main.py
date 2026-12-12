@@ -984,6 +984,18 @@ def _extract_token(request: web.Request) -> Optional[str]:
     return None
 
 
+async def handle_desktop_shortlink(request: web.Request) -> web.StreamResponse:
+    """tv.berrie.uk/dl/windows and /dl/linux: the latest desktop app, without signing in (the user, 12 Dec).
+    Like the APK it holds no secrets: the app asks for the account."""
+    from .app_api import desktop_release
+    info, path = desktop_release(request.match_info["platform"])
+    if not path:
+        raise web.HTTPNotFound(text="No version published for this platform yet.")
+    return web.FileResponse(path, headers={"Content-Type": "application/octet-stream",
+                                           "Content-Disposition": f'attachment; filename="{path.name}"',
+                                           "Cache-Control": "no-store"})
+
+
 async def handle_app_shortlink(request: web.Request) -> web.StreamResponse:
     """tv.berrie.uk/dl: the latest Android app, without signing in (easy to type on a TV).
 
@@ -1590,6 +1602,7 @@ def _make_app(stores: dict, session: aiohttp.ClientSession) -> web.Application:
     app.router.add_get("/brand/{name}", handle_brand)
     # short link for typing on a TV (Downloader app): the APK, after signing in if needed
     app.router.add_get("/dl", handle_app_shortlink)
+    app.router.add_get(r"/dl/{platform:(windows|linux)}", handle_desktop_shortlink)
     app.router.add_get("/dl/", handle_app_shortlink)
     app.router.add_get("/guide", handle_guide_calendar5)
     app.router.add_get("/guide/data", handle_guide_data)

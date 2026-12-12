@@ -80,7 +80,7 @@ async def handle_apps(request: web.Request) -> web.Response:
                 f'<div class="card"><h3>{label}</h3>'
                 + _meta(dinfo.get("version"), _published(_app_dir() / "desktop" / f"latest-{platform}.json"),
                         dpath.stat().st_size / 1e6)
-                + f'<div class="btns"><a class="btn red" href="/admin/app/download/{platform}">Download the {file_kind}</a></div>'
+                + f'<div class="btns"><a class="btn red" href="/dl/{platform}">Download the {file_kind}</a></div>'
                 '<p class="small">Asks you to sign in with your Berrie TV account first.</p>'
                 f'<ol class="how">{how}<li>Sign in. The app updates itself (Settings → Check for updates).</li></ol></div>')
         else:

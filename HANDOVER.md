@@ -337,8 +337,8 @@ no file in `site/`): one card per platform with only what is published —
 Android from `/var/lib/tv-proxy/app/latest.json` (version, the day the file was
 written, size, the `/dl` button, the QR code of `<public_url>/dl` made by
 `app/qr.py`, phone and Android TV steps), Windows/Ubuntu from
-`desktop/latest-*.json` (the button is `/admin/app/download/<platform>`, which
-asks to sign in; there is no public desktop link), LG TV "installed by the
+`desktop/latest-*.json` (the button is the public `/dl/windows` or `/dl/linux`,
+like `/dl`: the user OK'd public desktop downloads on 12 Dec), LG TV "installed by the
 admin" (the server does not know the webOS version), and "What is new" from the
 `notes` of those files (only the current versions: there is no history).
 No JavaScript, no external requests (no Google Fonts on this page), light and

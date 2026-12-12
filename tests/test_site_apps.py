@@ -30,11 +30,15 @@ async def test_apps_page_shows_the_published_versions(full_app, tmp_path, monkey
     text = await r.text()
     assert "Get Berrie TV" in text
     assert "Version <b>2026.12.40</b>" in text and 'href="/dl"' in text               # Android
-    assert "Version <b>2026.12.39</b>" in text and 'href="/admin/app/download/windows"' in text
+    assert "Version <b>2026.12.39</b>" in text and 'href="/dl/windows"' in text
     assert "No Ubuntu version has been published" in text                                 # no latest-linux.json
     assert "tv.example.org/dl" in text
     assert "Split &lt;screen&gt;" in text and "The 10 TV themes" in text                  # what is new, escaped
     assert "<script" not in text
+    r = await client.get("/dl/windows")                       # public, like /dl (the user, 12 Dec)
+    assert r.status == 200 and len(await r.read()) == 3_000_000
+    assert (await client.get("/dl/linux")).status == 404        # nothing published
+    assert (await client.get("/dl/macos")).status == 404
     # no request to another site: every src/href is local (the SVG namespace is not a request)
     for url in re.findall(r'(?:src|href)="([^"]*)"', text):
         assert url.startswith(("/", "#")), url
