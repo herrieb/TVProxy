@@ -36,7 +36,7 @@ A home IPTV system for one family, branded **Berrie** (public names
 | Part | Code version (in the repo) | Last built | Published / installed | Where |
 |---|---|---|---|---|
 | Server | `b6a3bf2` (12 Dec: N provider streams / stream slots, `GET /streams/status`, admin Streams section; docs/API_SPLIT.md · before: `8d1f5e8` goal alerts, teams, no spoilers, remote, weekly pick, review) | — | Pi: `658b178` (12 Dec: all of the 12 Dec work) · srv01: `e83d73a` with Sport (11 Dec 16:53, `update-srv01.sh --no-pull`) | Pi `/opt/tv-proxy` |
-| webOS | 1.32.0 (match info panel, split screen) | 1.32.0 (12 Dec) | **1.32.0 on the LG TV** (12 Dec; split screen waits for the server + 2nd login) | `webos/dist/` (sideloaded, no store) |
+| webOS | 1.33.0 (menu groups, club crests) | 1.33.0 (12 Dec) | **1.33.0 on the LG TV** (12 Dec; split screen waits for the server + 2nd login) | `webos/dist/` (sideloaded, no store) |
 | Android | 2026.12.38, code 38 (12 Dec work) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/latest.json`, `tv.berrie.uk/dl` |
 | Windows | 2026.12.38 (12 Dec work) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-windows.json` |
 | Ubuntu | 2026.12.38 (12 Dec work) | 2026.12.38 (12 Dec) | **2026.12.38** (12 Dec) | Pi `/var/lib/tv-proxy/app/desktop/latest-linux.json` |
