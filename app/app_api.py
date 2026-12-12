@@ -409,7 +409,7 @@ PUBLIC_PATHS = {"/login", ""}
 # still signed in. The device token itself never appears in a URL.
 
 MEDIA_LINK_TTL = 6 * 3600
-_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+|/timeshift/\d+/stream|/adult/(stream|file)/\d+|/subtitles/\d+\.vtt"
+_MEDIA_LINK_PATH = re.compile(r"^(/recordings/\d+/(file|live)|/vod/\d+(/film\.ts)?|/timeshift/\d+/stream|/adult/(stream|file)/\d+|/subtitles/\d+\.vtt"
                               r"|/audio/live/\d+)$")
 _LINK_PARAMS = ("dev", "exp", "sig")
 
@@ -2433,6 +2433,8 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/img/{sig}", app_img)
     r.add_put("/films/{id}/progress", app_film_progress_put)
     r.add_get("/vod/{id}", app_vod)
+    # the converted film (AC3) as MPEG-TS: the LG picks its demuxer by the extension ("Format error" without it)
+    r.add_get("/vod/{id}/film.ts", app_vod)
     r.add_get("/vod/{id}/info", app_vod_info)
     from .timeshift import app_timeshift_keep, app_timeshift_drop, app_timeshift_stream
     r.add_post("/timeshift/{id}", app_timeshift_keep)

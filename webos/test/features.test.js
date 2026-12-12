@@ -659,13 +659,13 @@ test('films: DTS sound (the TV cannot play it) converted on the server; resume a
   const links = () => calls.filter((c) => c.url.includes('/media-link?path=')).map((c) => decodeURIComponent(c.url.split('path=')[1]));
   assert.ok(asked.length === 1, 'the sound format was asked');
   const first = links().pop();
-  assert.match(first, /^\/vod\/51\?audio=ac3(&start=600)?$/, first);
-  assert.match(video.getAttribute('src'), /\/vod\/51\?audio=ac3/);
+  assert.match(first, /^\/vod\/51\/film\.ts\?audio=ac3(&start=600)?$/, first);
+  assert.match(video.getAttribute('src'), /\/vod\/51\/film\.ts\?audio=ac3/);
   const startedAt = /start=600/.test(first) ? 600 : 0;
   // ▶ one minute on: not the TV's own seek (it cannot seek in this stream) but the stream again, a minute later
   key(w, 39); await settle(1000); await settle();
   const second = links().pop();
-  assert.strictEqual(second, '/vod/51?audio=ac3&start=' + (startedAt + 60));
+  assert.strictEqual(second, '/vod/51/film.ts?audio=ac3&start=' + (startedAt + 60));
   assert.match(video.getAttribute('src'), new RegExp('start=' + (startedAt + 60)));
   assert.strictEqual(asked.length, 1, 'the format is asked once per film');
 });

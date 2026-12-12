@@ -55,7 +55,7 @@ async def test_a_dts_film_plays_with_ac3_sound_from_any_point(app, tmp_path):  #
         assert (await (await client.get(f"{API}/vod/{ch['id']}/info", headers=H(token))).json()) == info
         assert len(asked) == n                                    # asked once, then kept
         # a jump to second 7 (signed link, as the TV's <video> plays it)
-        link = await (await client.get(f"{API}/media-link?path=" + f"/vod/{ch['id']}%3Faudio%3Dac3%26start%3D7",
+        link = await (await client.get(f"{API}/media-link?path=" + f"/vod/{ch['id']}/film.ts%3Faudio%3Dac3%26start%3D7",
                                        headers=H(token))).json()
         r = await client.get(API + link["url"].split("/api/app/v1", 1)[1])
         assert r.status == 200 and r.headers["Content-Type"] == "video/mp2t"

@@ -216,7 +216,7 @@ test('weekly pick: Play plays the provider film like the others (with the conver
   d.querySelector('[data-id="wp-play"]').click(); await settle(); await settle();
   assert.strictEqual(app.state.playing.mode, 'recording');
   assert.ok(calls.some((c) => /\/vod\/412345\/info/.test(c.url)));
-  assert.ok(calls.some((c) => /media-link\?path=%2Fvod%2F412345%3Faudio%3Dac3/.test(c.url)), 'the sound converted on the server');
+  assert.ok(calls.some((c) => /media-link\?path=%2Fvod%2F412345%2Ffilm\.ts%3Faudio%3Dac3/.test(c.url)), 'the sound converted on the server');
 });
 
 // --- E. the phone as remote -------------------------------------------------------------------------------------
