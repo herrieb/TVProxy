@@ -162,6 +162,10 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
     val picks = uk.berrie.tv.data.PicksModel(scope, { api }, { lang }, { say(it) })
     /** Sport (app/sport.py): the day, a table, a match page, kept while the app runs. */
     val sport = uk.berrie.tv.data.SportModel(scope, { api }, { lang }, { say(it) })
+    /** Followed teams and goal alerts (docs/API_DEC12.md A, B): the goal banner while the app runs. */
+    val follow = uk.berrie.tv.data.SportFollow(scope, { api }, { settings.showScores }, { say(it) })
+    /** Berrie's pick of the week after "Not for me", and the year in review. */
+    val review = uk.berrie.tv.data.ReviewModel(scope, { api }, { lang }, { say(it) })
     /** Sport: Show scores / Hide scores (per profile, hidden by default). */
     fun toggleScores() = updateSettings { it.copy(showScores = !it.showScores) }
 
@@ -307,7 +311,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         reminders = emptyList(); remindersAvailable = false; castAvailable = false
         usageJob?.cancel(); usageJob = null
         profiles = null; timeLeft = null; timeUp = false; familyAsk = null
-        picks.clear(); ratings.clear(); sport.clear()
+        picks.clear(); ratings.clear(); sport.clear(); follow.clear(); review.clear()
     }
 
     /**
@@ -429,6 +433,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
 
     private fun loops() {
         scope.launch { while (isActive) { delay(15_000); if (api != null) { refreshStatus(); checkFollow() } } }
+        follow.start()          // goals every 30 s while the goal alerts are on
         scope.launch { while (isActive) { delay(60_000); if (api != null) refreshNowNext() } }
         scope.launch { while (isActive) { delay(300_000); if (api != null) refreshUpcoming() } }
         scope.launch {
@@ -511,7 +516,7 @@ class DesktopState(val store: Store, val version: String, private val notify: (S
         useProfile(a, p)
         if (familyAsk == FamilyAsk.Who) familyAsk = null
         askProfile = null; askLog = emptyList(); askChosen = false
-        picks.clear(); ratings.clear(); sport.clear()
+        picks.clear(); ratings.clear(); sport.clear(); follow.clear(); review.clear()
         timeLeft = null; timeUp = false; timeWarned = false
         showAdult(false)
         library = null; upcoming = null; films = null; stations = null; series = null; today = null; continueItems = null; todayAt = 0

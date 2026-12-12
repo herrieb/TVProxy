@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uk.berrie.tv.data.Continue
@@ -127,6 +128,8 @@ fun TodayScreen(state: DesktopState, openPicks: () -> Unit = {}, openSport: () -
     var pick by remember { mutableStateOf<TodayPick?>(null) }
     var show by remember { mutableStateOf<SeriesShow?>(null) }
     var film by remember { mutableStateOf<Film?>(null) }
+    var reviewYear by remember { mutableStateOf<Int?>(null) }
+    val skipped by state.review.skipped.collectAsState()
     var now by remember { mutableStateOf(Fmt.now()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = Fmt.now() } }
     LaunchedEffect(Unit) {
@@ -157,6 +160,8 @@ fun TodayScreen(state: DesktopState, openPicks: () -> Unit = {}, openSport: () -
     }
     val hello = TodayFor.hello(state.currentProfile().name, java.time.LocalTime.now().hour)
     show?.let { s -> ShowPage(state, s) { show = null }; return }
+    reviewYear?.let { y -> ReviewScreen(state, y) { reviewYear = null }; return }
+    val weekly = remember(t, skipped) { state.review.pick(t?.weeklyPick) }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(hello) {
@@ -217,6 +222,9 @@ fun TodayScreen(state: DesktopState, openPicks: () -> Unit = {}, openSport: () -
                     MatchRow(m, Modifier.padding(vertical = 4.dp)) { if (m.live) state.watchChannels(m.channelIds) else pick = TodayPick.M(m) }
                 }
             }
+            // Berrie's pick of the week and the year in review (docs/API_DEC12_PICK_REVIEW.md)
+            weekly?.let { p -> item(key = "weekly_pick") { WeeklyPickCard(state, p) } }
+            t.review?.takeIf { it.available && it.year > 0 }?.let { o -> item(key = "review") { ReviewCard(o) { reviewYear = o.year } } }
             val natHigh = t.nationalHighlights
             if (natHigh.isNotEmpty()) {
                 item(key = "t:nathigh") { SectionTitle(T("Highlights: the national teams"), "${natHigh.size}") }

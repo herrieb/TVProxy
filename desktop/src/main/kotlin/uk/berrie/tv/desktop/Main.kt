@@ -359,6 +359,8 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                 }
                 // the next episode: under the picture (Compose cannot draw over mpv), also in full screen
                 key(lang) {
+                    // a goal while a video shows: under the picture (Compose cannot draw over mpv)
+                    if (videoShown) GoalBanner(state, Modifier.fillMaxWidth())
                     state.nextUp?.let { NextEpisodeBar(state, it) }
                     state.rateAsk?.let { RateBar(state, it) }
                     if (videoOnly && playing?.mode == "recording") state.adNow?.let { SkipAdsBar(state) }
@@ -368,6 +370,8 @@ fun App(state: DesktopState, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
             }
         }
         state.radio?.let { key(lang) { RadioPlayer(state, it) } }
+        // a goal (docs/API_DEC12.md A): over the content; a click opens the match page
+        if (!videoShown) key(lang) { GoalBanner(state, Modifier.align(Alignment.TopCenter)) { m -> state.sport.openMatch(m); wanted = Nav.SPORT; expanded = false } }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp))
     }
     }

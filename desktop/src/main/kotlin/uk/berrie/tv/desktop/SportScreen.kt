@@ -1,5 +1,9 @@
 package uk.berrie.tv.desktop
 
+import androidx.compose.runtime.setValue
+
+import androidx.compose.runtime.mutableStateOf
+
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -37,6 +41,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -134,14 +140,18 @@ private fun ScoresButton(state: DesktopState) {
 fun SportScreen(state: DesktopState) {
     val model = state.sport
     val sub by model.sub.collectAsState()
+    var teams by remember { mutableStateOf(false) }
     LaunchedEffect(model) { while (true) { delay(30_000); model.refreshLive() } }
+    LaunchedEffect(Unit) { state.follow.loadPrefs() }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(sub) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(sub, teams) { runCatching { focus.requestFocus() } }
     Box(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
-        if (e.type == KeyEventType.KeyDown && sub != SportSub.DAY && (e.key == Key.Escape || e.key == Key.Backspace)) { model.back(); true } else false
+        if (e.type == KeyEventType.KeyDown && e.key == Key.Escape && teams) { teams = false; true }
+        else if (e.type == KeyEventType.KeyDown && sub != SportSub.DAY && (e.key == Key.Escape || e.key == Key.Backspace)) { model.back(); true } else false
     }) {
+        if (teams) { MyTeamsPage(state) { teams = false }; return@Box }
         when (sub) {
-            SportSub.DAY -> DayPage(state)
+            SportSub.DAY -> DayPage(state) { teams = true }
             SportSub.TABLE -> TablePage(state)
             SportSub.MATCH -> MatchPage(state)
         }
@@ -149,7 +159,7 @@ fun SportScreen(state: DesktopState) {
 }
 
 @Composable
-private fun DayPage(state: DesktopState) {
+private fun DayPage(state: DesktopState, openTeams: () -> Unit) {
     val model = state.sport
     val ds by model.day.collectAsState()
     val show = state.settings.showScores
@@ -158,7 +168,9 @@ private fun DayPage(state: DesktopState) {
         TopBar(T("Sport")) {
             ScoresButton(state)
             TextButton(onClick = { model.toggleAll() }) { Text(if (ds.all) T("My competitions") else T("All competitions")) }
+            TextButton(onClick = openTeams) { Text("★ " + T("My teams")) }
         }
+        GoalAlertChips(state)
         val d = ds.day
         if (d == null) { Empty(Icons.Filled.SportsSoccer, ds.error ?: T("Loading…")); return@Column }
         LazyRow(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -168,7 +180,7 @@ private fun DayPage(state: DesktopState) {
             if (d.leagues.isEmpty()) item(key = "none") {
                 Empty(Icons.Filled.SportsSoccer, if (ds.loading) T("Loading…") else T("No matches of your competitions on this day"))
             }
-            d.leagues.forEach { lg ->
+            SportLogic.mineFirst(d.leagues).forEach { lg ->
                 item(key = "l-${lg.id}") {
                     Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (lg.logo.isNotBlank()) { CrestImage(lg.logo, lg.name, 24.dp); Spacer(Modifier.width(8.dp)) }
@@ -189,14 +201,15 @@ private fun DayRow(m: SportMatch, show: Boolean, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).tappable(shape, onClick).glass(shape).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(72.dp)) { ClockText(m) }
-        Text(m.home.name, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(SportLogic.mineMark(m) + m.home.name, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            fontWeight = if (m.mine) FontWeight.SemiBold else FontWeight.Normal)
         Spacer(Modifier.width(8.dp)); Crest(m.home, 26.dp)
         Score(m, show, 17.sp, Modifier.width(80.dp))
         Crest(m.away, 26.dp); Spacer(Modifier.width(8.dp))
         Text(m.away.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text(if (m.channels.isNotEmpty()) "📺 " + SportLogic.channelLine(m) else "", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(200.dp).padding(start = 12.dp))
-        Box(Modifier.width(90.dp)) { TodayLogic.recordMark(m.recording)?.let { Text(it, color = Tone.live, style = MaterialTheme.typography.labelMedium) } }
+        Box(Modifier.width(150.dp)) { (SportLogic.spoilerMark(m) ?: TodayLogic.recordMark(m.recording))?.let { Text(it, color = Tone.live, style = MaterialTheme.typography.labelMedium, maxLines = 1) } }
     }
 }
 
@@ -212,7 +225,7 @@ internal fun LazyListScope.gamesBlock(state: DesktopState, leagues: List<SportLe
             TextButton(onClick = { state.sport.openDay(); openSport() }) { Text("⚽ " + T("All sport")) }
         }
     }
-    leagues.forEach { lg ->
+    SportLogic.mineFirst(leagues).forEach { lg ->
         item(key = "g:l:${lg.id}") {
             Column {
                 Row(Modifier.padding(top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -242,7 +255,9 @@ private fun GameCard(m: SportMatch, show: Boolean, onClick: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ClockText(m, 13.sp)
             Spacer(Modifier.weight(1f))
-            TodayLogic.recordMark(m.recording)?.let { Text("⏺", color = Tone.live, fontSize = 12.sp) }
+            if (m.mine) Text("★ ", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+            if (m.spoiler) Text("🎞", fontSize = 12.sp)
+            else TodayLogic.recordMark(m.recording)?.let { Text("⏺", color = Tone.live, fontSize = 12.sp) }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -270,17 +285,16 @@ private fun TablePage(state: DesktopState) {
     val t = s.table
     Column(Modifier.fillMaxSize()) {
         TopBar(s.name + " · " + T("Table")) {
-            if (t?.live == true) Text("● " + T("LIVE"), color = SportColors.live, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 8.dp))
+            if (t?.live == true && !t.spoiler) Text("● " + T("LIVE"), color = SportColors.live, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 8.dp))
             ScoresButton(state)
             TextButton(onClick = { model.back() }) { Text(T("◀ Back")) }
         }
         if (t == null) { Empty(Icons.Filled.SportsSoccer, s.error ?: T("Loading…")); return@Column }
-        val showLive = t.live && show
+        val showLive = SportLogic.showLiveTable(t, show)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
-            if (t.live && !show) item(key = "note") {
-                Text(T("Matches are being played: this is the table before them. Show scores for the live table."), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 10.dp))
-            }
+            SportLogic.tableNote(t, show)?.let { note -> item(key = "note") {
+                Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 10.dp))
+            } }
             t.groups.forEachIndexed { gi, g ->
                 if (g.name.isNotBlank() && t.groups.size > 1) item(key = "g$gi") { SectionTitle(g.name) }
                 item(key = "h$gi") { TableLine(null, showLive, SportLogic.tableHeads(showLive)) }
@@ -338,10 +352,14 @@ private fun TableLine(r: TableRow?, showLive: Boolean, heads: List<String>) {
 private fun MatchPage(state: DesktopState) {
     val model = state.sport
     val ms by model.match.collectAsState()
-    val show = state.settings.showScores
+    val showSetting = state.settings.showScores
     val s = ms ?: return
     val m = s.match
     val page = s.page
+    // the page ended a spoiler (a recorded match not watched): ask first before the score shows
+    var revealed by remember(s.id) { mutableStateOf(false) }
+    val ask = page?.wasSpoiler == true && showSetting && !revealed
+    val show = showSetting && !ask
     val d = page?.details
     val hidden = SportLogic.hidden(m, show)
     Column(Modifier.fillMaxSize()) {
@@ -351,8 +369,18 @@ private fun MatchPage(state: DesktopState) {
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item(key = "hero") { Hero(m, show) }
+            if (ask) item(key = "spoiler") {
+                Block(T("You recorded this match")) {
+                    Text(T("Show the score?"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        SportLogic.watchableRecording(m)?.let { r -> Button(onClick = { playMatchRecording(state, m, r) }) { Text("▶ " + T("Watch recording")) } }
+                        OutlinedButton(onClick = { revealed = true }) { Text("👁 " + T("Show")) }
+                    }
+                }
+            }
             item(key = "actions") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SportLogic.watchableRecording(m)?.let { r -> Button(onClick = { playMatchRecording(state, m, r) }) { Text("▶ " + T("Watch recording")) } }
                     SportLogic.watchLabel(m)?.let { label -> Button(onClick = { state.watchChannels(m.channelIds) }) { Text("▶ $label") } }
                     when (TodayLogic.recordAction(m.programId, SportLogic.endOf(m), m.recording, Fmt.now())) {
                         RecordAction.RECORD -> OutlinedButton(onClick = { state.recordProgramme(m.programId!!, m.title) }) { Text("● " + T("Record")) }
@@ -362,7 +390,7 @@ private fun MatchPage(state: DesktopState) {
                         RecordAction.NONE -> {}
                     }
                     SportLogic.programme(m)?.let { RemindButton(state, it, m.channels.firstOrNull()?.name ?: "") }
-                    if (m.state != "pre") OutlinedButton(onClick = { state.toggleScores() }) { Text(if (show) "🙈 " + T("Hide scores") else "👁 " + T("Show scores")) }
+                    if (m.state != "pre" && !ask) OutlinedButton(onClick = { state.toggleScores() }) { Text(if (show) "🙈 " + T("Hide scores") else "👁 " + T("Show scores")) }
                     if (page?.hasTable == true) OutlinedButton(onClick = { model.openTable(m.league, m.leagueName) }) { Text("📊 " + T("Table")) }
                     OutlinedButton(onClick = { model.back() }) { Text(T("◀ Back")) }
                 }
@@ -523,5 +551,109 @@ private fun Pitch(lu: Lineup, modifier: Modifier) {
                 }
             }
         }
+    }
+}
+
+/** "Watch recording" of a match: a finished one from the start, a running one from its start too. */
+private fun playMatchRecording(state: DesktopState, m: SportMatch, r: uk.berrie.tv.data.ItemRecording) {
+    val id = r.id ?: return
+    if (r.state == "recording") state.playRecordingLive(id, m.title, fromStart = true) else state.playRecordingId(id, m.title)
+}
+
+// --- goal alerts and my teams (docs/API_DEC12.md A, B) ------------------------------------------------------------
+
+/** "🔔 Goal alerts: Off · My teams · All matches". */
+@Composable
+internal fun GoalAlertChips(state: DesktopState) {
+    val prefs by state.follow.prefs.collectAsState()
+    val mode = uk.berrie.tv.data.GoalAlerts.of(prefs?.goalAlerts)
+    Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("🔔 " + T("Goal alerts"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        uk.berrie.tv.data.GoalAlerts.entries.forEach { m -> FilterChip(selected = m == mode, onClick = { state.follow.setMode(m) }, label = { Text(m.label) }) }
+    }
+}
+
+/** My teams: the order is the recording priority; add (search), remove, move up/down, Record per team. Escape goes back. */
+@Composable
+private fun MyTeamsPage(state: DesktopState, back: () -> Unit) {
+    val prefs by state.follow.prefs.collectAsState()
+    val teams = prefs?.teams ?: emptyList()
+    var q by remember { mutableStateOf("") }
+    var hits by remember { mutableStateOf<List<uk.berrie.tv.data.TeamHit>?>(null) }
+    LaunchedEffect(Unit) { if (prefs == null) state.follow.loadPrefs() }
+    LaunchedEffect(q) { delay(300); hits = state.follow.search(q.trim()) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxSize()) {
+        TopBar("★ " + T("My teams")) { TextButton(onClick = back) { Text(T("◀ Back")) } }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
+            item(key = "alerts") { Box(Modifier.padding(vertical = 4.dp)) { GoalAlertChips(state) } }
+            item(key = "about") { Text(T("Higher in the list wins when two matches clash"), color = muted, modifier = Modifier.padding(vertical = 8.dp)) }
+            if (prefs == null) item(key = "wait") { Text(T("Loading…"), color = muted) }
+            else if (teams.isEmpty()) item(key = "none") { Text(T("You follow no teams yet. Search for one below."), color = muted) }
+            items(teams.size, key = { "t-" + teams[it].teamId }) { i ->
+                val t = teams[i]
+                val shape = RoundedCornerShape(14.dp)
+                Row(Modifier.fillMaxWidth().widthIn(max = 900.dp).padding(vertical = 3.dp).glass(shape).padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("${i + 1}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(28.dp))
+                    CrestImage(t.logo, t.short.ifBlank { t.name }, 26.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (t.leagueName.isNotBlank()) Text(t.leagueName, style = MaterialTheme.typography.labelSmall, color = muted)
+                    }
+                    if (prefs?.canRecord == true) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(T("Record"), style = MaterialTheme.typography.labelMedium, color = muted)
+                        Spacer(Modifier.width(6.dp))
+                        Switch(checked = t.record, onCheckedChange = { on -> state.follow.setTeams(uk.berrie.tv.data.GoalLogic.setRecord(teams, t.teamId, on)) })
+                    }
+                    TextButton(onClick = { state.follow.setTeams(uk.berrie.tv.data.GoalLogic.move(teams, i, i - 1)) }, enabled = i > 0) { Text("▲") }
+                    TextButton(onClick = { state.follow.setTeams(uk.berrie.tv.data.GoalLogic.move(teams, i, i + 1)) }, enabled = i < teams.lastIndex) { Text("▼") }
+                    TextButton(onClick = { state.follow.setTeams(uk.berrie.tv.data.GoalLogic.remove(teams, t.teamId)) }) { Text("✕") }
+                }
+            }
+            item(key = "add") {
+                OutlinedTextField(q, { q = it }, singleLine = true, label = { Text(T("Add a team")) }, placeholder = { Text(T("Search a team")) },
+                    modifier = Modifier.width(480.dp).padding(top = 16.dp, bottom = 6.dp))
+            }
+            val followed = teams.map { it.teamId }.toSet()
+            val list = hits?.filter { it.teamId !in followed } ?: emptyList()
+            if (hits != null && list.isEmpty()) item(key = "nohits") { Text(T("No teams found"), color = muted) }
+            items(list.size, key = { "h-" + list[it].teamId }) { i ->
+                val h = list[i]
+                val full = teams.size >= uk.berrie.tv.data.GoalLogic.MAX_TEAMS
+                Row(Modifier.fillMaxWidth().widthIn(max = 900.dp).tappable(RoundedCornerShape(10.dp)) { if (!full) state.follow.setTeams(uk.berrie.tv.data.GoalLogic.add(teams, h)) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CrestImage(h.logo, h.short.ifBlank { h.name }, 24.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(h.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (h.leagueName.isNotBlank()) Text(h.leagueName, style = MaterialTheme.typography.labelSmall, color = muted)
+                    }
+                    Text(if (full) T("Full") else "＋ " + T("Follow"), color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The goal banner (docs/API_DEC12.md A), ~8 s per goal: "⚽ Goal in Ajax – PSV", or with the scores shown
+ * "⚽ 2–1 · 63' Player · Ajax – PSV". Over the content, or as a bar under the picture while a video shows (Compose
+ * cannot draw over mpv). [onOpen]: a click opens the match page (null: it only closes the banner).
+ */
+@Composable
+fun GoalBanner(state: DesktopState, modifier: Modifier = Modifier, onOpen: ((SportMatch) -> Unit)? = null) {
+    val b by state.follow.banner.collectAsState()
+    val g = b ?: return
+    val shape = RoundedCornerShape(14.dp)
+    Row(modifier.padding(8.dp).background(Color(0xF0101828), shape).tappable(shape) {
+        state.follow.dismiss(); onOpen?.invoke(uk.berrie.tv.data.GoalLogic.stub(g.goal))
+    }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!g.goal.spoiler) {
+            CrestImage(g.goal.home.logo, g.goal.home.short.ifBlank { g.goal.home.name }, 24.dp); Spacer(Modifier.width(6.dp))
+            CrestImage(g.goal.away.logo, g.goal.away.short.ifBlank { g.goal.away.name }, 24.dp); Spacer(Modifier.width(10.dp))
+        }
+        Text(g.text, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
