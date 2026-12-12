@@ -104,6 +104,8 @@ class PhoneActivity : ComponentActivity() {
         const val PICKS = 10
         /** Sport: opened from More and from "Games of today" on Today. */
         const val SPORT = 11
+        /** The phone as a remote for a TV (More → Remote, and the button on Live TV). */
+        const val REMOTE = 12
     }
     private var startTab by mutableIntStateOf(0)
     private var startUpcoming by mutableStateOf(false)
@@ -153,7 +155,17 @@ class PhoneActivity : ComponentActivity() {
             "radio" -> startTab = RADIO
             "search" -> startTab = SEARCH
             "picks" -> startTab = PICKS
-            "sport" -> startTab = SPORT
+            "sport" -> {
+                startTab = SPORT
+                // a goal notification: its match page
+                uri.getQueryParameter("match")?.takeIf { it.isNotBlank() }?.let { id ->
+                    val state = appState
+                    state.launch {
+                        withTimeoutOrNull(20_000) { state.session.first { it is SessionState.SignedIn } } ?: return@launch
+                        state.sport.openMatch(uk.berrie.tv.data.SportMatch(id = id))
+                    }
+                }
+            }
             "update" -> { updateRequest++; return }
             "ask" -> {
                 startTab = ASK
@@ -276,7 +288,7 @@ class PhoneActivity : ComponentActivity() {
                         // (in place of the flat indicator) so the layout stays the same
                         val shown by animateFloatAsState(if (tab == i) 1f else 0f, label = "nav")
                         NavigationBarItem(
-                            selected = tab == i || ((tab == RADIO || tab == ADULT || tab == SEARCH || tab == ASK || tab == PICKS || tab == SPORT) && i == dests.lastIndex), onClick = { tab = i },
+                            selected = tab == i || ((tab == RADIO || tab == ADULT || tab == SEARCH || tab == ASK || tab == PICKS || tab == SPORT || tab == REMOTE) && i == dests.lastIndex), onClick = { tab = i },
                             alwaysShowLabel = false,     // six destinations: the label of the chosen one
                             icon = {
                                 Icon(if (tab == i) d.selected else d.unselected, d.label,
@@ -310,7 +322,7 @@ class PhoneActivity : ComponentActivity() {
                 Box(Modifier.weight(1f)) {
                     when (tab) {
                         TODAY -> TodayScreen(state, openPicks = { tab = PICKS }, openSport = { tab = SPORT }) { tab = RECORDINGS }
-                        LIVE -> LiveScreen(state) { g -> guideKey = g.key; tab = GUIDE }
+                        LIVE -> LiveScreen(state, openRemote = { tab = REMOTE }) { g -> guideKey = g.key; tab = GUIDE }
                         GUIDE -> GuideScreen(state, guideKey)
                         RECORDINGS -> RecordingsScreen(state, startUpcoming)
                         FILMS -> FilmsScreen(state)
@@ -320,9 +332,12 @@ class PhoneActivity : ComponentActivity() {
                         ASK -> AskScreen(state) { tab = MORE }
                         PICKS -> PicksScreen(state, back = { tab = MORE }, openToday = { tab = TODAY })
                         SPORT -> SportScreen(state) { tab = MORE }
+                        REMOTE -> RemoteScreen(state) { tab = MORE }
                         else -> MoreScreen(state, openRadio = { tab = RADIO }, openAdult = { tab = ADULT }, openSearch = { tab = SEARCH }, openAsk = { tab = ASK },
-                            openPicks = { tab = PICKS }, openSport = { state.sport.openDay(); tab = SPORT })
+                            openPicks = { tab = PICKS }, openSport = { state.sport.openDay(); tab = SPORT }, openRemote = { tab = REMOTE })
                     }
+                    // a goal (docs/API_DEC12.md A): a banner at the top; a tap opens the match page
+                    uk.berrie.tv.ui.common.GoalBannerBar(state.follow, Modifier.align(Alignment.TopCenter)) { m -> state.sport.openMatch(m); tab = SPORT }
                 }
                 // §12: what a Cast device plays (tap: the full remote)
                 uk.berrie.tv.cast.GoogleCastBar()

@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Group
@@ -114,7 +115,7 @@ import uk.berrie.tv.ui.common.Fmt
 import uk.berrie.tv.ui.common.Tone
 
 @Composable
-fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Unit = {}, openSearch: () -> Unit = {}, openAsk: () -> Unit = {}, openPicks: () -> Unit = {}, openSport: () -> Unit = {}) {
+fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Unit = {}, openSearch: () -> Unit = {}, openAsk: () -> Unit = {}, openPicks: () -> Unit = {}, openSport: () -> Unit = {}, openRemote: () -> Unit = {}) {
     val me = state.me ?: return
     val manager = me.account.isManager
     val settings by state.settings.collectAsState()
@@ -175,6 +176,13 @@ fun MoreScreen(state: AppState, openRadio: () -> Unit = {}, openAdult: () -> Uni
                     supportingContent = { Text(T("Matches per day, the tables and a page per match")) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = openSport),
+                )
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.SettingsRemote, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text(T("Remote")) },
+                    supportingContent = { Text(T("Use this phone as the remote of a TV with Berrie TV")) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(onClick = openRemote),
                 )
                 ListItem(
                     leadingContent = { Icon(Icons.Filled.Radio, null, tint = MaterialTheme.colorScheme.primary) },

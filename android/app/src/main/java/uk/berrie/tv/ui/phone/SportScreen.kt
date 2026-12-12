@@ -36,6 +36,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +69,7 @@ import uk.berrie.tv.ui.common.Pitch
 import uk.berrie.tv.ui.common.ScoreText
 import uk.berrie.tv.ui.common.SportColors
 import uk.berrie.tv.ui.common.SportLiveRefresh
+import uk.berrie.tv.ui.common.SportPlay
 import uk.berrie.tv.ui.common.StatBar
 import uk.berrie.tv.ui.common.Tone
 import uk.berrie.tv.ui.common.TodayActions
@@ -85,10 +89,13 @@ internal fun ScoresButton(state: AppState) {
 fun SportScreen(state: AppState, back: () -> Unit) {
     val model = state.sport
     val sub by model.sub.collectAsState()
+    var teams by remember { mutableStateOf(false) }
     SportLiveRefresh(model)
-    BackHandler { if (sub != SportSub.DAY) model.back() else back() }
+    LaunchedEffect(Unit) { state.follow.loadPrefs() }
+    BackHandler { if (teams) teams = false else if (sub != SportSub.DAY) model.back() else back() }
+    if (teams) { MyTeamsPage(state) { teams = false }; return }
     when (sub) {
-        SportSub.DAY -> SportDayPage(state, back)
+        SportSub.DAY -> SportDayPage(state, back) { teams = true }
         SportSub.TABLE -> SportTablePage(state)
         SportSub.MATCH -> SportMatchPage(state)
     }
@@ -98,7 +105,7 @@ fun SportScreen(state: AppState, back: () -> Unit) {
 private fun BackIcon(onClick: () -> Unit) = IconButton(onClick = onClick) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Back")) }
 
 @Composable
-private fun SportDayPage(state: AppState, back: () -> Unit) {
+private fun SportDayPage(state: AppState, back: () -> Unit, openTeams: () -> Unit) {
     val model = state.sport
     val ds by model.day.collectAsState()
     val show by state.showScores.collectAsState()
@@ -108,9 +115,13 @@ private fun SportDayPage(state: AppState, back: () -> Unit) {
             ScoresButton(state)
         }
         val d = ds.day
+        val prefs by state.follow.prefs.collectAsState()
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { model.toggleAll() }) { Text(if (ds.all) T("My competitions") else T("All competitions")) }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = openTeams) { Text("★ " + T("My teams") + (prefs?.teams?.size?.takeIf { it > 0 }?.let { " · $it" } ?: "")) }
         }
+        GoalAlertChips(state)
         if (d == null) { Text(ds.error ?: T("Loading…"), color = Tone.muted, modifier = Modifier.padding(16.dp)); return@Column }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(d.days, key = { "d-${it.date}" }) { x ->
@@ -121,7 +132,7 @@ private fun SportDayPage(state: AppState, back: () -> Unit) {
             if (d.leagues.isEmpty()) item(key = "none") {
                 Text(if (ds.loading) T("Loading…") else T("No matches of your competitions on this day"), color = Tone.muted, modifier = Modifier.padding(16.dp))
             }
-            d.leagues.forEach { lg ->
+            SportLogic.mineFirst(d.leagues).forEach { lg ->
                 item(key = "l-${lg.id}") { LeagueHead(lg) { model.openTable(lg.id, lg.name) } }
                 items(lg.matches, key = { "m-${lg.id}-${it.id}" }) { m -> MatchLine(m, show) { model.openMatch(m) } }
             }
@@ -147,14 +158,15 @@ private fun MatchLine(m: SportMatch, show: Boolean, onClick: () -> Unit) {
         .padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(52.dp)) { MatchClockText(m, 13.sp) }
-            Text(m.home.name, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(SportLogic.mineMark(m) + m.home.name, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium, fontWeight = if (m.mine) FontWeight.SemiBold else FontWeight.Normal)
             Spacer(Modifier.width(6.dp)); Crest(m.home, 22.dp)
             ScoreText(m, show, 15.sp, Modifier.width(58.dp))
             Crest(m.away, 22.dp); Spacer(Modifier.width(6.dp))
             Text(m.away.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         }
         val ch = SportLogic.channelLine(m, "")
-        val rec = TodayLogic.recordMark(m.recording)
+        val rec = SportLogic.spoilerMark(m) ?: TodayLogic.recordMark(m.recording)
         if (ch.isNotBlank() || rec != null) Row(Modifier.padding(start = 52.dp, top = 2.dp)) {
             if (ch.isNotBlank()) Text("📺 $ch", style = MaterialTheme.typography.labelSmall, color = Tone.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             else Spacer(Modifier.weight(1f))
@@ -175,7 +187,7 @@ internal fun LazyListScope.gamesBlock(state: AppState, leagues: List<SportLeague
             TextButton(onClick = { state.sport.openDay(); openSport() }) { Text("⚽ " + T("All sport")) }
         }
     }
-    leagues.forEach { lg ->
+    SportLogic.mineFirst(leagues).forEach { lg ->
         item(key = "g_l_${lg.id}") {
             Column {
                 Row(Modifier.padding(start = 16.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -206,7 +218,9 @@ private fun GameCard(m: SportMatch, show: Boolean, onClick: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             MatchClockText(m, 13.sp)
             Spacer(Modifier.weight(1f))
-            TodayLogic.recordMark(m.recording)?.let { Text("⏺", color = Tone.live, fontSize = 12.sp) }
+            if (m.mine) Text("★ ", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+            if (m.spoiler) Text("🎞", fontSize = 12.sp)
+            else TodayLogic.recordMark(m.recording)?.let { Text("⏺", color = Tone.live, fontSize = 12.sp) }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -234,16 +248,15 @@ private fun SportTablePage(state: AppState) {
     val s = ts ?: return
     val t = s.table
     Column(Modifier.fillMaxSize()) {
-        AppBar(s.name + " · " + T("Table"), subtitle = if (t?.live == true) "● " + T("LIVE") else null, navigationIcon = { BackIcon { model.back() } }) {
+        AppBar(s.name + " · " + T("Table"), subtitle = if (t?.live == true && !t.spoiler) "● " + T("LIVE") else null, navigationIcon = { BackIcon { model.back() } }) {
             ScoresButton(state)
         }
         if (t == null) { Text(s.error ?: T("Loading…"), color = Tone.muted, modifier = Modifier.padding(16.dp)); return@Column }
-        val showLive = t.live && show
+        val showLive = SportLogic.showLiveTable(t, show)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
-            if (t.live && !show) item(key = "note") {
-                Text(T("Matches are being played: this is the table before them. Show scores for the live table."), style = MaterialTheme.typography.bodySmall,
-                    color = Tone.muted, modifier = Modifier.padding(8.dp))
-            }
+            SportLogic.tableNote(t, show)?.let { note -> item(key = "note") {
+                Text(note, style = MaterialTheme.typography.bodySmall, color = Tone.muted, modifier = Modifier.padding(8.dp))
+            } }
             t.groups.forEachIndexed { gi, g ->
                 if (g.name.isNotBlank() && t.groups.size > 1) item(key = "g$gi") { SectionTitle(g.name) }
                 item(key = "h$gi") { TableLine(SportLogic.tableHeads(showLive), null, showLive, head = true) }
@@ -310,21 +323,35 @@ private fun TableLine(heads: List<String>, r: TableRow?, showLive: Boolean, head
 private fun SportMatchPage(state: AppState) {
     val model = state.sport
     val ms by model.match.collectAsState()
-    val show by state.showScores.collectAsState()
+    val showSetting by state.showScores.collectAsState()
     val reminders by state.reminders.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val s = ms ?: return
     val m = s.match
     val page = s.page
+    // the page ended a spoiler (a recorded match not watched): ask first before the score shows
+    var revealed by remember(s.id) { mutableStateOf(false) }
+    val ask = page?.wasSpoiler == true && showSetting && !revealed
+    val show = showSetting && !ask
     val hidden = SportLogic.hidden(m, show)
     val d = page?.details
     Column(Modifier.fillMaxSize()) {
         AppBar(m.leagueName.ifBlank { T("Sport") }, navigationIcon = { BackIcon { model.back() } })
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             item(key = "hero") { Hero(m, show) }
+            if (ask) item(key = "spoiler") {
+                Block(T("You recorded this match")) {
+                    Text(T("Show the score?"), color = Tone.muted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        SportLogic.watchableRecording(m)?.let { r -> Button(onClick = { SportPlay.recording(ctx, m, r) }) { Text("▶ " + T("Watch recording")) } }
+                        OutlinedButton(onClick = { revealed = true }) { Text("👁 " + T("Show")) }
+                    }
+                }
+            }
             item(key = "actions") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                    SportLogic.watchableRecording(m)?.let { r -> Button(onClick = { SportPlay.recording(ctx, m, r) }) { Text("▶ " + T("Watch recording")) } }
                     SportLogic.watchLabel(m)?.let { label -> Button(onClick = { TodayActions.watch(ctx, state, m.channelIds) }) { Text("▶ $label") } }
                     val now = Fmt.now()
                     when (TodayLogic.recordAction(m.programId, SportLogic.endOf(m), m.recording, now)) {
@@ -338,7 +365,7 @@ private fun SportMatchPage(state: AppState) {
                         val on = reminders.any { it.programmeId == p.id }
                         OutlinedButton(onClick = { scope.launch { state.say(state.toggleReminder(p)) } }) { Text(if (on) T("Reminder on") else T("Remind me")) }
                     }
-                    if (m.state != "pre") OutlinedButton(onClick = { state.toggleScores() }) { Text(if (show) "🙈 " + T("Hide scores") else "👁 " + T("Show scores")) }
+                    if (m.state != "pre" && !ask) OutlinedButton(onClick = { state.toggleScores() }) { Text(if (show) "🙈 " + T("Hide scores") else "👁 " + T("Show scores")) }
                     if (page?.hasTable == true) OutlinedButton(onClick = { model.openTable(m.league, m.leagueName) }) { Text("📊 " + T("Table")) }
                 }
             }

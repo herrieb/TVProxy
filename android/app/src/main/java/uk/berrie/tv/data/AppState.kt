@@ -272,6 +272,13 @@ class AppState(private val context: Context) {
     /** "Show scores" of the profile watching (hidden by default, kept per profile). */
     val showScores: StateFlow<Boolean> = sessions.personalFlow("show_scores").map { it == "1" }.stateIn(scope, SharingStarted.Eagerly, false)
     fun toggleScores() { val on = !showScores.value; launch { sessions.setPersonal("show_scores", if (on) "1" else null) } }
+    /** Followed teams and goal alerts (docs/API_DEC12.md A, B): the goal banner while the app is in the foreground. */
+    val follow = SportFollow(scope, { api }, { showScores.value }, { say(it) })
+    /** Berrie's pick of the week after "Not for me", and the year in review. */
+    val review = ReviewModel(scope, { api }, { _lang.value }, { say(it) })
+    /** The remote's TV chosen last on this phone (per profile). */
+    val lastRemoteDevice: StateFlow<String?> = sessions.personalFlow("remote_device").stateIn(scope, SharingStarted.Eagerly, null)
+    fun setLastRemoteDevice(id: String) { launch { sessions.setPersonal("remote_device", id) } }
 
     /** Rate after watching (app/ratings.py): what this profile answered already. */
     val ratings = RatingsModel(scope, { api }, { say(it) })
@@ -361,7 +368,7 @@ class AppState(private val context: Context) {
         showAdult(false)
         _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
         _series.value = null; _today.value = null; _continue.value = null; todayAt = 0
-        picks.clear(); ratings.clear(); sport.clear()
+        picks.clear(); ratings.clear(); sport.clear(); follow.clear(); review.clear()
         _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
         _watch.value = runCatching { sessions.watch() }.getOrDefault(emptyMap())
         updateLang()
@@ -600,7 +607,7 @@ class AppState(private val context: Context) {
         api = null
         _library.value = null; _upcoming.value = null; _films.value = null; _radio.value = null
         _series.value = null; _today.value = null; _continue.value = null; _adult.value = AdultInfo(); todayAt = 0
-        picks.clear(); ratings.clear(); sport.clear()
+        picks.clear(); ratings.clear(); sport.clear(); follow.clear(); review.clear()
         _channels.value = emptyList(); _groups.value = emptyList(); _nowNext.value = emptyMap()
         usageJob?.cancel(); usageJob = null
         _profiles.value = null; _timeLeft.value = null; _timeUp.value = false; _familyAsk.value = null
@@ -906,10 +913,15 @@ class AppState(private val context: Context) {
     private var syncJob: Job? = null
     @Volatile private var lastLists = 0L
 
+    /** True while an activity of the app shows (the background checks leave the goals to the banner then). */
+    val inForeground: Boolean get() = foreground
+
     fun onForeground() {
         foreground = true
         startSync()
         startCast()
+        follow.start()
+        if (isTv(context)) startRemote()
         if (api != null && session.value is SessionState.SignedIn) {
             startEvents()
             scope.launch { refreshStatus(); refreshNowNext() }
@@ -921,6 +933,8 @@ class AppState(private val context: Context) {
     fun onBackground() {
         foreground = false
         castJob?.cancel(); castJob = null
+        follow.stop()
+        remoteJob?.cancel(); remoteJob = null
         stopEvents()
         syncJob?.cancel(); syncJob = null
     }
@@ -1062,6 +1076,45 @@ class AppState(private val context: Context) {
                 }
                 delay(CastLogic.POLL_EVERY_MS)
             }
+        }
+    }
+
+    private var remoteJob: Job? = null
+
+    /**
+     * Android TV as a remote target (docs/API_DEC12.md E): one long poll of GET /remote/next open while the app is in
+     * the foreground; each command's keys are pressed in the activity on screen, ~80 ms apart, then its text.
+     */
+    private fun startRemote() {
+        if (remoteJob?.isActive == true) return
+        remoteJob = scope.launch {
+            val id = runCatching { sessions.deviceId() }.getOrNull() ?: return@launch
+            deviceId = id
+            while (isActive && foreground) {
+                val a = api
+                if (a == null || session.value !is SessionState.SignedIn) { delay(RemoteLogic.ERROR_PAUSE_MS); continue }
+                val cmd = try { a.remoteNext(id, deviceName(), "androidtv") }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { null }
+                if (cmd == null) { delay(RemoteLogic.ERROR_PAUSE_MS); continue }
+                if (!cmd.empty) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { uk.berrie.tv.remote.RemoteTarget.run(context, cmd) }
+            }
+        }
+    }
+
+    /** The phone's remote: the TVs online now (empty when none, or an older server). */
+    suspend fun remoteDevices(): List<RemoteDevice> = guard(quiet = true) { it.remoteDevices().items } ?: emptyList()
+
+    /** The phone's remote: one key press or the text to [device]; null when sent, else the message to show. */
+    suspend fun remoteSend(device: RemoteDevice, keys: List<String>, text: String? = null): String? {
+        if (deviceId == null) deviceId = runCatching { sessions.deviceId() }.getOrNull()
+        return try {
+            api?.remoteSend(RemoteSend(device.deviceId, keys, text, deviceId)) ?: return T("Not signed in")
+            null
+        } catch (e: ApiException) {
+            if (e.status == 404) T("The TV is not open") else e.message
+        } catch (e: Exception) {
+            e.message ?: e.toString()
         }
     }
 

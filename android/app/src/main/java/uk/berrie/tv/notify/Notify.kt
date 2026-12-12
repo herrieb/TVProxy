@@ -48,6 +48,7 @@ object Notify {
     const val CH_REMINDERS = "reminders"
     const val CH_SYSTEM = "system"
     const val CH_UPDATES = "updates"
+    const val CH_GOALS = "goals"
 
 
     fun channels(ctx: Context) {
@@ -63,6 +64,8 @@ object Notify {
                 .apply { description = T("Disk space and server problems (owner)") },
             NotificationChannel(CH_UPDATES, T("Updates"), NotificationManager.IMPORTANCE_DEFAULT)
                 .apply { description = T("A newer version of Berrie TV is available.") },
+            NotificationChannel(CH_GOALS, T("Goals"), NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = T("Goals in the matches of your teams (Sport → Goal alerts)") },
         ))
     }
 
@@ -130,6 +133,9 @@ data class Seen(
     val streamWarned: Set<Long> = emptySet(),
     val conflicts: Set<String> = emptySet(),
     val diskLow: Boolean = false,
+    /** The server time of the last goal check in the background (null: the next check only takes the time). */
+    val goalsSince: Double? = null,
+    val goalsShown: Set<Long> = emptySet(),
 )
 
 /** The 15-minute check: compares the server's state with what was seen last time. */
@@ -189,6 +195,7 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 }
                 after = after.copy(diskLow = low)
             }
+            after = checkGoals(ctx, state, api, before, after)
             after = after.copy(
                 started = true,
                 recording = status.recording?.takeIf { status.state == "recording" }?.id,
@@ -200,6 +207,25 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             Result.retry()
         }
     }
+}
+
+/**
+ * Goals while the app is in the background (docs/API_DEC12.md A), with the 15-minute check: the server keeps a goal
+ * 10 minutes, so this catches the goals of the last 10 minutes only, and late. In the foreground the app shows the
+ * banner itself (every 30 s), and the next background check starts from the server's time again.
+ */
+private suspend fun checkGoals(ctx: Context, state: uk.berrie.tv.data.AppState, api: uk.berrie.tv.data.Api, before: Seen, after: Seen): Seen {
+    if (state.inForeground) return after.copy(goalsSince = null, goalsShown = emptySet())
+    return runCatching {
+        val r = api.sportGoals(before.goalsSince)
+        if (r.goalAlerts == "off") return@runCatching after.copy(goalsSince = null, goalsShown = emptySet())
+        val fresh = uk.berrie.tv.data.GoalLogic.fresh(r.goals, before.goalsShown)
+        if (before.goalsSince != null) fresh.forEach { g ->
+            Notify.post(ctx, 6000 + (g.id % 1000).toInt(), Notify.CH_GOALS, uk.berrie.tv.data.GoalLogic.banner(g, state.showScores.value),
+                g.league, Notify.open(ctx, "tvproxy://sport?match=" + Uri.encode(g.matchId), 6000 + (g.id % 1000).toInt()))
+        }
+        after.copy(goalsSince = r.now, goalsShown = (before.goalsShown + fresh.map { it.id }).toList().takeLast(50).toSet())
+    }.getOrDefault(after)
 }
 
 /**

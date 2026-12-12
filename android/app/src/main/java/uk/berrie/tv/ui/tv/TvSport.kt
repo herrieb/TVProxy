@@ -24,6 +24,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -60,6 +62,7 @@ import uk.berrie.tv.ui.common.Pitch
 import uk.berrie.tv.ui.common.ScoreText
 import uk.berrie.tv.ui.common.SportColors
 import uk.berrie.tv.ui.common.SportLiveRefresh
+import uk.berrie.tv.ui.common.SportPlay
 import uk.berrie.tv.ui.common.StatBar
 import uk.berrie.tv.ui.common.TodayActions
 import uk.berrie.tv.ui.common.WdlChip
@@ -80,17 +83,22 @@ private fun ScoresButton(state: AppState) {
 internal fun TvSport(state: AppState, close: (() -> Unit)? = null) {
     val model = state.sport
     val sub by model.sub.collectAsState()
+    var teams by remember { mutableStateOf(false) }
     SportLiveRefresh(model)
-    BackHandler(enabled = sub != SportSub.DAY || close != null) { if (sub != SportSub.DAY) model.back() else close?.invoke() }
+    LaunchedEffect(Unit) { state.follow.loadPrefs() }
+    BackHandler(enabled = teams || sub != SportSub.DAY || close != null) {
+        if (teams) teams = false else if (sub != SportSub.DAY) model.back() else close?.invoke()
+    }
+    if (teams) { TvMyTeams(state) { teams = false }; return }
     when (sub) {
-        SportSub.DAY -> SportDay(state, autoFocus = close != null)
+        SportSub.DAY -> SportDay(state, autoFocus = close != null) { teams = true }
         SportSub.TABLE -> SportTablePage(state)
         SportSub.MATCH -> SportMatchPage(state, close)
     }
 }
 
 @Composable
-private fun SportDay(state: AppState, autoFocus: Boolean) {
+private fun SportDay(state: AppState, autoFocus: Boolean, openTeams: () -> Unit) {
     val model = state.sport
     val ds by model.day.collectAsState()
     val show by state.showScores.collectAsState()
@@ -106,8 +114,10 @@ private fun SportDay(state: AppState, autoFocus: Boolean) {
                 TvButton(if (ds.all) TvStyle.Selected else TvStyle.Secondary, onClick = { model.toggleAll() }) {
                     Text(if (ds.all) T("My competitions") else T("All competitions"))
                 }
+                TvButton(TvStyle.Secondary, onClick = openTeams) { Text("★ " + T("My teams")) }
             }
         }
+        item(key = "alerts") { TvGoalAlerts(state) }
         if (d == null) { item(key = "wait") { Text(ds.error ?: T("Loading…"), color = Palette.muted) }; return@LazyColumn }
         item(key = "days") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
@@ -121,7 +131,7 @@ private fun SportDay(state: AppState, autoFocus: Boolean) {
         if (d.leagues.isEmpty()) item(key = "none") {
             Text(if (ds.loading) T("Loading…") else T("No matches of your competitions on this day"), color = Palette.muted)
         }
-        d.leagues.forEach { lg ->
+        SportLogic.mineFirst(d.leagues).forEach { lg ->
             item(key = "l-${lg.id}") {
                 Row(Modifier.padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (lg.logo.isNotBlank()) { CrestImage(lg.logo, lg.name, 26.dp); Spacer(Modifier.width(10.dp)) }
@@ -133,14 +143,15 @@ private fun SportDay(state: AppState, autoFocus: Boolean) {
                 TvCard(onClick = { model.openMatch(m) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), focusedScale = 1.02f) {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.width(80.dp)) { MatchClockText(m, 16.sp, Palette.text) }
-                        Text(m.home.name, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(SportLogic.mineMark(m) + m.home.name, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                            fontWeight = if (m.mine) FontWeight.SemiBold else FontWeight.Normal)
                         Spacer(Modifier.width(8.dp)); Crest(m.home, 30.dp)
                         ScoreText(m, show, 18.sp, Modifier.width(90.dp), Palette.text)
                         Crest(m.away, 30.dp); Spacer(Modifier.width(8.dp))
                         Text(m.away.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         Text(if (m.channels.isNotEmpty()) "📺 " + SportLogic.channelLine(m) else "", color = Palette.muted, fontSize = 13.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis, modifier = Modifier.width(200.dp).padding(start = 12.dp))
-                        TodayLogic.recordMark(m.recording)?.let { Text(it, color = Palette.red, fontSize = 12.sp) }
+                        (SportLogic.spoilerMark(m) ?: TodayLogic.recordMark(m.recording))?.let { Text(it, color = Palette.red, fontSize = 12.sp) }
                     }
                 }
             }
@@ -161,7 +172,7 @@ internal fun LazyListScope.tvGamesBlock(state: AppState, leagues: List<SportLeag
             TvButton(TvStyle.Secondary, onClick = { state.sport.openDay(); openSport() }) { Text("⚽ " + T("All sport")) }
         }
     }
-    leagues.forEach { lg ->
+    SportLogic.mineFirst(leagues).forEach { lg ->
         item(key = "g_l_${lg.id}") {
             Column {
                 Row(Modifier.padding(top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -191,7 +202,9 @@ private fun TvGameCard(m: SportMatch, show: Boolean, onClick: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MatchClockText(m, 14.sp, Palette.text)
                 Spacer(Modifier.weight(1f))
-                TodayLogic.recordMark(m.recording)?.let { Text("⏺", color = Palette.red, fontSize = 12.sp) }
+                if (m.mine) Text("★ ", color = Palette.cyan, fontSize = 12.sp)
+                if (m.spoiler) Text("🎞", fontSize = 12.sp)
+                else TodayLogic.recordMark(m.recording)?.let { Text("⏺", color = Palette.red, fontSize = 12.sp) }
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -223,16 +236,16 @@ private fun SportTablePage(state: AppState) {
         item(key = "head") {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(s.name + " · " + T("Table"), fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (t?.live == true) Text("● " + T("LIVE"), color = SportColors.live, fontWeight = FontWeight.Bold)
+                if (t?.live == true && !t.spoiler) Text("● " + T("LIVE"), color = SportColors.live, fontWeight = FontWeight.Bold)
                 ScoresButton(state)
                 Box(Modifier.focusRequester(focus)) { TvButton(TvStyle.Secondary, onClick = { model.back() }) { Text(T("◀ Back")) } }
             }
         }
         if (t == null) { item(key = "wait") { Text(s.error ?: T("Loading…"), color = Palette.muted) }; return@LazyColumn }
-        val showLive = t.live && show
-        if (t.live && !show) item(key = "note") {
-            Text(T("Matches are being played: this is the table before them. Show scores for the live table."), color = Palette.muted, modifier = Modifier.padding(vertical = 10.dp))
-        }
+        val showLive = SportLogic.showLiveTable(t, show)
+        SportLogic.tableNote(t, show)?.let { note -> item(key = "note") {
+            Text(note, color = Palette.muted, modifier = Modifier.padding(vertical = 10.dp))
+        } }
         t.groups.forEachIndexed { gi, g ->
             if (g.name.isNotBlank() && t.groups.size > 1) item(key = "g$gi") { RowTitle(g.name) }
             item(key = "h$gi") { TvTableLine(null, showLive, SportLogic.tableHeads(showLive)) }
@@ -290,7 +303,7 @@ private fun TvTableLine(r: TableRow?, showLive: Boolean, heads: List<String>) {
 private fun SportMatchPage(state: AppState, close: (() -> Unit)?) {
     val model = state.sport
     val ms by model.match.collectAsState()
-    val show by state.showScores.collectAsState()
+    val showSetting by state.showScores.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
@@ -298,12 +311,26 @@ private fun SportMatchPage(state: AppState, close: (() -> Unit)?) {
     val s = ms ?: return
     val m = s.match
     val page = s.page
+    // the page ended a spoiler (a recorded match not watched): ask first before the score shows
+    var revealed by remember(s.id) { mutableStateOf(false) }
+    val ask = page?.wasSpoiler == true && showSetting && !revealed
+    val show = showSetting && !ask
     val d = page?.details
     val hidden = SportLogic.hidden(m, show)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item(key = "hero") { TvHero(m, show) }
+        if (ask) item(key = "spoiler") {
+            Block(T("You recorded this match")) {
+                Text(T("Show the score?"), color = Palette.muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    SportLogic.watchableRecording(m)?.let { r -> TvButton(TvStyle.Primary, onClick = { SportPlay.recording(ctx, m, r) }) { Text("▶ " + T("Watch recording")) } }
+                    TvButton(TvStyle.Secondary, onClick = { revealed = true }) { Text("👁 " + T("Show")) }
+                }
+            }
+        }
         item(key = "actions") {
             Row(Modifier.focusRequester(focus), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SportLogic.watchableRecording(m)?.let { r -> TvButton(TvStyle.Primary, onClick = { SportPlay.recording(ctx, m, r) }) { Text("▶ " + T("Watch recording")) } }
                 SportLogic.watchLabel(m)?.let { label -> TvButton(TvStyle.Primary, onClick = { TodayActions.watch(ctx, state, m.channelIds) }) { Text("▶ $label") } }
                 when (TodayLogic.recordAction(m.programId, SportLogic.endOf(m), m.recording, Fmt.now())) {
                     RecordAction.RECORD -> TvButton(TvStyle.Secondary, onClick = { scope.launch { state.say(TodayActions.record(state, m.programId!!, m.title)) } }) { Text(T("● Record")) }
@@ -313,7 +340,7 @@ private fun SportMatchPage(state: AppState, close: (() -> Unit)?) {
                     RecordAction.NONE -> {}
                 }
                 SportLogic.programme(m)?.takeIf { m.kickoff > Fmt.now() + 60 }?.let { RemindButton(state, it) }
-                if (m.state != "pre") ScoresButton(state)
+                if (m.state != "pre" && !ask) ScoresButton(state)
                 if (page?.hasTable == true) TvButton(TvStyle.Secondary, onClick = { model.openTable(m.league, m.leagueName) }) { Text("📊 " + T("Table")) }
                 TvButton(TvStyle.Secondary, onClick = { model.back() }) { Text(T("◀ Back")) }
             }

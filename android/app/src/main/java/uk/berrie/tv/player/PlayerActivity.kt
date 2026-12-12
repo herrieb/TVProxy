@@ -1304,6 +1304,8 @@ class PlayerActivity : ComponentActivity() {
                     onSent = { if (!isTv) { saveProgress(); finish() } })    // the phone stops playing
             }
             if (isTv) uk.berrie.tv.ui.common.ReminderDueDialog(app)
+            // a goal while watching (docs/API_DEC12.md A): the banner at the top, a tap closes it
+            uk.berrie.tv.ui.common.GoalBannerBar(app.follow, Modifier.align(Alignment.TopCenter), big = isTv)
         }
     }
 

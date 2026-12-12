@@ -27,6 +27,7 @@ class TvApp : Application(), ImageLoaderFactory {
             previous?.uncaughtException(thread, e)
         }
         state = AppState(this)
+        registerActivityLifecycleCallbacks(uk.berrie.tv.remote.RemoteTarget.tracker)     // the phone as a remote: the activity on screen
         // downloads: resume unfinished ones, follow the Wi-Fi-only setting
         uk.berrie.tv.download.Downloads.init(this)
         state.launch {

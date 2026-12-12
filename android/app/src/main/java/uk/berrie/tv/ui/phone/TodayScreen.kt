@@ -118,6 +118,9 @@ fun TodayScreen(state: AppState, openPicks: () -> Unit = {}, openSport: () -> Un
     var pick by remember { mutableStateOf<TodayPick?>(null) }
     var show by remember { mutableStateOf<SeriesShow?>(null) }
     var film by remember { mutableStateOf<uk.berrie.tv.data.Film?>(null) }
+    var reviewYear by remember { mutableStateOf<Int?>(null) }
+    val skipped by state.review.skipped.collectAsState()
+    val weekly = remember(today, skipped) { state.review.pick(today?.weeklyPick) }
     // the clock: what ended since the page was loaded goes, the greeting follows the hour
     var now by remember { mutableStateOf(Fmt.now()) }
     LaunchedEffect(Unit) {
@@ -131,6 +134,7 @@ fun TodayScreen(state: AppState, openPicks: () -> Unit = {}, openSport: () -> Un
     OnResume { now = Fmt.now(); state.launch { if (state.todayDue()) state.refreshToday() else state.refreshContinue() } }
 
     show?.let { s -> ShowPage(state, s) { show = null }; androidx.activity.compose.BackHandler { show = null }; return }
+    reviewYear?.let { y -> ReviewScreen(state, y) { reviewYear = null }; return }
 
     val live = remember(groups, watch) { Favourites.order(groups.filter { it.favorite }, watch, Fmt.now()).flatMap { it.items }.take(24) }
     val radioRow = remember(stations, settings.lastStationId) { TodayLogic.radioRow(stations.orEmpty(), settings.lastStationId) }
@@ -208,6 +212,9 @@ fun TodayScreen(state: AppState, openPicks: () -> Unit = {}, openSport: () -> Un
                     MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else pick = TodayPick.M(m) }
                 }
             }
+            // Berrie's pick of the week and the year in review (docs/API_DEC12_PICK_REVIEW.md)
+            weekly?.let { p -> item(key = "weekly_pick") { WeeklyPickCard(state, p) } }
+            t.review?.takeIf { it.available && it.year > 0 }?.let { o -> item(key = "review") { ReviewCard(o) { reviewYear = o.year } } }
             val natHigh = t.nationalHighlights
             if (natHigh.isNotEmpty()) {
                 item(key = "t_nathigh") { SectionTitle(T("Highlights: the national teams")) }

@@ -19,6 +19,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -162,4 +165,44 @@ fun Pitch(lu: Lineup, modifier: Modifier = Modifier) {
 @Composable
 fun SportLiveRefresh(model: SportModel) {
     LaunchedEffect(model) { while (true) { delay(30_000); model.refreshLive() } }
+}
+
+/**
+ * The goal banner (docs/API_DEC12.md A): "⚽ Goal in Ajax – PSV" or, with the scores shown, "⚽ 2–1 · 63' Player · Ajax – PSV",
+ * ~8 s, one at a time. [onOpen] (a tap): the match page; null: a tap only closes it (the player).
+ */
+@Composable
+fun GoalBannerBar(follow: uk.berrie.tv.data.SportFollow, modifier: Modifier = Modifier, big: Boolean = false, onOpen: ((SportMatch) -> Unit)? = null) {
+    val b by follow.banner.collectAsState()
+    androidx.compose.animation.AnimatedVisibility(b != null, modifier = modifier,
+        enter = androidx.compose.animation.slideInVertically { -it } + androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.slideOutVertically { -it } + androidx.compose.animation.fadeOut()) {
+        val g = b ?: return@AnimatedVisibility
+        val shape = RoundedCornerShape(if (big) 18.dp else 14.dp)
+        Row(Modifier.padding(if (big) 16.dp else 8.dp).background(Color(0xF0101828), shape)
+            .clip(shape)
+            // a tap without taking the focus (the TV keeps its focus where it is)
+            .pointerInput(g) { detectTapGestures { follow.dismiss(); onOpen?.invoke(uk.berrie.tv.data.GoalLogic.stub(g.goal)) } }
+            .padding(horizontal = if (big) 22.dp else 14.dp, vertical = if (big) 14.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (!g.goal.spoiler) {
+                CrestImage(g.goal.home.logo, g.goal.home.short.ifBlank { g.goal.home.name }, if (big) 30.dp else 22.dp)
+                androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
+                CrestImage(g.goal.away.logo, g.goal.away.short.ifBlank { g.goal.away.name }, if (big) 30.dp else 22.dp)
+                androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
+            }
+            androidx.compose.material3.Text(g.text, color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (big) 22.sp else 15.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+
+/** "Watch recording" of a match (docs/API_DEC12.md C): a finished one from the start, a running one from its start too. */
+object SportPlay {
+    fun recording(ctx: android.content.Context, m: SportMatch, r: uk.berrie.tv.data.ItemRecording) {
+        val id = r.id ?: return
+        if (r.state == "recording") uk.berrie.tv.player.PlayerActivity.recordingLive(ctx, id, m.title, fromStart = true)
+        else uk.berrie.tv.player.PlayerActivity.recording(ctx, id)
+    }
 }

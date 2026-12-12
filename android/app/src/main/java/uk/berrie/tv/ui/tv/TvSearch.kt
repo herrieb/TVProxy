@@ -44,6 +44,9 @@ import uk.berrie.tv.ui.common.Palette
 @Composable
 internal fun TvSearchTab(state: AppState, open: (TvPage) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
+    // text typed on a phone's remote replaces the query (docs/API_DEC12.md E)
+    val remoteText by uk.berrie.tv.remote.RemoteTarget.text.collectAsState()
+    LaunchedEffect(remoteText) { remoteText?.let { query = it; uk.berrie.tv.remote.RemoteTarget.text.value = null } }
     var result by remember { mutableStateOf<SearchResult?>(null) }
     val reminders by state.reminders.collectAsState()
     val ctx = LocalContext.current

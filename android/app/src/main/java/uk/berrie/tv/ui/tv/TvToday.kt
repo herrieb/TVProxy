@@ -176,6 +176,8 @@ internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
             }
         }
     }
+    val skipped by state.review.skipped.collectAsState()
+    val weekly = remember(today, skipped) { state.review.pick(today?.weeklyPick) }
     val t = today
     LazyColumn {
         item(key = "head") { Head(t, hello) }
@@ -221,6 +223,9 @@ internal fun TodayTab(state: AppState, open: (TvPage) -> Unit) {
             if (games != null) uk.berrie.tv.data.SportLogic.f1(t, now) else TodayFor.matches(t, now), { i, m -> "m-${m.programId ?: i}" }) { m ->
             MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else open(TvPage.MatchP(m)) }
         }
+        // Berrie's pick of the week and the year in review (docs/API_DEC12_PICK_REVIEW.md)
+        weekly?.let { p -> item(key = "weekly_pick") { TvWeeklyPick(state, p) } }
+        t.review?.takeIf { it.available && it.year > 0 }?.let { o -> item(key = "review") { TvReviewCard(o) { open(TvPage.ReviewP(o.year)) } } }
         todayRow("nathigh", T("Highlights: the national teams"), t.nationalHighlights, { i, m -> "nh-${m.programId ?: i}" }) { m ->
             MatchCard(m) { if (m.live) TodayActions.watch(ctx, state, m.channelIds) else open(TvPage.MatchP(m)) }
         }

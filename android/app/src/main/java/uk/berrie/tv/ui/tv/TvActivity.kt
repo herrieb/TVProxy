@@ -248,6 +248,8 @@ internal sealed interface TvPage {
     data object PicksP : TvPage
     /** Sport, opened from "Games of today" on Today (a match, a table or the day). */
     data object SportP : TvPage
+    /** The year in review, opened from its card on Today. */
+    data class ReviewP(val year: Int) : TvPage
 }
 
 class TvActivity : ComponentActivity() {
@@ -323,6 +325,11 @@ private fun TvMain(state: AppState) {
     val tab = tabs.indexOf(tabName).coerceAtLeast(0)
 
     LaunchedEffect(message) { if (message != null) { delay(4000); state.say(null) } }
+    // the phone as a remote (docs/API_DEC12.md E): text opens Search with it, Home goes to Today
+    val remoteText by uk.berrie.tv.remote.RemoteTarget.text.collectAsState()
+    LaunchedEffect(remoteText) { if (remoteText != null) { page = TvPage.Main; tabName = "Search" } }
+    val remoteHome by uk.berrie.tv.remote.RemoteTarget.home.collectAsState()
+    LaunchedEffect(remoteHome) { if (remoteHome > 0) { page = TvPage.Main; tabName = "Today" } }
     // overscan-safe margins
     Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 27.dp)) {
         when (val p = page) {
@@ -374,7 +381,10 @@ private fun TvMain(state: AppState) {
             is TvPage.ShowP -> ShowPage(state, p.id) { page = TvPage.Main }
             TvPage.PicksP -> TvPicks(state, autoFocus = true) { page = TvPage.Main; tabName = "Today" }
             TvPage.SportP -> TvSport(state) { page = TvPage.Main }
+            is TvPage.ReviewP -> TvReview(state, p.year) { page = TvPage.Main }
         }
+        // a goal (docs/API_DEC12.md A): the banner at the top
+        uk.berrie.tv.ui.common.GoalBannerBar(state.follow, Modifier.align(Alignment.TopCenter), big = true) { m -> state.sport.openMatch(m); page = TvPage.SportP }
         message?.let {
             Text(it, color = Color.Black, modifier = Modifier.align(Alignment.BottomCenter).background(Palette.cyan, RoundedCornerShape(8.dp)).padding(12.dp))
         }

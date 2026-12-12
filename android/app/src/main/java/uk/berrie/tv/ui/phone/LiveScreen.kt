@@ -1,5 +1,7 @@
 package uk.berrie.tv.ui.phone
 
+import androidx.compose.material.icons.filled.SettingsRemote
+
 import uk.berrie.tv.data.T
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -70,7 +72,7 @@ import uk.berrie.tv.ui.common.Tone
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun LiveScreen(state: AppState, openGuideFor: (ChannelGroup) -> Unit = {}) {
+fun LiveScreen(state: AppState, openRemote: () -> Unit = {}, openGuideFor: (ChannelGroup) -> Unit = {}) {
     val groups by state.groups.collectAsState()
     val nowNext by state.nowNext.collectAsState()
     val status by state.status.collectAsState()
@@ -95,7 +97,10 @@ fun LiveScreen(state: AppState, openGuideFor: (ChannelGroup) -> Unit = {}) {
     val tab = tabs.firstOrNull { it.key == shown }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar(T("Live TV"), subtitle = if (groups.isEmpty()) null else T("%s channels", groups.size))
+        AppBar(T("Live TV"), subtitle = if (groups.isEmpty()) null else T("%s channels", groups.size)) {
+            // the phone as the TV's remote (docs/API_DEC12.md E)
+            androidx.compose.material3.IconButton(onClick = openRemote) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.SettingsRemote, T("Remote")) }
+        }
         StatusCard(status) { statusInfo = true }
         SearchField(query, { query = it }, T("Search channel, number or group"), Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         if (groups.isEmpty()) {
