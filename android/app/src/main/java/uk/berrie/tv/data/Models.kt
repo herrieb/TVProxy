@@ -472,7 +472,7 @@ data class MatchChannel(@SerialName("channel_id") val channelId: Long, val name:
 
 /** A planned/running/finished recording of a programme on the Today page. */
 @Serializable
-data class ItemRecording(val id: Long? = null, val state: String = "planned")   // "planned" | "recording" | "completed"
+data class ItemRecording(val id: Long? = null, val state: String = "planned", val watchable: Boolean = false)   // "planned" | "recording" | "completed"; watchable: can be played now
 
 @Serializable
 data class Match(
@@ -609,6 +609,10 @@ data class Today(
     val leagues: Leagues = Leagues(),
     /** Sport: the leagues with matches today (as GET /sport/day "leagues"); null from an older server. */
     val games: List<SportLeague>? = null,
+    /** Berrie's pick of the week (docs/API_DEC12_PICK_REVIEW.md); null from an older server or when there is none. */
+    @SerialName("weekly_pick") val weeklyPick: WeeklyPick? = null,
+    /** The year in review card (1 Dec to 31 Jan), else null. */
+    val review: ReviewOffer? = null,
 )
 
 @Serializable

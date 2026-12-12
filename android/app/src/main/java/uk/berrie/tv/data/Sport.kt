@@ -87,6 +87,9 @@ data class SportTable(
     @SerialName("live_matches") val liveMatches: Int = 0,
     val updated: Double = 0.0,
     val groups: List<TableGroup> = emptyList(),
+    /** A match of this table is a spoiler for this person: the table as before the matches (C). */
+    val spoiler: Boolean = false,
+    @SerialName("spoiler_matches") val spoilerMatches: List<String> = emptyList(),
 )
 
 @Serializable
@@ -167,6 +170,12 @@ data class SportMatch(
     val prediction: Chances? = null,
     val facts: List<String> = emptyList(),
     val details: MatchDetails? = null,
+    /** A followed team plays (docs/API_DEC12.md B). */
+    val mine: Boolean = false,
+    /** This person recorded the match and has not watched it: shown as with hidden scores (C). */
+    val spoiler: Boolean = false,
+    /** The match page only: opening it ended a spoiler. */
+    @SerialName("was_spoiler") val wasSpoiler: Boolean = false,
 ) {
     val live get() = state == "in"
     val channelIds get() = channels.map { it.channelId }
@@ -205,13 +214,39 @@ data class MatchClock(val kind: ClockKind, val text: String)
 data class EventLine(val minute: String, val icon: String, val text: String, val team: String)
 
 object SportLogic {
-    /** The match card's score: "vs" before kick-off, "? – ?" while the scores are hidden, else "2 – 0". */
+    /**
+     * The match card's score: "vs" before kick-off, "? – ?" while the scores are hidden (or the match is a
+     * spoiler: recorded and not watched, whatever "Show scores" says), else "2 – 0".
+     */
     fun scoreText(m: SportMatch, show: Boolean): String =
         if (m.state == "pre" || m.home.score == null || m.away.score == null) T("vs")
-        else if (show) "${m.home.score} – ${m.away.score}" else "? – ?"
+        else if (show && !m.spoiler) "${m.home.score} – ${m.away.score}" else "? – ?"
 
     /** True when the match has a score that is not shown (dimmed "? – ?", spoilers hidden). */
-    fun hidden(m: SportMatch, show: Boolean): Boolean = m.state != "pre" && !show
+    fun hidden(m: SportMatch, show: Boolean): Boolean = m.state != "pre" && (!show || m.spoiler)
+
+    /** The mark of a spoiler match in a list: "🎞 recorded – no spoilers" (null for any other match). */
+    fun spoilerMark(m: SportMatch): String? = if (m.spoiler) "🎞 " + T("recorded – no spoilers") else null
+
+    /** The star of a match of a followed team. */
+    fun mineMark(m: SportMatch): String = if (m.mine) "★ " else ""
+
+    /** Within each league the matches of the followed teams first (else in the server's order). */
+    fun mineFirst(leagues: List<SportLeague>): List<SportLeague> =
+        leagues.map { l -> if (l.matches.none { it.mine }) l else l.copy(matches = l.matches.sortedBy { if (it.mine) 0 else 1 }) }
+
+    /** The live table is shown only with "Show scores" on and no spoiler match in it. */
+    fun showLiveTable(t: SportTable, show: Boolean): Boolean = t.live && show && !t.spoiler
+
+    /** The note above a table that is shown as before the matches (null: the table as it is). */
+    fun tableNote(t: SportTable, show: Boolean): String? = when {
+        t.spoiler -> T("You recorded a match in this table and have not watched it yet")
+        t.live && !show -> T("Matches are being played: this is the table before them. Show scores for the live table.")
+        else -> null
+    }
+
+    /** "Watch recording" on the match page: the recording of the match when it can be played (null: none). */
+    fun watchableRecording(m: SportMatch): ItemRecording? = m.recording?.takeIf { it.id != null && (it.watchable || it.state == "completed" || it.state == "recording") }
 
     private val offStatus = Regex("postp|cancel|susp", RegexOption.IGNORE_CASE)
 
@@ -530,4 +565,250 @@ class SportModel(
         _table.value = null
         _match.value = null
     }
+}
+
+// ---- goal alerts and followed teams (docs/API_DEC12.md A, B) -------------------------------------------------------
+
+/** A goal of GET /sport/goals: the score after it, who scored, whether a followed team plays, whether it is a spoiler. */
+@Serializable
+data class GoalAlert(
+    val id: Long = 0,
+    @SerialName("match_id") val matchId: String = "",
+    val at: Double = 0.0,
+    val side: String = "",
+    val minute: String = "",
+    val player: String = "",
+    val home: SportTeam = SportTeam(),
+    val away: SportTeam = SportTeam(),
+    @SerialName("home_score") val homeScore: Int = 0,
+    @SerialName("away_score") val awayScore: Int = 0,
+    val league: String = "",
+    @SerialName("league_id") val leagueId: String = "",
+    val mine: Boolean = false,
+    val spoiler: Boolean = false,
+)
+
+@Serializable
+data class GoalList(val now: Double = 0.0, @SerialName("goal_alerts") val goalAlerts: String = "off", val goals: List<GoalAlert> = emptyList())
+
+/** A followed team (GET/PUT /sport/prefs); the order of the list is the recording priority. */
+@Serializable
+data class FollowedTeam(
+    @SerialName("team_id") val teamId: String = "",
+    val name: String = "",
+    val short: String = "",
+    val logo: String = "",
+    val league: String = "",
+    @SerialName("league_name") val leagueName: String = "",
+    val record: Boolean = false,
+    @SerialName("rule_id") val ruleId: Long? = null,
+)
+
+@Serializable
+data class SportPrefs(
+    @SerialName("goal_alerts") val goalAlerts: String = "off",
+    @SerialName("can_record") val canRecord: Boolean = false,
+    val teams: List<FollowedTeam> = emptyList(),
+)
+
+/** A team in PUT /sport/prefs (the server fills in the logo and the league name). */
+@Serializable
+data class FollowedTeamBody(
+    @SerialName("team_id") val teamId: String,
+    val name: String,
+    val short: String = "",
+    val league: String = "",
+    val record: Boolean = false,
+)
+
+/** PUT /sport/prefs: a key left null stays as it is on the server. */
+@Serializable
+data class SportPrefsBody(
+    @SerialName("goal_alerts") val goalAlerts: String? = null,
+    val teams: List<FollowedTeamBody>? = null,
+)
+
+/** A hit of GET /sport/teams/search. */
+@Serializable
+data class TeamHit(
+    @SerialName("team_id") val teamId: String = "",
+    val name: String = "",
+    val short: String = "",
+    val logo: String = "",
+    val league: String = "",
+    @SerialName("league_name") val leagueName: String = "",
+    val followed: Boolean = false,
+)
+
+@Serializable
+data class TeamHits(val items: List<TeamHit> = emptyList())
+
+/** The goal alert setting: off, the followed teams, every match of the person's competitions. */
+enum class GoalAlerts(val key: String) {
+    OFF("off"), TEAMS("teams"), ALL("all");
+    val label: String get() = when (this) { OFF -> T("Off"); TEAMS -> T("My teams"); ALL -> T("All matches") }
+    companion object { fun of(key: String?): GoalAlerts = entries.firstOrNull { it.key == key } ?: OFF }
+}
+
+/** The rules of the goal banner and the list of followed teams (UI-free, unit-tested). */
+object GoalLogic {
+    const val POLL_MS = 30_000L
+    const val BANNER_MS = 8_000L
+    const val MAX_TEAMS = 20
+
+    private fun name(t: SportTeam) = t.name.ifBlank { t.short }
+
+    /** "Ajax – PSV". */
+    fun teams(g: GoalAlert) = name(g.home) + " – " + name(g.away)
+
+    /**
+     * The banner of a goal. Scores hidden, or a spoiler (a recorded match not watched yet): only "⚽ Goal in Ajax – PSV"
+     * (no score, no scorer, no minute, no side). Scores shown: "⚽ 2–1 · 63' Luuk de Jong · PSV – Ajax".
+     */
+    fun banner(g: GoalAlert, showScores: Boolean): String {
+        if (!showScores || g.spoiler) return "⚽ " + T("Goal in %s", teams(g))
+        val who = listOf(g.minute.trim(), g.player.trim()).filter { it.isNotBlank() }.joinToString(" ")
+        return listOf("⚽ ${g.homeScore}–${g.awayScore}", who, teams(g)).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+    /** The goals of an answer to show: new ids only, oldest first. */
+    fun fresh(goals: List<GoalAlert>, shown: Set<Long>): List<GoalAlert> = goals.filter { it.id !in shown }.sortedBy { it.id }
+
+    /** The match page of a goal (opened from the banner) until GET /sport/match has it. */
+    fun stub(g: GoalAlert) = SportMatch(id = g.matchId, state = "in", home = g.home, away = g.away, league = g.leagueId,
+        leagueName = g.league, mine = g.mine, spoiler = g.spoiler)
+
+    // --- the list of followed teams: the order is the recording priority ---
+
+    /** Moves the team at [from] to [to] (a step up or down, or a drag). */
+    fun move(list: List<FollowedTeam>, from: Int, to: Int): List<FollowedTeam> {
+        if (from !in list.indices || to !in list.indices || from == to) return list
+        val out = list.toMutableList()
+        val t = out.removeAt(from)
+        out.add(to, t)
+        return out
+    }
+
+    /** Adds a team at the end (lowest priority); nothing when it is followed already or the list is full. */
+    fun add(list: List<FollowedTeam>, h: TeamHit): List<FollowedTeam> =
+        if (list.any { it.teamId == h.teamId } || list.size >= MAX_TEAMS) list
+        else list + FollowedTeam(h.teamId, h.name, h.short, h.logo, h.league, h.leagueName)
+
+    fun remove(list: List<FollowedTeam>, teamId: String) = list.filter { it.teamId != teamId }
+
+    fun setRecord(list: List<FollowedTeam>, teamId: String, on: Boolean) = list.map { if (it.teamId == teamId) it.copy(record = on) else it }
+
+    /** The list as PUT /sport/prefs wants it. */
+    fun body(list: List<FollowedTeam>): List<FollowedTeamBody> = list.map { FollowedTeamBody(it.teamId, it.name, it.short, it.league, it.record) }
+
+    /** "1" for the first team: shown before a team that records (the priority). */
+    fun priorityLabel(i: Int) = "${i + 1}"
+}
+
+/** A goal banner on screen ([text] by [GoalLogic.banner]); pressing it opens [goal]'s match page. */
+data class GoalBanner(val goal: GoalAlert, val text: String)
+
+/**
+ * The followed teams and the goal alerts of the person watching, and the goal poller (every 30 s while the app is in
+ * the foreground, also during playback, when the setting is not Off). Shared by Android (phone, TV) and the desktop.
+ */
+class SportFollow(
+    private val scope: CoroutineScope,
+    private val api: () -> Api?,
+    private val showScores: () -> Boolean,
+    private val toast: (String) -> Unit,
+) {
+    private val _prefs = MutableStateFlow<SportPrefs?>(null)
+    val prefs: StateFlow<SportPrefs?> = _prefs.asStateFlow()
+    private val _banner = MutableStateFlow<GoalBanner?>(null)
+    /** The goal banner showing now (null: none). */
+    val banner: StateFlow<GoalBanner?> = _banner.asStateFlow()
+    private val queue = ArrayDeque<GoalAlert>()
+    private val shown = HashSet<Long>()
+    private var since: Double? = null
+    private var pollJob: Job? = null
+    private var bannerJob: Job? = null
+    private var saveJob: Job? = null
+
+    val mode: GoalAlerts get() = GoalAlerts.of(_prefs.value?.goalAlerts)
+
+    fun loadPrefs() = scope.launch {
+        val a = api() ?: return@launch
+        runCatching { a.sportPrefs() }.onSuccess { _prefs.value = it }
+    }
+
+    /** Goal alerts: Off / My teams / All matches. */
+    fun setMode(m: GoalAlerts) {
+        val p = _prefs.value ?: SportPrefs()
+        _prefs.value = p.copy(goalAlerts = m.key)
+        save(SportPrefsBody(goalAlerts = m.key))
+    }
+
+    /** The new list of teams (add, remove, reorder, Record): shown at once, saved in the background. */
+    fun setTeams(list: List<FollowedTeam>) {
+        val p = _prefs.value ?: SportPrefs()
+        _prefs.value = p.copy(teams = list)
+        save(SportPrefsBody(teams = GoalLogic.body(list)))
+    }
+
+    private fun save(body: SportPrefsBody) {
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            val a = api() ?: return@launch
+            runCatching { a.putSportPrefs(body) }.fold(
+                { r -> _prefs.value = r },
+                { e -> toast(e.message ?: e.toString()); loadPrefs() },
+            )
+        }
+    }
+
+    suspend fun search(q: String): List<TeamHit> = api()?.let { a -> runCatching { a.sportTeams(q).items }.getOrNull() } ?: emptyList()
+
+    /** The app comes to the foreground: poll every 30 s while the setting is not Off. */
+    fun start() {
+        if (pollJob?.isActive == true) return
+        pollJob = scope.launch {
+            var n = 0
+            while (true) {
+                // the setting is read again every 10 minutes (another device may have changed it)
+                if (_prefs.value == null || n % 20 == 0) api()?.let { a -> runCatching { a.sportPrefs() }.onSuccess { _prefs.value = it } }
+                n++
+                if (mode != GoalAlerts.OFF) poll() else since = null
+                kotlinx.coroutines.delay(GoalLogic.POLL_MS)
+            }
+        }
+    }
+
+    fun stop() { pollJob?.cancel(); pollJob = null; since = null }
+
+    /** One look: the first only takes the server's time (old goals are not shown), later ones show the new goals. */
+    suspend fun poll() {
+        val a = api() ?: return
+        val r = runCatching { a.sportGoals(since) }.getOrNull() ?: return
+        val first = since == null
+        since = r.now
+        _prefs.value?.let { p -> if (p.goalAlerts != r.goalAlerts) _prefs.value = p.copy(goalAlerts = r.goalAlerts) }
+        val fresh = GoalLogic.fresh(r.goals, shown)
+        shown += fresh.map { it.id }
+        if (first || r.goalAlerts == "off") return
+        fresh.forEach { queue.addLast(it) }
+        showNext()
+    }
+
+    private fun showNext() {
+        if (bannerJob?.isActive == true) return
+        bannerJob = scope.launch {
+            while (queue.isNotEmpty()) {
+                val g = queue.removeFirst()
+                _banner.value = GoalBanner(g, GoalLogic.banner(g, showScores()))
+                kotlinx.coroutines.delay(GoalLogic.BANNER_MS)
+                _banner.value = null
+            }
+        }
+    }
+
+    fun dismiss() { bannerJob?.cancel(); _banner.value = null; if (queue.isNotEmpty()) showNext() }
+
+    /** Another profile or a sign-out: the poller (if running) starts again from the server's time. */
+    fun clear() { queue.clear(); shown.clear(); since = null; bannerJob?.cancel(); _banner.value = null; _prefs.value = null }
 }

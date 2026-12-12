@@ -10,3 +10,48 @@ Stopped recording %s	Het opnemen van %s is gestopt	%s kaydı durduruldu
 Could not record: %s	Opnemen lukte niet: %s	Kaydedilemedi: %s
 # Sport (phone, Android TV, desktop)
 Matches per day, the tables and a page per match	Wedstrijden per dag, de standen en een pagina per wedstrijd	Günlere göre maçlar, puan durumları ve her maç için bir sayfa
+# 12 Dec: goal alerts, my teams, no spoilers, the remote, the pick of the week, the year in review (phone, TV, desktop)
+Goals in the matches of your teams (Sport → Goal alerts)	Doelpunten in de wedstrijden van je teams (Sport → Doelpuntmeldingen)	Takımlarının maçlarındaki goller (Spor → Gol bildirimleri)
+You recorded this match	Je hebt deze wedstrijd opgenomen	Bu maçı kaydettin
+Show the score?	De uitslag tonen?	Skor gösterilsin mi?
+What you watched this year, in numbers	Wat je dit jaar keek, in cijfers	Bu yıl izlediklerin, rakamlarla
+Your year on Berrie TV	Jouw jaar op Berrie TV	Berrie TV’de senin yılın
+Higher in the list wins when two matches clash	Hoger in de lijst wint als twee wedstrijden tegelijk zijn	İki maç çakışırsa listede üstte olan kazanır
+You follow no teams yet. Search for one below.	Je volgt nog geen teams. Zoek er hieronder een.	Henüz takım takip etmiyorsun. Aşağıda bir takım ara.
+Search a team	Zoek een team	Takım ara
+Full	Vol	Dolu
+Up	Omhoog	Yukarı
+Down	Omlaag	Aşağı
+Left	Links	Sol
+Right	Rechts	Sağ
+%s hours	%s uur	%s saat
+Your busiest day: %s	Je drukste dag: %s	En yoğun günün: %s
+%s episodes	%s afleveringen	%s bölüm
+hours of live TV	uur live tv	saat canlı TV
+since %s	sinds %s	%s tarihinden beri
+whole household	het hele huishouden	tüm hane
+Your teams: %s	Jouw teams: %s	Takımların: %s
+super liked	superleuk	süper beğenildi
+Your genre: %s	Jouw genre: %s	Senin türün: %s
+Remote	Afstandsbediening	Kumanda
+Use this phone as the remote of a TV with Berrie TV	Gebruik deze telefoon als afstandsbediening van een tv met Berrie TV	Bu telefonu Berrie TV açık bir televizyonun kumandası olarak kullan
+Looking for TVs…	Tv’s zoeken…	Televizyonlar aranıyor…
+No TV with Berrie TV open	Geen tv met Berrie TV open	Berrie TV açık televizyon yok
+Open Berrie TV on the TV; it shows here within a minute.	Open Berrie TV op de tv; hij verschijnt hier binnen een minuut.	Televizyonda Berrie TV’yi aç; bir dakika içinde burada görünür.
+Buttons	Knoppen	Tuşlar
+Touch area	Aanraakvlak	Dokunma alanı
+Home	Start	Ana sayfa
+Info	Info	Bilgi
+Rewind	Terugspoelen	Geri sar
+Play/Pause	Afspelen/pauze	Oynat/duraklat
+Forward	Vooruitspoelen	İleri sar
+CH	CH	KNL
+Mute	Geluid uit	Sessiz
+Hide numbers	Cijfers verbergen	Rakamları gizle
+Volume up	Harder	Sesi aç
+Volume down	Zachter	Sesi kıs
+Type on the TV	Typ op de tv	Televizyonda yaz
+Swipe to move, tap for OK	Veeg om te bewegen, tik voor OK	Hareket için kaydır, OK için dokun
+The TV is not open	De tv staat niet open	Televizyon açık değil
+recorded – no spoilers	opgenomen – geen spoilers	kaydedildi – spoiler yok
+Goal in %s	Doelpunt in %s	%s maçında gol

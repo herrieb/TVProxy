@@ -60,6 +60,9 @@ class Api(
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
 
+        /** The remote's long poll (GET /remote/next?wait=25): the read waits the poll and 10 s more. */
+        val longPollHttp: OkHttpClient by lazy { defaultHttp.newBuilder().readTimeout(RemoteLogic.WAIT_S + 10L, TimeUnit.SECONDS).build() }
+
         /** Long-lived connections (/events). */
         val streamingHttp: OkHttpClient = defaultHttp.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
 
@@ -336,6 +339,20 @@ class Api(
         get("/sport/day?" + (if (date != null) "date=" + enc(date) + "&" else "") + "all=" + (if (all) "1" else "0"))
     suspend fun sportTable(league: String): SportTable = get("/sport/table/" + enc(league))
     suspend fun sportMatch(id: String, lang: String): SportMatch = get("/sport/match/" + enc(id) + "?lang=" + enc(lang))
+    /** docs/API_DEC12.md A/B: the goals after [since] (null: only the server's time is wanted), the followed teams. */
+    suspend fun sportGoals(since: Double?): GoalList = get("/sport/goals" + if (since != null && since > 0) "?since=" + since else "")
+    suspend fun sportPrefs(): SportPrefs = get("/sport/prefs")
+    suspend fun putSportPrefs(body: SportPrefsBody): SportPrefs = send("PUT", "/sport/prefs", body)
+    suspend fun sportTeams(q: String): TeamHits = get("/sport/teams/search?q=" + enc(q))
+    /** docs/API_DEC12_PICK_REVIEW.md: Berrie's pick of the week, "Not for me", the year in review. */
+    suspend fun weeklyPick(lang: String): WeeklyPick = get("/weekly-pick?lang=" + enc(lang))
+    suspend fun skipWeeklyPick(lang: String): WeeklyPick = call(request("/weekly-pick/skip?lang=" + enc(lang)).post(ByteArray(0).toRequestBody()).build(), serializer())
+    suspend fun review(year: Int, lang: String): YearReview = get("/review?year=$year&lang=" + enc(lang))
+    /** docs/API_DEC12.md E: the phone as a remote (the TVs online now, a key press or text) and the TV's long poll. */
+    suspend fun remoteDevices(): RemoteDevices = get("/remote/devices")
+    suspend fun remoteSend(body: RemoteSend): RemoteQueued = send("POST", "/remote/send", body)
+    suspend fun remoteNext(deviceId: String, name: String, kind: String, wait: Int = RemoteLogic.WAIT_S): RemoteCommand =
+        call(request("/remote/next?device_id=" + enc(deviceId) + "&wait=$wait&name=" + enc(name) + "&kind=" + enc(kind)).get().build(), serializer(), longPollHttp)
     suspend fun putLeagues(ids: List<String>): Leagues = send("PUT", "/leagues", LeaguesBody(ids))
 
     // --- Berrie picks (app/taste.py) ---
