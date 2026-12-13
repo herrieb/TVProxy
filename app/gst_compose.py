@@ -45,6 +45,7 @@ from gi.repository import GLib, Gst  # noqa: E402
 W, H = 1920, 1080
 BD_W, BD_H = 192, 108                  # the backdrop is drawn small and scaled up once per change
 LABEL_W, LABEL_H = 520, 100
+PROG = ",interlace-mode=progressive,pixel-aspect-ratio=1/1"   # what the compositor's pads ask for (caps must match)
 OPEN_WAIT = 25.0                       # an input without a first picture this long is opened again
 LOST_AFTER = 1.5                       # no new picture from a playing input this long: "Reconnecting…"
 RETRY = (1.0, 2.0, 3.0, 5.0, 8.0, 10.0)
@@ -208,11 +209,24 @@ class Input:
             except TypeError:
                 pass
             dec.connect("pad-added", self._on_pad)
+            self.pipe.connect("deep-element-added", self._on_element)
             self.pipe.add(dec)
             self.live = bool(self.spec.get("live"))
         bus = self.pipe.get_bus()
         bus.add_signal_watch()
         bus.connect("message", self._on_message)
+
+    @staticmethod
+    def _on_element(_bin, _sub, el):
+        """Provider B answers a playlist refresh with 403 now and then (and 200 a second later): the HLS demuxer
+        retries a few times on its own (its segments keep playing) before the screen counts as dropped."""
+        f = el.get_factory()
+        if f is not None and f.get_name() in ("hlsdemux2", "dashdemux2"):
+            for k, v in (("max-retries", 6), ("retry-backoff-factor", 0.5), ("retry-backoff-max", 4.0)):
+                try:
+                    el.set_property(k, v)
+                except TypeError:
+                    pass
 
     def _on_pad(self, _dec, pad):
         caps = pad.get_current_caps() or pad.query_caps(None)
@@ -324,10 +338,10 @@ class Worker:
         fmt = "NV12" if va else "I420"
         # the backdrop: a small picture, repeated live; the GPU scales it up (software: scaled once per change)
         self.bd_src = _make("appsrc", "bd", is_live=False, format=Gst.Format.TIME, block=False,
-                            caps=Gst.Caps.from_string(f"video/x-raw,format=RGB,width={BD_W},height={BD_H},framerate=0/1"))
+                            caps=Gst.Caps.from_string(f"video/x-raw,format=RGB,width={BD_W},height={BD_H},framerate=5/1{PROG}"))
         bw, bh = (BD_W, BD_H) if va else (W, H)
         bd = _chain(p, self.bd_src, _make("videoconvert"), _make("videoscale", method=1),
-                    _caps(f"video/x-raw,format={fmt},width={bw},height={bh}"),
+                    _caps(f"video/x-raw,format={fmt},width={bw},height={bh}{PROG}"),
                     _make("imagefreeze", is_live=True, allow_replace=True), _caps("video/x-raw,framerate=5/1"))
         self.bd_pad = self._comp_pad(bd[-1], 0, {"left": 0, "top": 0, "width": W, "height": H})
         # the blurred picture of the selected screen (backdrop "blur"): a few tiny frames a second, scaled up and
@@ -350,7 +364,7 @@ class Worker:
             blur = _chain(p, self.blur_sel, _make("videoscale"),
                           _make("videoconvert"), _caps("video/x-raw,format=I420,width=48,height=27"),
                           _make("videobalance", brightness=-0.25), _make("videoscale", method=1),
-                          _make("videoconvert"), _caps(f"video/x-raw,format={fmt},width={W},height={H}"),
+                          _make("videoconvert"), _caps(f"video/x-raw,format={fmt},width={W},height={H}{PROG}"),
                           _make("queue", max_size_buffers=2, leaky=2))
         self.blur_alpha = 0.7 if va else 1.0
         self.blur_pad = self._comp_pad(blur[-1], 1, {"left": 0, "top": 0, "width": W, "height": H}, alpha=0.0)
@@ -373,7 +387,7 @@ class Worker:
             bq.get_static_pad("src").link(sp)
             self.blur_in.append(sp)
             lab = _chain(p, _make("videotestsrc", is_live=True, pattern=2),        # black
-                         _caps(f"video/x-raw,width={LABEL_W},height={LABEL_H},framerate=5/1"),
+                         _caps(f"video/x-raw,width={LABEL_W},height={LABEL_H},framerate=5/1{PROG}"),
                          _make("textoverlay", text="", font_desc="Sans Bold 30", valignment=4, halignment=1,
                                shaded_background=False),
                          _make("videoconvert"), _caps(f"video/x-raw,format={fmt}"))

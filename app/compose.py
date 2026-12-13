@@ -144,8 +144,12 @@ def layout_command(opts: dict) -> dict:
 
 def input_changed(old: dict | None, new: dict) -> bool:
     """Does this screen need a new input (another channel/recording, or a jump), or does it play on?"""
-    if old is None or new.get("seek"):
+    if old is None:
         return True
+    if new.get("seek"):
+        # a jump: open it again, but never a live channel that stays the same (provider B would refuse it for a
+        # minute after the old stream ends; a live channel has nothing to jump to while combined)
+        return not (new.get("live") and old.get("live") and new.get("key") and new.get("key") == old.get("key"))
     if new.get("key") or old.get("key"):
         return new.get("key") != old.get("key")
     return (new.get("src"), round(float(new.get("offset") or 0))) != (old.get("src"), round(float(old.get("offset") or 0)))

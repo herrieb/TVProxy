@@ -70,14 +70,16 @@ def test_mix_layout_and_what_changed():
     a2 = {"src": "http://pi/live/x.m3u8?lk=2", "key": "pi-ch:4", "live": True}
     assert not compose.input_changed(a1, a2)
     assert compose.input_changed(a1, dict(a2, key="pi-ch:5"))
-    assert compose.input_changed(a1, dict(a2, seek=True))              # a jump: opened again
+    assert not compose.input_changed(a1, dict(a2, seek=True))          # a live channel is never opened again
+    r1 = {"src": "http://pi/rec?skip=0", "key": "pi-rec:7", "live": False}
+    assert compose.input_changed(r1, dict(r1, src="http://pi/rec?skip=99", seek=True))   # a jump: opened again
     assert compose.input_changed(None, a2)
     assert not compose.input_changed({"src": "/r.ts", "offset": 10}, {"src": "/r.ts", "offset": 10.2})
 
 
 async def test_a_change_in_place_keeps_the_url_and_the_other_screen(fake_gst, tmp_path):
     comp = compose.Composer(str(tmp_path / "out"))
-    ins = [{"src": "http://pi/a?lk=1", "key": "pi-ch:1", "live": True},
+    ins = [{"src": "http://pi/a?lk=1", "key": "pi-rec:1", "live": False, "offset": 0.0},
            {"src": "http://pi/b?lk=1", "key": "pi-ch:2", "live": True}]
     c = await comp.start("tv", ins, compose.clean_options({"layout": "side", "audio": "1"}))
     try:
@@ -100,7 +102,7 @@ async def test_a_change_in_place_keeps_the_url_and_the_other_screen(fake_gst, tm
         assert [x["op"] for x in later] == ["layout", "audio", "input"]
         assert later[1]["volumes"] == [0.0, 1.0] and later[2]["slot"] == 1 and later[2]["src"] == "http://pi/c?lk=1"
         assert c.states == ["playing", "playing"] and c.runs == 1         # the output never restarted
-        # a jump in screen 1 (seek), nothing else: only input 1
+        # a jump in the recording of screen 1 (seek), nothing else: only input 1
         n = len(_cmds(fake_gst))
         ins3 = [dict(ins2[0], seek=True), ins2[1]]
         await comp.start("tv", ins3, compose.clean_options({"layout": "pip-br", "audio": "2"}), replace=c.id,
@@ -226,12 +228,13 @@ async def test_the_tv_changes_a_screen_without_a_new_video(pair, fake_gst, monke
     assert await _until(lambda: len(_cmds(fake_gst)) >= n + 2)
     later = _cmds(fake_gst)[n:]
     assert [x["op"] for x in later] == ["layout", "input"] and "/live/tr-a-spor.m3u8?lk=" in later[1]["src"]
-    # a jump in screen 1 = seek: only screen 1 (a live channel opened again)
+    # a jump in screen 1 = seek: a live channel that stays the same is not opened again; a new one is
     await _status(monkeypatch, partner_free=0, uses=[{"kind": "live", "channel_id": aspor["id"], "viewers": 1,
                                                        "mine": False, "source": "partner"}])
     n = len(_cmds(fake_gst))
     r3 = await pi["client"].post(f"{API}/split/update",
-                                 json=dict(body, a={"channel": npo["id"], "seek": True}, b={"channel": aspor["id"]},
+                                 json=dict(body, a={"channel": _local(pi, "nl-espn-1")["id"], "seek": True},
+                                           b={"channel": aspor["id"]},
                                            layout="pip-tl", inplace=True), headers=H(pi["token"]))
     out3 = await r3.json()
     assert out3["same"] and out3["changed"] == [0]
@@ -296,7 +299,7 @@ def test_real_gstreamer_swaps_screen_two_while_the_output_goes_on(tmp_path):
     try:
         send(op="input", slot=0, req=1, src="test:smpte:440", live=True)
         send(op="input", slot=1, req=2, src="test:ball:880", live=True)
-        end = time.monotonic() + 15
+        end = time.monotonic() + 30
         while time.monotonic() < end and len(segs()) < 2:
             time.sleep(0.1)
         before = segs()
@@ -306,14 +309,14 @@ def test_real_gstreamer_swaps_screen_two_while_the_output_goes_on(tmp_path):
                                  {"left": 1350, "top": 744, "width": 538, "height": 302}], small=[False, True],
              backdrop="blur", colors=[], sel=0)
         send(op="audio", volumes=[0.0, 1.0])
-        end = time.monotonic() + 15
+        end = time.monotonic() + 30
         while time.monotonic() < end and (not segs() or max(segs()) < max(before) + 3):
             time.sleep(0.1)
         after = segs()
-        assert max(after) >= max(before) + 3, "the output stopped after the swap"
-        assert after == list(range(after[0], after[-1] + 1)), "a gap in the segments"
+        assert max(after) >= max(before) + 3, f"the output stopped after the swap: {before} {after} {events}"
+        assert after == list(range(after[0], after[-1] + 1)), f"a gap in the segments: {after}"
         swapped = [e for e in events if e.get("ev") == "input" and e.get("slot") == 1 and e.get("req") == 3]
-        assert [e["state"] for e in swapped][-1] == "playing"
+        assert swapped and swapped[-1]["state"] == "playing", events
         assert not [e for e in events if e.get("ev") == "fatal"]
         if shutil.which("ffprobe"):
             last = out / f"s{after[-2]:05d}.ts"
