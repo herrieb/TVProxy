@@ -6,7 +6,10 @@ its own needs one of its own streams, a partner channel one of the partner's, a 
 into an input the partner can open (a short-lived signed link to this server's channel or recording, over the
 public URL; a partner channel or recording by the partner's own id) and asks the partner (srv01) to combine them
 (`POST /compose/start` there, app/compose.py). The TV gets the partner's URL of the one combined video.
-`/split/update` = the same with the new layout / sound / backdrop / positions (a new video URL), `/split/stop` ends it.
+`/split/update` = the same with the new layout / sound / backdrop / positions, `/split/stop` ends it.
+With `inplace: true` (webOS 1.38) and srv01's live compositor (app/gst_compose.py) an update changes the running
+video: only a screen that changed (another channel, or `seek: true` on a jump) gets a new input, the URL stays
+(`same: true`). Otherwise (srv01 with only ffmpeg, an older TV) an update is a new video with a new URL.
 
 Without a partner (or when it does not answer): 503 SPLIT_NEEDS_PARTNER.
 """
@@ -25,6 +28,7 @@ logger = logging.getLogger("tvproxy.split")
 
 START_TIMEOUT = 50          # the partner waits up to ~25 s for the first segments (provider B may refuse a moment)
 _ACTIVE: dict[int, str] = {}    # device id -> the partner's compose id
+_CHANNELS: dict[int, list[int]] = {}    # device id -> the live channels in its combined video (they make way)
 
 
 class SplitError(Exception):
@@ -77,10 +81,17 @@ def skip_byte(t: float, dur: float, size: int) -> int:
 
 async def _side(request: web.Request, side, public: str) -> tuple[dict, tuple[str, int] | None]:
     """(the partner's input for this screen, (source, channel id) for a live channel else None)."""
-    from . import app_api, partner as partner_mod
-    from .main import make_live_token
     if not isinstance(side, dict):
         raise SplitError("BAD_INPUT", "Each screen needs a channel or a recording")
+    out, use = await _side_input(request, side, public)
+    if side.get("seek"):
+        out["seek"] = True                        # a jump: srv01 opens this screen again (the other plays on)
+    return out, use
+
+
+async def _side_input(request: web.Request, side: dict, public: str) -> tuple[dict, tuple[str, int] | None]:
+    from . import app_api, partner as partner_mod
+    from .main import make_live_token
     db_path = app_api._db_path(request)
     if side.get("channel") is not None:
         cid = app_api._int(side.get("channel"))
@@ -99,7 +110,7 @@ async def _side(request: web.Request, side, public: str) -> tuple[dict, tuple[st
         from .compose import looks_hls
         conn = await request.config_dict["connections"].get(channel["connection_id"])
         return ({"url": f"{public}/live/{quote(channel['slug'], safe='')}.m3u8?lk={quote(value)}", "live": True,
-                 "hls": looks_hls(channel, conn)}, ("local", cid))
+                 "hls": looks_hls(channel, conn), "key": f"pi-ch:{cid}"}, ("local", cid))
     if side.get("recording") is not None:
         rid = app_api._int(side.get("recording"))
         rec = await request.config_dict["recordings"].get(rid) if rid is not None else None
@@ -129,7 +140,8 @@ async def _side(request: web.Request, side, public: str) -> tuple[dict, tuple[st
         dev = request["device"]["id"]
         sig = app_api._link_sig(db_path, app_api._link_canonical(sub, pairs, dev, exp))
         qs = "&".join([f"{k}={quote(v)}" for k, v in pairs] + [f"dev={dev}", f"exp={exp}", f"sig={sig}"])
-        return {"url": f"{public}/api/app/v1{sub}?{qs}", "live": False, "offset": offset}, None
+        key = f"pi-rec:{rec['id']}" if rec["status"] != "recording" else f"pi-reclive:{rec['id']}"
+        return {"url": f"{public}/api/app/v1{sub}?{qs}", "live": False, "offset": offset, "key": key}, None
     raise SplitError("BAD_INPUT", "Each screen needs a channel or a recording")
 
 
@@ -158,6 +170,8 @@ async def _start(request: web.Request, update: bool) -> web.Response:
         wanted = [w for w in (wa, wb) if w]
         if wanted:
             playing = [x for x in (app_api._int(v) for v in (body.get("playing") or [])) if x is not None]
+            if update:                            # the channels of this TV's combined video make way too
+                playing += _CHANNELS.get(request["device"]["id"], [])
             why = check_streams(await app_api.streams_status_data(request), wanted, playing)
             if why:
                 status = 503 if why[0] == "SPLIT_NEEDS_PARTNER" else 409
@@ -165,7 +179,9 @@ async def _start(request: web.Request, update: bool) -> web.Response:
     except SplitError as exc:
         return app_api._error(exc.code, exc.message, exc.status)
     dev = request["device"]["id"]
-    payload = {k: body.get(k) for k in ("layout", "big", "backdrop", "audio", "sel", "colors") if k in body}
+    payload = {k: body.get(k) for k in ("layout", "big", "backdrop", "audio", "sel", "colors", "tracks") if k in body}
+    if update and body.get("inplace"):
+        payload["inplace"] = True
     payload.update(inputs=[a, b], who=str(dev), label=str(request["viewer"].get("name") or "")[:40],
                    replace=str(body.get("id") or _ACTIVE.get(dev) or ""))
     try:
@@ -181,13 +197,17 @@ async def _start(request: web.Request, update: bool) -> web.Response:
     kept = bool(data.get("kept"))
     if not kept:
         _ACTIVE[dev] = str(data.get("id") or "")
+        _CHANNELS[dev] = [cid for _src, cid in wanted]
     logger.info("split-%s device=%s id=%s encoder=%s kept=%s", "update" if update else "start", dev, data.get("id"),
                 data.get("encoder"), kept)
     return web.json_response({"id": data.get("id"), "url": data["url"], "encoder": data.get("encoder"),
                               "ready": bool(data.get("ready")), "server": p.name,
                               "layout": data.get("layout"), "backdrop": data.get("backdrop"),
                               "audio": data.get("audio"),
-                              "kept": kept, "failed": data.get("failed") or ""})
+                              "kept": kept, "failed": data.get("failed") or "",
+                              "same": bool(data.get("same")), "live": bool(data.get("live")),
+                              "changed": data.get("changed") or [], "inputs": data.get("inputs") or [],
+                              "tracks": data.get("tracks") or []})
 
 
 async def app_split_start(request: web.Request) -> web.Response:
@@ -198,7 +218,9 @@ async def app_split_start(request: web.Request) -> web.Response:
 
 
 async def app_split_update(request: web.Request) -> web.Response:
-    """POST /split/update: as start, it replaces the running one (a new URL)."""
+    """POST /split/update: as start. With "inplace": true and a live compositor on the partner: the running video
+    changes (same id and URL, "same": true; a screen with "seek": true or another channel/recording gets a new
+    input, the other plays on). Else it replaces the running one (a new URL)."""
     return await _start(request, True)
 
 
@@ -211,6 +233,7 @@ async def app_split_stop(request: web.Request) -> web.Response:
     dev = request["device"]["id"]
     cid = str((body or {}).get("id") or _ACTIVE.get(dev) or "") if isinstance(body, dict) else _ACTIVE.get(dev, "")
     _ACTIVE.pop(dev, None)
+    _CHANNELS.pop(dev, None)
     p = partner_mod.get(app_api._db_path(request))
     if p is None or not cid:
         return web.json_response({"stopped": False})

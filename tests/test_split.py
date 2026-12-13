@@ -376,8 +376,12 @@ async def test_recordings_need_no_stream_and_keep_their_place(pair, fake_ffmpeg,
     assert not a["live"] and a["offset"] == 0
     got = await pi["client"].get(a["src"][len(pi_base):])
     assert got.status == 200 and len(await got.read()) == 188 * 10000
-    # srv01's recording: its own file, from second 600
-    assert b == {"src": str(srv_file), "live": False, "offset": 600.0}
+    assert a["key"] == f"pi-rec:{rid}" and not a["seek"]
+    # srv01's recording: its own file, from second 600 (ffmpeg); GStreamer reads it over srv01's own signed file
+    # link (from the byte of second 600; this file is too small for a jump, so from the second)
+    assert {k: b[k] for k in ("src", "live", "offset", "key")} == {"src": str(srv_file), "live": False,
+                                                                    "offset": 600.0, "key": f"rec:{sid}"}
+    assert "/api/app/v1/recordings/" in b["alt"]["src"] and "sig=" in b["alt"]["src"] and b["alt"]["offset"] == 600.0
     await pi["client"].post(f"{API}/split/stop", json={}, headers=H(pi["token"]))
 
 
@@ -432,6 +436,7 @@ async def test_ffmpeg_that_fails_falls_back_and_gives_up(tmp_path, monkeypatch):
     script.write_text(f"#!/bin/sh\necho \"$@\" >> {log}\necho 'Impossible to convert: hwupload http://h/USER/PASS/1' >&2\nexit 1\n")
     script.chmod(0o755)
     monkeypatch.setenv("TVPROXY_FFMPEG", str(script))
+    monkeypatch.setenv("TVPROXY_COMPOSE_ENGINE", "ffmpeg")
     monkeypatch.setattr(compose, "RETRY_DELAY", 0.01)
     monkeypatch.setattr(compose, "vaapi_ok", lambda: True)
     comp = compose.Composer(str(tmp_path / "out"))
@@ -448,6 +453,7 @@ async def test_ffmpeg_that_fails_falls_back_and_gives_up(tmp_path, monkeypatch):
 async def test_a_real_short_compose(tmp_path, monkeypatch):
     """Two tiny files, software (fast everywhere): the HLS has H.264 1920x1080 and AAC."""
     monkeypatch.setenv("TVPROXY_COMPOSE_VAAPI", "0")
+    monkeypatch.setenv("TVPROXY_COMPOSE_ENGINE", "ffmpeg")
     for name, src in (("a.ts", "testsrc2"), ("b.ts", "smptebars")):
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"{src}=size=320x180:rate=25", "-f", "lavfi",
                         "-i", "sine=f=440", "-t", "8", "-c:v", "libx264", "-preset", "ultrafast", "-g", "25",

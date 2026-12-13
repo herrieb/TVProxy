@@ -1,15 +1,25 @@
 """Two screens in one video (docs/PARTNER.md "Split screen on the TV"): the partner server (srv01) side.
 
-An LG TV can play only one <video> at a time, so its split screen is made here: one ffmpeg reads both inputs,
-puts them in the TV's layout on a backdrop, mixes the chosen sound and writes 1920x1080 H.264 + AAC as HLS.
-VAAPI (the Intel GPU) when it works, else software x264 (fewer frames). One at a time on this server.
+An LG TV can play only one <video> at a time, so its split screen is made here as one 1920x1080 H.264 video in HLS,
+the two screens in the TV's layout on a backdrop. VAAPI (the Intel GPU) when it works, else software x264 (fewer
+frames). One at a time on this server.
+
+Two engines (TVPROXY_COMPOSE_ENGINE: auto | gst | ffmpeg):
+* **gst** (13 Dec, auto when GStreamer + PyGObject are there): app/gst_compose.py, a live compositor in its own
+  process. The output runs for the whole session; each screen is a separate input that is swapped, re-opened
+  (provider B refuses a moment: retried with backoff) or moved to another position on its own, so the other screen
+  never drops and the URL stays. A change of layout, backdrop or sound changes the running pictures and the mix.
+  Three sound tracks: the mix (track 1: what `audio` says), screen 1, screen 2 (the TV switches them itself when
+  it can, `tracks: true`; then track 1 is both screens).
+* **ffmpeg** (12 Dec; the fallback when GStreamer is missing or makes nothing): one ffmpeg; every change is a new one.
 
 The leading server (the Pi) calls `POST /api/app/v1/compose/start` with the partner token (or the owner does);
 the inputs are a URL the Pi made (a short-lived signed live/recording link on the Pi), a channel of this server
 or a recording of this server. The answer has a URL under `/compose/<token>/index.m3u8`: the token is random and
-lives as long as the compose, so the TV's <video> needs no header. A change (layout, sound, backdrop, a seek in a
-recording) is a new compose with `replace`: a new token, the TV loads the new URL. Nobody fetching for
-IDLE_STOP seconds, `POST /compose/stop`, or a newer compose ends it.
+lives as long as the compose, so the TV's <video> needs no header. A change with `inplace` (TV 1.38) on a gst
+compose changes that compose (same id, same URL; `same: true`); otherwise (ffmpeg, an older TV) a change (layout,
+sound, backdrop, a seek in a recording) is a new compose with `replace`: a new token, the TV loads the new URL.
+Nobody fetching for IDLE_STOP seconds, `POST /compose/stop`, or a newer compose ends it.
 
 Nothing here logs a token or a provider URL: ffmpeg's output is masked before it is logged or answered.
 """
@@ -18,11 +28,14 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import json
 import logging
 import os
 import re
 import secrets
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -41,6 +54,9 @@ RETRY_DELAY = 3.0             # provider B refuses a new stream for a moment aft
 IDLE_CHECK = 5.0
 VAAPI_DEVICE = os.environ.get("TVPROXY_VAAPI_DEVICE", "/dev/dri/renderD128")
 FFMPEG = os.environ.get("TVPROXY_FFMPEG", "ffmpeg")
+GST_WORKER = Path(__file__).with_name("gst_compose.py")
+FIRST_SEGMENT = 20.0          # a GStreamer output that wrote nothing this long is broken
+INPUT_WAIT = 12.0             # an in-place change waits this long for the new screen's pictures
 HEX = re.compile(r"^#?[0-9a-fA-F]{6}$")
 TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 NAME = re.compile(r"^(index\.m3u8|s\d{5}\.ts)$")
@@ -105,7 +121,34 @@ def clean_options(body: dict) -> dict:
     for c in (body.get("colors") or [])[:3]:
         if isinstance(c, str) and HEX.match(c):
             colors.append("#" + c.lstrip("#").lower())
-    return {"layout": layout, "big": big, "backdrop": backdrop, "audio": audio, "sel": sel, "colors": colors}
+    out = {"layout": layout, "big": big, "backdrop": backdrop, "audio": audio, "sel": sel, "colors": colors}
+    if body.get("tracks"):
+        out["tracks"] = True          # the TV picks the sound track itself (gst): track 1 is then both screens
+    return out
+
+
+def mix_volumes(opts: dict) -> list[float]:
+    """The mix track's volume of screen 1 and screen 2: the chosen screen, or both (the selected one loud)."""
+    both = [1.0, 0.4] if opts.get("sel", 0) == 0 else [0.4, 1.0]
+    if opts.get("tracks") or opts["audio"] == "both":
+        return both
+    return [1.0, 0.0] if opts["audio"] == "1" else [0.0, 1.0]
+
+
+def layout_command(opts: dict) -> dict:
+    """The gst worker's layout: where each screen goes, which is on top, the backdrop."""
+    rects = [_even(r) for r in split_rects(opts["layout"], opts["big"])]
+    return {"op": "layout", "rects": rects, "small": [is_small(opts["layout"], opts["big"], i) for i in (0, 1)],
+            "backdrop": opts["backdrop"], "colors": opts["colors"], "sel": opts.get("sel", 0)}
+
+
+def input_changed(old: dict | None, new: dict) -> bool:
+    """Does this screen need a new input (another channel/recording, or a jump), or does it play on?"""
+    if old is None or new.get("seek"):
+        return True
+    if new.get("key") or old.get("key"):
+        return new.get("key") != old.get("key")
+    return (new.get("src"), round(float(new.get("offset") or 0))) != (old.get("src"), round(float(old.get("offset") or 0)))
 
 
 def _gradient_colors(opts: dict) -> list[str]:
@@ -229,6 +272,45 @@ def looks_hls(channel: dict, conn: dict | None) -> bool:
         or "output=m3u8" in path or "output=m3u8" in base
 
 
+_GST = {"ok": None, "at": 0.0}
+
+
+def gst_python() -> str:
+    return os.environ.get("TVPROXY_GST_PYTHON") or ("/usr/bin/python3" if os.path.exists("/usr/bin/python3")
+                                                     else sys.executable)
+
+
+def engine() -> str:
+    e = os.environ.get("TVPROXY_COMPOSE_ENGINE", "auto").strip().lower()
+    return e if e in ("gst", "ffmpeg") else "auto"
+
+
+def gst_ok() -> bool:
+    """Can GStreamer make the combined video here (the worker's elements are there)? Asked once (again after 10 min
+    when it could not)."""
+    now = time.time()
+    if _GST["ok"] is True or (_GST["ok"] is False and now - _GST["at"] < 600):
+        return bool(_GST["ok"])
+    try:
+        r = subprocess.run([gst_python(), str(GST_WORKER), "--probe", "--mode", "software"], capture_output=True,
+                           timeout=30, env=gst_env())
+        ok = r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    _GST.update(ok=ok, at=now)
+    logger.info("compose-gst available=%s", ok)
+    return ok
+
+
+def gst_env() -> dict:
+    env = dict(os.environ)
+    # the service's home is read-only: GStreamer's plugin list and the GPU driver's cache go in the temp folder
+    env.setdefault("XDG_CACHE_HOME", os.path.join(tempfile.gettempdir(), "berrie-compose-cache"))
+    env.pop("PYTHONPATH", None)
+    env.pop("PYTHONHOME", None)
+    return env
+
+
 def vaapi_ok() -> bool:
     if os.environ.get("TVPROXY_COMPOSE_VAAPI", "1") == "0":
         return False
@@ -253,6 +335,75 @@ class Compose:
         self.proc: asyncio.subprocess.Process | None = None
         self.task: asyncio.Task | None = None
         self.tail: collections.deque = collections.deque(maxlen=40)
+        self.engine = "ffmpeg"
+        self.states = ["loading", "loading"]   # gst: each screen's state (loading/playing/reconnecting/ended/failed)
+        self.errors = ["", ""]
+        self.reqs = [0, 0]                     # gst: the number of the last input command per screen
+        self._req = 0
+        self._send_lock = asyncio.Lock()
+
+    async def send(self, msg: dict) -> bool:
+        """One command to the gst worker (False: it is not running)."""
+        proc = self.proc
+        if self.engine != "gst" or proc is None or proc.returncode is not None or proc.stdin is None:
+            return False
+        async with self._send_lock:
+            try:
+                proc.stdin.write((json.dumps(msg) + "\n").encode())
+                await proc.stdin.drain()
+                return True
+            except (BrokenPipeError, ConnectionResetError, RuntimeError):
+                return False
+
+    def worker_input(self, i: int) -> dict:
+        inp = self.inputs[i]
+        alt = inp.get("alt")                   # a recording of this server: its file from a byte, over HTTP
+        src = alt or inp
+        return {"src": str(src["src"]), "live": bool(src.get("live")), "offset": float(src.get("offset") or 0)}
+
+    async def send_input(self, i: int) -> None:
+        self._req += 1
+        self.reqs[i] = self._req
+        self.states[i], self.errors[i] = "loading", ""
+        await self.send({"op": "input", "slot": i, "req": self._req, **self.worker_input(i)})
+
+    async def send_all(self) -> None:
+        await self.send(layout_command(self.opts))
+        await self.send({"op": "audio", "volumes": mix_volumes(self.opts)})
+        for i in range(len(self.inputs)):
+            await self.send_input(i)
+
+    def on_event(self, ev: dict) -> None:
+        if ev.get("ev") == "input" and ev.get("slot") in (0, 1):
+            i = ev["slot"]
+            if int(ev.get("req") or 0) == self.reqs[i]:
+                self.states[i] = str(ev.get("state") or "")
+                self.errors[i] = mask(str(ev.get("error") or ""))[:200]
+        elif ev.get("ev") == "fatal":
+            self.tail.append(mask(str(ev.get("error") or "")))
+
+    async def apply(self, inputs: list[dict], opts: dict) -> list[int]:
+        """An in-place change (gst): the screens that changed get a new input, the rest plays on; the layout,
+        backdrop and sound change live. Returns the screens that changed."""
+        changed = [i for i in range(len(inputs)) if input_changed(self.inputs[i] if i < len(self.inputs) else None,
+                                                                    inputs[i])]
+        look = layout_command(self.opts) != layout_command(opts)
+        sound = mix_volumes(self.opts) != mix_volumes(opts)
+        self.inputs, self.opts = inputs, opts
+        if look:
+            await self.send(layout_command(opts))
+        if sound:
+            await self.send({"op": "audio", "volumes": mix_volumes(opts)})
+        for i in changed:
+            await self.send_input(i)
+        return changed
+
+    async def wait_inputs(self, slots: list[int], timeout: float = INPUT_WAIT) -> None:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and not self.stopped:
+            if all(self.states[i] in ("playing", "ended", "failed") for i in slots):
+                return
+            await asyncio.sleep(0.2)
 
     def segments(self) -> int:
         try:
@@ -270,9 +421,14 @@ class Compose:
         return self.segments() >= SEGMENTS_READY
 
     def public(self, base_url: str) -> dict:
-        return {"id": self.id, "url": f"{base_url}/api/app/v1/compose/{self.token}/index.m3u8", "encoder": self.mode,
-                "ready": self.ready(), "since": round(self.started, 1), "error": self.error,
-                "layout": self.opts["layout"], "backdrop": self.opts["backdrop"], "audio": self.opts["audio"]}
+        out = {"id": self.id, "url": f"{base_url}/api/app/v1/compose/{self.token}/index.m3u8", "encoder": self.mode,
+               "ready": self.ready(), "since": round(self.started, 1), "error": self.error,
+               "layout": self.opts["layout"], "backdrop": self.opts["backdrop"], "audio": self.opts["audio"],
+               "engine": self.engine, "live": self.engine == "gst"}
+        if self.engine == "gst":
+            out["tracks"] = ["both", "1", "2"]      # the sound tracks in the video, in order
+            out["inputs"] = [{"state": self.states[i], "error": self.errors[i]} for i in range(len(self.inputs))]
+        return out
 
 
 class Composer:
@@ -296,9 +452,17 @@ class Composer:
                 return c
         return None
 
-    async def start(self, who: str, inputs: list[dict], opts: dict, replace: str = "", label: str = "") -> Compose:
+    async def start(self, who: str, inputs: list[dict], opts: dict, replace: str = "", label: str = "",
+                    inplace: bool = False) -> Compose:
+        """A new compose, or (inplace, a running gst one of the same TV) the same one changed: then `c.same` is
+        True and `c.changed` the screens that got a new input."""
         async with self._lock:
             c = self.current
+            if (inplace and c and not c.stopped and c.engine == "gst" and (replace == c.id or who == c.who)
+                    and c.proc is not None and c.proc.returncode is None):
+                c.changed = await c.apply(inputs, opts)
+                c.same = True
+                return c
             if c and not c.stopped:
                 if replace != c.id and who != c.who:
                     since = time.strftime("%H:%M", time.localtime(c.started))
@@ -307,6 +471,10 @@ class Composer:
                 # the old one keeps playing: it is stopped when the new one works (or the idle loop finds it)
                 self.retiring.append(c)
             c = Compose(who, inputs, opts, self.base, label)
+            c.same, c.changed = False, [0, 1]
+            want = engine()
+            if want == "gst" or (want == "auto" and await asyncio.to_thread(gst_ok)):
+                c.engine = "gst"
             self.current = c
             c.task = asyncio.create_task(self._supervise(c))
             if self._watch is None or self._watch.done():
@@ -371,6 +539,12 @@ class Composer:
         self.retiring.clear()
 
     async def _stop(self, c: Compose) -> None:
+        if c.engine == "gst" and not c.stopped and c.proc is not None and c.proc.returncode is None:
+            if await c.send({"op": "stop"}):
+                try:
+                    await asyncio.wait_for(c.proc.wait(), 3)
+                except asyncio.TimeoutError:
+                    pass
         c.stopped = True
         if c.proc and c.proc.returncode is None:
             try:
@@ -411,6 +585,86 @@ class Composer:
                 await self.stop(c.id)
 
     async def _supervise(self, c: Compose) -> None:
+        if c.engine == "gst":
+            if await self._supervise_gst(c) or c.stopped:
+                return
+            logger.warning("compose-gst-fallback id=%s to ffmpeg", c.id)
+            c.engine, c.error = "ffmpeg", ""
+        await self._supervise_ffmpeg(c)
+
+    async def _supervise_gst(self, c: Compose) -> bool:
+        """The GStreamer worker (app/gst_compose.py): GPU first, then software. A worker that ends after it made
+        video is started again (the same folder, the same URL). False: GStreamer made nothing (use ffmpeg)."""
+        modes = ["va", "software"] if vaapi_ok() else ["software"]
+        mode_i, fails, ever = 0, 0, False
+        while not c.stopped:
+            mode = modes[mode_i]
+            c.mode = "vaapi" if mode == "va" else "software"
+            for f in list(c.dir.glob("s*.ts")) + [c.dir / "index.m3u8"]:     # a new run writes a new playlist
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+            wall0, t0 = time.time(), time.monotonic()
+            c.runs += 1
+            logger.info("compose-run id=%s run=%d engine=gst encoder=%s layout=%s audio=%s", c.id, c.runs, c.mode,
+                        c.opts["layout"], c.opts["audio"])
+            try:
+                c.proc = await asyncio.create_subprocess_exec(
+                    gst_python(), "-u", str(GST_WORKER), "--out", str(c.dir), "--mode", mode,
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                    env=gst_env())
+            except OSError as exc:
+                c.error = f"GStreamer did not start ({type(exc).__name__})"
+                return ever
+            await c.send_all()
+
+            async def errs(proc=c.proc):
+                assert proc.stderr is not None
+                async for raw in proc.stderr:
+                    line = mask(raw.decode("utf-8", "replace").rstrip())
+                    if line:
+                        c.tail.append(line)
+
+            async def watchdog(proc=c.proc, wall0=wall0):
+                await asyncio.sleep(FIRST_SEGMENT)
+                if proc.returncode is None and not c.made_since(wall0):
+                    c.tail.append("no video after %.0f s" % FIRST_SEGMENT)
+                    proc.kill()
+
+            side = [asyncio.create_task(errs()), asyncio.create_task(watchdog())]
+            assert c.proc.stdout is not None
+            async for raw in c.proc.stdout:
+                try:
+                    ev = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict):
+                    c.on_event(ev)
+            rc = await c.proc.wait()
+            for t in side:
+                t.cancel()
+            if c.stopped:
+                break
+            made = c.made_since(wall0)
+            ever = ever or made
+            logger.warning("compose-exit id=%s rc=%s engine=gst encoder=%s after=%.0fs made=%s last=%s", c.id, rc,
+                           c.mode, time.monotonic() - t0, made, (c.tail[-1] if c.tail else "")[:200])
+            fails = 0 if made and time.monotonic() - t0 > 30 else fails + 1
+            if not made and mode_i + 1 < len(modes):
+                mode_i += 1
+                continue
+            if not ever:
+                return False
+            if fails >= MAX_FAILS:
+                c.error = (c.tail[-1] if c.tail else f"GStreamer ended ({rc})")[:300]
+                break
+            await asyncio.sleep(RETRY_DELAY)
+        if not c.stopped and c.error:
+            logger.warning("compose-gave-up id=%s why=%s", c.id, c.error)
+        return True
+
+    async def _supervise_ffmpeg(self, c: Compose) -> None:
         modes = ["vaapi", "software"] if vaapi_ok() else ["software"]
         mode_i, fails, silent = 0, 0, set()
         while not c.stopped:
@@ -474,17 +728,24 @@ def _loopback() -> str:
 async def resolve_input(request, side: dict) -> dict:
     """One input of a compose: {"url": ..., "live": bool, "offset": s} (made by the leading server),
     {"channel": id} (a channel of this server) or {"recording": id, "offset": s, "at": unix} (a recording here)."""
-    from urllib.parse import quote
-    from . import app_api
     if not isinstance(side, dict):
         raise ComposeError("BAD_INPUT", "Each screen needs a channel, a recording or a URL")
+    out = await _resolve(request, side)
+    out["seek"] = bool(side.get("seek"))         # a jump in this screen: a new input even when it is the same
+    return out
+
+
+async def _resolve(request, side: dict) -> dict:
+    from urllib.parse import quote
+    from . import app_api
     offset = max(0.0, app_api._float(side.get("offset"), 0.0))
     if side.get("url"):
         url = str(side["url"])
         if not url.startswith(("http://", "https://")) or len(url) > 4000:
             raise ComposeError("BAD_INPUT", "Only http(s) URLs can be combined")
+        key = str(side.get("key") or "")[:80] or url   # the leading server's name for it (its links change)
         return {"src": url, "live": bool(side.get("live")), "offset": 0.0 if side.get("live") else offset,
-                "hls": bool(side.get("hls"))}
+                "hls": bool(side.get("hls")), "key": key}
     db_path = app_api._db_path(request)
     if side.get("channel") is not None:
         from .main import make_live_token
@@ -496,24 +757,36 @@ async def resolve_input(request, side: dict) -> dict:
         value, _ = make_live_token(db_path, request["viewer"]["id"], channel["slug"])
         conn = await request.config_dict["connections"].get(channel["connection_id"])
         return {"src": f"{_loopback()}/live/{quote(channel['slug'], safe='')}.m3u8?lk={quote(value)}", "live": True,
-                "offset": 0.0, "hls": looks_hls(channel, conn)}
+                "offset": 0.0, "hls": looks_hls(channel, conn), "key": f"ch:{cid}"}
     if side.get("recording") is not None:
         rid = app_api._int(side.get("recording"))
         rec = await request.config_dict["recordings"].get(rid) if rid is not None else None
         if not rec or not (rec["viewer_id"] == request["viewer"]["id"] or app_api._is_manager(request)):
             raise ComposeError("NOT_FOUND", "No such recording here", 404)
         path = Path(rec["local_path"]) if rec.get("local_path") else None
+        dev = request["device"]["id"]
         if rec["status"] == "completed" and path and path.is_file():
-            return {"src": str(path), "live": False, "offset": offset}
+            # ffmpeg reads the file from the second; GStreamer from the byte of that second over HTTP (a recording's
+            # timestamps are not always usable for a seek; the apps jump by byte too, split.skip_byte)
+            from .split import skip_byte
+            byte = skip_byte(offset, float(rec.get("end_at") or 0) - float(rec.get("start_at") or 0),
+                             path.stat().st_size)
+            pairs = [("skip", str(byte))] if byte else []
+            sub = f"/recordings/{rec['id']}/file"
+            exp = int(time.time()) + app_api.MEDIA_LINK_TTL
+            sig = app_api._link_sig(db_path, app_api._link_canonical(sub, pairs, dev, exp))
+            qs = "&".join([f"{k}={quote(v)}" for k, v in pairs] + [f"dev={dev}", f"exp={exp}", f"sig={sig}"])
+            alt = {"src": f"{_loopback()}/api/app/v1{sub}?{qs}", "live": False, "offset": 0.0 if byte else offset}
+            return {"src": str(path), "live": False, "offset": offset, "key": f"rec:{rec['id']}", "alt": alt}
         if rec["status"] == "recording":
             at = app_api._float(side.get("at"), 0.0)
             sub = f"/recordings/{rec['id']}/live"
             pairs = [("from", "start")] if side.get("start") else [("at", f"{at:.1f}")] if at > 0 else []
             exp = int(time.time()) + app_api.MEDIA_LINK_TTL
-            dev = request["device"]["id"]
             sig = app_api._link_sig(db_path, app_api._link_canonical(sub, pairs, dev, exp))
             qs = "&".join([f"{k}={quote(v)}" for k, v in pairs] + [f"dev={dev}", f"exp={exp}", f"sig={sig}"])
-            return {"src": f"{_loopback()}/api/app/v1{sub}?{qs}", "live": False, "offset": 0.0}
+            return {"src": f"{_loopback()}/api/app/v1{sub}?{qs}", "live": False, "offset": 0.0,
+                    "key": f"reclive:{rec['id']}"}
         raise ComposeError("NOT_ON_SERVER", "This recording is not on this server (any more)", 404)
     raise ComposeError("BAD_INPUT", "Each screen needs a channel, a recording or a URL")
 
@@ -533,7 +806,9 @@ async def _base_url(request) -> str:
 
 async def app_compose_start(request):
     """POST /compose/start {"inputs": [a, b], "layout", "big", "backdrop", "audio", "sel", "colors", "who",
-    "label", "replace", "wait"} -> {"id", "url", "encoder", "ready", ...}. Owner / partner token only."""
+    "label", "replace", "wait", "inplace", "tracks"} -> {"id", "url", "encoder", "ready", "engine", "live",
+    "inputs"?, "tracks"?, "same"?, "changed"?}. Owner / partner token only. An input may say "seek": true (a jump)
+    and "key" (the leading server's stable name for a URL input)."""
     from aiohttp import web
     from . import app_api
     if not app_api._is_manager(request):
@@ -548,9 +823,18 @@ async def app_compose_start(request):
         inputs = [await resolve_input(request, x) for x in body["inputs"]]
         who = f"dev{request['device']['id']}:{str(body.get('who') or '')[:60]}"
         c = await _composer(request).start(who, inputs, clean_options(body), str(body.get("replace") or ""),
-                                           str(body.get("label") or "")[:60])
+                                           str(body.get("label") or "")[:60], inplace=bool(body.get("inplace")))
     except ComposeError as exc:
         return app_api._error(exc.code, exc.message, exc.status)
+    if getattr(c, "same", False):
+        # the same video, changed while it plays: wait a moment for a new screen's first pictures
+        logger.info("compose-change id=%s layout=%s backdrop=%s audio=%s changed=%s", c.id, c.opts["layout"],
+                    c.opts["backdrop"], c.opts["audio"], ",".join(str(i) for i in c.changed) or "-")
+        if c.changed and body.get("wait", True):
+            await c.wait_inputs(c.changed)
+        out = c.public(await _base_url(request))
+        out.update(same=True, changed=c.changed)
+        return web.json_response(out)
     logger.info("compose-start id=%s who=%s layout=%s backdrop=%s audio=%s kinds=%s", c.id, who, c.opts["layout"],
                 c.opts["backdrop"], c.opts["audio"],
                 ",".join("live" if i["live"] else "file" for i in inputs))
@@ -592,7 +876,7 @@ async def app_compose_status(request):
     if not c or c.stopped:
         return web.json_response({"active": False, "vaapi": vaapi_ok()})
     out = c.public(await _base_url(request))
-    out.update(active=True, who=c.who, runs=c.runs, vaapi=vaapi_ok())
+    out.update(active=True, who=c.who, runs=c.runs, vaapi=vaapi_ok(), gst=_GST["ok"])
     return web.json_response(out)
 
 
