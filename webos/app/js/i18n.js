@@ -636,6 +636,7 @@
     ['No picture from the combined video', 'Geen beeld van de samengevoegde video', 'Birleştirilmiş videodan görüntü yok'],
     ['The change did not work: ', 'De wijziging lukte niet: ', 'Değişiklik işe yaramadı: '],
     ['the old picture stays', 'het oude beeld blijft', 'eski görüntü kalıyor'],
+    ['Screen %s is still loading', 'Scherm %s laadt nog', 'Ekran %s hâlâ yükleniyor'],
     ['The second screen did not start in time', 'Het tweede scherm kwam niet op tijd', 'İkinci ekran zamanında açılmadı'],
     ['Pause and rewind are not available while both screens are combined', 'Pauzeren en terugspoelen kan niet zolang beide schermen samengevoegd zijn', 'İki ekran birleştirilmişken duraklatma ve geri sarma kullanılamaz'],
     ['Side by side', 'Naast elkaar', 'Yan yana'],

@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.37.0';
+  var VERSION = '1.38.0';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -2857,7 +2857,7 @@
       renderOsd(true, true); return;
     }
     if (nativeSeek(p.rec)) { try { video.currentTime = Math.max(0, t); } catch (e) { toast(T('Cannot jump in this film')); } renderOsd(true, true); return; }
-    if (SPLIT.cmb) { comboRebase(); p.offset = t; p.byte = 0; splitEndedOff(0); comboApply(true); renderOsd(true, true); return; }
+    if (SPLIT.cmb) { comboRebase(); comboJump(0); p.offset = t; p.byte = 0; splitEndedOff(0); comboApply(true); renderOsd(true, true); return; }
     if (p.rec.convertAudio) { playFrom(p.rec, t); return; }        // converted sound: the stream again from there
     // Start the file again at the matching byte. The TV's own seek (currentTime)
     // does nothing on a TS stream on webOS 6 (found on the 75UP7700: back did not move).
@@ -4863,7 +4863,7 @@
     var rp = SPLIT.rp; if (!rp) return;
     var r = rp.rec, src = orderedSources(r)[0];
     splitEndedOff(1);
-    if (SPLIT.cmb) { comboRebase(); rp.offset = Math.max(0, t); rp.byte = 0; comboApply(true); return; }
+    if (SPLIT.cmb) { comboRebase(); comboJump(1); rp.offset = Math.max(0, t); rp.byte = 0; comboApply(true); return; }
     var byte = Logic.seekByte(t, r.duration_s || 0, Logic.recSize(r));
     rp.byte = byte; rp.offset = byte > 0 ? t : 0;
     var startS = byte > 0 ? 0 : t;
@@ -4876,7 +4876,7 @@
     splitEndedOff(1);
     if (SPLIT.cmb) comboRebase();
     rp.at0 = at === null ? nowS() : at; rp.offset = 0;
-    if (SPLIT.cmb) { rp.start = at !== null && at <= (rp.rec.start || 0) + 1; comboApply(true); return; }
+    if (SPLIT.cmb) { rp.start = at !== null && at <= (rp.rec.start || 0) + 1; comboJump(1); comboApply(true); return; }
     var q = at === null ? '' : at <= (rp.rec.start || 0) + 1 ? '?from=start' : '?at=' + at.toFixed(1);
     mediaLink('/recordings/' + rp.rec.id + '/live' + q).then(function (url) { if (SPLIT.rp === rp) splitSrc(url, 0); },
       function (x) { if (SPLIT.rp === rp) { toast(x.message); closeSplit(); } });
@@ -4942,7 +4942,7 @@
   /** Replay the ended recording of screen i from the start. */
   function splitReplay(i) {
     if (i === 1) { var rp = SPLIT.rp; if (!rp) return; if (rp.live) splitRecLiveAt(rp.rec.start || 0); else splitRecAt(0); return; }
-    if (SPLIT.cmb && S.playing && S.playing.mode === 'recording') { comboRebase(); S.playing.offset = 0; S.playing.byte = 0; splitEndedOff(0); comboApply(true); return; }
+    if (SPLIT.cmb && S.playing && S.playing.mode === 'recording') { comboRebase(); comboJump(0); S.playing.offset = 0; S.playing.byte = 0; splitEndedOff(0); comboApply(true); return; }
     var p = S.playing; if (!p) return;
     if (p.mode === 'recording') playRecording(p.rec, 0, 0, 0);
     else if (p.mode === 'reclive') playRecLive(p.recId, p.recTitle || p.title, true);
@@ -5076,9 +5076,14 @@
   }
   // --- 1.36: the split screen as ONE video (docs/PARTNER.md "Split screen on the TV") -------------------------------
   // An LG plays one <video> at a time. The partner server (srv01) makes one video of both screens (POST /split/start
-  // on the Pi); a change of layout, sound, backdrop, the big screen or a jump in a recording = /split/update (a new
-  // video). Screens 1 and 2 keep their state (S.playing, SPLIT.g/v/rp); their positions follow the combined video's
-  // clock (comboEl). A server without /split (an older Pi): the two <video>s of 1.32-1.35.
+  // on the Pi); a change of layout, sound, backdrop, the big screen or a jump in a recording = /split/update. 1.38:
+  // with srv01's live compositor (answer `live: true`) an update says `inplace: true` and the video goes on: the same
+  // URL comes back (`same: true`), the <video> is not loaded again, only the half that changed shows "Loading…"
+  // (a jump says `seek: true` on that screen), and the sound is one of the video's three tracks (both, 1, 2)
+  // switched here when the TV lists them (video.audioTracks), else the server changes the mix. An older srv01 (no
+  // live compositor) answers a new URL: loaded as in 1.36. Screens 1 and 2 keep their state (S.playing,
+  // SPLIT.g/v/rp); their positions follow the combined video's clock (comboEl). A server without /split (an older
+  // Pi): the two <video>s of 1.32-1.35.
   function comboWanted() { return !S.comboOff; }
   function comboEl() { var c = SPLIT.cmb; return c && c.t0 ? Math.max(0, (Date.now() - c.t0) / 1000) : 0; }
   function comboNoPause() {
@@ -5095,7 +5100,8 @@
     SPLIT.ended = false; SPLIT.url = ''; SPLIT.matchId = o.matchId || null; SPLIT.started = false; SPLIT.retried = false;
     SPLIT.big = 0; SPLIT.sel = splitSound() === '2' ? 1 : 0;
     if (p.mode === 'recording' && !p.splitMatch) { var m0 = Logic.recMatch(dayLeagues(), p.rec); p.splitMatch = m0 ? m0.id : null; }
-    SPLIT.cmb = { id: null, url: '', t0: null, sig: '', seq: 0, timer: null, legacy: legacy, tries: 0, touched: false, played: false };
+    SPLIT.cmb = { id: null, url: '', t0: null, sig: '', seq: 0, timer: null, legacy: legacy, tries: 0, touched: false, played: false,
+      live: false, seek: [false, false], sentB: null };
     document.body.classList.add('split-on');
     hideOsd();
     comboWait(true);
@@ -5133,11 +5139,43 @@
     var kind = Logic.backdropKind(splitBackdrop(), !!m);
     var colors = kind === 'clubs' ? [clubColor(m.home, '#0670b3'), clubColor(m.away, '#ef3b2f')] : kind === 'theme' ? themeColors() : [];
     return { a: a, b: b, layout: splitLayout(), big: SPLIT.big, backdrop: kind, audio: splitSound(), sel: SPLIT.sel, colors: colors,
-      playing: p.mode === 'live' ? [p.variant.id] : [] };
+      playing: p.mode === 'live' ? [p.variant.id] : [], tracks: comboTracksOk() };
+  }
+  /** Screen i jumped (or another channel/recording): the next change opens only that screen again (1.38). */
+  function comboJump(i) {
+    var c = SPLIT.cmb; if (!c) return;
+    c.seek[i] = true;
+    if (c.live && c.played) comboHalf(i, true);      // at once: the other half plays on
+  }
+  /** The same channel or recording (its position aside)? */
+  function comboSame(x, y) { return !!x && !!y && x.channel === y.channel && x.recording === y.recording && !!x.start === !!y.start; }
+  /** The TV lists the combined video's three sound tracks (both, screen 1, screen 2): it switches them itself. */
+  function comboTracksOk() {
+    var c = SPLIT.cmb, t = video.audioTracks;
+    return !!(c && c.live && c.played && t && t.length >= 3);
+  }
+  /** The sound: the track of the chosen screen (or both); instant, no new video. */
+  function comboTracks() {
+    if (!comboTracksOk()) return;
+    var t = video.audioTracks, want = { both: 0, '1': 1, '2': 2 }[splitSound()] || 0;
+    if (t[want].enabled && [0, 1, 2].every(function (j) { return j === want || !t[j].enabled; })) return;
+    for (var j = 0; j < t.length; j++) t[j].enabled = j === want;
+  }
+  /** "Loading…" over the half that changed while the video goes on (1.38); off after `ms`. */
+  function comboHalf(i, on, ms) {
+    var id = 'split-load' + i, el = document.getElementById(id);
+    if (!on) { if (el) el.remove(); return; }
+    el = splitPart(id, 'div'); el.className = 'split-load';
+    el.textContent = T('Loading…');
+    var r = Logic.splitRects(splitLayout(), SPLIT.big, 1920, 1080)[i];
+    place(el, r);
+    clearTimeout(el.timer);
+    if (ms) el.timer = setTimeout(function () { comboHalf(i, false); }, ms);
   }
   /** What makes a new video: the look and the sound (the positions only on a jump). */
   function comboSig(b) {
-    return [b.layout, b.big, b.backdrop, b.audio, b.audio === 'both' || b.backdrop === 'blur' ? b.sel : '', b.colors.join(',')].join('|');
+    return [b.layout, b.big, b.backdrop, b.audio, b.audio === 'both' || b.backdrop === 'blur' || b.tracks ? b.sel : '', b.colors.join(','),
+      b.tracks ? 't' : ''].join('|');
   }
   /** Ask for a new combined video when the look or sound changed (force: a jump), 0.7 s after the last change. */
   function comboApply(force, first) {
@@ -5153,10 +5191,21 @@
     var was = c.url;                      // the video that plays now: it stays if the new one does not come
     var played = c.played;                // it was really showing (not just a URL)
     comboRebase();
-    var body = comboBody(); c.sig = comboSig(body); c.sentA = body.a;
+    var body = comboBody(); c.sig = comboSig(body);
+    var inplace = !!(c.id && c.live && played);       // srv01 changes the running video (1.38)
+    var halves = [0, 1].filter(function (i) { return c.seek[i] || !comboSame(i ? body.b : body.a, i ? c.sentB : c.sentA); });
+    if (inplace) {
+      body.inplace = true;
+      if (c.seek[0]) body.a.seek = true;
+      if (c.seek[1]) body.b.seek = true;
+      if (c.t0 === null) c.t0 = Date.now();       // the picture goes on: so does the clock
+    }
+    c.seek = [false, false];
+    c.sentA = body.a; c.sentB = body.b;
     if (c.id) body.id = c.id;
     var seq = ++c.seq;
-    comboWait(true);
+    if (inplace) halves.forEach(function (i) { comboHalf(i, true); });
+    else comboWait(true);
     api('POST', c.id ? '/split/update' : '/split/start', body, { timeout: 70000 }).then(function (r) {
       if (SPLIT.cmb !== c || seq !== c.seq) return;
       if (!r || !r.url) { comboLegacy(); return; }           // an older server: two videos as before
@@ -5164,7 +5213,9 @@
         comboKeep(was, played, r.failed || T('the old picture stays'));
         return;
       }
-      c.id = r.id; c.url = r.url; c.server = r.server || ''; c.tries = 0;
+      c.id = r.id; c.server = r.server || ''; c.tries = 0; c.live = !!r.live;
+      if (played && (r.same || r.url === c.url)) { comboSame2(r, halves); return; }
+      c.url = r.url;
       comboPlay(r.url);
     }, function (e) {
       if (SPLIT.cmb !== c || seq !== c.seq) return;
@@ -5174,12 +5225,30 @@
       comboFail(e.message || String(e));
     });
   }
+  /** The video went on and srv01 changed it (1.38): no new URL, the <video> keeps playing. The half that changed shows
+   *  "Loading…" a little longer (the video reaches the TV a few seconds later); a screen that did not open says so. */
+  function comboSame2(r, halves) {
+    var c = SPLIT.cmb;
+    comboWait(false);
+    if (c.t0 === null) c.t0 = Date.now();
+    var ins = r.inputs || [];
+    halves.forEach(function (i) {
+      var st = ins[i] && ins[i].state;
+      if (st && st !== 'playing' && st !== 'ended') {
+        comboHalf(i, true, 15000);
+        toast(T('Screen %s is still loading').replace('%s', String(i + 1)) + (ins[i].error ? ': ' + ins[i].error : ''));
+      } else comboHalf(i, true, 4000);
+    });
+    comboTracks();
+    layoutVideos();
+  }
   /** The change did not work: the old video keeps playing (the clock goes on) and the reason is on screen. */
   function comboKeep(was, played, why) {
     var c = SPLIT.cmb; if (!c) return;
     comboWait(false);
+    comboHalf(0, false); comboHalf(1, false);
     c.url = was; c.tries = 0;
-    if (played) c.t0 = Date.now();        // the clock goes on with the picture that stays
+    if (played && c.t0 === null) c.t0 = Date.now();        // the clock goes on with the picture that stays
     toast(T('The change did not work: ') + why);
   }
   function comboPlay(url) {
@@ -5204,6 +5273,8 @@
     clearTimeout(SPLIT.timer);
     comboWait(false);
     layoutVideos();
+    // the TV lists the three sound tracks: it switches them itself from now on (and srv01 mixes both in track 1)
+    if (comboTracksOk()) { comboTracks(); comboApply(); }
   }
   function comboError(code) {
     var c = SPLIT.cmb;
@@ -5231,6 +5302,7 @@
     comboRebase();
     clearTimeout(c.timer); clearTimeout(SPLIT.timer);
     comboWait(false);
+    comboHalf(0, false); comboHalf(1, false);
     if (c.id) api('POST', '/split/stop', { id: c.id }).catch(function () {});
     SPLIT.cmb = null;
     var p = S.playing;
@@ -5249,6 +5321,7 @@
   function comboScreen1(startS) {
     var p = S.playing;
     comboRebase(true);
+    comboJump(0);
     if (p.mode === 'recording') { p.offset = (p.offset || 0) + (startS || 0); p.byte = 0; }
     splitEndedOff(0);
     comboApply(true);
@@ -5273,6 +5346,8 @@
     place(frame, r[SPLIT.sel]); frame.style.display = SPLIT.cmb.t0 ? 'block' : 'none';
     [0, 1].forEach(function (i) { var e = document.getElementById('split-end' + i); if (e) { place(e, r[i]); e.classList.toggle('sel', SPLIT.sel === i); } });
     var ps = document.getElementById('split-pos'); if (ps) place(ps, { left: r[1].left, top: r[1].top + r[1].height - 64, width: r[1].width, height: 64 });
+    [0, 1].forEach(function (i) { var l = document.getElementById('split-load' + i); if (l) place(l, r[i]); });
+    comboTracks();
     renderBackdrop();
   }
   /** The server draws the colours or the blur; the scoreboard and live info go over the picture (side by side). */

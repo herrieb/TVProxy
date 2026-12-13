@@ -626,3 +626,6 @@ body.split-on #video { background: #000; }
 .split-end .se-k { font-size: 20px; color: var(--muted); }
 .sp2-tabs { margin: 0 0 12px; }
 .sp2-when { font-size: 22px; }
+/* 1.38: "Loading…" over the half of the combined video that changes (the other half plays on) */
+.split-load { position: absolute; z-index: 4; display: flex; align-items: center; justify-content: center; pointer-events: none;
+  background: rgba(5,7,13,.55); font-size: 32px; }
