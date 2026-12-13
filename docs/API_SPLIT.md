@@ -6,6 +6,20 @@ Base: `/api/app/v1`, the same auth as every App API call (`Authorization: Bearer
 
 ## Changes
 
+- 13 Dec, **the TV's split screen goes on while it changes** (docs/PARTNER.md "The live compositor"): srv01 makes
+  the combined video with a live compositor; additive fields (old clients: unchanged):
+  - `POST /split/update` with `"inplace": true` (webOS 1.38): when srv01 runs the live compositor the running video
+    changes: `200 {…, "same": true, "url": <unchanged>, "id": <unchanged>, "changed": [screen indexes opened again],
+    "inputs": [{"state": "loading"|"playing"|"reconnecting"|"ended"|"failed", "error"}, …]}`. Keep the `<video>`
+    (do not load it again when the URL is the same). A screen is opened again only when it is another channel or
+    recording, or when it says `"seek": true` (a jump in it: `{"recording": 7, "offset": 300, "seek": true}`).
+    Without `inplace`, or with srv01's ffmpeg fallback, an update is a new video with a new URL as before.
+  - Answers of `/split/start` and `/split/update`: `"live": true` (the live compositor: in-place changes work),
+    `"tracks": ["both", "1", "2"]` (the video's sound tracks in order: the mix, screen 1, screen 2).
+  - `"tracks": true` in the body: the client switches the sound tracks itself (`video.audioTracks`); track 1 is
+    then both screens (the selected one loud). Without it track 1 follows `"audio"` (srv01 changes the mix).
+  - The channels in the TV's running combined video count as free for its own update (swap a Turkish channel for
+    another on srv01's one stream).
 - 12 Dec (night), **the TV's split screen as one video** (docs/PARTNER.md "Split screen on the TV"): an LG plays
   one `<video>` at a time, so webOS 1.36.0 asks the Pi `POST /split/start` and plays the one URL it gets (a
   combined 1920x1080 HLS made on srv01). New App API calls on the Pi, additive (Android and desktop keep their two

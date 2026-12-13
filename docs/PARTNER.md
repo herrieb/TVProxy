@@ -96,7 +96,7 @@ Everything else uses the normal App API of srv01 with that token.
 Without a partner (no URL/token, or "Use it" off) nothing changes; `/streams/status` only gets the
 `sources` list with the one local source, and channels/recordings get `"source": "local"`.
 
-## Split screen on the TV: one combined video (12 Dec night, `app/split.py`, `app/compose.py`)
+## Split screen on the TV: one combined video (12 Dec night, live since 13 Dec: `app/split.py`, `app/compose.py`, `app/gst_compose.py`)
 
 An LG TV plays **one `<video>` at a time** (LG's FAQ; a second one turns the first black). So the TV's split
 screen (webOS 1.36.0) is made on srv01 as **one** video; Android and desktop keep their two real players.
@@ -111,19 +111,23 @@ screen (webOS 1.36.0) is made on srv01 as **one** video; Android and desktop kee
    (`/live/<slug>.m3u8?lk=…`, the same as the partner's live links: no token in it), a **Pi recording** = a signed
    media link to `/recordings/<id>/file?skip=<byte>` (or `/live?at=`), a **Turkish channel or a recording on
    srv01** = srv01's own id. Then it calls srv01 `POST /compose/start` with the partner token.
-3. srv01 (`app/compose.py`) runs **one ffmpeg**: both inputs (VAAPI decode on the Intel HD 630, deinterlace and
-   scale on the GPU), the screens laid out on the backdrop in software, H.264 on the GPU (`h264_vaapi`, 6 Mbit,
-   50 frames/s) + AAC, written as HLS (2 s segments) in a private temp folder. No VAAPI, or VAAPI fails: x264
-   veryfast at 25 frames/s. A Turkish channel is read from srv01's own `/live/…?lk=` over 127.0.0.1 (its stream
-   slot, its HLS proxy); a recording on srv01 from its file (`-ss` = the position); recordings are read at their
-   own speed (`-re`). The answer (after the first two segments, up to 25 s) is
+3. srv01 (`app/compose.py`) makes the video with its **live compositor** (13 Dec, see "The live compositor" below):
+   both screens decoded, deinterlaced and scaled on the Intel HD 630, laid out on the backdrop, H.264 on the GPU
+   (6 Mbit, 50 frames/s) + three AAC sound tracks, written as HLS (2 s segments) in a private temp folder. The
+   fallback (no GStreamer, or it makes nothing) is the 12 Dec way: **one ffmpeg** (VAAPI decode, overlays in
+   software, `h264_vaapi`; x264 veryfast at 25 frames/s without VAAPI; a recording on srv01 from its file with
+   `-ss`, recordings at their own speed with `-re`). A Turkish channel is read from srv01's own `/live/…?lk=` over
+   127.0.0.1 (its stream slot, its HLS proxy). The answer (after the first two segments, up to 25 s) is
    `https://tv2.berrie.uk/api/app/v1/compose/<random token>/index.m3u8`: the TV plays that in its one `<video>`.
 4. Backdrops: black; theme (the TV sends its two theme colours: a diagonal gradient); blurred picture (the
    selected screen, small, blurred and darker); club colours (the two clubs' colours left/right); scoreboard and
    live info (a dark gradient; the TV puts the scoreboard / the goals line over the picture, side by side only).
 5. A change of layout, sound (◀ ▶ moves the sound with the selection), backdrop, the big screen (OK on the small
-   one), the second screen, or a jump in a recording (◀ ▶ ⏪ ⏩ on a recording screen) = `POST /split/update` =
-   a new ffmpeg with the new options and positions and a **new URL**. The old video **keeps playing** until the new
+   one), the second screen, or a jump in a recording (◀ ▶ ⏪ ⏩ on a recording screen) = `POST /split/update`.
+   With the live compositor (webOS 1.38 sends `inplace: true`) the running video changes and the **URL stays**:
+   only the screen that changed is opened again (another channel or recording, or `seek: true` on a jump), the
+   other screen never drops; layout, backdrop and sound change in the running pictures. The ffmpeg fallback (or an
+   older TV) = a new ffmpeg with the new options and positions and a **new URL**. The old video **keeps playing** until the new
    one has pictures (srv01 keeps the replaced compose running and answering its URL; the TV plays on and changes
    over when the new URL comes). If the new video does not come, the old one stays and the answer says
    `kept: true` with the reason: the TV keeps its picture and shows why the change did not work. The TV
@@ -133,8 +137,12 @@ screen (webOS 1.36.0) is made on srv01 as **one** video; Android and desktop kee
    segment for 30 s (60 s before the first fetch), or when a newer one replaces it. **One at a time** on srv01:
    a second TV gets `409 COMPOSE_BUSY` ("Turkey: This server already combines two screens (since 21:05, for
    twan). Only one at a time."); the same TV replaces its own.
-7. Provider B refuses a new stream for a moment after the previous one ended: ffmpeg is retried (3 s apart, up
-   to 6 runs that made nothing). When the TV played a Turkish channel itself, it stops it before asking.
+7. Provider B refuses a new stream for a moment after the previous one ended: the live compositor opens that
+   screen again with backoff (1, 2, 3, 5, 8, 10 s, as long as the video lives; "Loading…" in its half), and a
+   screen that drops shows "Reconnecting…" while the other goes on; ffmpeg is retried (3 s apart, up to 6 runs that
+   made nothing). When the TV played a Turkish channel itself, it stops it before asking. The Pi lets the channels
+   already in this TV's combined video make way on an update (a Turkish channel for another Turkish channel on
+   srv01's one stream).
 8. Errors to the TV: `503 SPLIT_NEEDS_PARTNER` (no partner, or srv01 does not answer), `409 STREAMS_BUSY`,
    `409 COMPOSE_BUSY`, `502 COMPOSE_FAILED`. The TV then shows the reason, screen 1 goes on alone, and the match
    info panel opens when there is a match. An older Pi without `/split/start` (404): the TV uses its two
@@ -143,6 +151,40 @@ screen (webOS 1.36.0) is made on srv01 as **one** video; Android and desktop kee
    `SupplementaryGroups=render`, `BindPaths=/dev/dri/renderD128`, `DeviceAllow=… rw`), installed by
    `deploy/update-srv01.sh`. `GET /compose/status` (owner/partner) says `"vaapi": true` when it can open it.
    Nothing logs a URL with a token: ffmpeg's messages are masked (`http://host/…`).
+
+### The live compositor (13 Dec, `app/gst_compose.py`)
+
+The user: "make the input separate from the output: srv01 keeps generating the stream that is not being changed …
+so 1 channel never drops", and "send both sound streams so switching can go instantly".
+
+- **One GStreamer process per combined video** (`python3 app/gst_compose.py --out DIR --mode va|software`, the
+  system's python3 with PyGObject, as the tvproxy user, started by `app/compose.py`). Control: JSON lines on its
+  stdin (`input`, `clear`, `layout`, `audio`, `status`, `stop`), events on its stdout (`started`, per screen
+  `loading | playing | reconnecting | ended | failed`). Nothing it prints has a URL path or query in it.
+- **The output never restarts** while the session lives: a live `vacompositor` (GPU; `compositor` in software)
+  with the backdrop (a small gradient picture, scaled up on the GPU; "blur" = the selected screen, tiny, scaled up
+  and see-through over black), the two screens and their "Loading…"/"Reconnecting…" boxes → `vah264enc` 6 Mbit
+  50 frames/s (x264 25 frames/s in software) → MPEG-TS → `hlssink` (2 s segments, 8 in the playlist). Same URL
+  style as before (`/api/app/v1/compose/<token>/index.m3u8`).
+- **Each screen is its own pipeline** (`uridecodebin3` → GPU decode, `vadeinterlace`, `vapostproc` to 1920x1080
+  with borders → `clocksync` → `appsink`; sound → `interaudiosink`). Its pictures go to the output's `appsrc`
+  (GPU memory, the same VA display: no copy) stamped with the output's clock; its sound comes in by
+  `interaudiosrc` (silence when there is none). So a screen can be stopped, replaced, fail and reconnect without
+  touching the output or the other screen. A recording of srv01 is read over srv01's own signed file link from
+  the byte of its position (as the apps jump; GStreamer's time seek does not work on every recording).
+- **Three sound tracks** in the TS: 1 = the mix (`mul`), 2 = screen 1 (`qaa`), 3 = screen 2 (`mis`). The TV
+  switches tracks itself when `video.audioTracks` lists 3 (then it says `tracks: true` and track 1 is both
+  screens, the selected one loud); else track 1 follows the chosen sound (`audiomixer` pad volumes, live: the
+  change reaches the TV after the HLS delay, a few seconds).
+- **Fallbacks**: `TVPROXY_COMPOSE_ENGINE=auto` (default: GStreamer when `gst_compose.py --probe` finds the
+  elements), `gst` or `ffmpeg`. GPU fails → software in the same compose (same URL); GStreamer makes nothing →
+  ffmpeg in the same compose. `TVPROXY_GST_PYTHON` = the python with PyGObject (default `/usr/bin/python3`).
+- `GET /compose/status` also says `"gst": true|false`; `/compose/start` answers `engine`, `live`, `tracks`,
+  `inputs` (each screen's state), and on an in-place change `same: true` and `changed` (the screens opened again).
+- Measured on srv01 (HANDOVER 7c): ready in ~6 s, 0.7 cores (ffmpeg: 1.07), a swap / layout change / jump keeps
+  the segments coming every 2 s without a gap.
+- Pitfall: provider B sometimes answers srv01's playlist refreshes with 403 for a while (seen with TRT 1); that
+  screen then says "Reconnecting…" and is retried, the other one goes on (open item in HANDOVER 8).
 
 ## Setup (the user)
 
