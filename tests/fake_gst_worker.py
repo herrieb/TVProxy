@@ -53,6 +53,8 @@ def main():
                 if n == int(os.environ.get("FAKE_GST_EXIT_AFTER") or 0):     # a worker that dies after n segments
                     with open(os.path.join(a.out, "index.m3u8"), "a") as f:
                         f.write("#EXT-X-ENDLIST\n")
+                    with open(os.path.join(a.out, f"s{n:05d}.ts"), "wb") as f:     # the one it was writing
+                        f.write(b"\x47")
                     os._exit(1)
             time.sleep(0.1)
 

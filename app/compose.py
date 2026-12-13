@@ -484,11 +484,12 @@ class Compose:
         base, k = 0, 0
         if self.parts:
             pbase, pdir, pk = self.parts[-1]
-            nums = [int(m.group(1)) for m in (SEG.match(f.name) for f in pdir.glob("s*.ts")) if m]
+            # the last number the TV may have seen: in the playlist (a segment the killed worker was still writing
+            # is on disk but was never listed; counting it would leave a hole in the TV's numbers)
             try:
-                nums += [int(x) for x in re.findall(r"s(\d{5})\.ts", (pdir / "index.m3u8").read_text())]
+                nums = [int(x) for x in re.findall(r"s(\d{5})\.ts", (pdir / "index.m3u8").read_text())]
             except OSError:
-                pass
+                nums = []
             if nums:
                 base, k = pbase + max(nums) + 1, pk + 1
             else:                              # it made nothing: the next one takes its place
