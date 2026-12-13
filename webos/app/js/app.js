@@ -4817,7 +4817,7 @@
     var url = (v.streams && (v.streams.ts || v.streams.direct)) || '';
     if (!url) { toast(T('This channel has no stream')); return; }
     if (!legacy && comboWanted()) {
-      comboBegin({ kind: 'live', g: g, v: v, matchId: matchId }, function () { startSplit(g, v, matchId, true); });
+      if (!comboScreen2({ kind: 'live', g: g, v: v, matchId: matchId })) comboBegin({ kind: 'live', g: g, v: v, matchId: matchId }, function () { startSplit(g, v, matchId, true); });
       toast(T('Second screen: ') + g.name + (screenIsRec(0) ? T(' · ◀ ▶ 1 min on the selected recording · OK other screen · Back closes') : T(' · ◀ ▶ sound · YELLOW layout · Back closes')));
       return;
     }
@@ -4837,7 +4837,8 @@
     if (!e.live && !orderedSources(r).length) { toast(T('This recording is not reachable from here')); return; }
     if (how !== 'legacy' && comboWanted()) {
       var rp0 = { rec: r, live: !!e.live, byte: 0, offset: e.live ? 0 : resumeAt(r) || 0, at0: e.live ? (how === 'start' ? (r.start || 0) : nowS()) : 0, start: e.live && how === 'start' };
-      comboBegin({ kind: 'rec', matchId: e.match ? e.match.id : null, rp: rp0 }, function () { startSplitRec(e, e.live ? how : 'legacy', true); });
+      var o0 = { kind: 'rec', matchId: e.match ? e.match.id : null, rp: rp0 };
+      if (!comboScreen2(o0)) comboBegin(o0, function () { startSplitRec(e, e.live ? how : 'legacy', true); });
       toast(T('Second screen: ') + r.title + T(' · ◀ ▶ 1 min on the selected recording · OK other screen · Back closes'));
       return;
     }
@@ -5091,6 +5092,21 @@
     toast(T('Pause and rewind are not available while both screens are combined'));
     return true;
   }
+  /** Another channel or recording on screen 2 while srv01's live compositor plays (1.38): the same video, only screen 2
+   *  opens again ("Loading…" on that half, an in-place update); screen 1 plays on. False: no live video (comboBegin). */
+  function comboScreen2(o) {
+    var c = SPLIT.cmb;
+    if (!(c && SPLIT.on && c.id && c.live && c.played && S.playing)) return false;
+    if (panelOpen()) closePanel();
+    if (SPLIT.kind === 'rec' && !SPLIT.ended) splitSaveProgress(false);
+    comboRebase();
+    SPLIT.kind = o.kind; SPLIT.g = o.g || null; SPLIT.v = o.v || null; SPLIT.rp = o.rp || null; SPLIT.matchId = o.matchId || null;
+    splitEndedOff(1);
+    hideOsd();
+    comboJump(1);
+    comboApply(true);
+    return true;
+  }
   /** Start the combined video; o: {kind 'live'|'rec', g, v, rp, matchId}; legacy: the two-video way (an old server). */
   function comboBegin(o, legacy) {
     if (panelOpen()) closePanel();
@@ -5200,8 +5216,8 @@
       if (c.seek[1]) body.b.seek = true;
       if (c.t0 === null) c.t0 = Date.now();       // the picture goes on: so does the clock
     }
-    c.seek = [false, false];
-    c.sentA = body.a; c.sentB = body.b;
+    // c.seek and c.sentA/B change only when the change worked: after an error or "kept" the jump is asked again
+    var sent = c.seek.slice();
     if (c.id) body.id = c.id;
     var seq = ++c.seq;
     if (inplace) halves.forEach(function (i) { comboHalf(i, true); });
@@ -5213,6 +5229,8 @@
         comboKeep(was, played, r.failed || T('the old picture stays'));
         return;
       }
+      sent.forEach(function (on, i) { if (on) c.seek[i] = false; });
+      c.sentA = body.a; c.sentB = body.b;
       c.id = r.id; c.server = r.server || ''; c.tries = 0; c.live = !!r.live;
       if (played && (r.same || r.url === c.url)) { comboSame2(r, halves); return; }
       c.url = r.url;
@@ -5257,6 +5275,7 @@
     if (p.mode === 'recording') { p.offset = a.offset || 0; p.byte = 0; }
     else if (p.mode === 'reclive') p.cmbAt = a.start ? 'start' : a.at ? a.at : null;
     c.touched = true; c.t0 = null;
+    comboHalf(0, false); comboHalf(1, false);     // a new video (not the same one changed): the whole picture loads
     clearSubs();
     video.pause();
     video.src = url; video.load();

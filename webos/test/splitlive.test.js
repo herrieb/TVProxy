@@ -29,7 +29,11 @@ function bootLive(o = {}) {
   let n = 0;
   const start = () => o.old ? { id: 'c1', url: URL1.replace('LIVE', 'OLD' + (++n)), server: 'Turkey', ready: true, encoder: 'vaapi' }
     : { id: 'c1', url: URL1, server: 'Turkey', ready: true, encoder: 'vaapi', live: true, same: false, tracks: ['both', '1', '2'], inputs: ins() };
-  const update = (b) => b.inplace ? Object.assign(start(), { same: true, changed: [] }) : start();
+  const update = (b) => {
+    if (o.fail && b.inplace && (b.a.seek || b.b.seek) && o.fail-- > 0) return { __status: 502, body: { error: { code: 'SPLIT_FAILED', message: 'srv01 hiccup' } } };
+    if (o.newUrl && b.inplace && (b.a.seek || b.b.seek)) return Object.assign(start(), { url: URL1.replace('LIVE', 'RESTARTED') });
+    return b.inplace ? Object.assign(start(), { same: true, changed: [] }) : start();
+  };
   return boot({ routes: {
     '/sport/day': day, '/streams/status': () => FREE, '/library': () => ({ items: [rec(7, 'News', now() - 7200)] }), '/upcoming': () => ({ items: [] }),
     '/sport/match': (b, p) => Object.assign({}, day().leagues[0].matches.find((x) => x.id === p.split('/')[3].split('?')[0]), { league_name: 'x', has_table: false, details: { events: [], stats: [], lineups: [] } }),
@@ -146,5 +150,78 @@ test('srv01 without the live compositor (an ffmpeg srv01): no inplace, every cha
   assert.ok(!up.body.inplace && !up.body.tracks, 'an old srv01 is not asked to change in place');
   assert.match(video.getAttribute('src'), /OLD2/, 'the new video is loaded');
   assert.match(d.getElementById('split-wait').textContent, /Combining both screens/);
+  key(w, BACK); await settle();
+});
+
+async function liveSplit(w, d) {
+  await playEspn(w, d);
+  await openPicker(w, d);
+  item(d, 'sp2-21').click(); await settle(); await settle();
+  const video = d.getElementById('video');
+  video.dispatchEvent(new w.Event('playing')); await settle();
+  return video;
+}
+
+test('another recording on screen 2 while the video plays: an in-place update, never stop + start', async () => {
+  const { w, d, app, calls } = bootLive();
+  const video = await liveSplit(w, d);
+  let loads = 0; const real = video.load.bind(video); video.load = () => { loads += 1; real(); };
+  const starts = posts(calls, '/split/start').length;
+  key(w, UP); await settle();
+  item(d, 'ctl-split2').click(); await settle(); await settle(); await settle();
+  item(d, 'sp2-tab-rec').click(); await settle(); await settle();
+  item(d, 'sp2-r-7').click(); await settle();
+  assert.ok(d.getElementById('split-load1'), '"Loading…" on screen 2 at once');
+  assert.ok(!d.getElementById('split-load0'), 'screen 1 plays on');
+  await settle(900);
+  assert.strictEqual(posts(calls, '/split/stop').length, 0, 'the combined video was not stopped');
+  assert.strictEqual(posts(calls, '/split/start').length, starts, 'no new video');
+  const up = posts(calls, '/split/update').pop();
+  assert.strictEqual(up.body.inplace, true);
+  assert.strictEqual(up.body.b.recording, 7);
+  assert.strictEqual(up.body.b.seek, true);
+  assert.ok(!up.body.a.seek, 'screen 1 is not opened again');
+  assert.strictEqual(video.getAttribute('src'), URL1);
+  assert.strictEqual(loads, 0, 'the <video> was not loaded again');
+  assert.ok(app.split.on && app.split.kind === 'rec', 'screen 2 is the recording now');
+  key(w, BACK); await settle();
+});
+
+test('a jump answered with a new URL (srv01 restarted): the "Loading…" box goes with the old video', async () => {
+  const { w, d } = bootLive({ newUrl: true });
+  await playEspn(w, d);
+  await openPicker(w, d);
+  item(d, 'sp2-tab-rec').click(); await settle(); await settle();
+  item(d, 'sp2-r-7').click(); await settle(); await settle();
+  const video = d.getElementById('video');
+  video.dispatchEvent(new w.Event('playing')); await settle();
+  key(w, RIGHT); await settle(900);           // select screen 2
+  key(w, RIGHT); await settle(1000);         // ▶ a minute on
+  await settle(900);
+  await settle(900);
+  assert.match(video.getAttribute('src'), /RESTARTED/, 'the new video is loaded');
+  assert.ok(!d.getElementById('split-load0') && !d.getElementById('split-load1'), 'no stale "Loading…" over the new video');
+  key(w, BACK); await settle();
+});
+
+test('a jump that fails is not lost: the next change asks for it again', async () => {
+  const { w, d, calls } = bootLive({ fail: 1 });
+  await playEspn(w, d);
+  await openPicker(w, d);
+  item(d, 'sp2-tab-rec').click(); await settle(); await settle();
+  item(d, 'sp2-r-7').click(); await settle(); await settle();
+  const video = d.getElementById('video');
+  video.dispatchEvent(new w.Event('playing')); await settle();
+  key(w, RIGHT); await settle(900);           // select screen 2
+  key(w, RIGHT); await settle(1000);         // ▶ a minute on: srv01 answers 502
+  await settle(900);
+  const failed = posts(calls, '/split/update').pop();
+  assert.strictEqual(failed.body.b.seek, true);
+  assert.match(d.getElementById('toast').textContent, /The change did not work/);
+  key(w, YELLOW); await settle(900);         // the next change (the layout)
+  const again = posts(calls, '/split/update').pop();
+  assert.notStrictEqual(again, failed);
+  assert.strictEqual(again.body.b.seek, true, 'the jump is asked again');
+  assert.ok(again.body.b.offset >= 60, JSON.stringify(again.body.b));
   key(w, BACK); await settle();
 });
