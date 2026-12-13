@@ -2,7 +2,8 @@
 
 It writes a growing HLS playlist (a segment every 0.1 s), logs every command to $FAKE_GST_LOG and answers an input
 with loading then playing (a src with "broken" in it: loading, then reconnecting). $FAKE_GST_NOTHING=1: it starts but
-never writes a segment; $FAKE_GST_NOVA=1: the GPU mode ends at once.
+never writes a segment; $FAKE_GST_NOVA=1: the GPU mode ends at once; $FAKE_GST_EXIT_AFTER=n: it dies after n
+segments (as hlssink, it wrote ENDLIST).
 """
 
 import argparse
@@ -49,6 +50,10 @@ def main():
                     f.write("\n".join(lines) + "\n")
                 os.replace(tmp, os.path.join(a.out, "index.m3u8"))
                 n += 1
+                if n == int(os.environ.get("FAKE_GST_EXIT_AFTER") or 0):     # a worker that dies after n segments
+                    with open(os.path.join(a.out, "index.m3u8"), "a") as f:
+                        f.write("#EXT-X-ENDLIST\n")
+                    os._exit(1)
             time.sleep(0.1)
 
     threading.Thread(target=segments, daemon=True).start()

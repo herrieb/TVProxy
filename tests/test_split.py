@@ -141,6 +141,7 @@ def fake_ffmpeg(monkeypatch):
             await asyncio.sleep(0.05)
 
     monkeypatch.setattr(compose.Composer, "_supervise", supervise)
+    monkeypatch.setenv("TVPROXY_COMPOSE_ENGINE", "ffmpeg")      # the ffmpeg way (tests/test_split_live.py: GStreamer)
     split_mod._ACTIVE.clear()
     return runs
 

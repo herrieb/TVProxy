@@ -55,11 +55,15 @@ IDLE_CHECK = 5.0
 VAAPI_DEVICE = os.environ.get("TVPROXY_VAAPI_DEVICE", "/dev/dri/renderD128")
 FFMPEG = os.environ.get("TVPROXY_FFMPEG", "ffmpeg")
 GST_WORKER = Path(__file__).with_name("gst_compose.py")
-FIRST_SEGMENT = 20.0          # a GStreamer output that wrote nothing this long is broken
+FIRST_SEGMENT = 10.0          # a GStreamer output that wrote nothing this long is broken (its backdrop alone makes
+                              # segments within ~3 s); GPU, software and ffmpeg each get this long
+MODE_GRACE = FIRST_SEGMENT + 5.0   # start waits at least this long after each fallback (GPU → software → ffmpeg)
+GST_BROKEN_FOR = 600.0        # GStreamer made nothing at runtime: new composes use ffmpeg this long
 INPUT_WAIT = 12.0             # an in-place change waits this long for the new screen's pictures
 HEX = re.compile(r"^#?[0-9a-fA-F]{6}$")
 TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 NAME = re.compile(r"^(index\.m3u8|s\d{5}\.ts)$")
+SEG = re.compile(r"^s(\d{5})\.ts$")
 
 
 class ComposeError(Exception):
@@ -276,7 +280,7 @@ def looks_hls(channel: dict, conn: dict | None) -> bool:
         or "output=m3u8" in path or "output=m3u8" in base
 
 
-_GST = {"ok": None, "at": 0.0}
+_GST = {"ok": None, "at": 0.0, "until": 0.0}
 
 
 def gst_python() -> str:
@@ -293,6 +297,8 @@ def gst_ok() -> bool:
     """Can GStreamer make the combined video here (the worker's elements are there)? Asked once (again after 10 min
     when it could not)."""
     now = time.time()
+    if now < _GST.get("until", 0.0):        # it made nothing at runtime a moment ago (the probe may still say yes)
+        return False
     if _GST["ok"] is True or (_GST["ok"] is False and now - _GST["at"] < 600):
         return bool(_GST["ok"])
     try:
@@ -313,6 +319,38 @@ def gst_env() -> dict:
     env.pop("PYTHONPATH", None)
     env.pop("PYTHONHOME", None)
     return env
+
+
+def rewrite_playlist(text: str, base: int, k: int) -> str:
+    """A GStreamer run's playlist as the TV gets it. Every worker run (hlssink) counts its segments from s00000 and
+    media sequence 0; the TV must see one stream: the numbers go on from the run before (`base`), and the first
+    segment of a later run (`k` > 0: the k-th new run) comes after EXT-X-DISCONTINUITY (the timestamps restart)."""
+    head, items, tags = [], [], []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#EXT-X-MEDIA-SEQUENCE", "#EXT-X-ENDLIST", "#EXT-X-DISCONTINUITY")):
+            continue                       # a worker that stopped writes ENDLIST: the video goes on with the next run
+        if line.startswith("#"):
+            if line.startswith("#EXTINF") or items or tags:
+                tags.append(line)
+            else:
+                head.append(line)
+            continue
+        m = SEG.match(line.rsplit("/", 1)[-1])
+        if m:
+            items.append((tags, int(m.group(1))))
+        tags = []
+    first = items[0][1] if items else 0
+    out = head or ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:2"]
+    out.append(f"#EXT-X-MEDIA-SEQUENCE:{base + first}")
+    if k:
+        out.append(f"#EXT-X-DISCONTINUITY-SEQUENCE:{k - 1 if first == 0 else k}")
+    for t, n in items:
+        if n == 0 and k:
+            out.append("#EXT-X-DISCONTINUITY")
+        out += t
+        out.append(f"s{base + n:05d}.ts")
+    return "\n".join(out) + "\n"
 
 
 def vaapi_ok() -> bool:
@@ -345,6 +383,10 @@ class Compose:
         self.reqs = [0, 0]                     # gst: the number of the last input command per screen
         self._req = 0
         self._send_lock = asyncio.Lock()
+        self.need = [0, 1]                     # gst: the screens that must play before a new video counts as ready
+        self.out = self.dir                    # where the encoder writes now (gst: a folder per worker run)
+        self.parts: list[tuple[int, Path, int]] = []   # gst: (first number, folder, new runs before it) per run
+        self.attempt_at = time.monotonic()     # the last start of an encoder mode (a fallback restarts the wait)
 
     async def send(self, msg: dict) -> bool:
         """One command to the gst worker (False: it is not running)."""
@@ -409,20 +451,80 @@ class Compose:
                 return
             await asyncio.sleep(0.2)
 
-    def segments(self) -> int:
+    def _part(self) -> tuple[int, Path, int] | None:
+        """gst: the newest run that wrote a playlist (the one before while a restarted worker has none yet)."""
+        for part in reversed(self.parts):
+            if (part[1] / "index.m3u8").exists():
+                return part
+        return None
+
+    def playlist(self) -> bytes | None:
         try:
-            return (self.dir / "index.m3u8").read_text().count("#EXTINF")
+            if not self.parts:
+                return (self.dir / "index.m3u8").read_bytes()
+            part = self._part()
+            if part is None:
+                return None
+            return rewrite_playlist((part[1] / "index.m3u8").read_text(), part[0], part[2]).encode()
         except OSError:
-            return 0
+            return None
+
+    def segment_path(self, name: str) -> Path:
+        m = SEG.match(name)
+        if not self.parts or not m:
+            return self.dir / name
+        n = int(m.group(1))
+        for base, folder, _k in reversed(self.parts):
+            if n >= base:
+                return folder / f"s{n - base:05d}.ts"
+        return self.dir / name
+
+    def new_part(self) -> Path:
+        """gst: a folder for the next worker run; its numbers go on from the last run that made segments."""
+        base, k = 0, 0
+        if self.parts:
+            pbase, pdir, pk = self.parts[-1]
+            nums = [int(m.group(1)) for m in (SEG.match(f.name) for f in pdir.glob("s*.ts")) if m]
+            try:
+                nums += [int(x) for x in re.findall(r"s(\d{5})\.ts", (pdir / "index.m3u8").read_text())]
+            except OSError:
+                pass
+            if nums:
+                base, k = pbase + max(nums) + 1, pk + 1
+            else:                              # it made nothing: the next one takes its place
+                base, k = pbase, pk
+                self.parts.pop()
+                shutil.rmtree(pdir, ignore_errors=True)
+        folder = self.dir / f"r{self.runs + 1}"
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        self.parts.append((base, folder, k))
+        for _b, old, _k in self.parts[:-2]:   # the TV may still fetch the last segments of the run before
+            shutil.rmtree(old, ignore_errors=True)
+        self.parts = self.parts[-2:]
+        self.out = folder
+        return folder
+
+    def segments(self) -> int:
+        data = self.playlist()
+        return data.decode("utf-8", "replace").count("#EXTINF") if data else 0
 
     def made_since(self, t: float) -> bool:
         try:
-            return any(p.stat().st_mtime >= t for p in self.dir.glob("s*.ts"))
+            return any(p.stat().st_mtime >= t for p in self.out.glob("s*.ts"))
         except OSError:
             return False
 
-    def ready(self) -> bool:
+    def video_ready(self) -> bool:
         return self.segments() >= SEGMENTS_READY
+
+    def inputs_ready(self) -> bool:
+        """gst: the screens asked for show pictures (the worker says so); the backdrop alone is no new video."""
+        return self.engine != "gst" or all(self.states[i] in ("playing", "ended") for i in self.need
+                                           if i < len(self.states))
+
+    def ready(self) -> bool:
+        return self.video_ready() and self.inputs_ready()
 
     def public(self, base_url: str) -> dict:
         out = {"id": self.id, "url": f"{base_url}/api/app/v1/compose/{self.token}/index.m3u8", "encoder": self.mode,
@@ -503,14 +605,24 @@ class Composer:
             return kept
 
     async def wait_ready(self, c: Compose, timeout: float = READY_WAIT) -> bool:
-        end = time.monotonic() + timeout
-        while time.monotonic() < end and not c.stopped:
+        """True when the new video has segments and (gst) its screens play. A fallback to another encoder mode gives
+        it up to MODE_GRACE more (within the Pi's 50 s). With no old video to keep, a video whose screen is still loading
+        counts when the time is up (the TV shows "Loading…" on that half)."""
+        t0 = time.monotonic()
+        while not c.stopped:
+            now = time.monotonic()
+            end = min(t0 + timeout + MODE_GRACE, max(t0 + timeout, c.attempt_at + min(timeout, MODE_GRACE)))
+            if now >= end:
+                break
             if c.ready():
                 return True
             if c.task is not None and c.task.done():
                 break                                # it gave up
-            await asyncio.sleep(0.3)
-        return c.ready()
+            await asyncio.sleep(0.1)
+        if c.ready():
+            return True
+        old = self.current is c and any(not o.stopped for o in self.retiring)
+        return not old and not c.stopped and c.video_ready()
 
     async def stop(self, cid: str = "") -> bool:
         async with self._lock:
@@ -592,8 +704,14 @@ class Composer:
         if c.engine == "gst":
             if await self._supervise_gst(c) or c.stopped:
                 return
+            # it made nothing at all: ffmpeg in the same compose (same URL), and new ones use it for a while
             logger.warning("compose-gst-fallback id=%s to ffmpeg", c.id)
+            _GST["until"] = time.time() + GST_BROKEN_FOR
+            for _b, folder, _k in c.parts:
+                shutil.rmtree(folder, ignore_errors=True)
+            c.parts, c.out = [], c.dir
             c.engine, c.error = "ffmpeg", ""
+            c.attempt_at = time.monotonic()
         await self._supervise_ffmpeg(c)
 
     async def _supervise_gst(self, c: Compose) -> bool:
@@ -604,18 +722,14 @@ class Composer:
         while not c.stopped:
             mode = modes[mode_i]
             c.mode = "vaapi" if mode == "va" else "software"
-            for f in list(c.dir.glob("s*.ts")) + [c.dir / "index.m3u8"]:     # a new run writes a new playlist
-                try:
-                    f.unlink()
-                except OSError:
-                    pass
+            out = c.new_part()                 # its own folder: the TV's numbers go on (rewrite_playlist)
             wall0, t0 = time.time(), time.monotonic()
             c.runs += 1
             logger.info("compose-run id=%s run=%d engine=gst encoder=%s layout=%s audio=%s", c.id, c.runs, c.mode,
                         c.opts["layout"], c.opts["audio"])
             try:
                 c.proc = await asyncio.create_subprocess_exec(
-                    gst_python(), "-u", str(GST_WORKER), "--out", str(c.dir), "--mode", mode,
+                    gst_python(), "-u", str(GST_WORKER), "--out", str(out), "--mode", mode,
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                     env=gst_env())
             except OSError as exc:
@@ -657,6 +771,7 @@ class Composer:
             fails = 0 if made and time.monotonic() - t0 > 30 else fails + 1
             if not made and mode_i + 1 < len(modes):
                 mode_i += 1
+                c.attempt_at = time.monotonic()
                 continue
             if not ever:
                 return False
@@ -893,15 +1008,19 @@ async def app_compose_output(request):
         return web.json_response({"error": {"code": "NOT_FOUND", "message": "This combined video has ended"}},
                                  status=404)
     c.last_fetch = time.time()
-    path = c.dir / name
+    data = None
     if name == "index.m3u8":
         end = time.monotonic() + 20
-        while not c.ready() and time.monotonic() < end and not c.stopped and not c.error:
+        while not c.video_ready() and time.monotonic() < end and not c.stopped and not c.error:
             await asyncio.sleep(0.3)
             c.last_fetch = time.time()
-    try:
-        data = await asyncio.to_thread(path.read_bytes)
-    except OSError:
+        data = await asyncio.to_thread(c.playlist)
+    else:
+        try:
+            data = await asyncio.to_thread(c.segment_path(name).read_bytes)
+        except OSError:
+            data = None
+    if data is None:
         return web.json_response({"error": {"code": "NOT_FOUND", "message": "Not (yet) there"}}, status=404)
     kind = "application/vnd.apple.mpegurl" if name.endswith(".m3u8") else "video/mp2t"
     return web.Response(body=data, headers={"Content-Type": kind, "Cache-Control": "no-cache, no-store"})

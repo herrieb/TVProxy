@@ -29,6 +29,7 @@ logger = logging.getLogger("tvproxy.split")
 START_TIMEOUT = 50          # the partner waits up to ~25 s for the first segments (provider B may refuse a moment)
 _ACTIVE: dict[int, str] = {}    # device id -> the partner's compose id
 _CHANNELS: dict[int, list[int]] = {}    # device id -> the live channels in its combined video (they make way)
+_LIVE: dict[int, bool] = {}             # device id -> its combined video is srv01's live compositor (changes in place)
 
 
 class SplitError(Exception):
@@ -170,7 +171,9 @@ async def _start(request: web.Request, update: bool) -> web.Response:
         wanted = [w for w in (wa, wb) if w]
         if wanted:
             playing = [x for x in (app_api._int(v) for v in (body.get("playing") or [])) if x is not None]
-            if update:                            # the channels of this TV's combined video make way too
+            # the channels of this TV's combined video make way only when it changes in place (srv01's live
+            # compositor closes the old screen first); a replacement holds them until the new video has pictures
+            if update and body.get("inplace") and _LIVE.get(request["device"]["id"]):
                 playing += _CHANNELS.get(request["device"]["id"], [])
             why = check_streams(await app_api.streams_status_data(request), wanted, playing)
             if why:
@@ -198,6 +201,7 @@ async def _start(request: web.Request, update: bool) -> web.Response:
     if not kept:
         _ACTIVE[dev] = str(data.get("id") or "")
         _CHANNELS[dev] = [cid for _src, cid in wanted]
+        _LIVE[dev] = bool(data.get("live"))
     logger.info("split-%s device=%s id=%s encoder=%s kept=%s", "update" if update else "start", dev, data.get("id"),
                 data.get("encoder"), kept)
     return web.json_response({"id": data.get("id"), "url": data["url"], "encoder": data.get("encoder"),
@@ -234,6 +238,7 @@ async def app_split_stop(request: web.Request) -> web.Response:
     cid = str((body or {}).get("id") or _ACTIVE.get(dev) or "") if isinstance(body, dict) else _ACTIVE.get(dev, "")
     _ACTIVE.pop(dev, None)
     _CHANNELS.pop(dev, None)
+    _LIVE.pop(dev, None)
     p = partner_mod.get(app_api._db_path(request))
     if p is None or not cid:
         return web.json_response({"stopped": False})

@@ -36,6 +36,8 @@ def fake_gst(monkeypatch, tmp_path):
     monkeypatch.setattr(compose, "RETRY_DELAY", 0.05)
     split_mod._ACTIVE.clear()
     split_mod._CHANNELS.clear()
+    split_mod._LIVE.clear()
+    monkeypatch.setitem(compose._GST, "until", 0.0)
     return log
 
 
@@ -166,6 +168,113 @@ async def test_gpu_then_software_then_ffmpeg(fake_gst, tmp_path, monkeypatch):
         await comp.close()
 
 
+async def test_a_replacement_whose_screens_do_not_play_keeps_the_old_video(fake_gst, tmp_path):
+    """A new video (not in place) that has only its backdrop is not ready: the old one stays (kept)."""
+    comp = compose.Composer(str(tmp_path / "out"))
+    good = [{"src": "http://pi/a", "key": "a", "live": True}, {"src": "http://pi/b", "key": "b", "live": True}]
+    c = await comp.start("tv", good, compose.clean_options({}))
+    try:
+        assert await comp.wait_ready(c, timeout=5)
+        bad = [{"src": "http://srv/broken1", "key": "x", "live": True}, {"src": "http://srv/broken2", "key": "y", "live": True}]
+        new = await comp.start("tv", bad, compose.clean_options({}), replace=c.id)
+        assert await _until(new.video_ready)                             # segments of the backdrop come at once
+        assert not new.ready() and not await comp.wait_ready(new, timeout=1.0)
+        assert await comp.settle(new, False) is c and comp.current is c and not c.stopped
+    finally:
+        await comp.close()
+
+
+def test_a_later_worker_run_goes_on_with_the_numbers():
+    first = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-TARGETDURATION:2\n" \
+            "#EXTINF:2.0,\ns00000.ts\n#EXTINF:2.0,\ns00001.ts\n"
+    out = compose.rewrite_playlist(first, 40, 1)
+    assert "#EXT-X-MEDIA-SEQUENCE:40" in out and "#EXT-X-DISCONTINUITY-SEQUENCE:0" in out
+    assert out.index("#EXT-X-DISCONTINUITY\n") < out.index("s00040.ts") < out.index("s00041.ts")
+    later = first.replace("SEQUENCE:0", "SEQUENCE:5").replace("s00000", "s00005").replace("s00001", "s00006") \
+        + "#EXT-X-ENDLIST\n"
+    out = compose.rewrite_playlist(later, 40, 1)
+    assert "#EXT-X-MEDIA-SEQUENCE:45" in out and "#EXT-X-DISCONTINUITY-SEQUENCE:1" in out
+    assert "#EXT-X-DISCONTINUITY\n" not in out and "ENDLIST" not in out and "s00046.ts" in out
+
+
+async def test_a_restarted_worker_does_not_restart_the_tvs_numbers(fake_gst, tmp_path, monkeypatch):
+    """The worker dies (a restart): the TV's playlist goes on (media sequence up, a discontinuity), not from 0."""
+    monkeypatch.setenv("FAKE_GST_EXIT_AFTER", "6")
+    comp = compose.Composer(str(tmp_path / "out"))
+    c = await comp.start("tv", [{"src": "a", "live": True}, {"src": "b", "live": True}], compose.clean_options({}))
+    seen = []
+    try:
+        end = time.monotonic() + 8
+        while time.monotonic() < end and c.runs < 3:
+            data = c.playlist()
+            if data:
+                seen.append(data.decode())
+            await asyncio.sleep(0.03)
+        assert c.runs >= 3, c.tail
+        seqs = [int(re.search(r"#EXT-X-MEDIA-SEQUENCE:(\d+)", t).group(1)) for t in seen]
+        assert seqs == sorted(seqs) and seqs[-1] >= 6, seqs
+        assert not any("ENDLIST" in t for t in seen)
+        names = [n for t in seen for n in re.findall(r"s\d{5}\.ts", t)]
+        firsts = [n for t in seen for n in re.findall(r"#EXT-X-DISCONTINUITY\n#EXTINF[^\n]*\n(s\d{5}\.ts)", t)]
+        assert firsts and min(int(n[1:6]) for n in firsts) >= 6, firsts     # the second run starts after the first
+        assert len(set(names)) == max(int(n[1:6]) for n in names) + 1 - min(int(n[1:6]) for n in names)
+        last = re.findall(r"s\d{5}\.ts", seen[-1])[-1]
+        assert c.segment_path(last).exists()
+    finally:
+        await comp.close()
+
+
+async def test_falling_back_to_ffmpeg_fits_the_wait_and_gstreamer_rests(fake_gst, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_GST_NOTHING", "1")
+    monkeypatch.setattr(compose, "vaapi_ok", lambda: True)
+    monkeypatch.setattr(compose, "FIRST_SEGMENT", 0.6)
+    script = tmp_path / "ffmpeg"
+    script.write_text("#!/bin/sh\nfor a; do last=$a; done\nd=$(dirname $last)\n"
+                      "printf '\\107' > $d/s00000.ts; printf '\\107' > $d/s00001.ts\n"
+                      "printf '#EXTM3U\\n#EXTINF:2,\\ns00000.ts\\n#EXTINF:2,\\ns00001.ts\\n' > $last\nsleep 5\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("TVPROXY_FFMPEG", str(script))
+    comp = compose.Composer(str(tmp_path / "out"))
+    c = await comp.start("tv", [{"src": "a", "live": True}, {"src": "b", "live": True}], compose.clean_options({}))
+    try:
+        # GPU 0.6 s + software 0.6 s + ffmpeg: longer than the 1 s asked, but each fallback gets its time
+        assert await comp.wait_ready(c, timeout=1.0)
+        assert c.engine == "ffmpeg"
+        assert compose.gst_ok() is False                       # GStreamer made nothing: not asked again for a while
+    finally:
+        await comp.close()
+
+
+async def test_the_split_channels_make_way_only_for_an_in_place_change(pair, fake_gst, monkeypatch):
+    """srv01 on ffmpeg (or no inplace): the old video holds its stream until the new one plays, so a swap of the
+    one partner stream is refused, not started into a 403."""
+    pi, srv = pair
+    await _connect(pi, srv)
+    await partner_mod.sync_once(pi["db"], force=True)
+    await _status(monkeypatch)
+    monkeypatch.setenv("TVPROXY_COMPOSE_ENGINE", "ffmpeg")
+    npo, trt, aspor = _local(pi, "nl-npo-1"), _partner_channel(pi, "tr-trt-1"), _partner_channel(pi, "tr-a-spor")
+    split_mod._LIVE.clear()
+    for d in range(1, 20):                                     # whatever this TV's device id is
+        split_mod._CHANNELS[d] = [trt["id"]]
+        split_mod._LIVE[d] = False
+    busy = [{"kind": "live", "channel_id": trt["id"], "viewers": 1, "mine": False, "source": "partner"}]
+    await _status(monkeypatch, partner_free=0, uses=busy)
+    body = {"a": {"channel": npo["id"]}, "b": {"channel": aspor["id"]}, "inplace": True}
+    r = await pi["client"].post(f"{API}/split/update", json=body, headers=H(pi["token"]))
+    assert r.status == 409 and (await r.json())["error"]["code"] == "STREAMS_BUSY"
+    # a live compositor that changes in place: screen 2's channel closes first, so it may
+    for d in range(1, 20):
+        split_mod._LIVE[d] = True
+    monkeypatch.setenv("TVPROXY_COMPOSE_ENGINE", "gst")
+    r = await pi["client"].post(f"{API}/split/update", json=dict(body, inplace=False), headers=H(pi["token"]))
+    assert r.status == 409, "without inplace the old video holds the stream"
+    r = await pi["client"].post(f"{API}/split/update", json=body, headers=H(pi["token"]))
+    assert r.status == 200, await r.text()
+    await pi["client"].post(f"{API}/split/stop", json={}, headers=H(pi["token"]))
+
+
+
 def test_auto_engine_asks_gstreamer_once(monkeypatch):
     calls = []
 
@@ -240,7 +349,10 @@ async def test_the_tv_changes_a_screen_without_a_new_video(pair, fake_gst, monke
     assert out3["same"] and out3["changed"] == [0]
     assert await _until(lambda: len(_cmds(fake_gst)) > n) and [x["slot"] for x in _cmds(fake_gst)[n:]] == [0]
     # the old way still works (an older TV): a new video
-    r4 = await pi["client"].post(f"{API}/split/update", json=dict(body, layout="big"), headers=H(pi["token"]))
+    # (the same channels: they are open already, no stream needs to make way)
+    r4 = await pi["client"].post(f"{API}/split/update",
+                                 json=dict(body, a={"channel": _local(pi, "nl-espn-1")["id"]},
+                                           b={"channel": aspor["id"]}, layout="big"), headers=H(pi["token"]))
     out4 = await r4.json()
     assert out4["same"] is False and out4["url"] != out["url"]
     stop = await pi["client"].post(f"{API}/split/stop", json={}, headers=H(pi["token"]))
@@ -327,6 +439,86 @@ def test_real_gstreamer_swaps_screen_two_while_the_output_goes_on(tmp_path):
             assert [s["codec_name"] for s in streams] == ["h264", "aac", "aac", "aac"]
             assert streams[0]["width"] == 1920 and streams[0]["height"] == 1080
             assert [s.get("tags", {}).get("language") for s in streams[1:]] == ["mul", "qaa", "mis"]
+        send(op="stop")
+        assert p.wait(timeout=10) == 0
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
+def _worker(out: Path):
+    """A real worker (software); returns (process, events, send)."""
+    import threading
+    p = subprocess.Popen([compose.gst_python(), "-u", str(WORKER), "--out", str(out), "--mode", "software"],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         env=compose.gst_env())
+    events: list[dict] = []
+    threading.Thread(target=lambda: events.extend(json.loads(x) for x in p.stdout), daemon=True).start()
+
+    def send(**msg):
+        p.stdin.write(json.dumps(msg) + "\n")
+        p.stdin.flush()
+    return p, events, send
+
+
+def _wait_for(events, cond, timeout=30.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        hit = [e for e in list(events) if cond(e)]
+        if hit:
+            return hit[-1]
+        time.sleep(0.1)
+    return None
+
+
+@pytest.mark.skipif(not _have_gst(), reason="no GStreamer / PyGObject")
+def test_real_gstreamer_backdrop_is_there_from_the_start(tmp_path):
+    """The default backdrop (theme) is pushed once the output runs, not into the stopped appsrc while it is built."""
+    out = tmp_path / "hls"
+    out.mkdir()
+    p, events, send = _worker(out)
+    try:
+        assert _wait_for(events, lambda e: e.get("ev") == "started"), events
+        send(op="layout", rects=[{"left": 0, "top": 270, "width": 960, "height": 540},
+                                 {"left": 960, "top": 270, "width": 960, "height": 540}], small=[False, False],
+             backdrop="theme", colors=[], sel=0)
+        send(op="status")
+        st = _wait_for(events, lambda e: e.get("ev") == "status")
+        assert st and st["backdrop_ok"] is True, events
+        if shutil.which("ffmpeg"):                      # and it is in the picture (the theme: not black)
+            end = time.monotonic() + 30
+            while time.monotonic() < end and not (out / "s00002.ts").exists():
+                time.sleep(0.2)
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out / "s00001.ts"), "-frames:v", "1", "-vf",
+                                  "scale=4:4", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+            assert len(raw) == 48 and max(raw) > 60, list(raw)
+        send(op="stop")
+        assert p.wait(timeout=10) == 0
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
+@pytest.mark.skipif(not _have_gst(), reason="no GStreamer / PyGObject")
+def test_real_gstreamer_recording_starts_at_its_position(tmp_path):
+    """A recording with an offset: the seek waits until its pictures flow, and the first one shown is there."""
+    rec = tmp_path / "rec.ts"
+    make = ("import sys, gi; gi.require_version('Gst', '1.0'); from gi.repository import Gst; Gst.init(None); "
+            "p = Gst.parse_launch('videotestsrc num-buffers=375 ! video/x-raw,width=640,height=360,framerate=25/1 ! "
+            "x264enc key-int-max=25 speed-preset=1 ! h264parse ! mpegtsmux ! filesink location=' + sys.argv[1]); "
+            "p.set_state(Gst.State.PLAYING); "
+            "m = p.get_bus().timed_pop_filtered(60 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR); "
+            "p.set_state(Gst.State.NULL); sys.exit(0 if m and m.type == Gst.MessageType.EOS else 1)")
+    assert subprocess.run([compose.gst_python(), "-c", make, str(rec)], env=compose.gst_env(),
+                          timeout=90).returncode == 0
+    out = tmp_path / "hls"
+    out.mkdir()
+    p, events, send = _worker(out)
+    try:
+        send(op="input", slot=0, req=1, src=str(rec), live=False, offset=10)
+        ev = _wait_for(events, lambda e: e.get("ev") == "input" and e.get("slot") == 0 and e.get("state") == "playing")
+        assert ev, events
+        assert ev["pos"] >= 5.0, ev                     # not from the start (0 s): near 10 s (a key frame)
         send(op="stop")
         assert p.wait(timeout=10) == 0
     finally:

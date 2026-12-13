@@ -49,6 +49,7 @@ PROG = ",interlace-mode=progressive,pixel-aspect-ratio=1/1"   # what the composi
 OPEN_WAIT = 25.0                       # an input without a first picture this long is opened again
 LOST_AFTER = 1.5                       # no new picture from a playing input this long: "Reconnecting…"
 RETRY = (1.0, 2.0, 3.0, 5.0, 8.0, 10.0)
+SEEK_TRIES = 20                        # a recording's seek that keeps failing: it plays from where it is
 LANGS = ("mul", "qaa", "mis")          # the mix, screen 1, screen 2 (ISO 639-2 codes GStreamer knows)
 TRACK_NAMES = ("Both screens", "Screen 1", "Screen 2")
 _URL = re.compile(r"((?:https?|rtsp|udp|file)://[^/\s'\"]*)[^\s'\"]*")
@@ -149,6 +150,9 @@ class Input:
         self.started = time.monotonic()
         off = float(spec.get("offset") or 0)
         self.seeked = not (off > 0 and not spec.get("live"))    # True: no seek needed
+        self.seek_busy = False                 # a seek is asked of the main loop
+        self.seek_tries = 0
+        self.pos = -1.0                        # the stream time of its first picture shown (s; -1: none yet)
         self.dead = False
         self.has_video = self.has_audio = False
         self._build()
@@ -249,12 +253,22 @@ class Input:
         sample = sink.emit("pull-sample")
         if sample is None or self.dead:
             return Gst.FlowReturn.OK
-        if not self.seeked:                     # pictures from before the seek to the position
+        if not self.seeked:
+            # a recording from its position: the seek works once the video branch is linked and has data (this
+            # picture proves it); the pictures before the seek are not shown
+            if not self.seek_busy:
+                self.seek_busy = True
+                GLib.idle_add(self._seek)
             return Gst.FlowReturn.OK
         now = time.monotonic()
         self.last_frame = now
         if not self.first_frame:
             self.first_frame = now
+            buf, seg = sample.get_buffer(), sample.get_segment()
+            if buf is not None and seg is not None and buf.pts != Gst.CLOCK_TIME_NONE:
+                st = seg.to_stream_time(Gst.Format.TIME, buf.pts)
+                if st != Gst.CLOCK_TIME_NONE and st >= 0:
+                    self.pos = st / Gst.SECOND
             GLib.idle_add(self.w.input_playing, self)
         self.w.push_picture(self, sample.get_buffer())
         return Gst.FlowReturn.OK
@@ -268,16 +282,26 @@ class Input:
             self.w.input_failed(self, mask(err.message))
         elif t == Gst.MessageType.EOS:
             self.w.input_ended(self)
-        elif t == Gst.MessageType.STATE_CHANGED and msg.src == self.pipe and not self.seeked:
-            if msg.parse_state_changed()[1] == Gst.State.PLAYING:
-                self.seeked = True
-                off = float(self.spec.get("offset") or 0)
-                if off > 0 and not self.live:          # a recording from its position
-                    self.pipe.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
-                                          int(off * Gst.SECOND))
+
+    def _seek(self):
+        """(main loop) Seek to the recording's position; only a seek that worked counts, else the next picture tries
+        again (a few times, then it plays from where it is rather than not at all)."""
+        if self.dead or self.seeked:
+            return False
+        off = float(self.spec.get("offset") or 0)
+        ok = self.pipe.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
+                                   int(off * Gst.SECOND))
+        self.seek_tries += 1
+        if ok:
+            self.seeked = True
+        elif self.seek_tries >= SEEK_TRIES:
+            log(f"input {self.slot}: the seek to {off:.0f} s did not work; it plays from where it is")
+            self.seeked = True
+        self.seek_busy = False
+        return False
 
     def start(self):
-        # the sinks do not wait for a first picture (async off): PLAYING at once, then the seek
+        # the sinks do not wait for a first picture (async off): PLAYING at once, the seek at the first picture
         if self.pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             GLib.idle_add(self.w.input_failed, self, "the input did not open")
 
@@ -319,6 +343,7 @@ class Worker:
                                  {"left": 960, "top": 270, "width": 960, "height": 540}],
                        "small": [False, False], "backdrop": "theme", "colors": [], "sel": 0}
         self.volumes = [1.0, 0.0]
+        self.bd_ok = False                     # the backdrop picture was taken by its appsrc
         self.tag = f"bt{os.getpid()}"
         self.started = False
         self._build()
@@ -433,7 +458,6 @@ class Worker:
             p.add(q)
             tees[i].link(q)
             self._track(q, i + 1, 258 + i)
-        self.push_backdrop()
         bus = p.get_bus()
         bus.add_signal_watch()
         bus.connect("message", self._on_message)
@@ -473,12 +497,15 @@ class Worker:
 
     # -- live changes
     def push_backdrop(self):
+        """The backdrop picture (imagefreeze repeats it). An appsrc drops what it gets before it runs (NULL): it is
+        pushed when the output plays, and again until one was taken."""
         kind, colors = self.layout["backdrop"], self.layout["colors"]
         data = backdrop_rgb(kind if kind != "blur" else "black", colors)
         buf = Gst.Buffer.new_wrapped(data)
         buf.pts = 0
         buf.duration = Gst.CLOCK_TIME_NONE
-        self.bd_src.emit("push-buffer", buf)
+        self.bd_ok = self.bd_src.emit("push-buffer", buf) == Gst.FlowReturn.OK
+        return self.bd_ok
 
     def apply_layout(self, msg: dict):
         rects = msg.get("rects")
@@ -501,7 +528,7 @@ class Worker:
         if self.layout["small"][0] and not self.layout["small"][1]:
             self.vpads[0].set_property("zorder", 4)
             self.vpads[1].set_property("zorder", 2)
-        if (self.layout["backdrop"], tuple(self.layout["colors"])) != old_bd:
+        if (self.layout["backdrop"], tuple(self.layout["colors"])) != old_bd or not self.bd_ok:
             self.push_backdrop()
         self.blur_pad.set_property("alpha", self.blur_alpha if self.layout["backdrop"] == "blur" else 0.0)
         self.blur_sel.set_property("active-pad", self.blur_in[self.layout["sel"]])
@@ -527,7 +554,7 @@ class Worker:
         b.duration = Gst.CLOCK_TIME_NONE
         self.vsrcs[inp.slot].emit("push-buffer", b)
 
-    def _show(self, slot: int, state: str, error: str = ""):
+    def _show(self, slot: int, state: str, error: str = "", **extra):
         self.state[slot] = state
         playing = state == "playing"
         self.vpads[slot].set_property("alpha", 1.0 if playing else 0.0)
@@ -537,6 +564,7 @@ class Worker:
         ev = {"ev": "input", "slot": slot, "state": state, "gen": self.gens[slot], "req": self.reqs[slot]}
         if error:
             ev["error"] = error[:300]
+        ev.update(extra)
         emit(**ev)
 
     def set_input(self, slot: int, spec: dict | None, keep_state: bool = False):
@@ -569,7 +597,7 @@ class Worker:
         if self.inputs[inp.slot] is inp:
             self.fails[inp.slot] = 0
             self.played[inp.slot] = True
-            self._show(inp.slot, "playing")
+            self._show(inp.slot, "playing", pos=round(inp.pos, 2))
         return False
 
     def _retry(self, inp: Input, why: str, state: str):
@@ -627,7 +655,7 @@ class Worker:
 
     def status(self) -> dict:
         return {"ev": "status", "states": list(self.state), "gens": list(self.gens), "encoder": self.mode,
-                "volumes": self.volumes, "layout": self.layout["backdrop"]}
+                "volumes": self.volumes, "layout": self.layout["backdrop"], "backdrop_ok": self.bd_ok}
 
     # -- control
     def on_command(self, msg: dict):
@@ -693,6 +721,8 @@ class Worker:
             return 3
         if self.mode == "va":
             self.va_context = self.comp.get_context("gst.va.display.handle")
+        if not self.push_backdrop():           # (it runs now; a layout command pushes again if this was early)
+            log("the backdrop was not taken yet")
         threading.Thread(target=self._stdin, daemon=True).start()
         GLib.timeout_add(250, self._watch)
         self.loop.run()
