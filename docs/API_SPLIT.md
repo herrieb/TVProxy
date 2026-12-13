@@ -18,8 +18,11 @@ Base: `/api/app/v1`, the same auth as every App API call (`Authorization: Bearer
     `"tracks": ["both", "1", "2"]` (the video's sound tracks in order: the mix, screen 1, screen 2).
   - `"tracks": true` in the body: the client switches the sound tracks itself (`video.audioTracks`); track 1 is
     then both screens (the selected one loud). Without it track 1 follows `"audio"` (srv01 changes the mix).
-  - The channels in the TV's running combined video count as free for its own update (swap a Turkish channel for
-    another on srv01's one stream).
+  - The channels in the TV's running combined video count as free for its own update only when it is in place
+    (`inplace: true` and the running video is `live`: srv01 closes the old screen first). A replacement (no
+    `inplace`, or srv01 on ffmpeg) keeps the old video and its streams until the new one plays, so a swap that needs
+    the stream it holds is refused (`409 STREAMS_BUSY`); channels that stay the same need no stream.
+  - A replacement counts as working only when its screens show pictures (not only the backdrop): else `kept: true`.
 - 12 Dec (night), **the TV's split screen as one video** (docs/PARTNER.md "Split screen on the TV"): an LG plays
   one `<video>` at a time, so webOS 1.36.0 asks the Pi `POST /split/start` and plays the one URL it gets (a
   combined 1920x1080 HLS made on srv01). New App API calls on the Pi, additive (Android and desktop keep their two

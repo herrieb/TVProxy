@@ -179,6 +179,17 @@ so 1 channel never drops", and "send both sound streams so switching can go inst
 - **Fallbacks**: `TVPROXY_COMPOSE_ENGINE=auto` (default: GStreamer when `gst_compose.py --probe` finds the
   elements), `gst` or `ffmpeg`. GPU fails → software in the same compose (same URL); GStreamer makes nothing →
   ffmpeg in the same compose. `TVPROXY_GST_PYTHON` = the python with PyGObject (default `/usr/bin/python3`).
+- **Ready** = segments *and* the screens asked for play (the worker's `input … playing`); a replacement whose
+  screens do not play is not ready, so the old video stays (`kept`). A first start whose screen still loads after
+  the wait plays anyway (that half says "Loading…").
+- **A worker that restarts** (it crashed, or GPU → software) writes into a new folder `r<run>/`; the playlist the TV
+  gets is rewritten (`compose.rewrite_playlist`): the segment numbers and media sequence go on from the last run,
+  with `EXT-X-DISCONTINUITY` before the new run's first segment (hlssink always starts at `s00000` / sequence 0).
+- **A recording's position**: the seek is made after its first picture (the branch is linked then) and counts only
+  when it worked (else the next picture tries again); the `playing` event says `pos` (the stream time shown first).
+- **Timing**: each mode gets `FIRST_SEGMENT` (10 s) to write something; start waits `READY_WAIT` (25 s) and up to
+  `MODE_GRACE` (15 s) more after a fallback (within the Pi's 50 s). GStreamer that made nothing at runtime is not
+  used for new composes for 10 min (ffmpeg instead).
 - `GET /compose/status` also says `"gst": true|false`; `/compose/start` answers `engine`, `live`, `tracks`,
   `inputs` (each screen's state), and on an in-place change `same: true` and `changed` (the screens opened again).
 - Measured on srv01 (HANDOVER 7c): ready in ~6 s, 0.7 cores (ffmpeg: 1.07), a swap / layout change / jump keeps
