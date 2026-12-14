@@ -837,9 +837,17 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
   every button a key of the app; taken out again on the user's word.)
 - **The game has its own clock** (60 frames a second), not the picture's: a
   slow screen must not make the game slow, and the keys must not wait for the
-  screen.  The frame rate is shown in the line under the game ("52 fps"), so
+  screen.  The frame rate is shown in the line under the game ("38 fps"), so
   the speed on the TV can be seen.  jsnes needs about 2.4 ms a frame on this
-  server; the TV's CPU is slower, so the game can be slower than 60 fps there.
+  server; the TV's CPU is about 9 times slower, so the game runs at ~38 fps
+  there (the NES wants 60, so the game is a bit slow).  The loop must not
+  chase the frames it missed: that only makes the CPU hotter and the picture
+  slower (found on the TV).
+- **The save state** of a game: rewind (412) saves it, forward (417) loads it.
+  The state (the CPU, the picture and the sound) is ~1 MB of JSON, kept in the
+  TV's storage per game; the games page shows "a saved game" on the card.
+- The games page shows the **cover like the films** (the same poster cards)
+  and the **story of the game under it** (not while the game is running).
 - **Live TV next to the game**: the red key puts the channel on the right
   half and the game on the left (the game is a canvas, the channel is the
   video: the LG plays one video, so the two halves are one video and one

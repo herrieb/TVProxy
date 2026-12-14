@@ -56,6 +56,7 @@
       // jsnes 2.0: the buttons are 0-based (A=0, B=1, Select=2, Start=3, Up=4 ...)
       var BTN = { a: 0, b: 1, select: 2, start: 3, up: 4, down: 5, left: 6, right: 7 };
       var held = {};
+      var loaded = false;               // the ROM is loaded (no ROM, no frames)
       var presses = [];                 // the last buttons that went down (for the tests)
       return {
         presses: presses,
@@ -63,8 +64,10 @@
           var view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
           nes.loadROM(view);
           fixPalette();                 // the ROM may have brought its own palette
+          loaded = true;
         },
         frame: function (pad, taps) {
+          if (!loaded) return;                    // no ROM: nothing to run
           for (var name in BTN) {
             var down = !!pad[name] || !!(taps && taps[name]);
             if (down && !held[name]) {
@@ -79,7 +82,14 @@
           // a key that is not held any more is released after the frame: the game has seen it
           for (var n2 in BTN) if (held[n2] && !pad[n2]) { nes.controllers[1].buttonUp(BTN[n2]); held[n2] = false; }
         },
-        stop: function () { nes.stop(); }
+        stop: function () { nes.stop(); },
+        /** The state of the game (the CPU, the picture and the sound), as text. */
+        save: function () {
+          try { return JSON.stringify(nes.toJSON()); } catch (e) { return ''; }
+        },
+        restore: function (text) {
+          try { nes.fromJSON(JSON.parse(text)); return true; } catch (e) { return false; }
+        }
       };
     }
   };
@@ -243,8 +253,9 @@
     open.acc += now - (open.last || now);
     open.last = now;
     var frames = 0;
-    while (open.acc >= FRAME_MS && frames < 5) { open.acc -= FRAME_MS; frames++; }
-    if (open.acc > FRAME_MS * 5) open.acc = 0;     // too slow: do not chase it
+    // one frame a tick.  When the TV is too slow for 60 frames a second, the game
+    // runs slower (the NES needs 60) - the CPU is not asked for more than it can do.
+    if (open.acc >= FRAME_MS) { open.acc -= FRAME_MS; frames = 1; if (open.acc > FRAME_MS) open.acc = 0; }
     try {
       for (var i = 0; i < frames; i++) {
         pollGamepad();
@@ -266,7 +277,9 @@
       open.fpsAt = now;
       if (root.Emulators && root.Emulators.onFps) root.Emulators.onFps(open.fps);
     }
-    var wait = Math.max(1, Math.round(FRAME_MS - open.acc));
+    // the rest of this tick: the tick is 60 times a second, or as long as a frame takes
+    var spent = Date.now() - now;
+    var wait = Math.max(1, Math.round(FRAME_MS - spent));
     open.timer = setTimeout(step, wait);
   }
 
@@ -299,6 +312,17 @@
     };
   }
 
+  /** The state of the game that is running (empty when there is none). */
+  function saveState() {
+    if (!open) return '';
+    try { return open.game.save ? open.game.save() : ''; } catch (e) { return ''; }
+  }
+
+  function loadState(text) {
+    if (!open || !text) return false;
+    try { return open.game.restore ? !!open.game.restore(text) : false; } catch (e) { return false; }
+  }
+
   function resetPad() {
     for (var k in pad) pad[k] = false;
   }
@@ -324,6 +348,8 @@
     supported: supported,
     systems: Object.keys(CORES),
     lunaEvent: lunaEvent,
+    saveState: saveState,
+    loadState: loadState,
     mapping: function () { return copyMapping(mapping); },
     setMapping: function (m) { mapping = copyMapping(m); },
     defaultMapping: function () { return copyMapping(null); },

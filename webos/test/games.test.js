@@ -7,10 +7,16 @@ const fs = require('fs');
 const path = require('path');
 const { boot, closeAll, settle, key } = require('./helpers.js');
 
-/** A tiny but real iNES ROM: the header, one PRG bank, CHR in RAM. */
-function nesRom() {
-  const rom = new Uint8Array(16 + 16384);
+/** A tiny but real iNES ROM: the header, one PRG bank, CHR in RAM.
+ *  The program is an endless jump (the reset vector points at it), so the
+ *  emulator has something to do and the picture is the background. */
+function nesRom(w) {
+  // the ROM must come from the same world as the emulator (the window)
+  const rom = w ? w.eval('new Uint8Array(16 + 16384)') : new Uint8Array(16 + 16384);
   rom.set([0x4e, 0x45, 0x53, 0x1a, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  rom[16] = 0x4c; rom[17] = 0x00; rom[18] = 0x80;      // JMP $8000
+  const vectors = 16 + 16384 - 6;                      // $FFFA, $FFFC, $FFFE
+  for (let i = 0; i < 3; i++) { rom[vectors + i * 2] = 0x00; rom[vectors + i * 2 + 1] = 0x80; }
   return rom;
 }
 
@@ -21,18 +27,24 @@ const GAMES = {
   ],
 };
 
-function routes(extra = {}) {
-  // the first match wins, so the ROM comes before the list of games
-  return Object.assign({
-    '/games/7/rom': () => ({ __raw: nesRom() }),
-    '/games': () => GAMES,
-  }, extra);
+/** Boots the app with the games page.  The ROM is made inside the window: the
+ *  emulator and the ROM have to come from the same world (jsdom and node do not
+ *  share their typed arrays). */
+function bootGames(extra = {}, store = {}) {
+  const r = {};
+  const app = boot({ routes: r, store: store });
+  r['/games/7/rom'] = () => ({ __raw: nesRom(app.w) });   // the first match wins
+  r['/games'] = () => GAMES;
+  Object.assign(r, extra);                                 // a test can change them
+  return app;
 }
 
 test.after(() => closeAll());
+// every test closes its window: a game that keeps running would eat the CPU of the next test
+test.afterEach(() => closeAll());
 
 test('the menu has a Games item and it opens the list of games', async () => {
-  const { w, d, calls, errors } = boot({ routes: routes() });
+  const { w, d, calls, errors } = bootGames();
   await settle();
   const menu = d.querySelector('[data-id="menu-games"]');
   assert.ok(menu, 'no Games item in the menu');
@@ -48,7 +60,7 @@ test('the menu has a Games item and it opens the list of games', async () => {
 });
 
 test('an empty library says so', async () => {
-  const { w, d } = boot({ routes: routes({ '/games': () => ({ items: [] }) }) });
+  const { w, d } = bootGames({ '/games': () => ({ items: [] }) });
   await settle();
   d.querySelector('[data-id="menu-games"]').click();
   await settle();
@@ -57,7 +69,7 @@ test('an empty library says so', async () => {
 });
 
 test('a game that this TV cannot run says so instead of starting', async () => {
-  const { w, d } = boot({ routes: routes() });
+  const { w, d } = bootGames();
   await settle();
   d.querySelector('[data-id="menu-games"]').click();
   await settle();
@@ -70,7 +82,7 @@ test('a game that this TV cannot run says so instead of starting', async () => {
 });
 
 test('a NES game is fetched and started, and Back closes it', async () => {
-  const { w, d, calls, errors } = boot({ routes: routes() });
+  const { w, d, calls, errors } = bootGames();
   // jsdom has no canvas: the emulator needs one
   const ctx = new Proxy({}, {
     get(o, k) {
@@ -100,7 +112,7 @@ test('a NES game is fetched and started, and Back closes it', async () => {
 });
 
 test('the picture the emulator draws is opaque and in the right colours', async () => {
-  const { w, d } = boot({ routes: routes() });
+  const { w, d } = bootGames();
   const drawn = [];
   const ctx = new Proxy({}, {
     get(o, k) {
@@ -132,7 +144,7 @@ test('the picture the emulator draws is opaque and in the right colours', async 
 });
 
 test('the keys of a game can be changed (Settings → Game controls) and are remembered', async () => {
-  const { w, d } = boot({ routes: routes() });
+  const { w, d } = bootGames();
   await settle();
   // open the settings and then the key page
   d.querySelector('[data-id="menu-settings"]').click();
@@ -158,7 +170,7 @@ test('the keys of a game can be changed (Settings → Game controls) and are rem
 });
 
 test('a key that is mapped is what the game gets', async () => {
-  const { w } = boot({ routes: routes(), store: { gameKeys: { remote: { 13: 'b' } } } });
+  const { w } = bootGames({}, { gameKeys: { remote: { 13: 'b' } } });
   await settle();
   const map = w.Emulators.mapping();
   assert.strictEqual(map.remote['13'], 'b', 'the saved mapping is not used');
@@ -167,7 +179,7 @@ test('a key that is mapped is what the game gets', async () => {
 });
 
 test('the keys of the game can be changed from inside the game', async () => {
-  const { w, d } = boot({ routes: routes() });
+  const { w, d } = bootGames();
   const ctx = new Proxy({}, {
     get(o, k) {
       if (k in o) return o[k];
@@ -208,7 +220,7 @@ test('the keys of the game can be changed from inside the game', async () => {
 });
 
 test('live TV can play next to the game', async () => {
-  const { w, d } = boot({ routes: routes() });
+  const { w, d } = bootGames();
   const ctx = new Proxy({}, {
     get(o, k) {
       if (k in o) return o[k];
@@ -235,7 +247,7 @@ test('live TV can play next to the game', async () => {
 });
 
 test('a quick tap of a key reaches the game (a press and a release between two frames)', async () => {
-  const { w, d } = boot({ routes: routes() });
+  const { w, d } = bootGames();
   const ctx = new Proxy({}, {
     get(o, k) {
       if (k in o) return o[k];
@@ -272,7 +284,7 @@ test('a quick tap of a key reaches the game (a press and a release between two f
 });
 
 test('a controller is for the game only: it does not drive the app', async () => {
-  const { w, d } = boot({ routes: routes() });
+  const { w, d } = bootGames();
   const ctx = new Proxy({}, {
     get(o, k) {
       if (k in o) return o[k];
@@ -305,7 +317,7 @@ test('a controller is for the game only: it does not drive the app', async () =>
 });
 
 test('a controller can be paired with the TV from the app itself', async () => {
-  const { w, d } = boot({ routes: routes() });
+  const { w, d } = bootGames();
   const calls = [];
   // the TV's own bluetooth service (the modern luna API of webOS 4+)
   w.webOS = { service: { request: (uri, req) => {
@@ -332,5 +344,40 @@ test('a controller can be paired with the TV from the app itself', async () => {
   d.querySelector('[data-id="bp-11:22:33:44:55:66"]').click();
   await settle();
   assert.ok(calls.some((c) => c.method === 'adapter/pair' && c.params.address === '11:22:33:44:55:66'), 'the pairing did not happen');
+  w.close();
+});
+
+test('a game can be saved and loaded again', async () => {
+  const { w, d } = bootGames();
+  const ctx = new Proxy({}, {
+    get(o, k) {
+      if (k in o) return o[k];
+      if (k === 'createImageData') return () => ({ data: new Uint8ClampedArray(256 * 240 * 4) });
+      return () => {};
+    },
+    set(o, k, v) { o[k] = v; return true; },
+  });
+  w.HTMLCanvasElement.prototype.getContext = () => ctx;
+  w.eval(fs.readFileSync(path.join(__dirname, '..', 'app', 'js', 'vendor', 'jsnes.js'), 'utf8'));
+  await settle();
+  d.querySelector('[data-id="menu-games"]').click();
+  await settle();
+  d.querySelector('[data-id="gm-7"]').click();
+  await settle(300);
+  // rewind saves the game
+  key(w, 412);
+  await settle(100);
+  const saved = w.localStorage.getItem('tvproxy.gameState.7');
+  assert.ok(saved, 'the game was not saved');
+  assert.ok(saved.length > 100, 'the saved game is empty');
+  assert.ok(d.getElementById('toast').textContent.includes('saved'), 'no message');
+  // forward loads it again
+  key(w, 417);
+  await settle(100);
+  assert.ok(d.getElementById('toast').textContent.includes('loaded'), 'not loaded');
+  // and the games page shows that there is a saved game
+  key(w, 461);
+  await settle();
+  assert.ok(d.querySelector('.page').textContent.includes('a saved game'), 'the card does not show it');
   w.close();
 });

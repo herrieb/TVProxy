@@ -640,7 +640,8 @@ body.game #app { display: none; }
 
 #game-story { position: absolute; left: 80px; right: 80px; top: 40px; text-align: center; color: rgba(230,233,240,.8);
   font-size: 22px; line-height: 1.4; max-height: 150px; overflow: hidden; }
-.gm-cover { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; margin-right: 14px; flex: none; }
+.gm-story { font-size: 18px; line-height: 1.35; color: var(--muted); margin-top: 6px; max-height: 78px; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 
 /* the game next to live TV: the game on the left, the channel on the right */
 body.game-tv #video { left: 960px; top: 0; width: 960px; height: 1080px; z-index: 7; }

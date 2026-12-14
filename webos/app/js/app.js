@@ -5507,13 +5507,16 @@
   function romCard(g) {
     var cover = null;
     if (g.cover) {
-      cover = h('img', { class: 'gm-cover', src: g.cover, loading: 'lazy', alt: '' });
+      cover = h('img', { src: g.cover, loading: 'lazy', alt: '' });
       cover.onerror = function () { cover.remove(); };
     }
-    return h('div', { class: 'station f', 'data-id': 'gm-' + g.id, onclick: function () { openGame(g); } },
-      cover,
-      h('div', { class: 'st-name ellipsis', text: g.title }),
-      h('div', { class: 'muted', text: (g.system_name || g.system) + (g.genre ? ' · ' + g.genre : '') + ' · ' + Math.round((g.size || 0) / 1024) + ' KB' }));
+    var saved = store.get('gameState.' + g.id, null);
+    return h('div', { class: 'poster-card f', 'data-id': 'gm-' + g.id, onclick: function () { openGame(g); } },
+      h('div', { class: 'poster' }, h('div', { class: 'poster-none', text: g.title }), cover,
+        saved ? h('div', { class: 'poster-badge ok', text: T('✓ a saved game') }) : null),
+      h('div', { class: 'poster-title ellipsis', text: g.title }),
+      h('div', { class: 'sub', text: (g.system_name || g.system) + (g.genre ? ' · ' + g.genre : '') + ' · ' + Math.round((g.size || 0) / 1024) + ' KB' }),
+      g.story ? h('div', { class: 'gm-story', text: g.story }) : null);
   }
 
   function gamesView() {
@@ -5521,7 +5524,7 @@
     if (!S.games) list.appendChild(h('div', { class: 'sub', text: T('Loading…') }));
     else if (!S.games.length) list.appendChild(h('div', { class: 'sub', text: T('No games yet. Add them on the website: Admin → Games.') }));
     else {
-      var row = h('div', { class: 'stations' });
+      var row = h('div', { class: 'posters' });
       S.games.forEach(function (g) { row.appendChild(romCard(g)); });
       list.appendChild(row);
     }
@@ -5784,7 +5787,6 @@
     S.game = { info: g };
     document.body.classList.add('game');
     gameInfo(T('Loading the game…'));
-    gameStory(g.story || '');
     var canvas = document.getElementById('game-canvas');
     fetch(S.server + '/api/app/v1/games/' + g.id + '/rom', { headers: { Authorization: 'Bearer ' + S.token } })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
@@ -5823,9 +5825,29 @@
     if (S.gameTv && S.playing) parts.push(S.playing.title || '');
     parts.push(T('Blue: the keys'));
     parts.push(T('Red: TV next to the game'));
+    parts.push(T('Rewind saves the game, forward loads it'));
     if (S.gameTv) parts.push(T('CH+ and CH− change the channel'));
     parts.push(T('Back leaves the game'));
     return parts.join(' · ');
+  }
+
+  /** The state of the game (where it was), kept on this TV. */
+  function saveGameState() {
+    if (!S.game || !window.Emulators) return;
+    var text = window.Emulators.saveState();
+    if (!text) { toast(T('The game could not be saved')); return; }
+    try {
+      store.set('gameState.' + S.game.info.id, text);
+      toast(T('The game is saved'));
+    } catch (e) { toast(T('The game could not be saved')); }
+  }
+
+  function loadGameState() {
+    if (!S.game || !window.Emulators) return;
+    var text = store.get('gameState.' + S.game.info.id, null);
+    if (!text) { toast(T('There is no saved game')); return; }
+    if (!window.Emulators.loadState(text)) { toast(T('The saved game could not be read')); return; }
+    toast(T('The saved game is loaded'));
   }
 
   function closeGame() {
@@ -5866,6 +5888,8 @@
       if (S.gameKeysOpen && gameKeysKey(k)) { e.preventDefault(); return; }
       if (k === K.BLUE) { e.preventDefault(); openGameKeys(); return; }
       if (k === K.RED) { e.preventDefault(); toggleGameTv(); return; }
+      if (k === K.REW) { e.preventDefault(); saveGameState(); return; }
+      if (k === K.FF) { e.preventDefault(); loadGameState(); return; }
       if (S.gameTv && (k === K.CH_UP || k === K.CH_DOWN)) {
         e.preventDefault();
         zap(k === K.CH_UP ? 1 : -1);
