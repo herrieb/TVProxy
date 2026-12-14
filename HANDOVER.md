@@ -819,7 +819,13 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
   does not work in webOS web apps — see the open item below).
 - The games are on the menu of the TV app (**Games**, 🎮) and in the app the
   game screen takes over the picture (a canvas, like the radio does).
-- **Live TV next to the game**: the info key puts the channel on the right
+- **A controller drives the whole app**, not only the game: the buttons of a
+  controller (over Bluetooth, or one the TV sees by itself) become keys of the
+  app (`fireKey` in app.js: a key event the app reacts to as if the remote
+  had pressed it).  The defaults: D-pad = the arrows, A = OK, B = Back,
+  X/Y = red/green, LB/RB = CH+/CH-, Start = play, the stick = the arrows.
+  Settings -> The controller changes them.
+- **Live TV next to the game**: the red key puts the channel on the right
   half and the game on the left (the game is a canvas, the channel is the
   video: the LG plays one video, so the two halves are one video and one
   canvas).  CH+/CH− zap the channel while the game is on; the info key takes
@@ -827,7 +833,8 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
 - **The keys** are remappable: Settings → Game controls, **or from inside the
   game** (the blue key opens the list of the actions over the game: OK picks
   an action, then the next key press becomes that action; the arrows move in
-  the list, Back closes it).  Choose an action
+  the list, Back closes it).  The keys of the game are the keys of the app,
+  so the controller uses the same table.  Choose an action
   (A, B, select, start, the directions) and press the key that should do it.
   The remote's keys, the buttons of a gamepad (the Gamepad API) and the
   buttons of a Bluetooth controller (the HID service) each have their own
@@ -838,7 +845,9 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
   next to the ROM (`cover-<id>.jpg`) and the app shows it on the card and the
   story on the game screen.  A game of the family is in neither of them: then
   there is no cover and no story, and that is fine.
-- Two things the jsnes 2.0.0 emulator needs (both found on the TV, not in the
-  test): the class is called `NES` (not `Nes`), and the picture it writes is
+- Three things the jsnes 2.0.0 emulator needs (all found on the TV, not in the
+  test): the class is called `NES` (not `Nes`), the picture it writes is
   `0x00RRGGBB` where a canvas wants `0xAABBGGRR` (and opaque) - without that
-  the game runs but the screen stays black.
+  the game runs but the screen stays black, and a key that is pressed and
+  released between two frames is not seen at all (the emulator reads the keys
+  once per frame): a press is now remembered for one frame (`tapped`).

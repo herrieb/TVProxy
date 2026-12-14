@@ -77,7 +77,8 @@ function boot(opts = {}) {
 function closeAll() { while (opened.length) opened.pop().close(); }
 
 const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
-const key = (w, code) => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { keyCode: code, bubbles: true }));
+const key = (w, code, type) => w.document.dispatchEvent(
+  new w.KeyboardEvent(type || 'keydown', { keyCode: code, bubbles: true }));
 const overlayText = (d) => d.getElementById('overlay').textContent;
 /** The app opens on Today: to the Live TV page. */
 const openLive = async (d) => { d.querySelector('[data-id="menu-live"]').click(); await settle(); };

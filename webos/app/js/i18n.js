@@ -717,6 +717,17 @@
     ['CH+ and CH− change the channel', 'CH+ en CH− veranderen de zender', 'CH+ ve CH− kanalı değiştirir'],
     ['OK chooses an action · then press the key · Back closes', 'OK kiest een actie · druk dan op de toets · Terug sluit', 'OK bir eylem seçer · sonra tuşa bas · Geri kapatır'],
     ['No channels', 'Geen zenders', 'Kanal yok'],
+    ['Red: TV next to the game', 'Rood: tv naast het spelletje', 'Kırmızı: TV oyunun yanında'],
+    ['The controller', 'De controller', 'Kontrolcü'],
+    ['The controller…', 'De controller…', 'Kontrolcü…'],
+    ['What the buttons of a controller do. A controller over Bluetooth (an Xbox controller) or one the TV sees by itself',
+      'Wat de knoppen van een controller doen. Een controller over Bluetooth (een Xbox-controller) of een die de tv zelf ziet',
+      'Kontrolcünün düğmeleri ne yapar. Bluetooth üzerinden bir kontrolcü (Xbox kontrolcüsü) ya da TVnin kendi gördüğü'],
+    ['A controller over Bluetooth (an Xbox controller) — the buttons of the TV:',
+      'Een controller over Bluetooth (een Xbox-controller) — de knoppen van de tv:',
+      'Bluetooth üzerinden bir kontrolcü (Xbox kontrolcüsü) — TVnin düğmeleri:'],
+    ['The same controller, seen by the browser itself:', 'Dezelfde controller, zoals de browser hem ziet:', 'Tarayıcının kendi gördüğü aynı kontrolcü:'],
+    ['Button A', 'Knop A', 'A düğmesi'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });

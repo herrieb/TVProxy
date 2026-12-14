@@ -66,6 +66,7 @@
     pinOpen: null,
     today: null, cont: null, todayAt: 0, series: null, seriesShow: null, radioBack: null,
     games: null, game: null, gameKeys: null, keyCapture: null, gameTv: false, gameKeysOpen: false, gameKeyIndex: 0,
+    ctrlKeys: null, ctrlIndex: 0, ctrlOpen: false, axisDir: {},
     details: null, detailsBack: null, history: null,
     profile: PROFILE, profiles: null, timeLeft: null,
   };
@@ -333,6 +334,7 @@
   function start() {
     if (!S.token) { S.view = 'login'; render(); return; }
     gameKeys();                     // the keys of a game, as the family set them
+    controllerKeysOn();             // a controller drives the whole app
     S.view = 'today';
     loadCopies().then(function () { changed(null); });
     api('GET', '/me').then(function (me) {
@@ -373,6 +375,7 @@
     else if (S.view === 'radio') page = radioView();
     else if (S.view === 'games') page = gamesView();
     else if (S.view === 'gamekeys') page = gameKeysView();
+    else if (S.view === 'ctrlkeys') page = ctrlKeysView();
     else if (S.view === 'settings') page = settingsView();
     else page = liveView();
     app.appendChild(h('div', { class: 'shell' }, menu(), h('div', { class: 'page', 'data-zone': 'page' }, page, clockEl('clock'))));
@@ -2232,6 +2235,8 @@
         row(T('Subtitles'), subSummary(), [btn(T('Subtitle settings…'), function () { subSettingsDialog(); }, null, 'subs-settings')]),
         row(T('Game controls'), T('What the remote and the controller do in a game. Choose an action and press the key that should do it'),
           [btn(T('Game controls…'), function () { S.keyBack = 'settings'; S.keyCapture = null; S.view = 'gamekeys'; startKeyPoll(); render(); }, null, 'gamekeys')]),
+        row(T('The controller'), T('What the buttons of a controller do. A controller over Bluetooth (an Xbox controller) or one the TV sees by itself'),
+          [btn(T('The controller…'), function () { S.keyBack = 'settings'; S.keyCapture = null; S.view = 'ctrlkeys'; startKeyPoll(); render(); }, null, 'ctrlkeys')]),
         profilesRow(row),
         S.adult.available ? row(T('Adult section'), T('Show the locked Adult section in the menu. Until Berrie TV is closed: it is hidden again at the next start. Hide also locks it again'),
           [btn(T('Show'), function () { S.adult.shown = true; render(); }, S.adult.shown ? 'on primary' : '', 'adult-on'),
@@ -5549,6 +5554,69 @@
     if (action) window.Emulators.key(action, down);
   }
 
+  // --- the controller: its buttons become keys of the app ------------------------------------------------------
+
+  // The buttons of a controller (a gamepad over Bluetooth, or the Gamepad API of the
+  // browser) do the same as the remote's keys: the whole app reacts to them.
+  var CTRL_DEFAULT = {
+    hid: { 304: 13, 305: 461, 307: 403, 308: 404, 310: 33, 311: 34, 313: 415, 314: 412, 315: 8,
+           544: 38, 545: 40, 546: 37, 547: 39 },
+    pad: { 0: 13, 1: 461, 2: 403, 3: 404, 4: 33, 5: 34, 6: 412, 7: 415, 8: 8, 9: 415,
+           12: 38, 13: 40, 14: 37, 15: 39 }
+  };
+  var CTRL_NAMES = { 8: 'Home', 13: 'OK', 33: 'Ch+', 34: 'Ch−', 37: '←', 38: '↑', 39: '→', 40: '↓',
+                     403: 'Red', 404: 'Green', 405: 'Yellow', 406: 'Blue', 412: 'Rew', 415: 'Play', 461: 'Back' };
+
+  function ctrlKeys() {
+    if (!S.ctrlKeys) {
+      var saved = store.get('ctrlKeys', null);
+      var out = { hid: {}, pad: {} };
+      for (var src in CTRL_DEFAULT) {
+        for (var code in CTRL_DEFAULT[src]) out[src][code] = CTRL_DEFAULT[src][code];
+        var from = (saved && saved[src]) || {};
+        for (var c2 in from) out[src][c2] = from[c2];
+      }
+      S.ctrlKeys = out;
+    }
+    return S.ctrlKeys;
+  }
+
+  /** A key of the app, as if the remote had pressed it. */
+  function fireKey(code, down) {
+    if (!code) return;
+    var ev;
+    try {
+      ev = new KeyboardEvent(down ? 'keydown' : 'keyup', { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'keyCode', { get: function () { return code; } });
+      Object.defineProperty(ev, 'which', { get: function () { return code; } });
+    } catch (e) { return; }
+    document.dispatchEvent(ev);
+  }
+
+  function controllerKeysOn() {
+    if (!window.Emulators) return;
+    // a button of a Bluetooth controller
+    window.Emulators.onHid = function (code, down) {
+      var key = ctrlKeys().hid[code];
+      if (key) fireKey(key, down);
+    };
+    // a button of the browser's Gamepad API
+    window.Emulators.onPad = function (index, down) {
+      var key = ctrlKeys().pad[index];
+      if (key) fireKey(key, down);
+    };
+    // the stick of the controller: the directions
+    window.Emulators.onAxis = function (axis, value) {
+      if (axis !== 0 && axis !== 1) return;
+      var dirs = axis === 0 ? { neg: 37, pos: 39 } : { neg: 38, pos: 40 };
+      var name = 'ax' + axis;
+      var was = S.axisDir[name];
+      if (value < -0.5 && was !== dirs.neg) { S.axisDir[name] = dirs.neg; fireKey(dirs.neg, true); }
+      else if (value > 0.5 && was !== dirs.pos) { S.axisDir[name] = dirs.pos; fireKey(dirs.pos, true); }
+      else if (Math.abs(value) < 0.3 && was) { fireKey(was, false); S.axisDir[name] = 0; }
+    };
+  }
+
   /** The key tables: what every key means in a game (Settings → Game controls). */
   function gameKeys() {
     if (!S.gameKeys) {
@@ -5600,8 +5668,6 @@
     (window.Emulators ? window.Emulators.ACTIONS : ['up', 'down', 'left', 'right', 'a', 'b', 'select', 'start']).forEach(function (action, i) {
       var keys = [];
       for (var code in m.remote) if (m.remote[code] === action) keys.push((window.Emulators.REMOTE_NAMES[code] || ('key ' + code)));
-      for (var p in m.pad) if (m.pad[p] === action) keys.push(T('pad ') + (window.Emulators.PAD_NAMES[p] || p));
-      for (var hid in m.hid) if (m.hid[hid] === action) keys.push(T('BTN ') + (window.Emulators.HID_NAMES[hid] || hid));
       var on = S.keyCapture && S.keyCapture.action === action;
       list.appendChild(h('div', { class: 'gk-row' + (i === S.gameKeyIndex ? ' on' : ''), 'data-id': 'gkk-' + action },
         h('div', { class: 'gk-name', text: names[action] }),
@@ -5642,6 +5708,46 @@
     return false;
   }
 
+  /** The keys of the controller: what every button does in the app. */
+  function ctrlKeysView() {
+    var m = ctrlKeys();
+    var list = h('div', { class: 'scroll', style: { top: '140px' } });
+    function rowFor(label, table, source, id) {
+      var keys = [];
+      for (var code in table) keys.push(CTRL_NAMES[table[code]] || ('key ' + table[code]));
+      list.appendChild(h('div', { class: 'card f', 'data-id': id, onclick: function () { startCtrlCapture(source, code); } },
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { text: label }),
+          h('div', { class: 'sub', text: keys.join(' · ') })))));
+    }
+    var hid = {};
+    for (var code in m.hid) hid[code] = m.hid[code];
+    var pad = {};
+    for (var code2 in m.pad) pad[code2] = m.pad[code2];
+    list.appendChild(h('div', { class: 'sub', text: T('A controller over Bluetooth (an Xbox controller) — the buttons of the TV:') }));
+    rowFor(T('Button A'), hid, 'hid', 'ck-a');
+    list.appendChild(h('div', { class: 'sub', text: T('The same controller, seen by the browser itself:') }));
+    rowFor(T('Button A'), pad, 'pad', 'ck-p');
+    list.appendChild(h('div', { class: 'row' }, btn(T('Reset'), function () {
+      store.set('ctrlKeys', null); S.ctrlKeys = null; ctrlKeys(); render();
+    }, null, 'ck-reset')));
+    return [h('div', { class: 'title', text: T('The controller') }), list];
+  }
+
+  function startCtrlCapture(source, code) {
+    S.ctrlCapture = { source: source, code: code };
+    S.keyCapture = { action: '__ctrl__' };
+    if (window.Emulators) window.Emulators.onCapture = function (src, c) {
+      if (src !== source) return;
+      var m = ctrlKeys();
+      m[source][c] = m[source][code];
+      store.set('ctrlKeys', m);
+      S.ctrlCapture = null; S.keyCapture = null;
+      if (window.Emulators) window.Emulators.onCapture = null;
+      render();
+    };
+    render();
+  }
+
   function gameKeysView() {
     var m = gameKeys();
     var names = { up: T('Up'), down: T('Down'), left: T('Left'), right: T('Right'), a: 'A', b: 'B', select: T('Select'), start: T('Start') };
@@ -5649,8 +5755,6 @@
     (window.Emulators ? window.Emulators.ACTIONS : ['up', 'down', 'left', 'right', 'a', 'b', 'select', 'start']).forEach(function (action) {
       var keys = [];
       for (var code in m.remote) if (m.remote[code] === action) keys.push((window.Emulators.REMOTE_NAMES[code] || ('key ' + code)));
-      for (var p in m.pad) if (m.pad[p] === action) keys.push(T('pad ') + (window.Emulators.PAD_NAMES[p] || p));
-      for (var hid in m.hid) if (m.hid[hid] === action) keys.push(T('BTN ') + (window.Emulators.HID_NAMES[hid] || hid));
       list.appendChild(h('div', { class: 'card f', 'data-id': 'gk-' + action, onclick: function () { startCapture(action); } },
         h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { text: names[action] }),
           h('div', { class: 'sub', text: keys.length ? keys.join(' · ') : T('nothing yet') })),
@@ -5710,7 +5814,7 @@
     var parts = [];
     if (S.gameTv && S.playing) parts.push(S.playing.title || '');
     parts.push(T('Blue: the keys'));
-    parts.push(T('Info: TV next to the game'));
+    parts.push(T('Red: TV next to the game'));
     if (S.gameTv) parts.push(T('CH+ and CH− change the channel'));
     parts.push(T('Back leaves the game'));
     return parts.join(' · ');
@@ -5739,7 +5843,7 @@
     var k = e.keyCode;
     var ov = document.getElementById('overlay');
     var hasDialog = !!ov.querySelector('.scrim');
-    if (S.keyCapture && !hasDialog) {     // waiting for a key for a game action
+    if (S.keyCapture && !hasDialog && !S.ctrlCapture) {     // waiting for a key for a game action
       e.preventDefault();
       if (k === K.BACK || k === K.ESC) { S.keyCapture = null; if (window.Emulators) window.Emulators.onCapture = null; render(); return; }
       captureKey('remote', k);
@@ -5753,7 +5857,7 @@
       }
       if (S.gameKeysOpen && gameKeysKey(k)) { e.preventDefault(); return; }
       if (k === K.BLUE) { e.preventDefault(); openGameKeys(); return; }
-      if (k === K.INFO) { e.preventDefault(); toggleGameTv(); return; }
+      if (k === K.RED) { e.preventDefault(); toggleGameTv(); return; }
       if (S.gameTv && (k === K.CH_UP || k === K.CH_DOWN)) {
         e.preventDefault();
         zap(k === K.CH_UP ? 1 : -1);

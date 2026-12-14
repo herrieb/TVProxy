@@ -196,10 +196,10 @@ test('the keys of the game can be changed from inside the game', async () => {
   key(w, 13);                       // OK: choose the action
   await settle();
   assert.ok(box.textContent.includes('Press a key'), 'no capture');
-  key(w, 405);                      // the yellow key becomes the action
+  key(w, 415);                      // the play key becomes the action
   await settle();
   const saved = JSON.parse(w.localStorage.getItem('tvproxy.gameKeys'));
-  assert.strictEqual(saved.remote['405'], 'start', 'the key was not taken over');
+  assert.strictEqual(saved.remote['415'], 'start', 'the key was not taken over');
   // back leaves the overlay, the game keeps running
   key(w, 461);
   await settle();
@@ -224,12 +224,77 @@ test('live TV can play next to the game', async () => {
   await settle();
   d.querySelector('[data-id="gm-7"]').click();
   await settle(300);
-  key(w, 457);                      // Info: the TV next to the game
+  key(w, 403);                      // Red: the TV next to the game
   await settle();
   assert.ok(d.body.classList.contains('game-tv'), 'the TV is not next to the game');
   assert.ok(d.getElementById('game-info').textContent.includes('CH+'), 'no hint about the channel');
-  key(w, 457);                      // and off again
+  key(w, 403);                      // and off again
   await settle();
   assert.ok(!d.body.classList.contains('game-tv'), 'the TV did not go off');
+  w.close();
+});
+
+test('a quick tap of a key reaches the game (a press and a release between two frames)', async () => {
+  const { w, d } = boot({ routes: routes() });
+  const ctx = new Proxy({}, {
+    get(o, k) {
+      if (k in o) return o[k];
+      if (k === 'createImageData') return () => ({ data: new Uint8ClampedArray(256 * 240 * 4) });
+      return () => {};
+    },
+    set(o, k, v) { o[k] = v; return true; },
+  });
+  w.HTMLCanvasElement.prototype.getContext = () => ctx;
+  // a stand-in for the emulator that remembers the buttons it was given
+  w.eval(`window.jsnes = { NES: function () {
+    var self = this;
+    this.controllers = [null, { state: [], buttonDown: function (b) { self.pressed.push(b); }, buttonUp: function () {} }];
+    this.pressed = [];
+    this.loadROM = function () {};
+    this.frame = function () {};
+    this.stop = function () {};
+  } };`);
+  await settle();
+  d.querySelector('[data-id="menu-games"]').click();
+  await settle();
+  d.querySelector('[data-id="gm-7"]').click();
+  await settle(200);
+  // pressed and released again right away: the game must still see it
+  key(w, 13);
+  key(w, 13, 'keyup');
+  await settle(100);
+  const core = w.Emulators.core();
+  assert.ok(core && core.presses.length > 0, 'the emulator never saw the press');
+  assert.strictEqual(core.presses[0], 'a', 'the wrong button');
+  // and the key is not stuck
+  assert.strictEqual(w.Emulators.state().pad.a, false, 'the key stayed pressed');
+  w.close();
+});
+
+test('the controller drives the whole app (a button becomes a key of the app)', async () => {
+  const { w, d } = boot({ routes: routes() });
+  const ctx = new Proxy({}, {
+    get(o, k) {
+      if (k in o) return o[k];
+      if (k === 'createImageData') return () => ({ data: new Uint8ClampedArray(256 * 240 * 4) });
+      return () => {};
+    },
+    set(o, k, v) { o[k] = v; return true; },
+  });
+  w.HTMLCanvasElement.prototype.getContext = () => ctx;
+  w.eval(fs.readFileSync(path.join(__dirname, '..', 'app', 'js', 'vendor', 'jsnes.js'), 'utf8'));
+  await settle();
+  // the controller is paired with the TV: its buttons come in as HID events
+  assert.ok(typeof w.Emulators.onHid === 'function', 'the app does not listen to the controller');
+  d.querySelector('[data-id="menu-games"]').click();
+  await settle();
+  d.querySelector('[data-id="gm-7"]').click();
+  await settle(300);
+  assert.ok(d.body.classList.contains('game'), 'the game did not start');
+  // the B button of the controller is Back: it leaves the game
+  w.Emulators.lunaEvent({ type: 1, code: 305, value: 1 });
+  await settle(100);
+  assert.ok(!d.body.classList.contains('game'), 'the controller did not leave the game');
+  w.Emulators.lunaEvent({ type: 1, code: 305, value: 0 });
   w.close();
 });

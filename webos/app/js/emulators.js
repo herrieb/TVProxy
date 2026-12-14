@@ -56,20 +56,28 @@
       // jsnes 2.0: the buttons are 0-based (A=0, B=1, Select=2, Start=3, Up=4 ...)
       var BTN = { a: 0, b: 1, select: 2, start: 3, up: 4, down: 5, left: 6, right: 7 };
       var held = {};
+      var presses = [];                 // the last buttons that went down (for the tests)
       return {
+        presses: presses,
         load: function (bytes) {
           var view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
           nes.loadROM(view);
           fixPalette();                 // the ROM may have brought its own palette
         },
-        frame: function (pad) {
+        frame: function (pad, taps) {
           for (var name in BTN) {
-            var down = !!pad[name];
-            if (down && !held[name]) nes.controllers[1].buttonDown(BTN[name]);
+            var down = !!pad[name] || !!(taps && taps[name]);
+            if (down && !held[name]) {
+              nes.controllers[1].buttonDown(BTN[name]);
+              presses.push(name);
+              if (presses.length > 20) presses.shift();
+            }
             else if (!down && held[name]) nes.controllers[1].buttonUp(BTN[name]);
             held[name] = down;
           }
           nes.frame();
+          // a key that is not held any more is released after the frame: the game has seen it
+          for (var n2 in BTN) if (held[n2] && !pad[n2]) { nes.controllers[1].buttonUp(BTN[n2]); held[n2] = false; }
         },
         stop: function () { nes.stop(); }
       };
@@ -79,7 +87,7 @@
   var CORES = { nes: NES };
 
   var DEFAULT_MAPPING = {
-    remote: { 13: 'a', 403: 'b', 404: 'select', 405: 'start', 38: 'up', 40: 'down', 37: 'left', 39: 'right' },
+    remote: { 13: 'a', 404: 'b', 405: 'select', 415: 'start', 38: 'up', 40: 'down', 37: 'left', 39: 'right' },
     pad: { 0: 'a', 1: 'b', 8: 'select', 9: 'start', 12: 'up', 13: 'down', 14: 'left', 15: 'right' },
     hid: { 304: 'a', 305: 'b', 313: 'select', 314: 'start', 544: 'up', 545: 'down', 546: 'left', 547: 'right' }
   };
@@ -114,6 +122,7 @@
   // --- the pad -------------------------------------------------------------------------------------------------
 
   var pad = { up: false, down: false, left: false, right: false, a: false, b: false, select: false, start: false };
+  var tapped = {};                  // pressed since the last frame (a tap lasts one frame)
   var source = 'keys';            // keys | gamepad | luna
   var gamepadSeen = 0;
   var lunaSeen = 0;
@@ -121,8 +130,8 @@
 
   function set(name, down) {
     if (!(name in pad)) return;
-    if (pad[name] === down) return;
-    pad[name] = down;
+    if (down) { if (!pad[name]) tapped[name] = true; pad[name] = true; }
+    else pad[name] = false;
   }
 
   /** The remote's keys: the app calls this with the action a key means. */
@@ -144,29 +153,17 @@
       gamepadSeen++;
       var b = g.buttons || [], axes = g.axes || [];
       function down(idx) { return !!(b[idx] && (b[idx].pressed || b[idx].value > 0.4)); }
-      // a pressed button that is being mapped (the settings screen listens for it)
+      // the app takes the buttons: they become keys for the whole app
       for (var j = 0; j < b.length; j++) {
-        if (down(j) && root.Emulators && root.Emulators.onCapture) { root.Emulators.onCapture('pad', j); return any; }
+        if (root.Emulators && root.Emulators.onCapture) {
+          if (down(j)) { root.Emulators.onCapture('pad', j); return any; }
+          continue;
+        }
+        if (root.Emulators && root.Emulators.onPad) root.Emulators.onPad(j, down(j));
       }
-      // the buttons of the mapping
-      var map = mapping.pad, done = {};
-      for (var code in map) {
-        var idx = Number(code), action = map[code];
-        if (!done[action] && down(idx)) { set(action, true); done[action] = true; }
+      if (root.Emulators && root.Emulators.onAxis) {
+        for (var a = 0; a < axes.length; a++) root.Emulators.onAxis(a, axes[a]);
       }
-      for (var action2 in done) { /* the ones that are not pressed are set below */ }
-      for (var code2 in map) {
-        var idx2 = Number(code2);
-        if (!down(idx2) && done[map[code2]]) set(map[code2], false);
-      }
-      // the stick, for the directions that no button is mapped to
-      var has = {};
-      for (var c3 in map) has[map[c3]] = true;
-      if (!has.left) pad.left = down(14) || (axes[0] || 0) < -0.5;
-      if (!has.right) pad.right = down(15) || (axes[0] || 0) > 0.5;
-      if (!has.up) pad.up = down(12) || (axes[1] || 0) < -0.5;
-      if (!has.down) pad.down = down(13) || (axes[1] || 0) > 0.5;
-      if (source === 'keys' && (pad.a || pad.b || pad.left || pad.right || pad.up || pad.down)) source = 'gamepad';
       break;
     }
     return any;
@@ -183,11 +180,13 @@
     if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) { return; } }
     if (!data || data.type !== 1) return;          // EV_KEY only
     if (root.Emulators && root.Emulators.onCapture) { root.Emulators.onCapture('hid', data.code); return; }
-    var action = mapping.hid[data.code];
-    if (!action) return;
     lunaSeen++;
     lunaState = 'ready';
     source = 'luna';
+    // the app takes the button: it becomes a key for the whole app
+    if (root.Emulators && root.Emulators.onHid) { root.Emulators.onHid(data.code, !!data.value); return; }
+    var action = mapping.hid[data.code];
+    if (!action) return;
     set(action, !!data.value);
   }
 
@@ -239,7 +238,8 @@
     if (!open) return;
     pollGamepad();
     try {
-      open.game.frame(pad);
+      open.game.frame(pad, tapped);
+      for (var t in tapped) delete tapped[t];
     } catch (e) {
       lastError = (e && e.message) ? e.message : 'the game stopped';
       stop();
@@ -297,6 +297,7 @@
     setMapping: function (m) { mapping = copyMapping(m); },
     defaultMapping: function () { return copyMapping(null); },
     poll: pollGamepad,
+    core: function () { return open ? open.game : null; },   // for the tests
     onCapture: null,
     onError: null,
     lastError: function () { return lastError; }
