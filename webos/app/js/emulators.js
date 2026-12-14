@@ -163,17 +163,27 @@
       gamepadSeen++;
       var b = g.buttons || [], axes = g.axes || [];
       function down(idx) { return !!(b[idx] && (b[idx].pressed || b[idx].value > 0.4)); }
-      // the app takes the buttons: they become keys for the whole app
+      // a button that is being mapped (the settings screen listens for it)
       for (var j = 0; j < b.length; j++) {
-        if (root.Emulators && root.Emulators.onCapture) {
-          if (down(j)) { root.Emulators.onCapture('pad', j); return any; }
-          continue;
-        }
-        if (root.Emulators && root.Emulators.onPad) root.Emulators.onPad(j, down(j));
+        if (down(j) && root.Emulators && root.Emulators.onCapture) { root.Emulators.onCapture('pad', j); return any; }
       }
-      if (root.Emulators && root.Emulators.onAxis) {
-        for (var a = 0; a < axes.length; a++) root.Emulators.onAxis(a, axes[a]);
+      // the buttons of the controller mean something in the game (the 'pad' table)
+      var map = mapping.pad, down2 = {};
+      for (var code in map) {
+        var idx = Number(code), action = map[code];
+        if (down(idx)) { set(action, true); down2[action] = true; }
       }
+      for (var code2 in map) {
+        if (down2[map[code2]]) set(map[code2], false);
+      }
+      // the stick: the directions that no button is mapped to
+      var has = {};
+      for (var c3 in map) has[map[c3]] = true;
+      if (!has.left) pad.left = down(14) || (axes[0] || 0) < -0.5;
+      if (!has.right) pad.right = down(15) || (axes[0] || 0) > 0.5;
+      if (!has.up) pad.up = down(12) || (axes[1] || 0) < -0.5;
+      if (!has.down) pad.down = down(13) || (axes[1] || 0) > 0.5;
+      if (source === 'keys' && (pad.a || pad.b || pad.left || pad.right || pad.up || pad.down)) source = 'gamepad';
       break;
     }
     return any;
@@ -181,6 +191,7 @@
 
   // The Bluetooth HID service (the community app "GamePads" on the TV).
   var LUNA_SERVICE = 'com.superd22.bluetoothhid.service3';
+  var LUNA_SERVICE_ALT = 'com.superd22.bluetoothhid.service';
 
   function lunaEvent(raw) {
     var ev = raw;
@@ -205,16 +216,19 @@
     var webos = root.webOS;
     if (!webos || !webos.service || !webos.service.request) { lunaState = 'no'; return; }
     lunaState = 'asking';
-    try {
-      webos.service.request('luna://' + LUNA_SERVICE, {
-        method: 'web/keydown',
-        parameters: {},
-        subscribe: true,
-        resubscribe: false,
-        onSuccess: function (reply) { lunaEvent(reply); },
-        onFailure: function () { lunaState = 'failed'; }
-      });
-    } catch (e) { lunaState = 'failed'; }
+    // the service of the community app "GamePads"; both names are tried
+    [LUNA_SERVICE, LUNA_SERVICE_ALT].forEach(function (name) {
+      try {
+        webos.service.request('luna://' + name, {
+          method: 'web/keydown',
+          parameters: {},
+          subscribe: true,
+          resubscribe: false,
+          onSuccess: function (reply) { lunaEvent(reply); },
+          onFailure: function () { if (name === LUNA_SERVICE) lunaState = 'failed'; }
+        });
+      } catch (e) { if (name === LUNA_SERVICE) lunaState = 'failed'; }
+    });
   }
 
   // --- the open game -------------------------------------------------------------------------------------------
@@ -354,6 +368,8 @@
     setMapping: function (m) { mapping = copyMapping(m); },
     defaultMapping: function () { return copyMapping(null); },
     poll: pollGamepad,
+    startLuna: startLuna,
+    luna: function () { return lunaState; },
     core: function () { return open ? open.game : null; },   // for the tests
     onCapture: null,
     onError: null,

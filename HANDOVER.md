@@ -830,6 +830,9 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
   (`com.superd22.bluetoothhid.service3`, method `web/keydown`), which needs
   that community app (and root).  The pairing alone does not give the buttons
   to a web app on webOS 6.
+  **The pairing screen is the place to look**: it shows the devices the TV
+  knows, how many controllers the browser sees by itself, and the last key
+  the TV sent (the remote and a controller both come in as keys).
 - **A controller is for the game only**: its buttons are read by the emulator
   (`app/js/emulators.js`) and mean something while a game is on.  It does
   *not* drive the app: a controller that jumps a channel or leaves the game

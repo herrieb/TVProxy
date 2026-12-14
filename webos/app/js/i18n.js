@@ -757,6 +757,8 @@
     ['Press OK to pair it', 'Druk op OK om hem te koppelen', 'Eşleştirmek için OK tuşuna basın'],
     ['The TV gives the app', 'De tv geeft de app', 'TV uygulamaya veriyor'],
     [' controller(s) by itself', ' controller(s) op zichzelf', ' kontrolcü (kendisi)'],
+    ['The last key of the TV', 'De laatste toets van de tv', 'TVnin son tuşu'],
+    ['The TV has not sent a key yet', 'De tv heeft nog geen toets gestuurd', 'TV henüz tuş göndermedi'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });

@@ -334,6 +334,7 @@
   function start() {
     if (!S.token) { S.view = 'login'; render(); return; }
     gameKeys();                     // the keys of a game, as the family set them
+    if (window.Emulators) window.Emulators.startLuna();   // a controller over Bluetooth
     S.view = 'today';
     loadCopies().then(function () { changed(null); });
     api('GET', '/me').then(function (me) {
@@ -5580,6 +5581,16 @@
 
   var BT = 'com.webos.service.bluetooth2';
 
+  /** The last key the TV sent: the remote and a controller both come in this way. */
+  function noteKey(code) {
+    S.lastKey = { code: code, at: new Date().toLocaleTimeString() };
+    var el = document.getElementById('lastkey');
+    if (el) {
+      var name = (window.Emulators && window.Emulators.REMOTE_NAMES[code]) || ('key ' + code);
+      el.textContent = T('The last key of the TV') + ': ' + name + ' (' + code + ') · ' + S.lastKey.at;
+    }
+  }
+
   /** The controllers the TV knows: paired and not yet paired. */
   function btStatus() {
     luna(BT, 'device/getStatus', {}, function (reply) {
@@ -5658,6 +5669,7 @@
     var pads = 0;
     try { if (window.navigator && window.navigator.getGamepads) pads = window.navigator.getGamepads().filter(Boolean).length; } catch (e) { /* none */ }
     list.appendChild(h('div', { class: 'sub', text: T('The TV gives the app') + ': ' + pads + T(' controller(s) by itself') }));
+    list.appendChild(h('div', { class: 'sub', id: 'lastkey', text: S.lastKey ? (T('The last key of the TV') + ': ' + S.lastKey.code + ' · ' + S.lastKey.at) : T('The TV has not sent a key yet') }));
     return [h('div', { class: 'title', text: T('Pair a controller') }), list];
   }
 
@@ -5871,6 +5883,7 @@
 
   document.addEventListener('keydown', function (e) {
     var k = e.keyCode;
+    noteKey(k);
     var ov = document.getElementById('overlay');
     var hasDialog = !!ov.querySelector('.scrim');
     if (S.keyCapture && !hasDialog) {     // waiting for a key for a game action
