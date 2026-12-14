@@ -54,7 +54,11 @@ CREATE TABLE IF NOT EXISTS roms (
     size        INTEGER NOT NULL,
     sha256      TEXT NOT NULL,
     account_id  INTEGER NOT NULL DEFAULT 0,
-    created_at  REAL NOT NULL
+    created_at  REAL NOT NULL,
+    cover       TEXT NOT NULL DEFAULT '',   -- the file name of the cover
+    story       TEXT NOT NULL DEFAULT '',   -- what the game is about
+    maker       TEXT NOT NULL DEFAULT '',
+    genre       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS roms_system ON roms(system, title);
 """
@@ -73,6 +77,10 @@ def init_schema(db_path: str) -> None:
     db = _connect(db_path)
     try:
         db.executescript(SCHEMA)
+        columns = {r[1] for r in db.execute("PRAGMA table_info(roms)")}
+        for name in ("cover", "story", "maker", "genre"):     # a database from before
+            if name not in columns:
+                db.execute(f"ALTER TABLE roms ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
         db.commit()
     finally:
         db.close()
@@ -148,7 +156,48 @@ def json_of(row: dict) -> dict:
         "filename": row["filename"],
         "size": int(row["size"]),
         "created_at": float(row["created_at"]),
+        "story": row["story"] or "",
+        "maker": row["maker"] or "",
+        "genre": row["genre"] or "",
+        "has_cover": bool(row["cover"]),
     }
+
+
+def set_info(db_path: str, rom_id: int, info: dict) -> bool:
+    """Keeps what the lookup found with the game (the cover stays a file)."""
+    db = _connect(db_path)
+    try:
+        db.executescript(SCHEMA)
+        cur = db.execute(
+            """UPDATE roms SET cover=?, story=?, maker=?, genre=? WHERE id=?""",
+            (str(info.get("cover") or ""), str(info.get("story") or "")[:2000],
+             str(info.get("maker") or ""), str(info.get("genre") or ""), rom_id))
+        db.commit()
+        return cur.rowcount > 0
+    finally:
+        db.close()
+
+
+def cover_file(row: dict, base: Path | None = None) -> Path:
+    """The file of the cover of a game (it is in the folder with the ROMs)."""
+    base = base or rom_dir()
+    name = str(row.get("cover") or "")
+    return base / name if name else base / ""
+
+
+def cover_bytes(row: dict, base: Path | None = None) -> tuple[bytes, str]:
+    """The cover of a game and its type (empty when there is none)."""
+    name = str(row.get("cover") or "")
+    if not name:
+        return b"", ""
+    path = cover_file(row, base)
+    try:
+        if not path.is_file() or not path.resolve().is_relative_to((base or rom_dir()).resolve()):
+            return b"", ""
+        ctype = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        return path.read_bytes(), ctype
+    except OSError:
+        return b"", ""
 
 
 def list_all(db_path: str) -> list[dict]:

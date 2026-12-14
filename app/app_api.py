@@ -46,6 +46,7 @@ from . import markers as markers_mod
 from . import tmdb as tmdb_mod
 from . import compose as compose_mod
 from . import roms as roms_mod
+from . import rominfo as rominfo_mod
 
 logger = logging.getLogger("tvproxy.app_api")
 
@@ -554,7 +555,7 @@ async def _cors_headers(request: web.Request, response: web.StreamResponse) -> N
 @web.middleware
 async def app_auth_middleware(request: web.Request, handler):
     sub = request.path[len("/api/app/v1"):] if request.path.startswith("/api/app/v1") else request.path
-    if sub.rstrip("/") in PUBLIC_PATHS or re.fullmatch(r"/radio/\d+/logo|/img/[0-9a-f]{32}", sub):
+    if sub.rstrip("/") in PUBLIC_PATHS or re.fullmatch(r"/radio/\d+/logo|/img/[0-9a-f]{32}|/games/\d+/cover", sub):
         return await handler(request)      # (radio logos are public pictures: a TV's <img> sends no header)
     if sub.startswith("/cg/"):
         return await handler(request)      # Google Cast: the signature is in the path (gcast.check)
@@ -2227,9 +2228,16 @@ async def desktop_download(request: web.Request) -> web.StreamResponse:
 # ---------------------------------------------------------------------------
 
 async def app_games(request: web.Request) -> web.Response:
-    """The games: the list the apps show (title, system, size)."""
+    """The games: the list the apps show (title, system, size, the cover)."""
     rows = await asyncio.to_thread(roms_mod.list_all, _db_path(request))
-    return web.json_response({"items": [roms_mod.json_of(r) for r in rows]})
+    base = await _public_url(request)
+    items = []
+    for row in rows:
+        item = roms_mod.json_of(row)
+        if item["has_cover"]:
+            item["cover"] = f"{base}/api/app/v1/games/{item['id']}/cover"
+        items.append(item)
+    return web.json_response({"items": items})
 
 
 async def _upload_bytes(field) -> bytes:
@@ -2267,6 +2275,7 @@ async def app_games_upload(request: web.Request) -> web.Response:
                                       request["account"]["id"])
     except ValueError as exc:
         return _error("NOT_A_ROM", str(exc), 400)
+    rominfo_mod.start(_db_path(request), int(row["id"]))     # the cover and the story
     return web.json_response({"game": roms_mod.json_of(row)}, status=201)
 
 
@@ -2285,6 +2294,20 @@ async def app_games_rom(request: web.Request) -> web.StreamResponse:
         return _error("NOT_FOUND", "The game file is not on this server (any more)", 404)
     return web.FileResponse(path, headers={"Content-Type": "application/octet-stream",
                                            "Cache-Control": "private, max-age=3600"})
+
+
+async def app_games_cover(request: web.Request) -> web.StreamResponse:
+    """The cover of a game (the picture of the box).  Public: the TV shows it
+    in an <img>, which cannot send a token."""
+    rom_id = _int(request.match_info["id"])
+    row = await asyncio.to_thread(roms_mod.get, _db_path(request), rom_id)
+    if not row:
+        return _error("NOT_FOUND", "Game not found", 404)
+    data, ctype = await asyncio.to_thread(roms_mod.cover_bytes, row)
+    if not data:
+        return _error("NOT_FOUND", "This game has no cover", 404)
+    return web.Response(body=data, headers={"Content-Type": ctype,
+                                           "Cache-Control": "public, max-age=86400"})
 
 
 async def app_games_delete(request: web.Request) -> web.Response:
@@ -2754,5 +2777,6 @@ def make_app_api(stores: dict) -> web.Application:
     r.add_get("/games", app_games)
     r.add_post("/games", app_games_upload)
     r.add_get("/games/{id}/rom", app_games_rom)
+    r.add_get("/games/{id}/cover", app_games_cover)
     r.add_delete("/games/{id}", app_games_delete)
     return app

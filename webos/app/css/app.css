@@ -637,3 +637,7 @@ body.game #app { display: none; }
 #game-canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); height: 96vh; width: auto;
   image-rendering: pixelated; background: #000; }
 #game-info { position: absolute; left: 0; right: 0; bottom: 20px; text-align: center; color: rgba(230,233,240,.7); font-size: 22px; }
+
+#game-story { position: absolute; left: 80px; right: 80px; top: 40px; text-align: center; color: rgba(230,233,240,.8);
+  font-size: 22px; line-height: 1.4; max-height: 150px; overflow: hidden; }
+.gm-cover { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; margin-right: 14px; flex: none; }

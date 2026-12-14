@@ -5501,9 +5501,15 @@
   // --- games: the family's own ROMs (the emulator runs on this TV) ------------------------------------------------
 
   function romCard(g) {
+    var cover = null;
+    if (g.cover) {
+      cover = h('img', { class: 'gm-cover', src: g.cover, loading: 'lazy', alt: '' });
+      cover.onerror = function () { cover.remove(); };
+    }
     return h('div', { class: 'station f', 'data-id': 'gm-' + g.id, onclick: function () { openGame(g); } },
+      cover,
       h('div', { class: 'st-name ellipsis', text: g.title }),
-      h('div', { class: 'muted', text: (g.system_name || g.system) + ' · ' + Math.round((g.size || 0) / 1024) + ' KB' }));
+      h('div', { class: 'muted', text: (g.system_name || g.system) + (g.genre ? ' · ' + g.genre : '') + ' · ' + Math.round((g.size || 0) / 1024) + ' KB' }));
   }
 
   function gamesView() {
@@ -5528,6 +5534,11 @@
 
   function gameInfo(text) {
     var el = document.getElementById('game-info');
+    if (el) el.textContent = text || '';
+  }
+
+  function gameStory(text) {
+    var el = document.getElementById('game-story');
     if (el) el.textContent = text || '';
   }
 
@@ -5605,6 +5616,7 @@
     S.game = { info: g };
     document.body.classList.add('game');
     gameInfo(T('Loading the game…'));
+    gameStory(g.story || '');
     var canvas = document.getElementById('game-canvas');
     fetch(S.server + '/api/app/v1/games/' + g.id + '/rom', { headers: { Authorization: 'Bearer ' + S.token } })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
@@ -5622,6 +5634,7 @@
     S.game = null;
     document.body.classList.remove('game');
     gameInfo('');
+    gameStory('');
     render();
     Nav.refresh('gm-' + (S.games && S.games.length ? S.games[0].id : ''));
   }

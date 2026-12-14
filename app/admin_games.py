@@ -29,6 +29,7 @@ import time
 from aiohttp import web
 
 from . import roms as roms_mod
+from . import rominfo as rominfo_mod
 
 
 MAX_MB = roms_mod.MAX_FILE // (1024 * 1024)
@@ -67,9 +68,18 @@ def _games_table(games: list[dict], csrf: str) -> str:
     rows = []
     for row in games:
         g = roms_mod.json_of(row)
+        cover = ""
+        if g.get("has_cover"):
+            cover = (f'<img src="/admin/games/{int(g["id"])}/cover" alt="" '
+                     f'style="height:80px;vertical-align:middle">')
+        story = (g.get("story") or "")[:220]
         rows.append(
             "<tr>"
-            f"<td><b>{_e(g['title'])}</b></td>"
+            f"<td>{cover}</td>"
+            f"<td><b>{_e(g['title'])}</b>"
+            + (f'<div class="muted">{_e(story)}</div>' if story else "")
+            + (f'<div class="muted">{_e(g.get("genre") or "")}</div>' if g.get("genre") else "")
+            + "</td>"
             f"<td><span class=\"pill\">{_e(g['system_name'])}</span></td>"
             f"<td>{g['size'] / 1024:.1f} KB</td>"
             f"<td><code>{_e(g['filename'])}</code></td>"
@@ -79,7 +89,10 @@ def _games_table(games: list[dict], csrf: str) -> str:
             "onsubmit=\"return confirm('Delete this game? The file goes too.')\">"
             f"{csrf}"
             '<button class="danger" type="submit">Delete</button>'
-            "</form></td></tr>"
+            "</form>"
+            f'<form class="inline" method="post" action="/admin/games/{int(g["id"])}/lookup">{csrf}'
+            '<button type="submit">Look up</button></form>'
+            "</td></tr>"
         )
     return (
         "<table><thead><tr><th>Title</th><th>System</th><th>Size</th>"
@@ -142,6 +155,7 @@ async def admin_games_add(request: web.Request) -> web.Response:
         raise web.HTTPFound("/admin/games")
     await _audit(request, "game.add", "rom", int(row["id"]),
                  {"title": row["title"], "system": row["system"], "size": int(row["size"])})
+    rominfo_mod.start(db_path, int(row["id"]))
     _flash_set(request.app, "ok", f"Added {row['title']} ({row['system']}).")
     raise web.HTTPFound("/admin/games")
 
@@ -165,7 +179,40 @@ async def admin_games_delete(request: web.Request) -> web.Response:
     raise web.HTTPFound("/admin/games")
 
 
+async def admin_games_cover(request: web.Request) -> web.Response:
+    """The cover of a game (the admin page shows it next to the title)."""
+    from .admin import _html_escape
+    try:
+        rom_id = int(request.match_info["id"])
+    except (TypeError, ValueError):
+        raise web.HTTPNotFound()
+    row = await asyncio.to_thread(roms_mod.get, request.app["admin_users"].path, rom_id)
+    if not row:
+        raise web.HTTPNotFound()
+    data, ctype = await asyncio.to_thread(roms_mod.cover_bytes, row)
+    if not data:
+        raise web.HTTPNotFound()
+    return web.Response(body=data, headers={"Content-Type": ctype, "Cache-Control": "no-cache"})
+
+
+async def admin_games_lookup(request: web.Request) -> web.Response:
+    """Looks a game up again (the cover and the story)."""
+    from .admin import _flash_set
+    try:
+        rom_id = int(request.match_info["id"])
+    except (TypeError, ValueError):
+        raise web.HTTPNotFound()
+    found = await rominfo_mod.fill(request.app["admin_users"].path, rom_id)
+    if found:
+        _flash_set(request.app, "ok", f"Found: {found.get('genre') or found.get('maker') or 'the game'}.")
+    else:
+        _flash_set(request.app, "err", "Nothing found for this game.")
+    raise web.HTTPFound("/admin/games")
+
+
 def add_routes(sub: web.Application) -> None:
     sub.router.add_get("/games", admin_games_get)
     sub.router.add_post("/games", admin_games_add)
     sub.router.add_post("/games/{id}/delete", admin_games_delete)
+    sub.router.add_post("/games/{id}/lookup", admin_games_lookup)
+    sub.router.add_get("/games/{id}/cover", admin_games_cover)

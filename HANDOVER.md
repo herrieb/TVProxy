@@ -819,3 +819,18 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
   does not work in webOS web apps — see the open item below).
 - The games are on the menu of the TV app (**Games**, 🎮) and in the app the
   game screen takes over the picture (a canvas, like the radio does).
+- **The keys** are remappable: Settings → Game controls.  Choose an action
+  (A, B, select, start, the directions) and press the key that should do it.
+  The remote's keys, the buttons of a gamepad (the Gamepad API) and the
+  buttons of a Bluetooth controller (the HID service) each have their own
+  table; the tables are kept on the TV (localStorage, `gameKeys`).
+- **The cover and the story** are looked up when a game is uploaded
+  (`app/rominfo.py`): the box art and the maker and the genre from
+  nesfiles.com, the summary (the story) from Wikipedia.  The cover is kept
+  next to the ROM (`cover-<id>.jpg`) and the app shows it on the card and the
+  story on the game screen.  A game of the family is in neither of them: then
+  there is no cover and no story, and that is fine.
+- Two things the jsnes 2.0.0 emulator needs (both found on the TV, not in the
+  test): the class is called `NES` (not `Nes`), and the picture it writes is
+  `0x00RRGGBB` where a canvas wants `0xAABBGGRR` (and opaque) - without that
+  the game runs but the screen stays black.

@@ -35,6 +35,24 @@
       var nes = new Nes({
         onFrame: function (frame) { pixels.set(frame); ctx.putImageData(image, 0, 0); }
       });
+      // jsnes writes the picture as 0x00RRGGBB; a canvas wants 0xAABBGGRR, opaque
+      function fixPalette() {
+        var ppu = nes.ppu;
+        if (!ppu || !ppu.palTable) return;
+        function conv(table) {
+          if (!table) return;
+          for (var i = 0; i < table.length; i++) {
+            var c = table[i];
+            table[i] = 0xFF000000 | ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >>> 16) & 0xFF);
+          }
+        }
+        var pal = ppu.palTable;
+        conv(pal.curTable);
+        if (pal.emphTable) for (var o = 0; o < pal.emphTable.length; o++) conv(pal.emphTable[o]);
+        conv(ppu.imgPalette);        // the picture is drawn with these
+        conv(ppu.sprPalette);
+      }
+      fixPalette();
       // jsnes 2.0: the buttons are 0-based (A=0, B=1, Select=2, Start=3, Up=4 ...)
       var BTN = { a: 0, b: 1, select: 2, start: 3, up: 4, down: 5, left: 6, right: 7 };
       var held = {};
@@ -42,6 +60,7 @@
         load: function (bytes) {
           var view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
           nes.loadROM(view);
+          fixPalette();                 // the ROM may have brought its own palette
         },
         frame: function (pad) {
           for (var name in BTN) {

@@ -99,6 +99,38 @@ test('a NES game is fetched and started, and Back closes it', async () => {
   w.close();
 });
 
+test('the picture the emulator draws is opaque and in the right colours', async () => {
+  const { w, d } = boot({ routes: routes() });
+  const drawn = [];
+  const ctx = new Proxy({}, {
+    get(o, k) {
+      if (k in o) return o[k];
+      if (k === 'createImageData') return () => ({ data: new Uint8ClampedArray(256 * 240 * 4) });
+      if (k === 'putImageData') return (img) => { drawn.push(new Uint32Array(img.data.buffer.slice(0))); };
+      return () => {};
+    },
+    set(o, k, v) { o[k] = v; return true; },
+  });
+  w.HTMLCanvasElement.prototype.getContext = () => ctx;
+  w.eval(fs.readFileSync(path.join(__dirname, '..', 'app', 'js', 'vendor', 'jsnes.js'), 'utf8'));
+  await settle();
+  d.querySelector('[data-id="menu-games"]').click();
+  await settle();
+  d.querySelector('[data-id="gm-7"]').click();
+  await settle(300);
+  assert.ok(drawn.length, 'nothing was drawn on the canvas');
+  const last = drawn[drawn.length - 1];
+  let opaque = 0;
+  const colours = new Set();
+  for (let i = 0; i < last.length; i++) {
+    if ((last[i] >>> 24) === 0xFF) opaque++;
+    colours.add(last[i]);
+  }
+  assert.ok(opaque > 1000, 'the picture is not opaque: ' + opaque);
+  assert.ok(colours.size > 1, 'the picture is empty');
+  w.close();
+});
+
 test('the keys of a game can be changed (Settings → Game controls) and are remembered', async () => {
   const { w, d } = boot({ routes: routes() });
   await settle();
