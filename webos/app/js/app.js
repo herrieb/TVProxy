@@ -66,7 +66,7 @@
     pinOpen: null,
     today: null, cont: null, todayAt: 0, series: null, seriesShow: null, radioBack: null,
     games: null, game: null, gameKeys: null, keyCapture: null, gameTv: false, gameKeysOpen: false, gameKeyIndex: 0,
-    ctrlKeys: null, ctrlIndex: 0, ctrlOpen: false, axisDir: {},
+    ctrlKeys: null, ctrlIndex: 0, ctrlOpen: false, axisDir: {}, pair: null, pairMsg: '', pairBusy: false,
     details: null, detailsBack: null, history: null,
     profile: PROFILE, profiles: null, timeLeft: null,
   };
@@ -376,6 +376,7 @@
     else if (S.view === 'games') page = gamesView();
     else if (S.view === 'gamekeys') page = gameKeysView();
     else if (S.view === 'ctrlkeys') page = ctrlKeysView();
+    else if (S.view === 'ctrlpair') page = ctrlPairView();
     else if (S.view === 'settings') page = settingsView();
     else page = liveView();
     app.appendChild(h('div', { class: 'shell' }, menu(), h('div', { class: 'page', 'data-zone': 'page' }, page, clockEl('clock'))));
@@ -2236,7 +2237,8 @@
         row(T('Game controls'), T('What the remote and the controller do in a game. Choose an action and press the key that should do it'),
           [btn(T('Game controls…'), function () { S.keyBack = 'settings'; S.keyCapture = null; S.view = 'gamekeys'; startKeyPoll(); render(); }, null, 'gamekeys')]),
         row(T('The controller'), T('What the buttons of a controller do. A controller over Bluetooth (an Xbox controller) or one the TV sees by itself'),
-          [btn(T('The controller…'), function () { S.keyBack = 'settings'; S.keyCapture = null; S.view = 'ctrlkeys'; startKeyPoll(); render(); }, null, 'ctrlkeys')]),
+          [btn(T('Pair a controller…'), function () { S.keyBack = 'settings'; S.view = 'ctrlpair'; S.pairMsg = ''; btStatus(); render(); }, null, 'ctrlpair'),
+           btn(T('The controller…'), function () { S.keyBack = 'settings'; S.keyCapture = null; S.view = 'ctrlkeys'; startKeyPoll(); render(); }, null, 'ctrlkeys')]),
         profilesRow(row),
         S.adult.available ? row(T('Adult section'), T('Show the locked Adult section in the menu. Until Berrie TV is closed: it is hidden again at the next start. Hide also locks it again'),
           [btn(T('Show'), function () { S.adult.shown = true; render(); }, S.adult.shown ? 'on primary' : '', 'adult-on'),
@@ -5617,6 +5619,104 @@
     };
   }
 
+  // --- pairing a controller with the TV ---------------------------------------------------------------
+
+  /** A call to webOS itself (the luna API of webOS 4 and later). */
+  function luna(service, method, params, onOk, onErr, subscribe) {
+    if (!window.webOS || !window.webOS.service || !window.webOS.service.request) {
+      if (onErr) onErr({ errorText: 'this TV does not give the app webOS' });
+      return null;
+    }
+    var req = { method: method, parameters: params || {}, subscribe: !!subscribe, resubscribe: false };
+    if (onOk) req.onSuccess = function (reply) { onOk(reply || {}); };
+    if (onErr) req.onFailure = function (err) { onErr(err || {}); };
+    try { return window.webOS.service.request('luna://' + service, req); }
+    catch (e) { if (onErr) onErr({ errorText: String(e) }); return null; }
+  }
+
+  var BT = 'com.webos.service.bluetooth2';
+
+  /** The controllers the TV knows: paired and not yet paired. */
+  function btStatus() {
+    luna(BT, 'device/getStatus', {}, function (reply) {
+      var devices = (reply && reply.returnValue && reply.returnValue.devices) || reply.devices || [];
+      S.pair = { devices: devices || [] };
+      if (S.view === 'ctrlpair') render();
+    }, function (err) {
+      S.pairMsg = T('The TV did not answer') + ': ' + ((err && err.errorText) || '?');
+      if (S.view === 'ctrlpair') render();
+    }, true);
+  }
+
+  function btDiscover() {
+    S.pairBusy = true;
+    S.pairMsg = T('Looking for controllers…');
+    render();
+    luna(BT, 'adapter/discover', {}, function (reply) {
+      S.pairBusy = false;
+      var found = (reply && reply.returnValue && reply.returnValue.devices) || reply.devices || [];
+      S.pairMsg = found.length ? T('Found a controller: ') + found[0].name : T('No controller found');
+      S.pair = { devices: (S.pair && S.pair.devices) || [], found: found };
+      render();
+    }, function (err) {
+      S.pairBusy = false;
+      S.pairMsg = T('Looking failed') + ': ' + ((err && err.errorText) || '?');
+      render();
+    }, true);
+  }
+
+  function btPair(address, name) {
+    S.pairBusy = true;
+    S.pairMsg = T('Pairing… put the controller on the button');
+    render();
+    luna(BT, 'adapter/pair', { address: address }, function (reply) {
+      S.pairBusy = false;
+      var r = (reply && reply.returnValue !== undefined) ? reply.returnValue : reply;
+      if (reply && reply.request === 'endPairing') {
+        S.pairMsg = r ? T('Paired: ') + (name || '') : T('The TV did not pair it');
+        btStatus();
+      }
+      render();
+    }, function (err) {
+      S.pairBusy = false;
+      S.pairMsg = T('Pairing failed') + ': ' + ((err && err.errorText) || '?');
+      render();
+    }, true);
+  }
+
+  /** The screen: pair a controller with the TV. */
+  function ctrlPairView() {
+    var list = h('div', { class: 'scroll', style: { top: '140px' } });
+    list.appendChild(h('div', { class: 'sub', text: T('Pair the controller with the TV: put it in pairing mode (the Xbox button) and press Search. The TV asks for a code, press the button on the controller.') }));
+    if (S.pairMsg) list.appendChild(h('div', { class: 'sub', text: S.pairMsg }));
+    var devices = (S.pair && S.pair.devices) || [];
+    var paired = devices.filter(function (d) { return d.paired; });
+    var others = devices.filter(function (d) { return !d.paired; });
+    if (paired.length) {
+      list.appendChild(h('div', { class: 'title', style: { top: '0px' }, text: T('Paired with the TV') }));
+      paired.forEach(function (d) {
+        list.appendChild(h('div', { class: 'card f', 'data-id': 'bp-' + d.address },
+          h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { text: d.name || d.address }),
+            h('div', { class: 'sub', text: d.address })))));
+      });
+    }
+    if (others.length) {
+      list.appendChild(h('div', { class: 'title', style: { top: '0px' }, text: T('Not paired') }));
+      others.forEach(function (d) {
+        list.appendChild(h('div', { class: 'card f', 'data-id': 'bp-' + d.address, onclick: function () { btPair(d.address, d.name); } },
+          h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { text: d.name || d.address }),
+            h('div', { class: 'sub', text: T('Press OK to pair it') })))));
+      });
+    }
+    list.appendChild(h('div', { class: 'row' }, btn(T('Search'), function () { btDiscover(); }, null, 'bp-search'),
+      btn(T('Refresh'), function () { btStatus(); }, null, 'bp-refresh')));
+    // what the TV gives the app: the browser's own gamepads
+    var pads = 0;
+    try { if (window.navigator && window.navigator.getGamepads) pads = window.navigator.getGamepads().filter(Boolean).length; } catch (e) { /* none */ }
+    list.appendChild(h('div', { class: 'sub', text: T('The TV gives the app') + ': ' + pads + T(' controller(s) by itself') }));
+    return [h('div', { class: 'title', text: T('Pair a controller') }), list];
+  }
+
   /** The key tables: what every key means in a game (Settings → Game controls). */
   function gameKeys() {
     if (!S.gameKeys) {
@@ -5881,7 +5981,7 @@
       if (S.playing && SPLIT.on && S.playing.ended) { closeFirst(); return; }       // 1.35: screen 1's recording ended
       if (S.playing && SPLIT.on) { closeSplit(); toast(T('Second screen closed')); return; }
       if (S.playing) { stopVideo(); return; }
-      if (S.view === 'gamekeys') { S.view = S.keyBack || 'settings'; stopKeyPoll(); render(); return; }
+      if (S.view === 'gamekeys' || S.view === 'ctrlkeys' || S.view === 'ctrlpair') { S.view = S.keyBack || 'settings'; stopKeyPoll(); render(); return; }
       if (S.view === 'details') { closeDetails(); return; }
       if (S.view === 'films' && S.seriesShow) { closeShow(); return; }
       if (S.view !== 'today' && S.view !== 'login') { openToday(); return; }

@@ -298,3 +298,34 @@ test('the controller drives the whole app (a button becomes a key of the app)', 
   w.Emulators.lunaEvent({ type: 1, code: 305, value: 0 });
   w.close();
 });
+
+test('a controller can be paired with the TV from the app itself', async () => {
+  const { w, d } = boot({ routes: routes() });
+  const calls = [];
+  // the TV's own bluetooth service (the modern luna API of webOS 4+)
+  w.webOS = { service: { request: (uri, req) => {
+    calls.push({ uri, method: req.method, params: req.parameters });
+    if (req.method === 'device/getStatus') req.onSuccess({ returnValue: { devices: [
+      { name: 'Xbox Wireless Controller', address: 'AA:BB:CC:DD:EE:FF', paired: true },
+      { name: 'Xbox Controller', address: '11:22:33:44:55:66', paired: false },
+    ] } });
+    else if (req.method === 'adapter/discover') req.onSuccess({ returnValue: { devices: [] } });
+    else if (req.method === 'adapter/pair') req.onSuccess({ request: 'endPairing', returnValue: true });
+  } } };
+  await settle();
+  d.querySelector('[data-id="menu-settings"]').click();
+  await settle();
+  const pair = [...d.querySelectorAll('#app .btn')].find((b) => /Pair a controller/.test(b.textContent));
+  assert.ok(pair, 'no button to pair a controller');
+  pair.click();
+  await settle();
+  assert.ok(calls.some((c) => c.method === 'device/getStatus'), 'the TV was not asked for the devices');
+  const page = d.querySelector('.page').textContent;
+  assert.ok(page.includes('Xbox Wireless Controller'), 'the paired controller is not shown');
+  assert.ok(page.includes('Press OK to pair it'), 'the controller that is not paired is not shown');
+  // OK on the controller that is not paired
+  d.querySelector('[data-id="bp-11:22:33:44:55:66"]').click();
+  await settle();
+  assert.ok(calls.some((c) => c.method === 'adapter/pair' && c.params.address === '11:22:33:44:55:66'), 'the pairing did not happen');
+  w.close();
+});

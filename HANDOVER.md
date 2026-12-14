@@ -819,6 +819,17 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
   does not work in webOS web apps — see the open item below).
 - The games are on the menu of the TV app (**Games**, 🎮) and in the app the
   game screen takes over the picture (a canvas, like the radio does).
+- **Pairing a controller with the TV is in the app itself** (Settings → The
+  controller → Pair a controller): the app calls webOS's own
+  `com.webos.service.bluetooth2` (device/getStatus, adapter/discover,
+  adapter/pair) - the same calls the community app "GamePads" makes - so no
+  third-party app has to be installed.  The screen also shows how many
+  controllers the browser itself sees (`navigator.getGamepads`): on webOS 6
+  that is 0, the Gamepad API does not reach web apps, so a controller that is
+  paired has to come in through the HID service
+  (`com.superd22.bluetoothhid.service3`, method `web/keydown`), which needs
+  that community app (and root).  The pairing alone does not give the buttons
+  to a web app on webOS 6.
 - **A controller drives the whole app**, not only the game: the buttons of a
   controller (over Bluetooth, or one the TV sees by itself) become keys of the
   app (`fireKey` in app.js: a key event the app reacts to as if the remote
