@@ -629,3 +629,11 @@ body.split-on #video { background: #000; }
 /* 1.38: "Loading…" over the half of the combined video that changes (the other half plays on) */
 .split-load { position: absolute; z-index: 4; display: flex; align-items: center; justify-content: center; pointer-events: none;
   background: rgba(5,7,13,.55); font-size: 32px; }
+
+/* the games: the emulator runs on the TV (a canvas), the ROM comes from the server */
+#game { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: none; z-index: 6; background: #000; }
+body.game #game { display: block; }
+body.game #app { display: none; }
+#game-canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); height: 96vh; width: auto;
+  image-rendering: pixelated; background: #000; }
+#game-info { position: absolute; left: 0; right: 0; bottom: 20px; text-align: center; color: rgba(230,233,240,.7); font-size: 22px; }

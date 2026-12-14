@@ -17,15 +17,25 @@ const rules = [
   [/\.css$/, /(^|[;{\s])inset\s*:/, '"inset" (Chrome 87)'],
 ];
 let bad = 0;
+// every file in app/js and app/css, also in the sub-folders (the vendored emulator cores)
+function filesIn(dir) {
+  const out = [];
+  const full = path.join(app, dir);
+  for (const f of fs.readdirSync(full, { withFileTypes: true })) {
+    if (f.isDirectory()) out.push(...filesIn(path.join(dir, f.name)));
+    else out.push(path.join(full, f.name));
+  }
+  return out;
+}
 for (const dir of ['js', 'css']) {
-  for (const f of fs.readdirSync(path.join(app, dir))) {
-    const file = path.join(app, dir, f);
+  for (const file of filesIn(dir)) {
+    const f = path.basename(file);
     // comments out (block comments over several lines too), line numbers kept
     const text = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
     text.split('\n').forEach((line, i) => {
       const code = line.replace(/(^|[^:'"])\/\/.*$/, '$1');
       for (const [ext, re, what] of rules) {
-        if (ext.test(f) && re.test(code)) { console.log(`${dir}/${f}:${i + 1}: ${what}`); bad++; }
+        if (ext.test(f) && re.test(code)) { console.log(`${file}:${i + 1}: ${what}`); bad++; }
       }
     });
   }

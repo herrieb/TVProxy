@@ -686,6 +686,14 @@
     ['The second screen is live: it stays live', 'Het tweede scherm is live: dat blijft live', 'İkinci ekran canlı: canlı kalır'],
     ['Other screen', 'Ander scherm', 'Diğer ekran'],
     ['Change second screen', 'Tweede scherm wijzigen', 'İkinci ekranı değiştir'],
+    // ---- games (the emulator runs on the TV itself)
+    ['Games', 'Spelletjes', 'Oyunlar'],
+    ['No games yet. Add them on the website: Admin → Games.', 'Nog geen spelletjes. Zet ze op de website: Admin → Games.', 'Henüz oyun yok. Web sitesinde ekleyin: Yönetici → Games.'],
+    ['Loading the game…', 'Het spelletje laden…', 'Oyun yükleniyor…'],
+    ['Back leaves the game', 'Terug verlaat het spelletje', 'Geriç oyundan çıkar'],
+    ['This game does not run on this TV yet', 'Dit spelletje werkt nog niet op deze tv', 'Bu oyun henüz bu tv\'de çalışmıyor'],
+    ['The game could not be started', 'Het spelletje kon niet gestart worden', 'Oyun başlatılamadı'],
+    ['The game file could not be loaded', 'Het spelletjesbestand kon niet geladen worden', 'Oyun dosyası yüklenemedi'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });

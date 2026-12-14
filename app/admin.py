@@ -232,6 +232,7 @@ NAV_ITEMS = [
     ("Radio",       "/admin/radio"),
     ("Adult",       "/admin/adult"),
     ("Partner",     "/admin/partner"),
+    ("Games",       "/admin/games"),
 ]
 
 # Pages an app-only (viewer role) account may open on the site.
@@ -506,7 +507,8 @@ async def csrf_middleware(request: web.Request, handler):
 
 
 def make_admin_subapp(stores: dict) -> web.Application:
-    sub = web.Application(middlewares=[admin_auth_middleware, csrf_middleware])
+    sub = web.Application(middlewares=[admin_auth_middleware, csrf_middleware],
+                           client_max_size=16 * 1024 * 1024)   # a ROM upload (up to 8 MB)
 
     sub["admin_users"] = stores["admin_users"]
     sub["viewers"]     = stores["viewers"]
@@ -613,6 +615,9 @@ def make_admin_subapp(stores: dict) -> web.Application:
 
     from .admin_partner import add_routes as _partner_routes
     _partner_routes(sub)                             # /admin/partner: the partner server (docs/PARTNER.md)
+
+    from .admin_games import add_routes as _games_routes
+    _games_routes(sub)                               # /admin/games: the family's own game ROMs
 
     return sub
 

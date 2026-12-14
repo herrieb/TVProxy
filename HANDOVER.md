@@ -314,6 +314,9 @@ newest viewer stream, `conflicts.py`/`autorecord.py`/the recorder/the media rela
 - Must run on Chrome 79: no `?.`, `??`, flex `gap` … (`npm run check`).
 - No text input UX on the TV, so Why/Talk exist only on phone and desktop;
   the TV shows the steering line read-only.
+- `js/emulators.js` + `js/vendor/jsnes.js`: the NES emulator that runs the
+  family's own game ROMs on the TV (section 8). `js/nav.js` does not see the
+  game: the game screen takes the keys itself.
 
 ### Translations (en / nl / tr)
 
@@ -786,3 +789,33 @@ Not reproduced on GStreamer 1.26.6: the backdrop pushed while building was dropp
   is the device: "install from unknown sources" is not allowed for the app
   (the app says "Allow Berrie TV to install updates, then try again"), or the
   Mi Box's Wi-Fi drops the download (see the Mi Box in the open items).
+
+## 8. The games: the family's own ROMs (14 Dec)
+
+The TV plays the game **itself**: the ROM is only a file on the server, the
+emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
+
+- **Upload**: Admin → Games (the admin page `app/admin_games.py`), or the
+  app API: `POST /api/app/v1/games` (owner/admin; a multipart form with the
+  file part `rom`, or the raw body with `?filename=`). `GET /games` lists
+  them, `GET /games/{id}/rom` gives the file, `DELETE /games/{id}` removes it.
+- **What is accepted** (`app/roms.py`): NES (`.nes`), SNES (`.sfc`, `.smc`),
+  Game Boy (`.gb`, `.gbc`); up to 8 MB each, 256 MB in total. The file is
+  checked: the iNES header, the SNES header (LoROM/HiROM) or the Nintendo logo
+  must be there. The bytes live in `TVPROXY_ROM_DIR` (default
+  `/var/lib/tv-proxy/roms`), the details in SQLite (`roms`).
+- **The emulator** (`webos/app/js/emulators.js`): a registry of cores, one
+  per system. **NES works** (jsnes 2.0.0, vendored in
+  `webos/app/js/vendor/jsnes.js`, MIT). SNES and Game Boy have no core yet:
+  the app says "This game does not run on this TV yet" and the game is not
+  started.
+- **The input**: the remote's keys (OK = A, red = B, green = select, yellow =
+  start, the arrows = the d-pad), a gamepad if the TV hands one to a web app
+  (the Gamepad API), and the Bluetooth HID service of the community app
+  "GamePads" (`luna://com.superd22.bluetoothhid.service3`, method
+  `web/keydown`: the raw Linux input events, mapped to the buttons). The
+  Xbox controller is paired with the **TV** (that is the only way on webOS 6:
+  the TV's own settings have no gamepad option, and the app's Gamepad API
+  does not work in webOS web apps — see the open item below).
+- The games are on the menu of the TV app (**Games**, 🎮) and in the app the
+  game screen takes over the picture (a canvas, like the radio does).

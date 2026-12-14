@@ -65,6 +65,7 @@
     adult: { available: false, shown: false, unlocked: false, categories: [], items: null, category: '', q: '', key: null },
     pinOpen: null,
     today: null, cont: null, todayAt: 0, series: null, seriesShow: null, radioBack: null,
+    games: null, game: null,
     details: null, detailsBack: null, history: null,
     profile: PROFILE, profiles: null, timeLeft: null,
   };
@@ -368,6 +369,7 @@
     else if (S.view === 'films') page = filmsView();
     else if (S.view === 'adult') page = adultView();
     else if (S.view === 'radio') page = radioView();
+    else if (S.view === 'games') page = gamesView();
     else if (S.view === 'settings') page = settingsView();
     else page = liveView();
     app.appendChild(h('div', { class: 'shell' }, menu(), h('div', { class: 'page', 'data-zone': 'page' }, page, clockEl('clock'))));
@@ -411,6 +413,7 @@
       if (view === 'films') sync('series');                      // a quick "anything new?" (usually 304)
       if (view === 'recordings') loadUpcoming(); // the page that changes most: always checked
       if (view === 'picks' && (!S.picks || S.picks.error)) loadPicks();
+      if (view === 'games') loadGames();
       if (view === 'sport') { S.sport.sub = null; loadSport(S.sport.date); }
     }
     function active(view, tab) {
@@ -439,7 +442,7 @@
     if (S.series && S.series.length) media.push(item('films', T('Series'), '📺', 'series', true));
     media.push(item('picks', T('Berrie picks'), '👍', null, true));
     var links = [item('today', T('Today'), '☀'), group('live', live), group('media', media), item('sport', T('Sport'), '⚽'),
-      item('ask', T('Ask Berrie'), '💬'), item('search', T('Search'), '🔍')];
+      item('games', T('Games'), '🎮'), item('ask', T('Ask Berrie'), '💬'), item('search', T('Search'), '🔍')];
     // only after Settings → Adult section → Show; never remembered: hidden again when Berrie TV starts
     if (!kid && S.adult.available && S.adult.shown) links.push(item('adult', T('Adult'), '🔒'));
     links.push(h('div', { class: 'spacer' }));
@@ -5490,12 +5493,91 @@
     if (focusId) Nav.refresh(focusId); else Nav.refresh('ss-l-' + cur);
   }
 
+  // --- games: the family's own ROMs (the emulator runs on this TV) ------------------------------------------------
+
+  function romCard(g) {
+    return h('div', { class: 'station f', 'data-id': 'gm-' + g.id, onclick: function () { openGame(g); } },
+      h('div', { class: 'st-name ellipsis', text: g.title }),
+      h('div', { class: 'muted', text: (g.system_name || g.system) + ' · ' + Math.round((g.size || 0) / 1024) + ' KB' }));
+  }
+
+  function gamesView() {
+    var list = h('div', { class: 'scroll', style: { top: '240px' } });
+    if (!S.games) list.appendChild(h('div', { class: 'sub', text: T('Loading…') }));
+    else if (!S.games.length) list.appendChild(h('div', { class: 'sub', text: T('No games yet. Add them on the website: Admin → Games.') }));
+    else {
+      var row = h('div', { class: 'stations' });
+      S.games.forEach(function (g) { row.appendChild(romCard(g)); });
+      list.appendChild(row);
+    }
+    return [h('div', { class: 'title', text: T('Games') }), list];
+  }
+
+  function loadGames() {
+    if (S.games) return;
+    guard('GET', '/games').then(function (r) {
+      S.games = (r && r.items) || [];
+      if (S.view === 'games' && !S.game) render();
+    });
+  }
+
+  function gameInfo(text) {
+    var el = document.getElementById('game-info');
+    if (el) el.textContent = text || '';
+  }
+
+  /** The remote's keys as game buttons: OK = A, red = B, green = select, yellow = start. */
+  function gameKey(k, down) {
+    if (!window.Emulators) return;
+    var map = {};
+    map[K.UP] = 'up'; map[K.DOWN] = 'down'; map[K.LEFT] = 'left'; map[K.RIGHT] = 'right';
+    map[K.CH_UP] = 'up'; map[K.CH_DOWN] = 'down';
+    map[K.OK] = 'a'; map[K.RED] = 'b'; map[K.GREEN] = 'select'; map[K.YELLOW] = 'start';
+    var name = map[k];
+    if (name) window.Emulators.key(name, down);
+  }
+
+  function openGame(g) {
+    if (S.game || !window.Emulators) return;
+    if (!window.Emulators.supported(g.system)) { toast(T('This game does not run on this TV yet')); return; }
+    S.game = { info: g };
+    document.body.classList.add('game');
+    gameInfo(T('Loading the game…'));
+    var canvas = document.getElementById('game-canvas');
+    fetch(S.server + '/api/app/v1/games/' + g.id + '/rom', { headers: { Authorization: 'Bearer ' + S.token } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+      .then(function (buf) {
+        var res = window.Emulators.run(g.system, canvas, new Uint8Array(buf));
+        if (!res.ok) { closeGame(); toast(res.error || T('The game could not be started')); return; }
+        gameInfo(g.title + ' · ' + T('Back leaves the game'));
+      })
+      .catch(function () { closeGame(); toast(T('The game file could not be loaded')); });
+  }
+
+  function closeGame() {
+    if (!S.game) return;
+    if (window.Emulators) { window.Emulators.stop(); window.Emulators.resetPad(); }
+    S.game = null;
+    document.body.classList.remove('game');
+    gameInfo('');
+    render();
+    Nav.refresh('gm-' + (S.games && S.games.length ? S.games[0].id : ''));
+  }
+
+  document.addEventListener('keyup', function (e) { if (S.game) gameKey(e.keyCode, false); });
+
   // --- keys ----------------------------------------------------------------------------------------------------
 
   document.addEventListener('keydown', function (e) {
     var k = e.keyCode;
     var ov = document.getElementById('overlay');
     var hasDialog = !!ov.querySelector('.scrim');
+    if (S.game && !hasDialog) {           // the game has the keys; Back leaves it
+      if (k === K.BACK || k === K.ESC) { e.preventDefault(); closeGame(); return; }
+      gameKey(k, true);
+      e.preventDefault();
+      return;
+    }
     if (S.radio && !hasDialog && !(k === K.BACK || k === K.ESC || k === K.BACKSPACE)) {
       if (radioKey(k)) { e.preventDefault(); return; }
     }

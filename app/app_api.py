@@ -45,6 +45,7 @@ from . import adskip as adskip_mod
 from . import markers as markers_mod
 from . import tmdb as tmdb_mod
 from . import compose as compose_mod
+from . import roms as roms_mod
 
 logger = logging.getLogger("tvproxy.app_api")
 
@@ -2222,6 +2223,82 @@ async def desktop_download(request: web.Request) -> web.StreamResponse:
 
 
 # ---------------------------------------------------------------------------
+# games: the family's own ROMs (the TV plays them with the emulator in the app)
+# ---------------------------------------------------------------------------
+
+async def app_games(request: web.Request) -> web.Response:
+    """The games: the list the apps show (title, system, size)."""
+    rows = await asyncio.to_thread(roms_mod.list_all, _db_path(request))
+    return web.json_response({"items": [roms_mod.json_of(r) for r in rows]})
+
+
+async def _upload_bytes(field) -> bytes:
+    """The bytes of an uploaded file part (aiohttp keeps them in a temp file)."""
+    read = getattr(field, "read", None)
+    if read is not None:
+        out = read()
+        if hasattr(out, "__await__"):
+            return await out
+        return out
+    return await asyncio.to_thread(field.file.read)
+
+
+async def app_games_upload(request: web.Request) -> web.Response:
+    """Uploads a ROM.  Owner/admin only.  Either a multipart form (the file part
+    "rom") or the raw file as the body with ?filename=<name>."""
+    _require_manager(request)
+    filename = str(request.query.get("filename") or "")
+    title = str(request.query.get("title") or "")
+    data = None
+    ctype = (request.headers.get("Content-Type") or "").lower()
+    if ctype.startswith("multipart/"):
+        form = await request.post()
+        field = form.get("rom")
+        if isinstance(field, web.FileField):
+            filename = filename or str(field.filename or "")
+            data = await _upload_bytes(field)
+        title = title or str(form.get("title") or "")
+    else:
+        data = await request.read()
+    if not data:
+        return _error("NO_FILE", "No file in the request", 400)
+    try:
+        row = await asyncio.to_thread(roms_mod.add, _db_path(request), data, filename, title,
+                                      request["account"]["id"])
+    except ValueError as exc:
+        return _error("NOT_A_ROM", str(exc), 400)
+    return web.json_response({"game": roms_mod.json_of(row)}, status=201)
+
+
+async def app_games_rom(request: web.Request) -> web.StreamResponse:
+    """The ROM itself: the TV fetches it and runs it in the emulator."""
+    rom_id = _int(request.match_info["id"])
+    row = await asyncio.to_thread(roms_mod.get, _db_path(request), rom_id)
+    if not row:
+        return _error("NOT_FOUND", "Game not found", 404)
+    path = roms_mod.file_for(row)
+    root = roms_mod.rom_dir().resolve()
+    try:
+        if not path.is_file() or not path.resolve().is_relative_to(root):
+            return _error("NOT_FOUND", "The game file is not on this server (any more)", 404)
+    except OSError:
+        return _error("NOT_FOUND", "The game file is not on this server (any more)", 404)
+    return web.FileResponse(path, headers={"Content-Type": "application/octet-stream",
+                                           "Cache-Control": "private, max-age=3600"})
+
+
+async def app_games_delete(request: web.Request) -> web.Response:
+    """Removes a game.  Owner/admin only."""
+    _require_manager(request)
+    rom_id = _int(request.match_info["id"])
+    row = await asyncio.to_thread(roms_mod.get, _db_path(request), rom_id)
+    if not row:
+        return _error("NOT_FOUND", "Game not found", 404)
+    await asyncio.to_thread(roms_mod.remove, _db_path(request), rom_id)
+    return web.json_response({"ok": True})
+
+
+# ---------------------------------------------------------------------------
 # sub-application
 # ---------------------------------------------------------------------------
 
@@ -2545,7 +2622,9 @@ def init_schema(db_path: str) -> None:
 
 def make_app_api(stores: dict) -> web.Application:
     init_schema(stores["recordings"].path)
-    app = web.Application(middlewares=[cors_middleware, app_auth_middleware])
+    roms_mod.init_schema(stores["recordings"].path)
+    app = web.Application(middlewares=[cors_middleware, app_auth_middleware],
+                          client_max_size=16 * 1024 * 1024)   # a ROM upload (up to 8 MB)
     app.on_response_prepare.append(_cors_headers)
     from . import audio as audio_mod
     app["audio_sessions"] = audio_mod.AudioSessions()
@@ -2672,4 +2751,8 @@ def make_app_api(stores: dict) -> web.Application:
     more_mod.routes(r)
     r.add_get("/desktop/latest", desktop_latest)
     r.add_get("/desktop/download/{file}", desktop_download)
+    r.add_get("/games", app_games)
+    r.add_post("/games", app_games_upload)
+    r.add_get("/games/{id}/rom", app_games_rom)
+    r.add_delete("/games/{id}", app_games_delete)
     return app

@@ -28,7 +28,7 @@ const opened = [];
  * its scripts) in a fresh window. routes: {"/upcoming": () => body} overrides.
  */
 function boot(opts = {}) {
-  const { token = 'tok', store = {}, routes = {}, homeReachable = false, scripts = ['i18n.js', 'logic.js', 'cache.js', 'nav.js', 'app.js'] } = opts;
+  const { token = 'tok', store = {}, routes = {}, homeReachable = false, scripts = ['i18n.js', 'logic.js', 'cache.js', 'nav.js', 'emulators.js', 'app.js'] } = opts;
   const html = fs.readFileSync(path.join(APP, 'index.html'), 'utf8').replace(/<script[^>]*><\/script>/g, '');
   const dom = new JSDOM(html, { url: 'http://tv.local/index.html', pretendToBeVisual: true, runScripts: 'outside-only' });
   const w = dom.window;
@@ -42,7 +42,17 @@ function boot(opts = {}) {
     calls.push({ method: o.method || 'GET', url: String(url), body });
     if (String(url).endsWith('/health')) { if (homeReachable) return { ok: true, status: 0 }; throw new TypeError('unreachable'); }
     const p = String(url).replace(/^https?:\/\/[^/]+\/api\/app\/v1/, '');
-    const reply = (status, b) => ({ ok: status < 300, status, headers: { get: () => null }, text: async () => JSON.stringify(b), json: async () => b });
+    const reply = (status, b) => ({
+      ok: status < 300, status, headers: { get: () => null },
+      text: async () => (b && b.__text !== undefined ? b.__text : JSON.stringify(b)),
+      json: async () => b,
+      // a route may answer with raw bytes: {__raw: Uint8Array}
+      arrayBuffer: async () => {
+        const raw = b && b.__raw;
+        if (raw) return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+        return new TextEncoder().encode(JSON.stringify(b)).buffer;
+      },
+    });
     for (const k of Object.keys(routes)) if (p === k || p.startsWith(k + '?') || p.startsWith(k + '/')) {
       const r = routes[k](body, p, o.headers || {});
       // a route may answer with a status of its own: {__status: 403, body: {...}}
