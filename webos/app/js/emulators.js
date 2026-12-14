@@ -33,8 +33,14 @@
       var Nes = (root.jsnes && (root.jsnes.NES || root.jsnes.Nes));    // jsnes 2.0: NES, 1.x: Nes
       if (!Nes) throw new Error('the NES emulator is not there');
       var nes = new Nes({
-        onFrame: function (frame) { pixels.set(frame); ctx.putImageData(image, 0, 0); }
+        onFrame: function (frame) {
+          var t0 = Date.now();
+          pixels.set(frame);
+          ctx.putImageData(image, 0, 0);
+          drawMs = drawMs * 0.9 + (Date.now() - t0) * 0.1;
+        }
       });
+      var drawMs = 0;                    // how long the picture takes
       // jsnes writes the picture as 0x00RRGGBB; a canvas wants 0xAABBGGRR, opaque
       function fixPalette() {
         var ppu = nes.ppu;
@@ -56,10 +62,12 @@
       // jsnes 2.0: the buttons are 0-based (A=0, B=1, Select=2, Start=3, Up=4 ...)
       var BTN = { a: 0, b: 1, select: 2, start: 3, up: 4, down: 5, left: 6, right: 7 };
       var held = {};
+      var gameMs = 0;                    // how long the emulator takes
       var loaded = false;               // the ROM is loaded (no ROM, no frames)
       var presses = [];                 // the last buttons that went down (for the tests)
       return {
         presses: presses,
+        times: function () { return { game: Math.round(gameMs * 10) / 10, draw: Math.round(drawMs * 10) / 10 }; },
         load: function (bytes) {
           var view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
           nes.loadROM(view);
@@ -78,7 +86,9 @@
             else if (!down && held[name]) nes.controllers[1].buttonUp(BTN[name]);
             held[name] = down;
           }
+          var t0 = Date.now();
           nes.frame();
+          gameMs = gameMs * 0.9 + (Date.now() - t0) * 0.1;
           // a key that is not held any more is released after the frame: the game has seen it
           for (var n2 in BTN) if (held[n2] && !pad[n2]) { nes.controllers[1].buttonUp(BTN[n2]); held[n2] = false; }
         },

@@ -634,8 +634,10 @@ body.split-on #video { background: #000; }
 #game { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: none; z-index: 6; background: #000; }
 body.game #game { display: block; }
 body.game #app { display: none; }
+/* The picture is scaled by the browser (in software on this TV: that costs more
+   than the emulator itself).  A smaller box means less work for the browser. */
 #game-canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); height: 96vh; width: auto;
-  image-rendering: pixelated; background: #000; }
+  max-width: 960px; max-height: 720px; image-rendering: pixelated; background: #000; }
 #game-info { position: absolute; left: 0; right: 0; bottom: 20px; text-align: center; color: rgba(230,233,240,.7); font-size: 22px; }
 
 #game-story { position: absolute; left: 80px; right: 80px; top: 40px; text-align: center; color: rgba(230,233,240,.8);
