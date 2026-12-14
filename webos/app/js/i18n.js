@@ -694,6 +694,24 @@
     ['This game does not run on this TV yet', 'Dit spelletje werkt nog niet op deze tv', 'Bu oyun henüz bu tv\'de çalışmıyor'],
     ['The game could not be started', 'Het spelletje kon niet gestart worden', 'Oyun başlatılamadı'],
     ['The game file could not be loaded', 'Het spelletjesbestand kon niet geladen worden', 'Oyun dosyası yüklenemedi'],
+    // ---- the keys of a game (Settings → Game controls)
+    ['Game controls', 'Spelletjesbesturing', 'Oyun kontrolleri'],
+    ['Game controls…', 'Spelletjesbesturing…', 'Oyun kontrolleri…'],
+    ['What the remote and the controller do in a game. Choose an action and press the key that should do it',
+      'Wat de afstandsbediening en de controller doen in een spelletje. Kies een actie en druk op de toets die het moet doen',
+      'Oyunda kumanda ve kontrolcünün ne yaptığı. Bir eylem seçin ve yapmasını istediğiniz tuşa basın'],
+    ['Press a key…', 'Druk op een toets…', 'Bir tuşa basın…'],
+    ['nothing yet', 'nog niets', 'henüz bir şey yok'],
+    ['Up', 'Omhoog', 'Yukarı'],
+    ['Down', 'Omlaag', 'Aşağı'],
+    ['Left', 'Links', 'Sol'],
+    ['Right', 'Rechts', 'Sağ'],
+    ['Select', 'Selecteren', 'Seç'],
+    ['Start', 'Start', 'Başla'],
+    ['pad ', 'pad ', 'pad '],
+    ['BTN ', 'BTN ', 'BTN '],
+    ['Reset', 'Herstellen', 'Sıfırla'],
+    ['The game stopped', 'Het spelletje is gestopt', 'Oyun durdu'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });

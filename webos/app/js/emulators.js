@@ -4,14 +4,21 @@
      core.create({canvas}) -> { load(bytes), frame(pad), stop() }
    pad is {up,down,left,right,a,b,select,start} (true = held).
 
-   The input: the remote's keys (the app hands them over), a gamepad if the TV
-   has one (the Gamepad API), and the Bluetooth HID service of the community
-   app "GamePads" (luna://com.superd22.bluetoothhid.service3) for a controller
-   that is paired with the TV over Bluetooth.  Whichever answers first wins.
+   The input comes from three places, each with its own key table (so a remote
+   key, a gamepad button and a Bluetooth HID button can all mean the same
+   thing):
+     remote  the remote's keys (keyCode)
+     pad     the Gamepad API's buttons (the standard numbering)
+     hid     the raw Linux input codes of a Bluetooth gamepad (the HID service
+             of the community app "GamePads" on the TV)
+   The tables live in the TV's storage (Settings -> Game controls) and the
+   player reads them here.
 
    Chrome 79 (webOS 6): no ?., no ??, no replaceAll, no Array.at. */
 (function (root) {
   'use strict';
+
+  var ACTIONS = ['up', 'down', 'left', 'right', 'a', 'b', 'select', 'start'];
 
   var NES = {
     name: 'NES',
@@ -23,7 +30,9 @@
       if (canvas.width !== W) { canvas.width = W; canvas.height = H; }
       var image = ctx.createImageData(W, H);
       var pixels = new Uint32Array(image.data.buffer);
-      var nes = new root.jsnes.Nes({
+      var Nes = (root.jsnes && (root.jsnes.NES || root.jsnes.Nes));    // jsnes 2.0: NES, 1.x: Nes
+      if (!Nes) throw new Error('the NES emulator is not there');
+      var nes = new Nes({
         onFrame: function (frame) { pixels.set(frame); ctx.putImageData(image, 0, 0); }
       });
       // jsnes 2.0: the buttons are 0-based (A=0, B=1, Select=2, Start=3, Up=4 ...)
@@ -50,6 +59,39 @@
 
   var CORES = { nes: NES };
 
+  var DEFAULT_MAPPING = {
+    remote: { 13: 'a', 403: 'b', 404: 'select', 405: 'start', 38: 'up', 40: 'down', 37: 'left', 39: 'right' },
+    pad: { 0: 'a', 1: 'b', 8: 'select', 9: 'start', 12: 'up', 13: 'down', 14: 'left', 15: 'right' },
+    hid: { 304: 'a', 305: 'b', 313: 'select', 314: 'start', 544: 'up', 545: 'down', 546: 'left', 547: 'right' }
+  };
+
+  var REMOTE_NAMES = {
+    13: 'OK', 27: 'Esc', 32: 'Space', 33: 'Ch+', 34: 'Ch−', 37: '←', 38: '↑', 39: '→', 40: '↓',
+    403: 'Red', 404: 'Green', 405: 'Yellow', 406: 'Blue', 412: 'Rew', 413: 'Stop', 415: 'Play',
+    417: 'Fwd', 457: 'Info', 461: 'Back'
+  };
+  var PAD_NAMES = {
+    0: 'A', 1: 'B', 2: 'X', 3: 'Y', 4: 'LB', 5: 'RB', 6: 'LT', 7: 'RT', 8: 'Back', 9: 'Start',
+    10: 'L3', 11: 'R3', 12: '↑', 13: '↓', 14: '←', 15: '→', 16: 'Home'
+  };
+  var HID_NAMES = {
+    304: 'South', 305: 'East', 307: 'North', 308: 'West', 310: 'LB', 311: 'RB', 312: 'LT', 313: 'RT',
+    314: 'Select', 315: 'Start', 316: 'Mode', 544: '↑', 545: '↓', 546: '←', 547: '→'
+  };
+
+  function copyMapping(m) {
+    // the defaults, with the family's own keys on top of them
+    var out = { remote: {}, pad: {}, hid: {} };
+    for (var src in DEFAULT_MAPPING) {
+      for (var code in DEFAULT_MAPPING[src]) out[src][code] = DEFAULT_MAPPING[src][code];
+      var from = (m && m[src]) || {};
+      for (var code2 in from) out[src][code2] = from[code2];
+    }
+    return out;
+  }
+
+  var mapping = copyMapping(null);
+
   // --- the pad -------------------------------------------------------------------------------------------------
 
   var pad = { up: false, down: false, left: false, right: false, a: false, b: false, select: false, start: false };
@@ -62,10 +104,9 @@
     if (!(name in pad)) return;
     if (pad[name] === down) return;
     pad[name] = down;
-    if (down) source = source === 'keys' ? source : source;
   }
 
-  /** The remote's keys: the app calls this (the Magic Remote has no d-pad as buttons). */
+  /** The remote's keys: the app calls this with the action a key means. */
   function key(name, down) {
     if (source !== 'gamepad' && source !== 'luna') source = 'keys';
     set(name, down);
@@ -84,15 +125,28 @@
       gamepadSeen++;
       var b = g.buttons || [], axes = g.axes || [];
       function down(idx) { return !!(b[idx] && (b[idx].pressed || b[idx].value > 0.4)); }
-      var dpadX = down(14) || (axes[0] || 0) < -0.5;
-      var dpadY = down(13) || (axes[1] || 0) < -0.5;
-      var dpadX2 = down(15) || (axes[0] || 0) > 0.5;
-      var dpadY2 = down(12) || (axes[1] || 0) > 0.5;
-      pad.left = dpadX; pad.right = dpadX2; pad.up = dpadY; pad.down = dpadY2;
-      pad.a = down(0) || down(1);        // A or the bottom face button
-      pad.b = down(2) || down(3);
-      pad.start = down(9);
-      pad.select = down(8);
+      // a pressed button that is being mapped (the settings screen listens for it)
+      for (var j = 0; j < b.length; j++) {
+        if (down(j) && root.Emulators && root.Emulators.onCapture) { root.Emulators.onCapture('pad', j); return any; }
+      }
+      // the buttons of the mapping
+      var map = mapping.pad, done = {};
+      for (var code in map) {
+        var idx = Number(code), action = map[code];
+        if (!done[action] && down(idx)) { set(action, true); done[action] = true; }
+      }
+      for (var action2 in done) { /* the ones that are not pressed are set below */ }
+      for (var code2 in map) {
+        var idx2 = Number(code2);
+        if (!down(idx2) && done[map[code2]]) set(map[code2], false);
+      }
+      // the stick, for the directions that no button is mapped to
+      var has = {};
+      for (var c3 in map) has[map[c3]] = true;
+      if (!has.left) pad.left = down(14) || (axes[0] || 0) < -0.5;
+      if (!has.right) pad.right = down(15) || (axes[0] || 0) > 0.5;
+      if (!has.up) pad.up = down(12) || (axes[1] || 0) < -0.5;
+      if (!has.down) pad.down = down(13) || (axes[1] || 0) > 0.5;
       if (source === 'keys' && (pad.a || pad.b || pad.left || pad.right || pad.up || pad.down)) source = 'gamepad';
       break;
     }
@@ -101,18 +155,6 @@
 
   // The Bluetooth HID service (the community app "GamePads" on the TV).
   var LUNA_SERVICE = 'com.superd22.bluetoothhid.service3';
-  var LINUX_BTN = {
-    0x130: 'a',        // BTN_SOUTH (Xbox A)
-    0x131: 'b',        // BTN_EAST  (Xbox B)
-    0x134: 'b',        // BTN_WEST
-    0x133: 'a',        // BTN_NORTH
-    0x136: 'select',   // BTN_TL    (LB)
-    0x137: 'start',    // BTN_TR    (RB)
-    0x138: 'select',   // BTN_TL2
-    0x139: 'select',   // BTN_SELECT
-    0x13a: 'start',    // BTN_START
-    0x220: 'up', 0x221: 'down', 0x222: 'left', 0x223: 'right'
-  };
 
   function lunaEvent(raw) {
     var ev = raw;
@@ -121,12 +163,13 @@
     var data = ev.data !== undefined ? ev.data : ev;
     if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) { return; } }
     if (!data || data.type !== 1) return;          // EV_KEY only
-    var name = LINUX_BTN[data.code];
-    if (!name) return;
+    if (root.Emulators && root.Emulators.onCapture) { root.Emulators.onCapture('hid', data.code); return; }
+    var action = mapping.hid[data.code];
+    if (!action) return;
     lunaSeen++;
     lunaState = 'ready';
     source = 'luna';
-    set(name, !!data.value);
+    set(action, !!data.value);
   }
 
   function startLuna() {
@@ -152,13 +195,15 @@
 
   function supported(system) { return !!CORES[system]; }
 
+  var lastError = '';
+
   function start(system, canvas) {
     stop();
     var core = CORES[system];
-    if (!core) return null;
+    if (!core) { lastError = 'This system does not run on this TV yet.'; return null; }
     var game;
     try { game = core.create({ canvas: canvas }); }
-    catch (e) { return null; }
+    catch (e) { lastError = (e && e.message) ? e.message : 'the emulator did not start'; return null; }
     open = { system: system, game: game, raf: 0, last: 0 };
     return open;
   }
@@ -174,13 +219,21 @@
   function step() {
     if (!open) return;
     pollGamepad();
-    open.game.frame(pad);
+    try {
+      open.game.frame(pad);
+    } catch (e) {
+      lastError = (e && e.message) ? e.message : 'the game stopped';
+      stop();
+      if (root.Emulators && root.Emulators.onError) root.Emulators.onError(lastError);
+      return;
+    }
     open.raf = root.requestAnimationFrame(step);
   }
 
   function run(system, canvas, bytes) {
+    lastError = '';
     var handle = start(system, canvas);
-    if (!handle) return { ok: false, error: 'This system does not run on this TV yet.' };
+    if (!handle) return { ok: false, error: lastError || 'This system does not run on this TV yet.' };
     try {
       handle.game.load(bytes);
     } catch (e) {
@@ -209,6 +262,10 @@
   }
 
   root.Emulators = {
+    ACTIONS: ACTIONS,
+    REMOTE_NAMES: REMOTE_NAMES,
+    PAD_NAMES: PAD_NAMES,
+    HID_NAMES: HID_NAMES,
     run: run,
     stop: stop,
     key: key,
@@ -216,6 +273,13 @@
     state: state,
     supported: supported,
     systems: Object.keys(CORES),
-    lunaEvent: lunaEvent
+    lunaEvent: lunaEvent,
+    mapping: function () { return copyMapping(mapping); },
+    setMapping: function (m) { mapping = copyMapping(m); },
+    defaultMapping: function () { return copyMapping(null); },
+    poll: pollGamepad,
+    onCapture: null,
+    onError: null,
+    lastError: function () { return lastError; }
   };
 }(typeof window !== 'undefined' ? window : this));

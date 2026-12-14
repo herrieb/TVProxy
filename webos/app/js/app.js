@@ -3,7 +3,7 @@
    which plays the MPEG-TS streams and AC-3 sound itself. No "?." or "??". */
 (function () {
   'use strict';
-  var VERSION = '1.38.1';
+  var VERSION = '1.38.2';
   var SERVERS = [['https://tv.berrie.uk', 'Pi (tv.berrie.uk)'], ['https://tv2.berrie.uk', 'srv01 (tv2.berrie.uk)']];
   var K = { BACK: 461, ESC: 27, BACKSPACE: 8, CH_UP: 33, CH_DOWN: 34, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
             PLAY: 415, PAUSE: 19, STOP: 413, REW: 412, FF: 417, INFO: 457, OK: 13, UP: 38, DOWN: 40, LEFT: 37, RIGHT: 39 };
@@ -65,7 +65,7 @@
     adult: { available: false, shown: false, unlocked: false, categories: [], items: null, category: '', q: '', key: null },
     pinOpen: null,
     today: null, cont: null, todayAt: 0, series: null, seriesShow: null, radioBack: null,
-    games: null, game: null,
+    games: null, game: null, gameKeys: null, keyCapture: null,
     details: null, detailsBack: null, history: null,
     profile: PROFILE, profiles: null, timeLeft: null,
   };
@@ -332,6 +332,7 @@
   }
   function start() {
     if (!S.token) { S.view = 'login'; render(); return; }
+    gameKeys();                     // the keys of a game, as the family set them
     S.view = 'today';
     loadCopies().then(function () { changed(null); });
     api('GET', '/me').then(function (me) {
@@ -350,6 +351,7 @@
 
   function render() {
     if (S.playing) { renderOsd(); return; }
+    if (S.view !== 'gamekeys') stopKeyPoll();
     var keep = Nav.currentId();
     if (S.view !== 'ask') S.askChosen = false;   // asked again next time Ask Berrie opens
     var app = document.getElementById('app');
@@ -370,6 +372,7 @@
     else if (S.view === 'adult') page = adultView();
     else if (S.view === 'radio') page = radioView();
     else if (S.view === 'games') page = gamesView();
+    else if (S.view === 'gamekeys') page = gameKeysView();
     else if (S.view === 'settings') page = settingsView();
     else page = liveView();
     app.appendChild(h('div', { class: 'shell' }, menu(), h('div', { class: 'page', 'data-zone': 'page' }, page, clockEl('clock'))));
@@ -2227,6 +2230,8 @@
         row(T('Split screen'), T(LAYOUT_NAMES[splitLayout()]) + ' · ' + T(BACKDROP_NAMES[splitBackdrop()]) + ' · 🔊 ' + T(SOUND_NAMES[splitSound()]) +
           (store.get('splitFail', null) && !comboWanted() ? T(' · did not work on this TV last time') : ''), [btn(T('Split screen…'), function () { splitSettings(); }, null, 'split-settings')]),
         row(T('Subtitles'), subSummary(), [btn(T('Subtitle settings…'), function () { subSettingsDialog(); }, null, 'subs-settings')]),
+        row(T('Game controls'), T('What the remote and the controller do in a game. Choose an action and press the key that should do it'),
+          [btn(T('Game controls…'), function () { S.keyBack = 'settings'; S.keyCapture = null; S.view = 'gamekeys'; startKeyPoll(); render(); }, null, 'gamekeys')]),
         profilesRow(row),
         S.adult.available ? row(T('Adult section'), T('Show the locked Adult section in the menu. Until Berrie TV is closed: it is hidden again at the next start. Hide also locks it again'),
           [btn(T('Show'), function () { S.adult.shown = true; render(); }, S.adult.shown ? 'on primary' : '', 'adult-on'),
@@ -5529,16 +5534,73 @@
   /** The remote's keys as game buttons: OK = A, red = B, green = select, yellow = start. */
   function gameKey(k, down) {
     if (!window.Emulators) return;
-    var map = {};
-    map[K.UP] = 'up'; map[K.DOWN] = 'down'; map[K.LEFT] = 'left'; map[K.RIGHT] = 'right';
-    map[K.CH_UP] = 'up'; map[K.CH_DOWN] = 'down';
-    map[K.OK] = 'a'; map[K.RED] = 'b'; map[K.GREEN] = 'select'; map[K.YELLOW] = 'start';
-    var name = map[k];
-    if (name) window.Emulators.key(name, down);
+    var action = gameKeys().remote[k];
+    if (action) window.Emulators.key(action, down);
+  }
+
+  /** The key tables: what every key means in a game (Settings → Game controls). */
+  function gameKeys() {
+    if (!S.gameKeys) {
+      if (window.Emulators) {
+        window.Emulators.setMapping(store.get('gameKeys', null));
+        S.gameKeys = window.Emulators.mapping();
+      } else S.gameKeys = {};
+    }
+    return S.gameKeys;
+  }
+
+  var keyPoll = 0;
+  function startKeyPoll() {
+    stopKeyPoll();
+    if (window.Emulators && window.Emulators.poll) keyPoll = setInterval(function () { window.Emulators.poll(); }, 120);
+  }
+  function stopKeyPoll() { if (keyPoll) { clearInterval(keyPoll); keyPoll = 0; } }
+
+  /** The next key (or controller button) that is pressed becomes this action. */
+  function captureKey(source, code) {
+    if (!S.keyCapture) return;
+    var m = gameKeys();
+    m[source] = m[source] || {};
+    for (var c in m[source]) if (String(c) === String(code)) delete m[source][c];
+    m[source][code] = S.keyCapture.action;
+    store.set('gameKeys', m);
+    S.keyCapture = null;
+    if (window.Emulators) { window.Emulators.onCapture = null; window.Emulators.setMapping(m); S.gameKeys = window.Emulators.mapping(); }
+    render();
+  }
+
+  function startCapture(action) {
+    S.keyCapture = { action: action };
+    if (window.Emulators) window.Emulators.onCapture = captureKey;
+    render();
+  }
+
+  function gameKeysView() {
+    var m = gameKeys();
+    var names = { up: T('Up'), down: T('Down'), left: T('Left'), right: T('Right'), a: 'A', b: 'B', select: T('Select'), start: T('Start') };
+    var list = h('div', { class: 'scroll', style: { top: '140px' } });
+    (window.Emulators ? window.Emulators.ACTIONS : ['up', 'down', 'left', 'right', 'a', 'b', 'select', 'start']).forEach(function (action) {
+      var keys = [];
+      for (var code in m.remote) if (m.remote[code] === action) keys.push((window.Emulators.REMOTE_NAMES[code] || ('key ' + code)));
+      for (var p in m.pad) if (m.pad[p] === action) keys.push(T('pad ') + (window.Emulators.PAD_NAMES[p] || p));
+      for (var hid in m.hid) if (m.hid[hid] === action) keys.push(T('BTN ') + (window.Emulators.HID_NAMES[hid] || hid));
+      list.appendChild(h('div', { class: 'card f', 'data-id': 'gk-' + action, onclick: function () { startCapture(action); } },
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { text: names[action] }),
+          h('div', { class: 'sub', text: keys.length ? keys.join(' · ') : T('nothing yet') })),
+          h('div', { class: 'muted', text: S.keyCapture && S.keyCapture.action === action ? T('Press a key…') : '›' }))));
+    });
+    list.appendChild(h('div', { class: 'row' }, btn(T('Reset'), function () {
+      store.set('gameKeys', null); S.gameKeys = null; gameKeys(); render();
+    }, null, 'gk-reset')));
+    return [h('div', { class: 'title', text: T('Game controls') }), list];
   }
 
   function openGame(g) {
     if (S.game || !window.Emulators) return;
+    window.Emulators.onError = function (message) {       // the game stopped
+      closeGame();
+      toast(T('The game stopped') + ': ' + message);
+    };
     if (!window.Emulators.supported(g.system)) { toast(T('This game does not run on this TV yet')); return; }
     S.game = { info: g };
     document.body.classList.add('game');
@@ -5556,7 +5618,7 @@
 
   function closeGame() {
     if (!S.game) return;
-    if (window.Emulators) { window.Emulators.stop(); window.Emulators.resetPad(); }
+    if (window.Emulators) { window.Emulators.stop(); window.Emulators.resetPad(); window.Emulators.onError = null; }
     S.game = null;
     document.body.classList.remove('game');
     gameInfo('');
@@ -5572,6 +5634,12 @@
     var k = e.keyCode;
     var ov = document.getElementById('overlay');
     var hasDialog = !!ov.querySelector('.scrim');
+    if (S.keyCapture && !hasDialog) {     // waiting for a key for a game action
+      e.preventDefault();
+      if (k === K.BACK || k === K.ESC) { S.keyCapture = null; if (window.Emulators) window.Emulators.onCapture = null; render(); return; }
+      captureKey('remote', k);
+      return;
+    }
     if (S.game && !hasDialog) {           // the game has the keys; Back leaves it
       if (k === K.BACK || k === K.ESC) { e.preventDefault(); closeGame(); return; }
       gameKey(k, true);
@@ -5591,6 +5659,7 @@
       if (S.playing && SPLIT.on && S.playing.ended) { closeFirst(); return; }       // 1.35: screen 1's recording ended
       if (S.playing && SPLIT.on) { closeSplit(); toast(T('Second screen closed')); return; }
       if (S.playing) { stopVideo(); return; }
+      if (S.view === 'gamekeys') { S.view = S.keyBack || 'settings'; stopKeyPoll(); render(); return; }
       if (S.view === 'details') { closeDetails(); return; }
       if (S.view === 'films' && S.seriesShow) { closeShow(); return; }
       if (S.view !== 'today' && S.view !== 'login') { openToday(); return; }

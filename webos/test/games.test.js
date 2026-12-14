@@ -3,7 +3,16 @@
 // (the emulator runs on the TV; only the ROM comes from the server).
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
 const { boot, closeAll, settle, key } = require('./helpers.js');
+
+/** A tiny but real iNES ROM: the header, one PRG bank, CHR in RAM. */
+function nesRom() {
+  const rom = new Uint8Array(16 + 16384);
+  rom.set([0x4e, 0x45, 0x53, 0x1a, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  return rom;
+}
 
 const GAMES = {
   items: [
@@ -13,9 +22,10 @@ const GAMES = {
 };
 
 function routes(extra = {}) {
+  // the first match wins, so the ROM comes before the list of games
   return Object.assign({
+    '/games/7/rom': () => ({ __raw: nesRom() }),
     '/games': () => GAMES,
-    '/games/7/rom': () => ({ __raw: new Uint8Array([0x4e, 0x45, 0x53, 0x1a, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) }),
   }, extra);
 }
 
@@ -71,14 +81,8 @@ test('a NES game is fetched and started, and Back closes it', async () => {
     set(o, k, v) { o[k] = v; return true; },
   });
   w.HTMLCanvasElement.prototype.getContext = () => ctx;
-  // the NES core itself: a stand-in (jsdom has no canvas and no real ROM)
-  w.eval(`window.jsnes = { Nes: function (opts) {
-    var self = this;
-    this.controllers = [null, { state: [], buttonDown: function () {}, buttonUp: function () {} }];
-    this.loadROM = function (bytes) { self.rom = bytes; };
-    this.frame = function () { if (opts && opts.onFrame) opts.onFrame(new Uint32Array(256 * 240)); };
-    this.stop = function () {};
-  } };`);
+  // the real emulator (jsdom has no canvas: the picture is a stub)
+  w.eval(fs.readFileSync(path.join(__dirname, '..', 'app', 'js', 'vendor', 'jsnes.js'), 'utf8'));
 
   await settle();
   d.querySelector('[data-id="menu-games"]').click();
@@ -92,5 +96,40 @@ test('a NES game is fetched and started, and Back closes it', async () => {
   await settle();
   assert.ok(!d.body.classList.contains('game'), 'the game screen did not close');
   assert.deepStrictEqual(errors, []);
+  w.close();
+});
+
+test('the keys of a game can be changed (Settings → Game controls) and are remembered', async () => {
+  const { w, d } = boot({ routes: routes() });
+  await settle();
+  // open the settings and then the key page
+  d.querySelector('[data-id="menu-settings"]').click();
+  await settle();
+  const row = [...d.querySelectorAll('#app .btn')].find((b) => /Game controls/.test(b.textContent));
+  assert.ok(row, 'no Game controls button in the settings');
+  row.click();
+  await settle();
+  assert.ok(d.querySelector('[data-id="gk-a"]'), 'no action for A');
+  assert.ok(d.querySelector('[data-id="gk-start"]'), 'no action for Start');
+  // the default: OK is A
+  assert.ok(d.querySelector('[data-id="gk-a"]').textContent.includes('OK'), 'the default is not shown');
+  // press a key for "start": the blue key of the remote
+  d.querySelector('[data-id="gk-start"]').click();
+  await settle();
+  assert.ok(d.querySelector('[data-id="gk-start"]').textContent.includes('Press a key'), 'no capture');
+  key(w, 406);                                   // blue
+  await settle();
+  assert.ok(d.querySelector('[data-id="gk-start"]').textContent.includes('Blue'), 'the key was not taken over');
+  const saved = JSON.parse(w.localStorage.getItem('tvproxy.gameKeys'));
+  assert.strictEqual(saved.remote['406'], 'start', 'the mapping was not remembered');
+  w.close();
+});
+
+test('a key that is mapped is what the game gets', async () => {
+  const { w } = boot({ routes: routes(), store: { gameKeys: { remote: { 13: 'b' } } } });
+  await settle();
+  const map = w.Emulators.mapping();
+  assert.strictEqual(map.remote['13'], 'b', 'the saved mapping is not used');
+  assert.strictEqual(map.remote['38'], 'up', 'the other keys kept their meaning');
   w.close();
 });
