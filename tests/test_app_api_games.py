@@ -2,6 +2,7 @@
 import aiohttp
 import pytest
 
+from app import rominfo as rominfo_mod
 from app import roms as roms_mod
 
 API = "/api/app/v1"
@@ -102,3 +103,45 @@ async def test_a_viewer_may_not_upload_or_delete(app):
 async def test_games_need_a_token(app):
     client, stores, data, token = app
     assert (await client.get(f"{API}/games")).status == 401
+
+
+async def test_the_cover_and_the_story_are_kept_with_the_game(app, tmp_path, monkeypatch):
+    client, stores, data, token = app
+    r = await client.post(f"{API}/games", headers=H(token), data=upload_form("Super Mario Bros"))
+    game = (await r.json())["game"]
+    roms_mod.set_info(stores["recordings"].path, game["id"],
+                      {"cover": "cover-1.jpg", "story": "A plumber and a turtle.", "maker": "Nintendo", "genre": "Platformer"})
+    # a file next to the ROM
+    (tmp_path / "roms").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "roms" / "cover-1.jpg").write_bytes(b"\xff\xd8\xff\xe0 JFIF")
+    items = (await (await client.get(f"{API}/games", headers=H(token))).json())["items"]
+    assert items[0]["story"] == "A plumber and a turtle."
+    assert items[0]["genre"] == "Platformer"
+    assert items[0]["has_cover"] is True
+    assert items[0]["cover"].endswith(f"/api/app/v1/games/{game['id']}/cover")
+    # the picture itself: the TV shows it in an <img>, which cannot send a token
+    r = await client.get(f"{API}/games/{game['id']}/cover")
+    assert r.status == 200
+    assert await r.read() == b"\xff\xd8\xff\xe0 JFIF"
+    assert r.headers["Content-Type"] == "image/jpeg"
+    # a game without a cover
+    assert (await client.get(f"{API}/games/9999/cover")).status == 404
+
+
+async def test_the_lookup_finds_the_cover_and_the_story(app, monkeypatch):
+    """The lookup itself (no network in the test: the sources are faked)."""
+    client, stores, data, token = app
+
+    async def fake_lookup(system, title):
+        return {"cover": "https://example.test/cover.jpg", "story": "The story of the game.",
+                "maker": "The maker", "genre": "The genre",
+                "cover_bytes": b"\xff\xd8\xff\xe0 JFIF", "cover_type": "image/jpeg"}
+
+    monkeypatch.setattr(rominfo_mod, "lookup", fake_lookup)
+    r = await client.post(f"{API}/games", headers=H(token), data=upload_form("My Game"))
+    game = (await r.json())["game"]
+    await rominfo_mod.fill(stores["recordings"].path, game["id"])
+    row = roms_mod.get(stores["recordings"].path, game["id"])
+    assert row["story"] == "The story of the game."
+    assert row["genre"] == "The genre"
+    assert row["cover"].startswith("cover-")
