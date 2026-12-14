@@ -165,3 +165,71 @@ test('a key that is mapped is what the game gets', async () => {
   assert.strictEqual(map.remote['38'], 'up', 'the other keys kept their meaning');
   w.close();
 });
+
+test('the keys of the game can be changed from inside the game', async () => {
+  const { w, d } = boot({ routes: routes() });
+  const ctx = new Proxy({}, {
+    get(o, k) {
+      if (k in o) return o[k];
+      if (k === 'createImageData') return () => ({ data: new Uint8ClampedArray(256 * 240 * 4) });
+      return () => {};
+    },
+    set(o, k, v) { o[k] = v; return true; },
+  });
+  w.HTMLCanvasElement.prototype.getContext = () => ctx;
+  w.eval(fs.readFileSync(path.join(__dirname, '..', 'app', 'js', 'vendor', 'jsnes.js'), 'utf8'));
+  await settle();
+  d.querySelector('[data-id="menu-games"]').click();
+  await settle();
+  d.querySelector('[data-id="gm-7"]').click();
+  await settle(300);
+  assert.ok(d.body.classList.contains('game'), 'the game is not on');
+  // the blue key opens the keys over the game
+  key(w, 406);
+  await settle();
+  const box = d.getElementById('game-keys');
+  assert.ok(box.style.display !== 'none', 'the keys are not shown over the game');
+  assert.ok(box.textContent.includes('A'), 'no action in the list');
+  // down to "start" (a, b, select, start are the 4th..8th? the order is up, down, left, right, a, b, select, start)
+  for (let i = 0; i < 7; i++) key(w, 40);
+  await settle();
+  key(w, 13);                       // OK: choose the action
+  await settle();
+  assert.ok(box.textContent.includes('Press a key'), 'no capture');
+  key(w, 405);                      // the yellow key becomes the action
+  await settle();
+  const saved = JSON.parse(w.localStorage.getItem('tvproxy.gameKeys'));
+  assert.strictEqual(saved.remote['405'], 'start', 'the key was not taken over');
+  // back leaves the overlay, the game keeps running
+  key(w, 461);
+  await settle();
+  assert.ok(d.body.classList.contains('game'), 'the game was closed by the overlay');
+  w.close();
+});
+
+test('live TV can play next to the game', async () => {
+  const { w, d } = boot({ routes: routes() });
+  const ctx = new Proxy({}, {
+    get(o, k) {
+      if (k in o) return o[k];
+      if (k === 'createImageData') return () => ({ data: new Uint8ClampedArray(256 * 240 * 4) });
+      return () => {};
+    },
+    set(o, k, v) { o[k] = v; return true; },
+  });
+  w.HTMLCanvasElement.prototype.getContext = () => ctx;
+  w.eval(fs.readFileSync(path.join(__dirname, '..', 'app', 'js', 'vendor', 'jsnes.js'), 'utf8'));
+  await settle();
+  d.querySelector('[data-id="menu-games"]').click();
+  await settle();
+  d.querySelector('[data-id="gm-7"]').click();
+  await settle(300);
+  key(w, 457);                      // Info: the TV next to the game
+  await settle();
+  assert.ok(d.body.classList.contains('game-tv'), 'the TV is not next to the game');
+  assert.ok(d.getElementById('game-info').textContent.includes('CH+'), 'no hint about the channel');
+  key(w, 457);                      // and off again
+  await settle();
+  assert.ok(!d.body.classList.contains('game-tv'), 'the TV did not go off');
+  w.close();
+});

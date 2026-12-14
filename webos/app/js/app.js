@@ -65,7 +65,7 @@
     adult: { available: false, shown: false, unlocked: false, categories: [], items: null, category: '', q: '', key: null },
     pinOpen: null,
     today: null, cont: null, todayAt: 0, series: null, seriesShow: null, radioBack: null,
-    games: null, game: null, gameKeys: null, keyCapture: null,
+    games: null, game: null, gameKeys: null, keyCapture: null, gameTv: false, gameKeysOpen: false, gameKeyIndex: 0,
     details: null, detailsBack: null, history: null,
     profile: PROFILE, profiles: null, timeLeft: null,
   };
@@ -5578,12 +5578,68 @@
     S.keyCapture = null;
     if (window.Emulators) { window.Emulators.onCapture = null; window.Emulators.setMapping(m); S.gameKeys = window.Emulators.mapping(); }
     render();
+    renderGameKeys();          // the overlay in the game
   }
 
   function startCapture(action) {
     S.keyCapture = { action: action };
     if (window.Emulators) window.Emulators.onCapture = captureKey;
     render();
+  }
+
+  /** The keys of the game, shown over the game itself (the blue key). */
+  function renderGameKeys() {
+    var box = document.getElementById('game-keys');
+    if (!box) return;
+    if (!S.gameKeysOpen) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    box.style.display = 'block';
+    box.innerHTML = '';
+    var m = gameKeys();
+    var names = { up: T('Up'), down: T('Down'), left: T('Left'), right: T('Right'), a: 'A', b: 'B', select: T('Select'), start: T('Start') };
+    var list = h('div', { class: 'gk-list' });
+    (window.Emulators ? window.Emulators.ACTIONS : ['up', 'down', 'left', 'right', 'a', 'b', 'select', 'start']).forEach(function (action, i) {
+      var keys = [];
+      for (var code in m.remote) if (m.remote[code] === action) keys.push((window.Emulators.REMOTE_NAMES[code] || ('key ' + code)));
+      for (var p in m.pad) if (m.pad[p] === action) keys.push(T('pad ') + (window.Emulators.PAD_NAMES[p] || p));
+      for (var hid in m.hid) if (m.hid[hid] === action) keys.push(T('BTN ') + (window.Emulators.HID_NAMES[hid] || hid));
+      var on = S.keyCapture && S.keyCapture.action === action;
+      list.appendChild(h('div', { class: 'gk-row' + (i === S.gameKeyIndex ? ' on' : ''), 'data-id': 'gkk-' + action },
+        h('div', { class: 'gk-name', text: names[action] }),
+        h('div', { class: 'gk-keys', text: on ? T('Press a key…') : (keys.length ? keys.join(' · ') : T('nothing yet')) }),
+        h('div', { class: 'gk-arrow', text: on ? '…' : '›' })));
+    });
+    box.appendChild(h('div', { class: 'gk-title', text: T('Game controls') }));
+    box.appendChild(list);
+    box.appendChild(h('div', { class: 'gk-hint', text: T('OK chooses an action · then press the key · Back closes') }));
+  }
+
+  function openGameKeys() {
+    S.gameKeysOpen = true;
+    S.gameKeyIndex = 0;
+    renderGameKeys();
+  }
+
+  function closeGameKeys() {
+    S.gameKeysOpen = false;
+    S.keyCapture = null;
+    if (window.Emulators) window.Emulators.onCapture = null;
+    renderGameKeys();
+  }
+
+  /** The keys of the game, in the game itself. */
+  function gameKeysKey(k) {
+    var actions = window.Emulators ? window.Emulators.ACTIONS : ['up', 'down', 'left', 'right', 'a', 'b', 'select', 'start'];
+    if (k === K.BACK || k === K.ESC) { closeGameKeys(); return true; }
+    if (k === K.UP) { S.gameKeyIndex = (S.gameKeyIndex - 1 + actions.length) % actions.length; renderGameKeys(); return true; }
+    if (k === K.DOWN) { S.gameKeyIndex = (S.gameKeyIndex + 1) % actions.length; renderGameKeys(); return true; }
+    if (k === K.OK) {
+      var action = actions[S.gameKeyIndex];
+      S.keyCapture = { action: action };
+      if (window.Emulators) window.Emulators.onCapture = captureKey;
+      renderGameKeys();
+      return true;
+    }
+    return false;
   }
 
   function gameKeysView() {
@@ -5623,16 +5679,52 @@
       .then(function (buf) {
         var res = window.Emulators.run(g.system, canvas, new Uint8Array(buf));
         if (!res.ok) { closeGame(); toast(res.error || T('The game could not be started')); return; }
-        gameInfo(g.title + ' · ' + T('Back leaves the game'));
+        gameInfo(g.title + ' · ' + gameHint());
       })
       .catch(function () { closeGame(); toast(T('The game file could not be loaded')); });
+  }
+
+  /** Live TV next to the game (the info key): the channel on the right. */
+  function toggleGameTv() {
+    if (!S.game) return;
+    if (S.gameTv) {
+      S.gameTv = false;
+      document.body.classList.remove('game-tv');
+      gameInfo(gameHint());
+      return;
+    }
+    var g = null;
+    if (S.playing && S.playing.mode === 'live' && S.playing.group) g = S.playing.group;
+    if (!g) {
+      var key = store.get('lastChannel', '');
+      g = (S.groups || []).filter(function (x) { return x.key === key; })[0] || (S.groups || [])[0];
+    }
+    if (!g) { toast(T('No channels')); return; }
+    S.gameTv = true;
+    document.body.classList.add('game-tv');
+    playLive(g);
+    gameInfo(gameHint());
+  }
+
+  function gameHint() {
+    var parts = [];
+    if (S.gameTv && S.playing) parts.push(S.playing.title || '');
+    parts.push(T('Blue: the keys'));
+    parts.push(T('Info: TV next to the game'));
+    if (S.gameTv) parts.push(T('CH+ and CH− change the channel'));
+    parts.push(T('Back leaves the game'));
+    return parts.join(' · ');
   }
 
   function closeGame() {
     if (!S.game) return;
     if (window.Emulators) { window.Emulators.stop(); window.Emulators.resetPad(); window.Emulators.onError = null; }
     S.game = null;
+    S.gameTv = false;
+    S.gameKeysOpen = false;
     document.body.classList.remove('game');
+    document.body.classList.remove('game-tv');
+    renderGameKeys();
     gameInfo('');
     gameStory('');
     render();
@@ -5654,7 +5746,20 @@
       return;
     }
     if (S.game && !hasDialog) {           // the game has the keys; Back leaves it
-      if (k === K.BACK || k === K.ESC) { e.preventDefault(); closeGame(); return; }
+      if (k === K.BACK || k === K.ESC) {
+        e.preventDefault();
+        if (S.gameKeysOpen) closeGameKeys(); else closeGame();
+        return;
+      }
+      if (S.gameKeysOpen && gameKeysKey(k)) { e.preventDefault(); return; }
+      if (k === K.BLUE) { e.preventDefault(); openGameKeys(); return; }
+      if (k === K.INFO) { e.preventDefault(); toggleGameTv(); return; }
+      if (S.gameTv && (k === K.CH_UP || k === K.CH_DOWN)) {
+        e.preventDefault();
+        zap(k === K.CH_UP ? 1 : -1);
+        gameInfo(gameHint());
+        return;
+      }
       gameKey(k, true);
       e.preventDefault();
       return;

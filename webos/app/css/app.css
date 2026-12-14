@@ -641,3 +641,21 @@ body.game #app { display: none; }
 #game-story { position: absolute; left: 80px; right: 80px; top: 40px; text-align: center; color: rgba(230,233,240,.8);
   font-size: 22px; line-height: 1.4; max-height: 150px; overflow: hidden; }
 .gm-cover { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; margin-right: 14px; flex: none; }
+
+/* the game next to live TV: the game on the left, the channel on the right */
+body.game-tv #video { left: 960px; top: 0; width: 960px; height: 1080px; z-index: 7; }
+body.game-tv #game-canvas { left: 480px; top: 540px; transform: translate(-50%, -50%); width: 900px; height: auto; }
+body.game-tv #game-info { left: 0; right: 960px; bottom: 12px; font-size: 20px; }
+body.game-tv #game-story { left: 40px; right: 1000px; top: 20px; font-size: 18px; text-align: left; }
+#game-keys { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: none; z-index: 8;
+  background: rgba(4,6,12,.88); padding: 120px 140px; }
+#game-keys .gk-list { max-width: 900px; }
+#game-keys .gk-row { display: flex; align-items: center; padding: 18px 24px; border-radius: 14px;
+  background: rgba(255,255,255,.06); margin-bottom: 10px; font-size: 28px; }
+#game-keys .gk-row.on { background: var(--primary); color: var(--on-primary); }
+#game-keys .gk-name { width: 190px; font-weight: 700; }
+#game-keys .gk-arrow { width: 40px; text-align: center; color: rgba(230,233,240,.5); }
+#game-keys .gk-keys { flex: 1; color: rgba(230,233,240,.75); font-size: 22px; }
+#game-keys .gk-row.on .gk-keys { color: rgba(255,255,255,.85); }
+#game-keys .gk-title { font-size: 40px; font-weight: 800; margin-bottom: 26px; }
+#game-keys .gk-hint { font-size: 22px; color: rgba(230,233,240,.65); margin-top: 18px; }

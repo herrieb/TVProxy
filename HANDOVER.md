@@ -819,7 +819,15 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
   does not work in webOS web apps — see the open item below).
 - The games are on the menu of the TV app (**Games**, 🎮) and in the app the
   game screen takes over the picture (a canvas, like the radio does).
-- **The keys** are remappable: Settings → Game controls.  Choose an action
+- **Live TV next to the game**: the info key puts the channel on the right
+  half and the game on the left (the game is a canvas, the channel is the
+  video: the LG plays one video, so the two halves are one video and one
+  canvas).  CH+/CH− zap the channel while the game is on; the info key takes
+  it off again; Back leaves the game and the channel keeps playing.
+- **The keys** are remappable: Settings → Game controls, **or from inside the
+  game** (the blue key opens the list of the actions over the game: OK picks
+  an action, then the next key press becomes that action; the arrows move in
+  the list, Back closes it).  Choose an action
   (A, B, select, start, the directions) and press the key that should do it.
   The remote's keys, the buttons of a gamepad (the Gamepad API) and the
   buttons of a Bluetooth controller (the HID service) each have their own

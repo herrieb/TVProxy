@@ -712,6 +712,11 @@
     ['BTN ', 'BTN ', 'BTN '],
     ['Reset', 'Herstellen', 'Sıfırla'],
     ['The game stopped', 'Het spelletje is gestopt', 'Oyun durdu'],
+    ['Blue: the keys', 'Blauw: de toetsen', 'Mavi: tuşlar'],
+    ['Info: TV next to the game', 'Info: tv naast het spelletje', 'Info: TV oyunun yanında'],
+    ['CH+ and CH− change the channel', 'CH+ en CH− veranderen de zender', 'CH+ ve CH− kanalı değiştirir'],
+    ['OK chooses an action · then press the key · Back closes', 'OK kiest een actie · druk dan op de toets · Terug sluit', 'OK bir eylem seçer · sonra tuşa bas · Geri kapatır'],
+    ['No channels', 'Geen zenders', 'Kanal yok'],
   ];
   var DICT = { nl: {}, tr: {} };
   ROWS.forEach(function (r) { DICT.nl[r[0]] = r[1]; DICT.tr[r[0]] = r[2]; });
