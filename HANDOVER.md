@@ -830,12 +830,16 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
   (`com.superd22.bluetoothhid.service3`, method `web/keydown`), which needs
   that community app (and root).  The pairing alone does not give the buttons
   to a web app on webOS 6.
-- **A controller drives the whole app**, not only the game: the buttons of a
-  controller (over Bluetooth, or one the TV sees by itself) become keys of the
-  app (`fireKey` in app.js: a key event the app reacts to as if the remote
-  had pressed it).  The defaults: D-pad = the arrows, A = OK, B = Back,
-  X/Y = red/green, LB/RB = CH+/CH-, Start = play, the stick = the arrows.
-  Settings -> The controller changes them.
+- **A controller is for the game only**: its buttons are read by the emulator
+  (`app/js/emulators.js`) and mean something while a game is on.  It does
+  *not* drive the app: a controller that jumps a channel or leaves the game
+  while playing is worse than no controller at all.  (An earlier version made
+  every button a key of the app; taken out again on the user's word.)
+- **The game has its own clock** (60 frames a second), not the picture's: a
+  slow screen must not make the game slow, and the keys must not wait for the
+  screen.  The frame rate is shown in the line under the game ("52 fps"), so
+  the speed on the TV can be seen.  jsnes needs about 2.4 ms a frame on this
+  server; the TV's CPU is slower, so the game can be slower than 60 fps there.
 - **Live TV next to the game**: the red key puts the channel on the right
   half and the game on the left (the game is a canvas, the channel is the
   video: the LG plays one video, so the two halves are one video and one

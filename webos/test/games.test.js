@@ -271,7 +271,7 @@ test('a quick tap of a key reaches the game (a press and a release between two f
   w.close();
 });
 
-test('the controller drives the whole app (a button becomes a key of the app)', async () => {
+test('a controller is for the game only: it does not drive the app', async () => {
   const { w, d } = boot({ routes: routes() });
   const ctx = new Proxy({}, {
     get(o, k) {
@@ -284,18 +284,23 @@ test('the controller drives the whole app (a button becomes a key of the app)', 
   w.HTMLCanvasElement.prototype.getContext = () => ctx;
   w.eval(fs.readFileSync(path.join(__dirname, '..', 'app', 'js', 'vendor', 'jsnes.js'), 'utf8'));
   await settle();
-  // the controller is paired with the TV: its buttons come in as HID events
-  assert.ok(typeof w.Emulators.onHid === 'function', 'the app does not listen to the controller');
   d.querySelector('[data-id="menu-games"]').click();
   await settle();
   d.querySelector('[data-id="gm-7"]').click();
   await settle(300);
   assert.ok(d.body.classList.contains('game'), 'the game did not start');
-  // the B button of the controller is Back: it leaves the game
+  // the B button of the controller: in a game it is a button, not Back
   w.Emulators.lunaEvent({ type: 1, code: 305, value: 1 });
   await settle(100);
-  assert.ok(!d.body.classList.contains('game'), 'the controller did not leave the game');
+  assert.ok(d.body.classList.contains('game'), 'the controller left the game');
   w.Emulators.lunaEvent({ type: 1, code: 305, value: 0 });
+  // and the app does not get a key out of it
+  let keys = 0;
+  w.document.addEventListener('keydown', () => { keys++; });
+  w.Emulators.lunaEvent({ type: 1, code: 547, value: 1 });
+  await settle(50);
+  assert.strictEqual(keys, 0, 'the controller drove the app');
+  w.Emulators.lunaEvent({ type: 1, code: 547, value: 0 });
   w.close();
 });
 

@@ -222,31 +222,52 @@
     var game;
     try { game = core.create({ canvas: canvas }); }
     catch (e) { lastError = (e && e.message) ? e.message : 'the emulator did not start'; return null; }
-    open = { system: system, game: game, raf: 0, last: 0 };
+    open = { system: system, game: game, timer: 0, last: 0, acc: 0, count: 0, fps: 0, fpsAt: 0 };
     return open;
   }
 
   function stop() {
     if (!open) return;
-    if (open.raf && root.cancelAnimationFrame) root.cancelAnimationFrame(open.raf);
+    if (open.timer) { clearTimeout(open.timer); open.timer = 0; }
     try { open.game.stop(); } catch (e) { /* the game is already gone */ }
     open = null;
   }
 
-  /** One frame: the pad is read, the game runs, the picture is on the canvas. */
+  var FRAME_MS = 1000 / 60;             // the NES runs at 60 frames a second
+
+  /** The game has its own clock, not the picture's: a slow screen must not make
+      the game slow (and the keys must not wait for the screen). */
   function step() {
     if (!open) return;
-    pollGamepad();
+    var now = Date.now();
+    open.acc += now - (open.last || now);
+    open.last = now;
+    var frames = 0;
+    while (open.acc >= FRAME_MS && frames < 5) { open.acc -= FRAME_MS; frames++; }
+    if (open.acc > FRAME_MS * 5) open.acc = 0;     // too slow: do not chase it
     try {
-      open.game.frame(pad, tapped);
-      for (var t in tapped) delete tapped[t];
+      for (var i = 0; i < frames; i++) {
+        pollGamepad();
+        open.game.frame(pad, tapped);
+        for (var t in tapped) delete tapped[t];
+        open.count++;
+      }
     } catch (e) {
       lastError = (e && e.message) ? e.message : 'the game stopped';
       stop();
       if (root.Emulators && root.Emulators.onError) root.Emulators.onError(lastError);
       return;
     }
-    open.raf = root.requestAnimationFrame(step);
+    // the speed, measured once a second
+    if (!open.fpsAt) { open.fpsAt = now; open.count = 0; }
+    if (now - open.fpsAt >= 1000) {
+      open.fps = Math.round(open.count * 1000 / (now - open.fpsAt));
+      open.count = 0;
+      open.fpsAt = now;
+      if (root.Emulators && root.Emulators.onFps) root.Emulators.onFps(open.fps);
+    }
+    var wait = Math.max(1, Math.round(FRAME_MS - open.acc));
+    open.timer = setTimeout(step, wait);
   }
 
   function run(system, canvas, bytes) {
@@ -260,13 +281,15 @@
       return { ok: false, error: 'The game file could not be read: ' + (e && e.message ? e.message : 'unknown error') };
     }
     startLuna();
-    handle.raf = root.requestAnimationFrame(step);
+    handle.last = Date.now();
+    handle.timer = setTimeout(step, 1);
     return { ok: true };
   }
 
   function state() {
     return {
       open: !!open,
+      fps: open ? open.fps : 0,
       system: open ? open.system : '',
       source: source,
       gamepad: gamepadSeen,
@@ -278,6 +301,14 @@
 
   function resetPad() {
     for (var k in pad) pad[k] = false;
+  }
+
+  if (root.document && root.document.addEventListener) {
+    root.document.addEventListener('visibilitychange', function () {
+      if (!open) return;
+      if (root.document.hidden) { if (open.timer) { clearTimeout(open.timer); open.timer = 0; } }
+      else if (!open.timer) { open.last = Date.now(); open.acc = 0; open.timer = setTimeout(step, 1); }
+    });
   }
 
   root.Emulators = {
