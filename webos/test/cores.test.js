@@ -59,3 +59,32 @@ test('the file with the core has no syntax that Chrome 79 does not know', () => 
   assert.ok(!/\?\.[A-Za-z_$]/.test(text), 'optional chaining is in there');
   assert.ok(!/\?\?=/.test(text), '??= is in there');
 });
+
+test('a ROM with a strange header is still played (the header is repaired)', async (t) => {
+  if (!loadVendor('fceumm')) return t.skip('the NES core is not vendored (yet)');
+  const rom = nesRom();
+  rom[7] |= 0x08;                       // the NES 2.0 bit, but the sizes are in the old places
+  const core = await global.RetroCores.fceumm.create();
+  let loaded = false;
+  try {
+    core.loadGame(rom, 'game.nes');
+    core.runFrame();
+    loaded = true;
+  } catch (e) { /* the strict core says no */ }
+  if (loaded) return;                    // this core takes it as it is
+  // the app tries the usual headers itself
+  const repairs = [];
+  for (let mapper = 0; mapper <= 7; mapper++) {
+    for (let mirror = 0; mirror < 2; mirror++) {
+      const v = new Uint8Array(rom);
+      v[6] = (mapper & 0x0f) | (mirror ? 0x80 : 0x40) | (rom[6] & 0x30);
+      v[7] = rom[7] & 0x0f & ~0x08;
+      repairs.push(v);
+    }
+  }
+  let ok = false;
+  for (const v of repairs) {
+    try { core.loadGame(v, 'game.nes'); core.runFrame(); ok = true; break; } catch (e) { /* next */ }
+  }
+  assert.ok(ok, 'no header worked');
+});

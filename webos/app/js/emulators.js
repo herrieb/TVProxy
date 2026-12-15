@@ -49,7 +49,7 @@
           if (!table) return;
           for (var i = 0; i < table.length; i++) {
             var c = table[i];
-            table[i] = 0xFF000000 | ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >>> 16) & 0xFF);
+            table[i] = 0xFF000000 | ((c >>> 16) & 0xFF) | (c & 0xFF00) | ((c & 0xFF) << 16);
           }
         }
         var pal = ppu.palTable;
@@ -66,6 +66,7 @@
       var loaded = false;               // the ROM is loaded (no ROM, no frames)
       var presses = [];                 // the last buttons that went down (for the tests)
       return {
+        name: 'jsnes',
         presses: presses,
         times: function () { return { game: Math.round(gameMs * 10) / 10, draw: Math.round(drawMs * 10) / 10 }; },
         load: function (bytes) {
@@ -146,7 +147,7 @@
           if (fits10) {
             var v = new Uint8Array(rom);
             v[6] = (mapper & 0x0f) | (mirror ? 0x80 : 0x40) | (rom[6] & 0x30);
-            v[7] = rom[7] & 0x0f;
+            v[7] = rom[7] & 0x0f & ~0x08;      // not a NES 2.0 header: the sizes are in the old places
             variants.push(v);
           }
           // a NES 2.0 header: the mapper in the high bits of byte 7
@@ -185,6 +186,7 @@
 
     return {
       core: core,
+      name: what.name,
       load: function (bytes) {
         var view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
         var last = null;
@@ -535,6 +537,7 @@
     startLuna: startLuna,
     luna: function () { return lunaState; },
     core: function () { return open ? open.game : null; },   // for the tests
+    coreName: function () { return open && open.game && open.game.name ? open.game.name : ''; },
     onCapture: null,
     onError: null,
     lastError: function () { return lastError; }

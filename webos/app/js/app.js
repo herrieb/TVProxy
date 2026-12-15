@@ -5795,7 +5795,8 @@
     window.Emulators.onFps = function (fps) {             // how fast the game runs
       if (!S.game) return;
       var t = window.Emulators.core() && window.Emulators.core().times ? window.Emulators.core().times() : { game: 0, draw: 0 };
-      gameInfo(S.game.info.title + ' · ' + gameHint() + ' · ' + fps + ' fps · ' + t.game + ' ms game · ' + t.draw + ' ms picture');
+      var which = window.Emulators.coreName ? window.Emulators.coreName() : '';
+      gameInfo(S.game.info.title + ' · ' + gameHint() + ' · ' + fps + ' fps · ' + t.game + ' ms game · ' + t.draw + ' ms picture' + (which ? ' · ' + which : ''));
     };
     if (!window.Emulators.supported(g.system)) { toast(T('This game does not run on this TV yet')); return; }
     S.game = { info: g };
