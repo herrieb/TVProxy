@@ -104,6 +104,137 @@
     }
   };
 
+  // --- the libretro cores (WebAssembly) ---------------------------------------------------------------
+  // FCEUmm for the NES, Snes9x for the SNES (built by retro-wasm-cores; the .wasm
+  // is inside the file with the glue, see scripts/vendor-retro-core.js).  They are
+  // much faster than the JavaScript emulator: the NES runs at 60 frames a second
+  // on the TV, the NES needs exactly that.
+  var RETRO = {
+    nes: { name: 'FCEUmm', file: 'game.nes', system: 'nes' },
+    snes: { name: 'Snes9x', file: 'game.sfc', system: 'snes' }
+  };
+
+  function retroBits() {
+    return (root.RetroCore && root.RetroCore.BUTTON) || { A: 256, B: 1, SELECT: 4, START: 8, UP: 16, DOWN: 32, LEFT: 64, RIGHT: 128 };
+  }
+
+  /** A new core for a game (the core keeps the state of the game). */
+  function retroCore(system) {
+    var what = RETRO[system];
+    if (!what) return Promise.reject(new Error('no core for ' + system));
+    if (!root.RetroCores || !root.RetroCores[what.name.toLowerCase()]) return Promise.reject(new Error('the core is not there'));
+    var entry = root.RetroCores[what.name.toLowerCase()];
+    return entry.create();
+  }
+
+  /** Some ROMs have a header the cores do not accept (the NES 2.0 bit with the
+   *  sizes in the old places, or a mapper that was zeroed).  We try the usual
+   *  combinations and keep the one that loads. */
+  function repairHeader(bytes) {
+    var out = [];
+    var rom = new Uint8Array(bytes);
+    out.push(rom);
+    var variants = [];
+    if (rom.length > 16 && rom[0] === 0x4e && rom[1] === 0x45 && rom[2] === 0x53 && rom[3] === 0x1a) {
+      var prg10 = rom[4] * 16384, chr10 = rom[5] * 8192;
+      var prg20 = (rom[10] | (rom[11] << 8)) * 16384, chr20 = (rom[12] | (rom[13] << 8)) * 8192;
+      var fits10 = 16 + prg10 + chr10 === rom.length;
+      var fits20 = 16 + prg20 + chr20 === rom.length;
+      for (var mapper = 0; mapper <= 7; mapper++) {
+        for (var mirror = 0; mirror < 2; mirror++) {
+          // a NES 1.0 header: the mapper in the low bits of byte 6
+          if (fits10) {
+            var v = new Uint8Array(rom);
+            v[6] = (mapper & 0x0f) | (mirror ? 0x80 : 0x40) | (rom[6] & 0x30);
+            v[7] = rom[7] & 0x0f;
+            variants.push(v);
+          }
+          // a NES 2.0 header: the mapper in the high bits of byte 7
+          if (fits20) {
+            var w = new Uint8Array(rom);
+            w[6] = (rom[6] & 0x0f) | (mirror ? 0x80 : 0x00);
+            w[7] = (mapper << 4) | 0x08;
+            variants.push(w);
+          }
+        }
+      }
+    }
+    return out.concat(variants);
+  }
+
+  /** The core of a system, as the same shape as the JavaScript one. */
+  function retroCoreFor(system, opts, core) {
+    var canvas = opts.canvas;
+    var ctx = canvas.getContext && canvas.getContext('2d');
+    if (!ctx) throw new Error('no canvas');
+    var image = null, pixels = null, W = 0, H = 0;
+    var bits = retroBits();
+    var BUTTON = { a: bits.A, b: bits.B, select: bits.SELECT, start: bits.START,
+                   up: bits.UP, down: bits.DOWN, left: bits.LEFT, right: bits.RIGHT };
+    var held = {};
+    var mask = 0;
+    var what = RETRO[system];
+
+    function prepare(frame) {
+      if (frame.width === W && frame.height === H && image) return;
+      W = frame.width; H = frame.height;
+      canvas.width = W; canvas.height = H;
+      image = ctx.createImageData(W, H);
+      pixels = new Uint8Array(image.data.buffer);
+    }
+
+    return {
+      core: core,
+      load: function (bytes) {
+        var view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        var last = null;
+        var variants = repairHeader(view);
+        for (var i = 0; i < variants.length; i++) {
+          try {
+            core.loadGame(variants[i], what.file);
+            last = null;
+            break;
+          } catch (e) { last = e; }
+        }
+        if (last) throw last;
+        var frame = core.frame;
+        prepare(frame);
+      },
+      frame: function (pad, taps) {
+        var m = 0;
+        for (var name in BUTTON) {
+          var down = !!pad[name] || !!(taps && taps[name]);
+          if (down) m |= BUTTON[name];
+        }
+        core.setInput(0, m);
+        core.runFrame();
+        var frame = core.frame;
+        prepare(frame);
+        pixels.set(frame.data);
+        ctx.putImageData(image, 0, 0);
+      },
+      stop: function () { try { core.unload(); } catch (e) { /* already gone */ } },
+      /** The state of the game, as text (base64 of the core's own format). */
+      save: function () {
+        try {
+          var state = core.saveState();
+          if (!state) return '';
+          var text = '';
+          for (var i = 0; i < state.length; i++) text += String.fromCharCode(state[i]);
+          return root.btoa(text);
+        } catch (e) { return ''; }
+      },
+      restore: function (text) {
+        try {
+          var raw = root.atob(text);
+          var bytes = new Uint8Array(raw.length);
+          for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+          return !!core.loadState(bytes);
+        } catch (e) { return false; }
+      }
+    };
+  }
+
   var CORES = { nes: NES };
 
   var DEFAULT_MAPPING = {
@@ -307,20 +438,43 @@
     open.timer = setTimeout(step, wait);
   }
 
-  function run(system, canvas, bytes) {
+  /** Starts a game with the JavaScript emulator (the fallback). */
+  function runJsnes(system, canvas, bytes) {
     lastError = '';
     var handle = start(system, canvas);
     if (!handle) return { ok: false, error: lastError || 'This system does not run on this TV yet.' };
+    return play(system, handle.game, bytes);
+  }
+
+  /** Starts a game that is already loaded (the picture and the loop). */
+  function play(system, game, bytes) {
+    open = { system: system, game: game, timer: 0, last: 0, acc: 0, count: 0, fps: 0, fpsAt: 0 };
     try {
-      handle.game.load(bytes);
+      game.load(bytes);
     } catch (e) {
-      stop();
+      open = null;
       return { ok: false, error: 'The game file could not be read: ' + (e && e.message ? e.message : 'unknown error') };
     }
     startLuna();
-    handle.last = Date.now();
-    handle.timer = setTimeout(step, 1);
+    open.last = Date.now();
+    open.timer = setTimeout(step, 1);
     return { ok: true };
+  }
+
+  /** Starts a game: the WebAssembly core if there is one, the JavaScript one otherwise. */
+  function run(system, canvas, bytes) {
+    if (!RETRO[system] || !root.RetroCores) return runJsnes(system, canvas, bytes);
+    return retroCore(system).then(function (core) {
+      var game = retroCoreFor(system, { canvas: canvas }, core);
+      var res = play(system, game, bytes);
+      if (!res.ok && system === 'nes') {          // the wasm core did not take the ROM
+        return runJsnes(system, canvas, bytes);
+      }
+      return res;
+    }).catch(function (e) {
+      if (system === 'nes') return runJsnes(system, canvas, bytes);
+      return { ok: false, error: (e && e.message) ? e.message : 'This system does not run on this TV yet.' };
+    });
   }
 
   function state() {

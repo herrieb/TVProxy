@@ -5805,8 +5805,10 @@
     fetch(S.server + '/api/app/v1/games/' + g.id + '/rom', { headers: { Authorization: 'Bearer ' + S.token } })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
       .then(function (buf) {
-        var res = window.Emulators.run(g.system, canvas, new Uint8Array(buf));
-        if (!res.ok) { closeGame(); toast(res.error || T('The game could not be started')); return; }
+        return window.Emulators.run(g.system, canvas, new Uint8Array(buf));
+      })
+      .then(function (res) {
+        if (!res || !res.ok) { closeGame(); toast((res && res.error) || T('The game could not be started')); return; }
         gameInfo(g.title + ' · ' + gameHint());
       })
       .catch(function () { closeGame(); toast(T('The game file could not be loaded')); });

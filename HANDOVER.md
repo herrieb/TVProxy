@@ -838,6 +838,16 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
   *not* drive the app: a controller that jumps a channel or leaves the game
   while playing is worse than no controller at all.  (An earlier version made
   every button a key of the app; taken out again on the user's word.)
+- **The emulator is a libretro core in WebAssembly** (FCEUmm for the NES,
+  Snes9x for the SNES), built from retro-wasm-cores and put in one file with
+  the .wasm inside it (`webos/app/js/vendor/fceumm.js`, made by
+  `webos/scripts/vendor-retro-core.js`; the app runs from file:// and cannot
+  fetch a .wasm).  FCEUmm needs 0.6 ms a frame where jsnes needed 2.4 ms, so
+  the NES runs at 60 frames a second on the TV - the NES needs exactly that,
+  with jsnes the game played at 63% speed.  It also has real save states
+  (14 KB instead of 1.25 MB of JSON).  jsnes stays as the fallback for a ROM
+  the core does not take (the core is strict about the ROM header; the app
+  tries a few headers first).
 - **The game has its own clock** (60 frames a second), not the picture's: a
   slow screen must not make the game slow, and the keys must not wait for the
   screen.  The frame rate is shown in the line under the game ("38 fps"), so
