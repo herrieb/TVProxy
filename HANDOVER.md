@@ -847,7 +847,10 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
   with jsnes the game played at 63% speed.  It also has real save states
   (14 KB instead of 1.25 MB of JSON).  jsnes stays as the fallback for a ROM
   the core does not take (the core is strict about the ROM header; the app
-  tries a few headers first).
+  tries a few headers first: the mapper and the mirroring).  The core that
+  runs is named in the line under the game ("FCEUmm" or "jsnes"), so a fallback
+  is never silent.  The wasm is built with -mno-multivalue -mno-extended-const:
+  Chrome 79 (webOS 6) knows the wasm features only up to reference-types.
 - **The game has its own clock** (60 frames a second), not the picture's: a
   slow screen must not make the game slow, and the keys must not wait for the
   screen.  The frame rate is shown in the line under the game ("38 fps"), so
