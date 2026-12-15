@@ -60,8 +60,12 @@ function old(code) {
       }
     }
   }
-  // x ??= y
+  // x ??= y   (Chrome 85)
   code = code.replace(/([\w$]+(?:\.[\w$]+)*)\?\?=([^;]+);/g, 'if ($1 === undefined || $1 === null) $1 = $2;');
+  // x ||= y   (Chrome 85)
+  code = code.replace(/([\w$]+(?:\.[\w$]+)*)\|\|=([^;]+);/g, 'if (!$1) $1 = $2;');
+  // x &&= y   (Chrome 85)
+  code = code.replace(/([\w$]+(?:\.[\w$]+)*)&&=([^;]+);/g, 'if ($1) $1 = $2;');
   return code;
 }
 glue = old(glue);

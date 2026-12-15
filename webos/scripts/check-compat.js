@@ -1,7 +1,8 @@
 'use strict';
 // webOS 6 (2021 LG TVs) runs Chrome 79. Fails the build when the app uses
-// something newer: "?." and "??" (Chrome 80), replaceAll (85), .at() (92),
-// flexbox "gap" (84), :focus-visible (86), aspect-ratio (88), "inset" (87).
+// something newer: "?." and "??" (Chrome 80), replaceAll and the logical
+// assignments (85), .at() (92), flexbox "gap" (84), :focus-visible (86),
+// aspect-ratio (88), "inset" (87).
 const fs = require('fs');
 const path = require('path');
 const app = path.join(__dirname, '..', 'app');
@@ -10,6 +11,7 @@ const rules = [
   [/\.js$/, /\?\?/, 'nullish "??" (Chrome 80)'],
   [/\.js$/, /\.replaceAll\(/, 'String.replaceAll (Chrome 85)'],
   [/\.js$/, /\.at\(-?\d/, 'Array.at (Chrome 92)'],
+  [/\.js$/, /\|\|=|&&=|\?\?=/, 'logical assignment (Chrome 85)'],
   [/\.js$/, /\bstructuredClone\(/, 'structuredClone (Chrome 98)'],
   [/\.css$/, /(^|[;{\s])gap\s*:/, 'flexbox/grid "gap" (Chrome 84)'],
   [/\.css$/, /:focus-visible/, ':focus-visible (Chrome 86)'],

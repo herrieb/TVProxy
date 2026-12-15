@@ -849,8 +849,13 @@ emulator runs in the webOS app on the TV (webOS 6 / Chrome 79).
   the core does not take (the core is strict about the ROM header; the app
   tries a few headers first: the mapper and the mirroring).  The core that
   runs is named in the line under the game ("FCEUmm" or "jsnes"), so a fallback
-  is never silent.  The wasm is built with -mno-multivalue -mno-extended-const:
-  Chrome 79 (webOS 6) knows the wasm features only up to reference-types.
+  is never silent.  The wasm is built with -sMIN_CHROME_VERSION=79 (and -mno-multivalue
+  -mno-extended-const): Chrome 79 (webOS 6) knows the wasm features only up to
+  reference-types.  The emscripten glue also uses "||=" (Chrome 85) and the
+  vendor script rewrites it; **the app could not even parse the file** on the
+  TV, so the core never started and the JavaScript emulator took over without
+  a word.  check-compat.js now knows the logical assignments, so that cannot
+  pass the build again.
 - **The game has its own clock** (60 frames a second), not the picture's: a
   slow screen must not make the game slow, and the keys must not wait for the
   screen.  The frame rate is shown in the line under the game ("38 fps"), so
