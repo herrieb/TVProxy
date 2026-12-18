@@ -1,0 +1,8 @@
+html, body { margin: 0; padding: 0; background: #0b1020; color: #e6e9f0;
+  font-family: sans-serif; }
+#out { padding: 40px 50px; }
+.step { font-size: 30px; line-height: 1.4; margin-bottom: 14px; color: #9aa4b8;
+  word-wrap: break-word; }
+.step.ok { color: #9aa4b8; }
+.step.now { color: #ffffff; font-weight: 700; }
+.step.bad { color: #ff6b6b; font-weight: 700; }

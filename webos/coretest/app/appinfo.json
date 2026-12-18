@@ -1,0 +1,12 @@
+{
+    "id": "uk.berrie.tvproxy.coretest",
+    "version": "1.0.0",
+    "vendor": "Berrie TV",
+    "type": "web",
+    "main": "index.html",
+    "title": "Core test",
+    "icon": "icon.png",
+    "largeIcon": "icon.png",
+    "bgColor": "#0b1020",
+    "supportsTouchInput": "none"
+}

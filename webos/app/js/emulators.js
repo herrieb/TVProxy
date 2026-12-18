@@ -466,7 +466,19 @@
   /** Starts a game: the WebAssembly core if there is one, the JavaScript one otherwise. */
   function run(system, canvas, bytes) {
     if (!RETRO[system] || !root.RetroCores) return runJsnes(system, canvas, bytes);
-    return retroCore(system).then(function (core) {
+    return retroCore(system).catch(function (e) {
+      // the core can fail to start (the browser, the memory); try again a few times
+      if (root.Emulators && root.Emulators.onCoreError) root.Emulators.onCoreError(e, system, 1);
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          retroCore(system).then(resolve, function (e2) {
+            if (root.Emulators && root.Emulators.onCoreError) root.Emulators.onCoreError(e2, system, 3);
+            resolve(null);           // null: the caller falls back to the JavaScript core
+          });
+        }, 1200);
+      });
+    }).then(function (core) {
+      if (!core) return runJsnes(system, canvas, bytes);
       var game = retroCoreFor(system, { canvas: canvas }, core);
       var res = play(system, game, bytes);
       if (!res.ok && system === 'nes') {          // the wasm core did not take the ROM
@@ -474,6 +486,7 @@
       }
       return res;
     }).catch(function (e) {
+      if (root.Emulators && root.Emulators.onCoreError) root.Emulators.onCoreError(e, system, 3);
       if (system === 'nes') return runJsnes(system, canvas, bytes);
       return { ok: false, error: (e && e.message) ? e.message : 'This system does not run on this TV yet.' };
     });

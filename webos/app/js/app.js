@@ -5792,6 +5792,10 @@
       closeGame();
       toast(T('The game stopped') + ': ' + message);
     };
+    window.Emulators.onCoreError = function (e, system, try_) {   // the fast core did not start
+      report('core', 'the ' + system + ' core did not start (try ' + try_ + '): ' + (e && e.message ? e.message : '?'),
+        (e && e.name ? e.name + ': ' : '') + (e && e.stack ? e.stack.slice(0, 600) : ''), 'webos ' + VERSION);
+    };
     window.Emulators.onFps = function (fps) {             // how fast the game runs
       if (!S.game) return;
       var t = window.Emulators.core() && window.Emulators.core().times ? window.Emulators.core().times() : { game: 0, draw: 0 };
